@@ -224,4 +224,38 @@ class AtomicLoadProfileTest {
             }
         }
     }
+
+    @Test
+    fun `an earlier profile that cannot be put back stays beside its file and the reason names it`(
+        @TempDir tempDir: File,
+    ) {
+        TestCarFixture.unconfined(root = File(tempDir, "store")).use { fixture ->
+            fixture.openCar(family = EcuPlatform.ME7, bin = null, carName = "S4 Lost share")
+            withSetupVm(fixture) { vm ->
+                vm.onLoadProfileFile(writeProfileFile(tempDir, "Stage 1", airDensity = 1.11))
+                val profile = File(fixture.root, "profiles").listFiles { f -> f.isFile }.orEmpty().single()
+                val earlier = profile.readBytes()
+
+                // car.json cannot be replaced, and by then nothing can be moved over the profile either.
+                ProjectStore.atomicMover = { source, target ->
+                    if (target.fileName.toString() == "car.json") {
+                        assertTrue(profile.delete())
+                        assertTrue(File(profile, "held").mkdirs())
+                        throw IOException("simulated car.json move failure")
+                    }
+                    defaultMover(source, target)
+                }
+
+                vm.onLoadProfileFile(writeProfileFile(tempDir, "Stage 1", airDensity = 1.33))
+
+                val kept = File(profile.parentFile, profile.name + ".bak")
+                assertTrue(kept.isFile, "the only copy of the earlier profile must stay")
+                assertContentEquals(earlier, kept.readBytes())
+                val status = vm.uiState.value.profileStatusMessage
+                assertNotNull(status)
+                assertTrue(status.contains("simulated car.json move failure"), "Expected cause, got: $status")
+                assertTrue(status.contains(kept.name), "Expected the kept file, got: $status")
+            }
+        }
+    }
 }

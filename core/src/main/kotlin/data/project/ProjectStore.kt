@@ -454,7 +454,7 @@ class ProjectStore(val root: File) {
     /**
      * Persists [profile] under `<root>/profiles/` and updates [carId] in one operation: stages both `.tmp`
      * files (and a backup when replacing an existing profile) before moving either into place, and restores
-     * the profile file if moving `car.json` fails.
+     * the profile file if moving `car.json` fails. A backup that cannot be put back stays, and the failure names it.
      */
     fun saveUserProfileAndUpdateCar(
         profile: ConfigurationProfile,
@@ -490,20 +490,19 @@ class ProjectStore(val root: File) {
             published.value = published.value.map { if (it.id == carId) updated else it }
             updated
         } catch (e: Exception) {
-            if (profileMoved) {
-                runCatching {
-                    val backup = profileBackup
-                    if (backup != null && backup.isFile) {
-                        runCatching { moveOver(backup, profileFile) }
-                            .onFailure { defaultAtomicMove(backup.toPath(), profileFile.toPath()) }
-                    } else {
-                        profileFile.delete()
-                    }
+            val backup = profileBackup
+            val restored = !profileMoved || runCatching {
+                if (backup != null && backup.isFile) {
+                    runCatching { moveOver(backup, profileFile) }
+                        .getOrElse { defaultAtomicMove(backup.toPath(), profileFile.toPath()) }
+                } else {
+                    profileFile.delete()
                 }
-            }
+            }.isSuccess
             profileTmp.delete()
             carTmp.delete()
-            profileBackup?.delete()
+            if (restored) backup?.delete()
+            else if (backup != null) throw IOException("${e.message}; the earlier profile is kept as '${backup.name}'", e)
             throw e
         }
     }
