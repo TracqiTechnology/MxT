@@ -1,5 +1,6 @@
 package data.adapter
 
+import data.contract.Me7LogFileContract
 import data.logs.LogDetector
 import data.logs.LogKind
 import data.model.EcuPlatform
@@ -7,6 +8,7 @@ import data.parser.bin.BinParser
 import data.parser.xdf.TableDefinition
 import data.project.MapAssignment
 import domain.math.map.Map3d
+import domain.model.simulator.ConfiguredColumnsGateway
 import domain.model.simulator.plant.BinComparisonResult
 import domain.model.simulator.plant.ClosedLoopEngineSimulator
 import domain.model.simulator.plant.EcuCalibrationSnapshot
@@ -35,9 +37,11 @@ import java.util.concurrent.ConcurrentHashMap
  * Base-vs-Candidate BIN comparison via [EcuCalibrationSnapshot], [PlantLogLoader],
  * [EnginePlantCalibrator], and [ClosedLoopEngineSimulator].
  */
-class PlantSimulationGateway : SimulationGateway {
+class PlantSimulationGateway : ConfiguredColumnsGateway {
 
-    override fun runComparison(request: SimulationRunRequest): BinComparisonResult {
+    override fun runComparison(request: SimulationRunRequest): BinComparisonResult = runComparison(request, DEFAULT_CAM_COLUMN)
+
+    override fun runComparison(request: SimulationRunRequest, camAngleColumn: String): BinComparisonResult {
         val ecuModule = EcuModules.forPlatform(request.platform)
         val activeBin = request.activeBinFile
 
@@ -45,7 +49,7 @@ class PlantSimulationGateway : SimulationGateway {
         // A wideband log is filed under any revision: the drive it was recorded on is found by its engine speed.
         val filedElsewhere = if (request.useCarHistory) request.sameEcuLogsByRevision.values.flatten().filter { it.kind == LogKind.WIDEBAND_CSV } else emptyList()
         val widebands = (widebandLogs + filedElsewhere).distinctBy { it.file.absolutePath }.mapNotNull(::widebandIn)
-        val samplesByLog = samplesOf(ecuLogs, request.platform, widebands)
+        val samplesByLog = samplesOf(ecuLogs, request.platform, widebands, camAngleColumn)
         val samples = samplesByLog.flatten()
 
         fun loadMapsFor(
@@ -82,7 +86,7 @@ class PlantSimulationGateway : SimulationGateway {
         val baseSnap = snapshotOf(request, request.baseChoice, baseMaps, "Base BIN", effectiveDs1Label)
         val candSnap = snapshotOf(request, request.candidateChoice, candMaps, "Active BIN", effectiveDs1Label)
 
-        val history = if (request.useCarHistory && samples.isNotEmpty()) pullsOfOtherRevisions(request) else emptyList()
+        val history = if (request.useCarHistory && samples.isNotEmpty()) pullsOfOtherRevisions(request, camAngleColumn) else emptyList()
         val plant = EnginePlantCalibrator.calibrate(samples = samples, baseCalibration = baseSnap, history = history)
         val defaultCond = ClosedLoopEngineSimulator.defaultConditionsFor(plant)
         val cond = defaultCond.copy(
@@ -151,14 +155,16 @@ class PlantSimulationGateway : SimulationGateway {
     @Volatile
     private var lastAccuracy: Pair<AccuracyKey, HeldOutAccuracy?>? = null
 
-    override fun heldOutAccuracy(request: SimulationRunRequest): HeldOutAccuracy? = synchronized(checking) {
+    override fun heldOutAccuracy(request: SimulationRunRequest): HeldOutAccuracy? = heldOutAccuracy(request, DEFAULT_CAM_COLUMN)
+
+    override fun heldOutAccuracy(request: SimulationRunRequest, camAngleColumn: String): HeldOutAccuracy? = synchronized(checking) {
         if (!request.useCarHistory || request.activeDefinitions.isEmpty()) return@synchronized null
         val base = request.baseRevisionNumber
         val revisions = request.sameEcuLogsByRevision.filterValues { it.isNotEmpty() }.keys.filter { base == null || it <= base }.sortedDescending()
-        val runs = pullsOf(revisions, request, HELD_OUT_REVISIONS + TurboDynamics.MAX_REVISIONS)
+        val runs = pullsOf(revisions, request, HELD_OUT_REVISIONS + TurboDynamics.MAX_REVISIONS, camAngleColumn)
         val bins = runs.take(HELD_OUT_REVISIONS + 1).mapNotNull { request.revisionBins[it.revision] }.filter { it.file.isFile }
         val key = AccuracyKey(
-            runs.map { run -> run.revision to request.sameEcuLogsByRevision.getValue(run.revision).map { keyOf(it, request.platform) } },
+            runs.map { run -> run.revision to request.sameEcuLogsByRevision.getValue(run.revision).map { keyOf(it, request.platform, camAngleColumn) } },
             bins.map { Triple(it.file.absolutePath, it.file.lastModified(), it.hack5120) },
             request.activeDefinitions, request.selectedMaps,
             listOf(
@@ -180,35 +186,37 @@ class PlantSimulationGateway : SimulationGateway {
     private fun SimulationLogRef.isWideband() = (kind ?: LogDetector.inspect(file).kind) == LogKind.WIDEBAND_CSV
 
     /** The pulls of the car's other revisions, nearest to the base revision first: older ones before newer ones. */
-    private fun pullsOfOtherRevisions(request: SimulationRunRequest): List<RevisionPulls> {
+    private fun pullsOfOtherRevisions(request: SimulationRunRequest, camAngleColumn: String): List<RevisionPulls> {
         val base = request.baseRevisionNumber
         val read = request.effectiveLogs.map { it.revision }
         val (older, newer) = request.sameEcuLogsByRevision.filterValues { it.isNotEmpty() }.keys
             .filter { it != base && it !in read }.partition { base == null || it < base }
-        return pullsOf(older.sortedDescending() + newer.sorted(), request, TurboDynamics.MAX_REVISIONS - 1)
+        return pullsOf(older.sortedDescending() + newer.sorted(), request, TurboDynamics.MAX_REVISIONS - 1, camAngleColumn)
     }
 
     /** The first [count] of [revisions] that hold a pull. */
-    private fun pullsOf(revisions: List<Int>, request: SimulationRunRequest, count: Int): List<RevisionPulls> {
+    private fun pullsOf(revisions: List<Int>, request: SimulationRunRequest, count: Int, camAngleColumn: String): List<RevisionPulls> {
         val found = mutableListOf<RevisionPulls>()
         for (some in revisions.chunked(count)) {
             found += some.parallelStream()
-                .map { rev -> RevisionPulls(rev, request.sameEcuLogsByRevision[rev].orEmpty().filter { it.kind != LogKind.WIDEBAND_CSV }.flatMap { pullsIn(it, request.platform) }) }
+                .map { rev -> RevisionPulls(rev, request.sameEcuLogsByRevision[rev].orEmpty().filter { it.kind != LogKind.WIDEBAND_CSV }.flatMap { pullsIn(it, request.platform, camAngleColumn) }) }
                 .toList().filter { it.pulls.isNotEmpty() }
             if (found.size >= count) break
         }
         return found.take(count)
     }
 
-    private fun keyOf(log: SimulationLogRef, platform: EcuPlatform) =
-        LogKey(log.file.absolutePath, log.file.lastModified(), log.file.length(), platform, log.hack5120)
+    private fun keyOf(log: SimulationLogRef, platform: EcuPlatform, camAngleColumn: String) =
+        LogKey(log.file.absolutePath, log.file.lastModified(), log.file.length(), platform, log.hack5120, camAngleColumn)
 
     private val widebandByLog = ConcurrentHashMap<Pair<String, Long>, Optional<WidebandLog>>()
 
     private fun widebandIn(log: SimulationLogRef): WidebandLog? =
         widebandByLog.computeIfAbsent(log.file.absolutePath to log.file.lastModified()) { Optional.ofNullable(WidebandLog.read(log.file)) }.orElse(null)
 
-    private data class LogKey(val path: String, val modified: Long, val length: Long, val platform: EcuPlatform, val hack5120: Boolean)
+    private data class LogKey(
+        val path: String, val modified: Long, val length: Long, val platform: EcuPlatform, val hack5120: Boolean, val camAngleColumn: String
+    )
 
     /** Most of a car's logs hold no pull, and there can be hundreds between two revisions that do. */
     private val logsWithoutPulls: MutableSet<LogKey> = ConcurrentHashMap.newKeySet()
@@ -224,18 +232,26 @@ class PlantSimulationGateway : SimulationGateway {
     private var lastSamples: Pair<SamplesKey, List<List<EngineLogSample>>>? = null
 
     /** The samples of each of [logs]. A change of the conditions or of a BIN runs on the ones read last. */
-    private fun samplesOf(logs: List<SimulationLogRef>, platform: EcuPlatform, widebands: List<WidebandLog>): List<List<EngineLogSample>> {
-        val key = SamplesKey(logs.map { keyOf(it, platform) }, widebands)
+    private fun samplesOf(
+        logs: List<SimulationLogRef>, platform: EcuPlatform, widebands: List<WidebandLog>, camAngleColumn: String
+    ): List<List<EngineLogSample>> {
+        val key = SamplesKey(logs.map { keyOf(it, platform, camAngleColumn) }, widebands)
         lastSamples?.let { (of, samples) -> if (of == key) return samples }
-        return logs.map { PlantLogLoader.loadFiles(listOf(it.file), platform, hack5120Fallback = it.hack5120, widebands = widebands) }
+        return logs.map {
+            PlantLogLoader.loadFiles(
+                listOf(it.file), platform, hack5120Fallback = it.hack5120, widebands = widebands, camAngleColumn = camAngleColumn
+            )
+        }
             .also { lastSamples = key to it }
     }
 
-    private fun pullsIn(log: SimulationLogRef, platform: EcuPlatform): List<LoggedWotPull> {
-        val key = keyOf(log, platform)
+    private fun pullsIn(log: SimulationLogRef, platform: EcuPlatform, camAngleColumn: String): List<LoggedWotPull> {
+        val key = keyOf(log, platform, camAngleColumn)
         if (key in logsWithoutPulls) return emptyList()
         synchronized(pullsByLog) { pullsByLog[key] }?.let { return it }
-        val pulls = PlantLogLoader.segmentWotPulls(PlantLogLoader.loadFiles(listOf(log.file), platform, hack5120Fallback = log.hack5120))
+        val pulls = PlantLogLoader.segmentWotPulls(
+            PlantLogLoader.loadFiles(listOf(log.file), platform, hack5120Fallback = log.hack5120, camAngleColumn = camAngleColumn)
+        )
         if (pulls.isEmpty()) logsWithoutPulls += key else synchronized(pullsByLog) { pullsByLog[key] = pulls }
         return pulls
     }
@@ -247,5 +263,6 @@ class PlantSimulationGateway : SimulationGateway {
         /** How many revisions the simulator is checked against. */
         const val HELD_OUT_REVISIONS = 6
         const val UNLOGGED_DS1_LABEL = "Gasoline 0"
+        val DEFAULT_CAM_COLUMN = Me7LogFileContract.Header.INTAKE_CAM_ANGLE_HEADER.defaultHeader
     }
 }
