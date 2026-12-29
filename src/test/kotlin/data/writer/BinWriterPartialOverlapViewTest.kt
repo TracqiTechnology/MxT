@@ -181,10 +181,14 @@ class BinWriterPartialOverlapViewTest {
         val file = bin()
         val before = file.readBytes()
         val maps = parsed(file, defs)
-        val batch = defs.indices.map { i -> defs[i] to Map3d(maps[i].second).also { it.zAxis.last()[1] = 70.0 + i } }
-        val e = assertFailsWith<IllegalArgumentException> { BinWriter.writeBatch(file, batch, knownDefinitions = defs) }
+        fun batch(vararg values: Double) =
+            defs.indices.map { i -> defs[i] to Map3d(maps[i].second).also { it.zAxis.last()[1] = values[i] } }
+        val e = assertFailsWith<IllegalArgumentException> { BinWriter.writeBatch(file, batch(70.0, 71.0), knownDefinitions = defs) }
         assertTrue("conflicting bytes" in e.message!!, "got: ${e.message}")
         assertContentEquals(before, file.readBytes(), "a refused write leaves the BIN byte-identical")
+
+        BinWriter.writeBatch(file, batch(70.0, 70.0), knownDefinitions = defs)
+        assertContentEquals(before.copyOf().also { it[0xA2] = 70 }, file.readBytes(), "both maps ask for the same byte")
     }
 
     @Test

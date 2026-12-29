@@ -571,7 +571,8 @@ object BinWriter {
             }
             if (changed.none { it }) continue
             val axisInCells = axes[start]?.takeIf { isZ && cellsAreAxis(region.tableDefinition, it) }
-            val writesMap = isZ && region.tableDefinition.zAxis.let { maxOf(it.rowCount, 1) * maxOf(it.columnCount, 1) > 1 }
+            val writesMap = isZ && axisInCells == null &&
+                region.tableDefinition.zAxis.let { maxOf(it.rowCount, 1) * maxOf(it.columnCount, 1) > 1 }
             for (def in knownDefinitions) {
                 val defKey = def.tableName to def.zAxis.address
                 if (defKey == regionKey) continue
