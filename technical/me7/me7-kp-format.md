@@ -244,11 +244,27 @@ the binary format encodes is present here.
 | 17  | `Value max*1` | `"0x7f"`                            | Raw hex maximum |
 | 18+ | `*.kp`        | `"4Z7907551R.kp"` etc               | Cross-refs to other ECU variants |
 
+### How wide an axis is
+
+`Organization` is the width of the values. The export names no width for the X and Y breakpoints, and they often differ:
+of the 85 axes the bundled 551M CSV shares with the 2019 XDF, 20 do (`TVUB` holds words over breakpoints of one byte).
+`WinOlsCsvAxisWidths` works the width out, in this order:
+
+1. another definition of the car that lists the axis;
+2. a row of the CSV at the axis' address (many axes are rows whose ID is `-`);
+3. an odd address holds bytes;
+4. the next address the CSV names: no room for words means bytes, exactly filled by words means words;
+5. the scale: 255 × 0.25 rpm reaches no engine speed, so those are words.
+
+A map with an axis that none of these settles is left out with the reason `no CSV axis width`. In the bundled CSV that
+is `KFFLDEO`.
+
 ### Implementation
 
 **Parser files:**
 - `data/parser/csv/WinOlsCsvMapDefinition.kt` — data class for one CSV row
 - `data/parser/csv/WinOlsCsvParser.kt` — CSV parser (state-machine tokeniser)
+- `data/parser/csv/WinOlsCsvAxisWidths.kt` — how wide the breakpoints of each axis are
 - `data/parser/csv/WinOlsCsvDefinitionAdapter.kt` — CSV → TableDefinition bridge
 
 **KP binary parser files:**
