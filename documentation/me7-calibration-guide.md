@@ -520,9 +520,7 @@ Raw boost/protection and WOT fueling table editors live under **Tools → Limit 
 
 WDKUGDN is a 1D Kennlinie (`RPM → throttle angle °`) that defines the **choked flow point** of the throttle body at each RPM. It tells the ECU at what throttle angle airflow transitions from **throttled** (restricted by the plate) to **unthrottled** (the throttle body is no longer the bottleneck — airflow is limited only by the turbo and engine).
 
-This is a physical property of the throttle body. Not a tuning parameter. Not an alpha-n adjustment. Not something you change because a forum post told you to.
-
-> **Warning: WDKUGDN is NOT an alpha-n calibration map.** It defines a physical property of the throttle body — the angle at which the throttle body stops restricting airflow. Adjusting WDKUGDN to "fix alpha-n" is a common misconception. **Only change WDKUGDN if you physically change the throttle body diameter or engine displacement.** See the [Alpha-N Calibration](#alpha-n-calibration--diagnostic-tool) section below for the correct maps to modify.
+The choke point follows the throttle body's flow characteristic and the engine's load model. Recalculate WDKUGDN after changing the flow maps, writing a new VE fit or scaling the intake constants for a displacement change. Use the [Alpha-N diagnostic](#alpha-n-calibration--diagnostic-tool) to investigate errors between measured and modeled airflow.
 
 #### What WDKUGDN Controls
 
@@ -546,7 +544,7 @@ WDKUGDN defines *when* the throttle chokes — it does **not** define *how much 
 | Problem | Correct Solution | **Wrong** Solution |
 |---------|------------------|--------------------|
 | msdk_w ≠ mshfm_w (alpha-n inaccuracy) | Calibrate BGSRM VE model (KFURL/KFPBRK/KFPRG), KFMSNWDK | Adjusting WDKUGDN |
-| Throttle body physically changed | Recalculate WDKUGDN for new bore diameter | Adjusting KFMSNWDK |
+| Throttle body physically changed | Use its matching flow maps and recalculate WDKUGDN | Reusing the old choke angle |
 
 When you change WDKUGDN to "fix" an msdk_w vs mshfm_w discrepancy, here is exactly what goes wrong:
 
