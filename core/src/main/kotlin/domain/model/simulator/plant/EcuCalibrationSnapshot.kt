@@ -30,6 +30,7 @@ import kotlinx.serialization.json.Json
 import java.io.File
 import java.io.FileInputStream
 import kotlin.math.abs
+import kotlin.math.min
 
 /**
  * Immutable snapshot of every calibration map relevant to closed-loop ECU simulation,
@@ -108,6 +109,8 @@ data class EcuCalibrationSnapshot(
     val umdyldr: Double? = null,
     /** ME7 I-term limit offset (%) by rpm and ambient pressure (hPa). */
     val kfldiopu: Map3d? = null,
+    /** ME7 I-term limit offset (%) by air mass since start and start temperature. */
+    val kfldiwl: Map3d? = null,
     /** How far (%) the I-term may go above and below its steady-state need, by rpm. */
     val lddimxn: Map3d? = null,
     val lddimnn: Map3d? = null,
@@ -303,6 +306,33 @@ data class EcuCalibrationSnapshot(
     /** KFLDIOPU, the I-term limit's offset (%) for ambient pressure [baroMbar]. */
     fun imxAltitudeOffsetAt(rpm: Double, baroMbar: Double): Double =
         kfldiopu?.let { lookupByRpmAndSecondary(it, rpm, baroMbar) }?.takeIf { it.isFinite() } ?: SimulatorDefaults.KFLDIOPU_PCT
+
+    /**
+     * KFLDIOPU's and KFLDIWL's part of the I-term limit (%). KFLDIWL's warm value cancels KFLDIOPU's at sea level, so a
+     * cold engine gets neither, and KFLDIOPU goes without KFLDIWL only where [alone] says its map can.
+     */
+    fun imxAltitudeWarmUpAt(
+        rpm: Double, baroMbar: Double, coolantC: Double, kfldiopuStandaloneAllowed: Boolean
+    ): Double {
+        if (kfldiwl == null) {
+            return if (kfldiopuStandaloneAllowed) imxAltitudeOffsetAt(rpm, baroMbar) else SimulatorDefaults.KFLDIOPU_PCT
+        }
+        if (kfldiopu == null || !isWarmCoolant(coolantC)) return SimulatorDefaults.KFLDIWL_PCT
+        return imxAltitudeOffsetAt(rpm, baroMbar) + kfldiwlWarmValue
+    }
+
+    /** Warm from 70 °C, or from KFLDIWL's highest start temperature (its y axis) where that is lower. */
+    fun isWarmCoolant(coolantC: Double): Boolean =
+        coolantC >= min(SimulatorDefaults.WARM_COOLANT_MIN_C, kfldiwl?.yAxis?.maxOrNull() ?: SimulatorDefaults.WARM_COOLANT_MIN_C)
+
+    /** KFLDIWL where air mass since start (x) and start temperature (y) are both highest. */
+    val kfldiwlWarmValue: Double
+        get() {
+            val map = kfldiwl ?: return SimulatorDefaults.KFLDIWL_PCT
+            val mostAir = map.xAxis.indices.maxByOrNull { map.xAxis[it] } ?: return SimulatorDefaults.KFLDIWL_PCT
+            val hottest = map.yAxis.indices.maxByOrNull { map.yAxis[it] } ?: return SimulatorDefaults.KFLDIWL_PCT
+            return map.zAxis[hottest][mostAir].takeIf { it.isFinite() } ?: SimulatorDefaults.KFLDIWL_PCT
+        }
 
     /** LDDIMXN: how far (%) the I-term may go above its steady-state need. */
     fun imxUpperMarginAt(rpm: Double): Double =
@@ -597,6 +627,7 @@ data class EcuCalibrationSnapshot(
         compareMap("FZWWLRLN", "", fzwwlrln, candidate.fzwwlrln)
         compareScalar("UMDYLDR", "hPa", umdyldr, candidate.umdyldr)
         compareMap("KFLDIOPU", "%", kfldiopu, candidate.kfldiopu)
+        compareMap("KFLDIWL", "%", kfldiwl, candidate.kfldiwl)
         compareMap("LDDIMXN", "%", lddimxn, candidate.lddimxn)
         compareMap("LDDIMNN", "%", lddimnn, candidate.lddimnn)
         compareScalar("TVLDMX", "%", tvldmx, candidate.tvldmx)
@@ -1018,6 +1049,7 @@ data class EcuCalibrationSnapshot(
                 }
             }
 
+            val kfldiwlPair = symbolPairFor(SimulatorInput.KFLDIWL, require2d = true)
             val lddimxnPair = symbolPairFor(SimulatorInput.LDDIMXN)
             val lddimnnPair = symbolPairFor(SimulatorInput.LDDIMNN)
             val tvldmxPair = symbolPairFor(SimulatorInput.TVLDMX, requireScalar = true)
@@ -1125,6 +1157,7 @@ data class EcuCalibrationSnapshot(
             }
             sourced(SimulatorInput.UMDYLDR, umdyldrPair)
             sourced(SimulatorInput.KFLDIOPU, kfldiopuPair)
+            sourced(SimulatorInput.KFLDIWL, kfldiwlPair)
             sourced(SimulatorInput.LDDIMXN, lddimxnPair)
             sourced(SimulatorInput.LDDIMNN, lddimnnPair)
             sourced(SimulatorInput.TVLDMX, tvldmxPair)
@@ -1193,6 +1226,7 @@ data class EcuCalibrationSnapshot(
                 kfldimxIsRelativePressure = extras.kfldimxIsRelativePressure,
                 umdyldr = umdyldr,
                 kfldiopu = kfldiopu,
+                kfldiwl = kfldiwlPair?.second,
                 lddimxn = lddimxnPair?.second,
                 lddimnn = lddimnnPair?.second,
                 tvldmx = scalarOf(tvldmxPair)?.takeIf { it in 1.0..100.0 },

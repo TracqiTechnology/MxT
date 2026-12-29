@@ -217,7 +217,8 @@ object PlantBacktestValidator {
                         knockFallback = samples.any { it.knockFallback == true },
                         exhaustTemperature = samples.any { it.egtC.isFinite() },
                         fupsrls = samples.any(::hasFupsrls),
-                        pbrints = samples.any { it.pbrintsMbar.isFinite() }
+                        pbrints = samples.any { it.pbrintsMbar.isFinite() },
+                        coolant = samples.any { it.coolantLogged }
                     )
                     // Spark inputs outside this family's ignition path are not behind its spark.
                     ecu.coverage(candidate, inputs).defaultedInputs() - (EcuSignal.SPARK.inputs - ecu.ignitionInputs) -

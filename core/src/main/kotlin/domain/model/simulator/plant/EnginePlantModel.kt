@@ -112,7 +112,9 @@ data class AirflowPlantModel(
     val camFactorByRpm: DoubleArray? = null,
     /** Share of the rows near each grid speed under the knock fallback; null where no row is. */
     val knockFallbackByRpm: DoubleArray? = null,
-    val observedVeByRpm: BooleanArray? = null
+    val observedVeByRpm: BooleanArray? = null,
+    /** Whether any log has the coolant temperature. */
+    val coolantLogged: Boolean = false
 ) {
     fun wasAirflowLoggedAt(rpm: Double): Boolean =
         gridIndexOf(rpmGrid, rpm)?.let { observedVeByRpm?.getOrNull(it) } == true

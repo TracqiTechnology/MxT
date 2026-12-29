@@ -143,6 +143,23 @@ class ReplayDefaultCoverageTest {
     }
 
     @Test
+    fun `a coolant temperature no log has marks the duty it was assumed for`() {
+        val pair = loadMaps.copy(label = "pair", kfldimx = flat(40.0), kfldiopu = flat(0.0), kfldiwl = flat(0.0))
+        fun coolantBehindDuty(logged: Boolean): Boolean {
+            val pull = car.pull(50.0) { it.copy(coolantLogged = logged) }
+            val earlier = RevisionPulls(1, listOf(30.0, 45.0, 60.0).map { car.pull(it) })
+            val scored = PlantBacktestValidator.heldOut(listOf(RevisionPulls(2, listOf(pull)), earlier), 1) { pair }
+            val report = ReplayReport.of(scored, null)
+            assertTrue(EcuSignal.WASTEGATE_DUTY in report.ecuSignalsUsingDefaults)
+            return scored.single().ecuDefaultedInputs.any { it.name == "COOLANT_TEMPERATURE" }
+        }
+
+        assertTrue(coolantBehindDuty(false))
+        assertEquals(false, coolantBehindDuty(true))
+        assertTrue(EcuSignal.WASTEGATE_DUTY.inputs.map { it.name }.containsAll(listOf("KFLDIWL", "COOLANT_TEMPERATURE")))
+    }
+
+    @Test
     fun `missing injector dead time marks the port time score`() {
         val earlier = RevisionPulls(1, listOf(30.0, 45.0, 60.0).map { car.pull(it) { row -> row.copy(targetLambda = 0.82) } })
         val pull = car.pull(50.0) { row ->
