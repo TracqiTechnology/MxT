@@ -112,6 +112,14 @@ interface AppProjectRepository {
 
     /** Apply [profile] to the open car; returns a refusal message on family mismatch, else `null`. */
     fun applyProfile(profile: ConfigurationProfile, tableDefinitions: List<TableDefinition> = emptyList()): String?
+
+    /** Save [profile] to the user list and apply it to the open car atomically; returns a refusal message on family mismatch, else `null`. */
+    fun loadProfileForOpenCar(profile: ConfigurationProfile, tableDefinitions: List<TableDefinition> = emptyList()): String? {
+        val refusal = applyProfile(profile, tableDefinitions)
+        if (refusal == null) addUserProfile(profile)
+        return refusal
+    }
+
     fun addUserProfile(profile: ConfigurationProfile)
     fun loadProfileFromFile(file: File): Result<ConfigurationProfile>
     fun saveProfileToFile(profile: ConfigurationProfile, file: File): Result<Unit>

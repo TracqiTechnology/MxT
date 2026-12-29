@@ -31,7 +31,7 @@ package data.parser.csv
  * binary address in the reference ECU (8D0907551M), and optionally
  * `(RS4 HEXADDR)` for other variants.
  *
- * See [documentation/me7-kp-format.md] for the full analysis.
+ * See [technical/me7/me7-kp-format.md] for the full analysis.
  */
 data class WinOlsCsvMapDefinition(
     /** WinOLS map identifier, e.g. "KFPBRK". May be "-" for unnamed axis tables. */

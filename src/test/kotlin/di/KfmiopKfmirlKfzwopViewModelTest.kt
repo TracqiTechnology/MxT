@@ -684,4 +684,128 @@ class KfmiopKfmirlKfzwopViewModelTest {
             koinApp.close()
         }
     }
+
+    /** #447 (1): pasting a map into one MED17 KFZWOP mode must survive switching to another mode and back. */
+    @Test
+    fun `KFZWOP on MED17 keeps a pasted map across mode switches and in med17ModeOutputs`() = runTest {
+        val native = syntheticKfzwop("Opt model ref ignition", "TrqMod_agOpt_GM", xLoad = arrayOf(20.0, 60.0, 100.0, 140.0), zAddr = 0x5000)
+        val gdi = syntheticKfzwop("Opt model ref ignition BDE op", "TrqMod_agOptGDI_GM", xLoad = arrayOf(20.0, 60.0, 100.0, 140.0), zAddr = 0x5200)
+        val pfi = syntheticKfzwop("Opt model ref ignition SRE op", "TrqMod_agOptPFI_GM", xLoad = arrayOf(20.0, 60.0, 100.0, 140.0), zAddr = 0x5400)
+        val gdiPfi = syntheticKfzwop("Opt model ref ignition BDE must be able to SRE", "TrqMod_agOptGDIPFI_GM", xLoad = arrayOf(20.0, 60.0, 100.0, 140.0), zAddr = 0x5600)
+
+        val cal = FakeCalibrationRepository(
+            CalibrationState(
+                tables = listOf(native, gdi, pfi, gdiPfi),
+                tableDefinitions = listOf(native.first, gdi.first, pfi.first, gdiPfi.first)
+            )
+        )
+        cal.assignSlot(CalibrationMapSlot.KFZWOP, native)
+
+        val koinApp = MxTKoin.createApplication(
+            listOf(fakeMxTModule(TestDispatcherProvider(StandardTestDispatcher(testScheduler)), cal))
+        )
+        try {
+            val ctx = CarContext.forPlatform(EcuPlatform.MED17)
+            val (scope, _) = MxTKoin.openCarScope(koinApp.koin, ctx, "zwop-med17-paste")
+            val vm = scope.get<KfzwopViewModel> { parametersOf(ctx) }
+
+            val pasted = Map3d(
+                native.second.xAxis.copyOf(),
+                native.second.yAxis.copyOf(),
+                Array(native.second.zAxis.size) { Array(native.second.xAxis.size) { 21.75 } }
+            )
+            assertNull(vm.pasteMap(pasted), "paste into Native mode should succeed")
+            assertEquals(21.75, vm.uiState.value.outputKfzwop!!.zAxis[0][0], 1e-9, "premise: pasted cell shown")
+
+            // Switch to PFI (SRE) mode: Native's pasted map must remain in med17ModeOutputs.
+            vm.selectKfzwopMap(pfi.first)
+            advanceUntilIdle()
+            val nativeWhileOnPfi = assertNotNull(vm.uiState.value.med17ModeOutputs["Native"]?.second)
+            assertEquals(21.75, nativeWhileOnPfi.zAxis[0][0], 1e-9, "Native pasted map lost while viewing PFI mode")
+
+            // Switch back to Native mode: pasted map must still be shown.
+            vm.selectKfzwopMap(native.first)
+            advanceUntilIdle()
+            assertEquals(21.75, vm.uiState.value.outputKfzwop!!.zAxis[0][0], 1e-9, "pasted map lost after mode round-trip")
+
+            // Reset clears the pasted map and does not come back after switching away and back.
+            vm.resetShown()
+            assertEquals(native.second.zAxis[0][0], vm.uiState.value.outputKfzwop!!.zAxis[0][0], 1e-9)
+            vm.selectKfzwopMap(pfi.first)
+            advanceUntilIdle()
+            vm.selectKfzwopMap(native.first)
+            advanceUntilIdle()
+            assertEquals(native.second.zAxis[0][0], vm.uiState.value.outputKfzwop!!.zAxis[0][0], 1e-9, "reset must clear persisted mode paste")
+
+            vm.close()
+            scope.close()
+        } finally {
+            koinApp.close()
+        }
+    }
+
+    /** #447: what is written for a pasted MED17 mode, and an axis typed or synced after the paste, hold on every mode. */
+    @Test
+    fun `KFZWOP on MED17 writes a pasted mode on the typed or synced axes whichever mode is on screen`() = runTest {
+        val load = arrayOf(20.0, 60.0, 100.0, 140.0)
+        val native = syntheticKfzwop("Opt model ref ignition", "TrqMod_agOpt_GM", xLoad = load, zAddr = 0x5000)
+        val pfi = syntheticKfzwop("Opt model ref ignition SRE op", "TrqMod_agOptPFI_GM", xLoad = load, zAddr = 0x5400)
+        val cal = FakeCalibrationRepository(
+            CalibrationState(tables = listOf(native, pfi), tableDefinitions = listOf(native.first, pfi.first))
+        )
+        cal.assignSlot(CalibrationMapSlot.KFZWOP, native)
+
+        val koinApp = MxTKoin.createApplication(
+            listOf(fakeMxTModule(TestDispatcherProvider(StandardTestDispatcher(testScheduler)), cal))
+        )
+        try {
+            val ctx = CarContext.forPlatform(EcuPlatform.MED17)
+            val (scope, _) = MxTKoin.openCarScope(koinApp.koin, ctx, "zwop-med17-paste-axes")
+            val vm = scope.get<KfzwopViewModel> { parametersOf(ctx) }
+            val pasted = Map3d(
+                load.copyOf(),
+                native.second.yAxis.copyOf(),
+                Array(4) { r -> Array(4) { c -> 33.0 - c * 4.5 + r * 2.25 } }
+            )
+            assertNull(vm.pasteMap(pasted))
+
+            fun holdsAcrossModes(x: Array<Double>, y: Array<Double>) {
+                val shown = vm.uiState.value.outputKfzwop!!
+                assertContentEquals(x, shown.xAxis, "premise: load axis on screen")
+                assertContentEquals(y, shown.yAxis, "premise: rpm axis on screen")
+
+                vm.selectKfzwopMap(pfi.first)
+                advanceUntilIdle()
+                val hidden = vm.uiState.value.med17ModeOutputs.getValue("Native").second
+                assertContentEquals(x, hidden.xAxis, "Native load axis while PFI is shown")
+                assertContentEquals(y, hidden.yAxis, "Native rpm axis while PFI is shown")
+                assertEquals(shown.zAxis.map { it.toList() }, hidden.zAxis.map { it.toList() }, "Native cells while PFI is shown")
+
+                vm.selectKfzwopMap(native.first)
+                advanceUntilIdle()
+                assertContentEquals(x, vm.uiState.value.editedXAxis[0], "load axis after coming back")
+                assertContentEquals(y, vm.uiState.value.editedYAxis[0], "rpm axis after coming back")
+                assertEquals(shown.zAxis.map { it.toList() }, vm.uiState.value.outputKfzwop!!.zAxis.map { it.toList() })
+            }
+
+            val typedLoad = arrayOf(20.0, 70.0, 115.0, 165.0)
+            vm.updateXAxis(arrayOf(typedLoad.copyOf()))
+            holdsAcrossModes(typedLoad, native.second.yAxis)
+
+            val typedRpm = arrayOf(1000.0, 2750.0, 4750.0, 7000.0)
+            vm.updateYAxis(arrayOf(typedRpm.copyOf()))
+            holdsAcrossModes(typedLoad, typedRpm)
+
+            val syncedRpm = arrayOf(1200.0, 3000.0, 5000.0, 6800.0)
+            val syncedLoad = arrayOf(25.0, 75.0, 120.0, 175.0)
+            vm.applySyncYAxis(syncedRpm)
+            vm.applySyncXAxis(syncedLoad)
+            holdsAcrossModes(syncedLoad, syncedRpm)
+
+            vm.close()
+            scope.close()
+        } finally {
+            koinApp.close()
+        }
+    }
 }

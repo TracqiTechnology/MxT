@@ -279,6 +279,19 @@ class ProfileCatalog(
             val pl = profile.plsol
             val mergedPlsol = pl.copy(
                 pbrints = if (existing != null && pl.pbrints == defaults.plsol.pbrints) existing.plsol.pbrints else pl.pbrints,
+                typedPbrints = if (existing != null && pl.pbrints == defaults.plsol.pbrints && pl.typedPbrints == null) {
+                    existing.plsol.typedPbrints
+                } else {
+                    pl.typedPbrints
+                },
+            )
+            val kf = profile.kfvpdksd
+            val mergedKfvpdksd = kf.copy(
+                manualPspvdkug = if (existing != null && kf.manualPspvdkug.isEmpty()) {
+                    existing.kfvpdksd.manualPspvdkug
+                } else {
+                    kf.manualPspvdkug
+                },
             )
             val cl = profile.closedLoopFueling
             val mergedClosedLoop = cl.copy(
@@ -314,6 +327,7 @@ class ProfileCatalog(
                 multiMapDefinitions = emptyMap(),
                 primaryFueling = mergedPrimary,
                 plsol = mergedPlsol,
+                kfvpdksd = mergedKfvpdksd,
                 closedLoopFueling = mergedClosedLoop,
                 openLoopFueling = mergedOpenLoop,
                 dualInjection = mergedDual,
