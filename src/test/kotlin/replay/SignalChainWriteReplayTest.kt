@@ -42,10 +42,12 @@ import data.project.draft.DraftCar
 import di.MxTKoin
 import domain.port.CalibrationMapSlot
 import domain.model.me7.Me7Checksum
+import domain.model.me7.withMapSensorRange
 import domain.port.CarLogLibraryRepository.ToolLogChoice
 import domain.session.CarFlowService
 import domain.session.StepStatus
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.SIGNAL_CHAIN
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.TORQUE_TIMING
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.io.TempDir
 import replay.OptimizerW9Interactions.applyProfile
@@ -151,7 +153,7 @@ class SignalChainWriteReplayTest {
         val cell = "kfmiop-output-cell-$row-$column"
         with(ComposeInteractions) { app.ui.editCell(cell, "24.416") }
         assertEquals("24.42", app.text(cell))
-        app.ui.onNodeWithText("Write", substring = true).performClick()
+        with(ComposeInteractions) { app.ui.clickBandWrite("torque-timing-write-band") }
         app.ui.onNodeWithTag("write-confirm-yes").assertExists().performClick()
         app.ui.waitForIdle()
 
@@ -234,14 +236,16 @@ class SignalChainWriteReplayTest {
         library.setChoice(car.id, "ve-model", ToolLogChoice(default, ids))
     }
 
-    private fun signalChainStatus(open: ReplaySession, app: App): StepStatus {
+    private fun signalChainStatus(open: ReplaySession, app: App): StepStatus = scanStatus(open, app, SIGNAL_CHAIN)
+
+    private fun scanStatus(open: ReplaySession, app: App, step: ecu.api.EcuWorkflowDescriptor.CalibrationStepId): StepStatus {
         val fixture = open.fixture
         val (scope, _) = MxTKoin.openCarScope(fixture.koin, CarContext.forCar(checkNotNull(fixture.openCar)))
         return try {
             val scanner = scope.get<CarFlowService>()
             scanner.start()
             app.ui.waitUntil(timeoutMillis = 60_000) { scanner.state.value.settled }
-            scanner.state.value.status(SIGNAL_CHAIN)
+            scanner.state.value.status(step)
         } finally {
             scope.close()
         }
@@ -268,8 +272,10 @@ class SignalChainWriteReplayTest {
         lateinit var bytes: ByteArray
         session { open, app ->
             if ("TORQUE" in tick) {
-                app.followTorqueLink()
-                app.write()
+                app.awaitBand()
+                app.ui.onNodeWithTag("sc-tick-VE").performClick()
+                app.ui.onNodeWithTag("sc-tick-BOOST").performClick()
+                app.writeBand()
             }
             if ("VE" in tick) app.writeOnPage(Page.VE)
             if ("BOOST" in tick) {
@@ -283,7 +289,7 @@ class SignalChainWriteReplayTest {
     }
 
     @Test
-    fun `one write from the chain stores what the three pages store`() {
+    fun `one write from the chain matches the isolated torque write and the other pages`() {
         val pages = throughThePages(setOf("TORQUE", "VE", "BOOST"))
         session { open, app ->
             val stock = open.bytes()
@@ -782,6 +788,7 @@ class SignalChainWriteReplayTest {
     fun `the first Signal Chain write stores the handed torque batch in the new draft`() =
         session(openDraft = false) { open, app ->
             val car = requireNotNull(open.fixture.openCar)
+            open.fixture.settings.updateHardware { it.withMapSensorRange(2500.0) }
             val stock = open.fixture.store.revisionBin(car.id, 0)
             val original = stock.readBytes()
             val rpm = (0 until rows).map { word(original, 0x12B04 + 2 * it) * 0.25 }
@@ -806,6 +813,9 @@ class SignalChainWriteReplayTest {
             assertEquals(open.binFile.absolutePath, open.fixture.openCar?.workingBin)
             val written = open.bytes()
             assertEquals(oracle.words, rowBytes(written, rpm, rpm))
+            assertTrue(open.fixture.settings.hardware.value.fileMapSensorRangeByKfmiop.values.contains(2500.0))
+            open.awaitShownMatchesDisk()
+            assertEquals(StepStatus.DONE, scanStatus(open, app, TORQUE_TIMING), "the written torque scale still matches the sensor")
             // 551M 6000-rpm KFMIRL row. The one eligible log row gives factor 1.1243973262490359.
             // In raw counts the inverse linearly interpolates the KFMIOP load axis between
             // the scaled torque words. For example torque 6554 lies between 4968 and 7369,

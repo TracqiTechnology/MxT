@@ -56,7 +56,7 @@ You need the car's stock BIN. A definition file for it (XDF, WinOLS KP, WinOLS C
 1. Open MxT and choose **I Accept the Risk** on first launch.
 2. Drop the stock BIN on the window, or choose **Open a BIN** on the start screen. MxT works out the ECU family, copies the BIN into a new car as **Rev. 0**, starts draft Rev. 1 and opens **Fueling**. If it needs a definition, add one from **Revisions**. Your own file is never changed.
 3. In a tool's logs bar choose **Import logs into Rev. 0…**. To record using **Logger**, mark Rev. 0 on the car first.
-4. Work through the groups in the rail (**Fueling**, **Air Model**, **Torque & Timing**, **Boost**). Write buttons such as **Write KFMIOP + KFMIRL to Rev. 1** name the revision they will change.
+4. Work through the groups in the rail (**Fueling**, **Air Model**, **Torque & Timing**, **Boost**). Each write button names the revision it will change.
 5. **Finish Rev. 1**, then **Export Rev. 1…** in its row on **Revisions** to get the BIN to flash. After flashing, choose **Mark Rev. 1 flashed** so that new recordings are filed on Rev. 1.
 
 <table>
@@ -126,9 +126,9 @@ Open a calibration group (**Fueling**, **Air Model**, **Torque & Timing** or **B
 
 Each group holds the steps for this car's ECU, in the order to work through them. *Calibrate primary fueling first.* Everything downstream depends on it. Each step is explained in the guide for your ECU: [ME7](documentation/me7-calibration-guide.md), [MED17](documentation/med17-calibration-guide.md), [MED9](technical/med9/med9-tuning-workflow.md) or [Motronic](technical/motronic/motronic-tuning-workflow.md).
 
-<img src="/documentation/images/workflow/me7-calibration.png" alt="KFMIOP calculator on a draft, with the Write KFMIOP + KFMIRL to Rev. 1 button">
+<img src="/documentation/images/workflow/me7-calibration.png" alt="Torque and Timing on a draft, with the proposed KFMIOP and one write band">
 
-Check the result before writing. For example, **Write KFMIOP + KFMIRL to Rev. 1** asks you to confirm the torque-table change. MxT stages the write, validates it and commits it in one step; *Written successfully* appears beside the button when it is done.
+Check the proposed values before writing. The confirmation names the maps that will change. MxT validates and commits them in one batch, then shows *Written successfully* beside the button.
 
 Tools that read logs show a logs bar, for example *3 logs from Rev. 0*, with **Change logs**, **Import logs into Rev. 0…** and **Reload**. A draft made from Rev. 0 defaults to Rev. 0's logs, the logs recorded on the BIN you are correcting.
 

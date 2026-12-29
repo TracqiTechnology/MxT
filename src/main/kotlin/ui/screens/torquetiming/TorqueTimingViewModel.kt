@@ -952,7 +952,7 @@ class TorqueTimingViewModel(
         if (!state.activeSwitchIsEdited || definition == null) return null
         val calculated = state.activeSwitchCalculated ?: return null
         val output = state.activeSwitchOutput ?: return null
-        val baseline = Kfmiop.asStored(calculated, definition, session.binWriter::storedValue, storeAxes = false)
+        val baseline = calculated.withStoredZ(definition.zAxis, session.binWriter::storedValue)
         return CellEdits.between(baseline, output)
     }
 
@@ -1042,7 +1042,7 @@ class TorqueTimingViewModel(
             // KFMIRL follows a KFMIOP the tuner acted on, or goes by itself once they changed it. The
             // inverse of an untouched KFMIOP is never exactly the file's KFMIRL, so opening the page must not write it.
             val kfmirlTouched = iopState.kfmirl.run { isEdited || targetTyped || ownRpmAxis != null || scaleLoadZValues }
-            val kfmirlChanged = (iopChanged || kfmirlTouched) && kfmirlCandidate != null &&
+            val kfmirlChanged = (iopChanged || kfmirlTouched || iopState.userEditedTarget) && kfmirlCandidate != null &&
                 kfmirlCurrent != null && differsFromBin(kfmirlCandidate.first, kfmirlCandidate.second, kfmirlCurrent)
 
             if (iopActedOn && iopState.writeRefusal != null) {
@@ -1324,7 +1324,7 @@ class TorqueTimingViewModel(
             val definition = iopState.kfmiopPair.first
             val iopInBatch = plannedBatch.firstOrNull { it.first.zAxis.address == definition.zAxis.address } ?: kfmiopWrite
             val after = iopInBatch?.let { KfmiopAxisConvention.normalize(asStored(it), iopState.storedRpmOnX) } ?: original
-            Me7KfmiopMonitor.proposal(original, after, definition, iopState.storedRpmOnX, cal.tables, session.binWriter)
+            Me7KfmiopMonitor.proposal(after, definition, iopState.storedRpmOnX, cal.tables, session.binWriter)
                 ?: iopState.monitor.firstOrNull { it.map == MonitorMap.KFMI_UM && (withMonitor || !signalChain && it.map in monitorEdits) }
         } else null
         val kfmizuofPreview = iopState.monitor.firstOrNull { withMonitor && it.map == MonitorMap.KFMIZUOF }?.let {

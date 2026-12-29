@@ -159,6 +159,31 @@ class TorqueTimingCoordinatorTest {
     }
 
     @Test
+    fun `typed KFMIOP rpm survives a target change and a reread before the batch write`(@TempDir tmp: File) =
+        me7Setup(tmp = tmp) { ttVm, writer, cal, _ ->
+            val (definition, original) = assertNotNull(cal.findMap(CalibrationMapSlot.KFMIOP))
+            val typed = arrayOf(1000.0, 2600.0, 4500.0, 6500.0)
+            ttVm.selectPill(TorqueTimingPill.KFMIOP)
+            ttVm.updateActiveRpmAxis(arrayOf(typed))
+            ttVm.updateDesiredMaxBoostPressure("1750")
+            assertContentEquals(typed, ttVm.uiState.value.kfmiopState.writableKfmiop?.yAxis)
+
+            // A calibration write rereads the same working file. The updated cells must come through
+            // without replacing the typed breakpoints with the file's original RPM axis.
+            val reread = definition to Map3d(original).also { it.zAxis[0][0] = 12.5 }
+            cal.updateState { it.copy(tables = it.tables.map { pair -> if (pair.first == definition) reread else pair }) }
+            cal.assignSlot(CalibrationMapSlot.KFMIOP, reread)
+            advanceUntilIdle()
+            assertContentEquals(typed, ttVm.uiState.value.kfmiopState.writableKfmiop?.yAxis)
+
+            ttVm.requestWrite()
+            assertEquals(BinWriteOutcome.Success, ttVm.confirmWrite(), ttVm.uiState.value.batchSummary.refusal)
+            val batch = writer.writtenBatches.single().second.associate { it.first.tableName to it.second }
+            assertContentEquals(typed, batch.getValue("KFMIOP").yAxis)
+            assertContentEquals(typed, batch.getValue("KFZWOP").yAxis)
+        }
+
+    @Test
     fun `each torque grid follows only edited RPM rows and retains its own hand cells`(@TempDir tmp: File) =
         me7Setup(tmp = tmp) { ttVm, _, _, _ ->
             val vm = assertNotNull(ttVm.kfmiop)

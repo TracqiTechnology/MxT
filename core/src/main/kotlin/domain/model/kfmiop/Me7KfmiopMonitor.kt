@@ -2,7 +2,6 @@ package domain.model.kfmiop
 
 import data.parser.xdf.SharedAxisQuery
 import data.parser.xdf.TableDefinition
-import domain.math.RescaleAxis
 import domain.math.map.Map3d
 import domain.model.me7.MonitorMap
 import domain.model.me7.MonitorTable
@@ -13,7 +12,6 @@ import ecu.api.KfmiopAxisOrientation
 /** KFMI_UM follows the torque model's load scale (%UFMIST, me7-raw.txt:243776-243843). */
 object Me7KfmiopMonitor {
     fun proposal(
-        before: Map3d,
         after: Map3d,
         definition: TableDefinition,
         rpmOnX: Boolean,
@@ -26,13 +24,9 @@ object Me7KfmiopMonitor {
         val onLoad = KfmiopAxisOrientation.normalize(fileMap, monitorRpmOnX)
         val iopLoadAxis = if (rpmOnX) definition.yAxis else definition.xAxis
         val monitorLoadAxis = if (monitorRpmOnX) monitorDef.yAxis else monitorDef.xAxis
-        val loadMoved = !after.xAxis.contentEquals(before.xAxis)
-        val load = if (loadMoved && monitorLoadAxis != null && SharedAxisQuery.sameStorage(iopLoadAxis, monitorLoadAxis)) after.xAxis else {
-            val top = after.xAxis.lastOrNull()
-            if (loadMoved && top != null && top > onLoad.xAxis.first() && onLoad.xAxis.last() > onLoad.xAxis.first()) {
-                RescaleAxis.rescaleAxis(onLoad.xAxis, top)
-            } else onLoad.xAxis
-        }
+        // KFMI_UM can have an 8-bit axis shared with KFZW_UM. Recompute its cells at its own
+        // breakpoints. Only an axis stored with KFMIOP moves in the same write.
+        val load = if (monitorLoadAxis != null && SharedAxisQuery.sameStorage(iopLoadAxis, monitorLoadAxis)) after.xAxis else onLoad.xAxis
         val iopRpmAxis = if (rpmOnX) definition.xAxis else definition.yAxis
         val monitorRpmAxis = if (monitorRpmOnX) monitorDef.xAxis else monitorDef.yAxis
         val rpm = if (monitorRpmAxis != null && SharedAxisQuery.sameStorage(iopRpmAxis, monitorRpmAxis)) after.yAxis else onLoad.yAxis

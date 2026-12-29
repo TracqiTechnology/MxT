@@ -53,10 +53,10 @@ class TorqueTimingStepProbeTest {
                 assertContentEquals(original, draft.readBytes())
 
                 sensor.updateRange("3000")
+                val offered = vm.uiState.await { it.kfmiopState.mapSensorPending }
+                assertEquals(fileBoost, offered.kfmiopState.desiredMaxBoostPressure)
                 val pending = flow.state.await { it.settled && it.status(TORQUE_TIMING) == StepStatus.READY }
                 assertEquals(StepStatus.READY, pending.status(MAP_SENSOR))
-                val offered = vm.uiState.await { it.batchSummary.canWrite }
-                assertEquals(fileBoost, offered.kfmiopState.desiredMaxBoostPressure)
                 // rl(3000 mbar) = (3048 - 71.175) * 0.096925 = 288.529%. The stock 191.25% load axis stays.
                 val baseTorque = iop.z.values(original)
                 val oldFullTorqueLoad = iop.otherAxis(original).values(original).flatten().last() * 100 / baseTorque.flatten().max()
@@ -111,16 +111,20 @@ class TorqueTimingStepProbeTest {
                 val before = draft.readBytes()
                 sensor.updateRange(case.sensor)
                 case.boost?.let(vm::updateDesiredMaxBoostPressure)
-                flow.state.await { it.settled && it.status(TORQUE_TIMING) == StepStatus.READY }
-                val offered = vm.uiState.await { it.batchSummary.canWrite }
+                val offered = vm.uiState.await {
+                    it.kfmiopState.mapSensorPending && (case.boost == null || it.kfmiopState.desiredMaxBoostPressure == case.boost)
+                }
                 assertEquals(case.shownBoost, offered.kfmiopState.desiredMaxBoostPressure)
                 val axis = iop.otherAxis(before)
                 assertEquals(case.storedLoad, assertNotNull(offered.kfmiopState.writableKfmiop).xAxis.last(), axis.oneCount(before))
+                flow.state.await { it.settled && it.status(TORQUE_TIMING) == StepStatus.READY }
                 vm.requestWrite()
                 assertEquals(BinWriteOutcome.Success, vm.confirmWrite(), vm.uiState.value.batchSummary.refusal)
                 val written = draft.readBytes()
                 assertEquals(case.storedLoad, axis.values(written).flatten().last(), axis.oneCount(before))
-                assertEquals(case.storedLoad, monitor.otherAxis(written).values(written).flatten().last(), 0.1)
+                val monitorAxis = assertNotNull(monitor.otherAxis(before).bytes)
+                assertContentEquals(before.sliceArray(monitorAxis), written.sliceArray(monitorAxis))
+                monitor.assertFollows(iop, before, written, "sensor ${case.sensor} and boost ${case.shownBoost}")
             }
         }
     }

@@ -217,13 +217,14 @@ class KfmiopKfmirlKfzwopViewModelTest {
         set(123.0)
         assertEquals(before.also { it.zAxis[1][3] = 123.0 }, vm.uiState.value.kfmirl.output, "that cell and no other")
         assertTrue(vm.uiState.value.kfmirl.isEdited)
+        vm.resetKfmirlLoads()
+        assertEquals(calculated, vm.uiState.value.kfmirl.output!!.zAxis[1][3])
+        set(123.0)
         ttVm.requestWrite()
         assertEquals(BinWriteOutcome.Success, ttVm.confirmWrite())
         assertEquals(123.0, writer.writtenBatches.last().second[1].second.zAxis[1][3])
         assertEquals(123.0, vm.uiState.value.kfmirl.output!!.zAxis[1][3], "the write leaves it")
 
-        vm.resetKfmirlLoads()
-        assertEquals(calculated, vm.uiState.value.kfmirl.output!!.zAxis[1][3])
         set(124.0)
         ttVm.updateDesiredMaxBoostPressure("2300")
         assertFalse(vm.uiState.value.kfmirl.isEdited, "it was set on another torque scale")
@@ -241,7 +242,7 @@ class KfmiopKfmirlKfzwopViewModelTest {
     }
 
     @Test
-    fun `a load request set by hand stays at its rpm when KFMIRL's rpm axis moves`(@TempDir tmp: File) = torquePage(tmp) { ttVm, _, writer ->
+    fun `a load request set by hand clears when KFMIRL's rpm axis moves`(@TempDir tmp: File) = torquePage(tmp) { ttVm, _, writer ->
         val vm = assertNotNull(ttVm.kfmiop)
         fun move() = vm.updateKfmirlRpmAxis(arrayOf(arrayOf(1000.0, 2000.0, 2500.0, 6800.0)))
         val at2500 = vm.uiState.value.kfmirl.output!!.zAxis[1][3]
@@ -251,11 +252,12 @@ class KfmiopKfmirlKfzwopViewModelTest {
         vm.updateKfmirlLoads(Map3d(vm.uiState.value.kfmirl.output!!).also { it.zAxis[1][3] = at2500 + 15.0 })
         move()
         val output = vm.uiState.value.kfmirl.output!!
-        assertEquals(at2500 + 15.0, output.zAxis[2][3], 1e-9, "2500 rpm is the third row now")
-        assertEquals(at2000 + 10.0, output.zAxis[1][3], 1e-9, "2000 rpm is two thirds of the way from 1000 to 2500")
+        assertEquals(at2500, output.zAxis[2][3], 1e-9, "2500 rpm is the third row now")
+        assertEquals(at2000, output.zAxis[1][3], 1e-9, "2000 rpm uses its calculated request")
+        assertFalse(vm.uiState.value.kfmirl.isEdited)
         ttVm.requestWrite()
         assertEquals(BinWriteOutcome.Success, ttVm.confirmWrite())
-        assertEquals(at2500 + 15.0, writer.writtenBatches.last().second[1].second.zAxis[2][3], 1e-9)
+        assertEquals(at2500, writer.writtenBatches.last().second[1].second.zAxis[2][3], 1e-9)
     }
 
     /** Where KFMIOP is a single value, the 150 % the loads are limited to, KFMIRL is a map of its own. */

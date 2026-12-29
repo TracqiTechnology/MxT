@@ -29,7 +29,19 @@ object Me7TorqueSensorBaseline {
 
     data class RevisionZero(val torqueLoad: Double, val sensor: Sensor?)
 
-    data class Target(val rangeMbar: Double?, val sensorLoad: Double, val boostLoad: Double, val pending: Boolean)
+    data class Target(
+        val rangeMbar: Double?,
+        val sensorLoad: Double,
+        val fileBoostLoad: Double,
+        val pending: Boolean,
+        val sensorMaximumLoad: Double? = null,
+    ) {
+        fun boostLoad(requested: Double = fileBoostLoad): Double = when {
+            !pending && requested == fileBoostLoad -> fileBoostLoad
+            sensorMaximumLoad == null -> requested
+            else -> minOf(requested, sensorMaximumLoad)
+        }
+    }
 
     /** Rev. 0 stays the reference even if Air Model has already written new sensor constants to the draft. */
     fun readRevisionZero(
@@ -88,10 +100,8 @@ object Me7TorqueSensorBaseline {
             } ?: false
             else -> abs(asked - pressure(openLoad)) <= countMbar
         }
-        if (sameRange) return Target(asked, openLoad, top, false)
-        val targetLoad = physics.pressureToLoad(asked, pressureParams)
-        // Keep the same fraction of the sensor's load span until the tuner sets a boost target.
-        return Target(asked, targetLoad, top * (targetLoad / openLoad), true)
+        val sensorMaximumLoad = physics.pressureToLoad(asked, pressureParams)
+        return Target(asked, if (sameRange) openLoad else sensorMaximumLoad, top, !sameRange, sensorMaximumLoad)
     }
 
     private fun pressureCount(

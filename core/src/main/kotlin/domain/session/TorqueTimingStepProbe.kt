@@ -5,6 +5,7 @@ import domain.model.kfmiop.Me7KfmiopMonitor
 import domain.model.kfmiop.Me7TorqueSensorBaseline
 import domain.model.kfmirl.KfmirlInverse
 import domain.model.me7.TorqueReference
+import domain.model.range.RangeAxes
 import domain.model.sharedaxis.SharedAxisWritePlanner
 import domain.port.CalibrationMapSlot.KFMIOP
 import domain.port.CalibrationMapSlot.KFMIRL
@@ -37,7 +38,7 @@ internal fun torqueTimingProbe(workflow: EcuWorkflowDescriptor): StepProbe {
             val target = Me7TorqueSensorBaseline.target(
                 hardware, definition, open, Me7TorqueSensorBaseline.sensor(inputs.tables, openHack), reference, physics, writer, rpmOnX,
             )
-            val result = if (target.pending) Kfmiop.calculateKfmiop(open, target.sensorLoad, target.boostLoad) else null
+            val result = if (target.pending) Kfmiop.calculateKfmiop(open, target.sensorLoad, target.boostLoad()) else null
             val writes = mutableListOf<FlowTable>()
             val after = if (result == null) open else {
                 val output = result.outputKfmiop
@@ -61,10 +62,11 @@ internal fun torqueTimingProbe(workflow: EcuWorkflowDescriptor): StepProbe {
                 binFile = calibration.binFile,
                 writes = writes,
                 families = calibration.axisFamilies,
+                along = RangeAxes.quantities(workflow.range, calibration.definitionsInBin, inputs.tables),
                 checkBatch = { _, _ -> }, // CarFlowService validates the final batch, including the monitor and torque references.
             ).buildBatch()
             val scaled = result?.let { TorqueReference.of(it, inputs.tables, writer::storedValue) }?.addTo(siblings) ?: siblings
-            val monitor = Me7KfmiopMonitor.proposal(open, after, definition, rpmOnX, inputs.tables, writer)
+            val monitor = Me7KfmiopMonitor.proposal(after, definition, rpmOnX, inputs.tables, writer)
             if (monitor == null) scaled else scaled.filterNot { it.first.zAxis.address == monitor.definition.zAxis.address } +
                 (monitor.definition to monitor.proposed)
         }

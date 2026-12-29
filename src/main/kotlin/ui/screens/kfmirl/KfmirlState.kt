@@ -107,7 +107,11 @@ object KfmirlUiMapper {
 
         val targetRefusal = if (!state.isScaled || pair == null) null else maxLoadRefusal(state.targetMaxLoad, pair.second)
         val (proposal, rpmRescale) = if (targetRefusal != null) null to null else calculate(state)
-        val calculated = proposal?.let { inputs.storeCells(checkNotNull(pair).first, it) }
+        val calculated = proposal?.let {
+            inputs.written?.takeIf { written ->
+                !isScalar && written.xAxis.contentEquals(it.xAxis) && written.yAxis.contentEquals(it.yAxis)
+            } ?: inputs.storeCells(checkNotNull(pair).first, it)
+        }
         // A load request belongs to the torque scale it was set on.
         val edits = when {
             !sameMap || prev.isScaled && state.isScaled && state.targetMaxLoad != prev.targetMaxLoad -> null

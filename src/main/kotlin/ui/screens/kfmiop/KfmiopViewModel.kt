@@ -304,7 +304,7 @@ class KfmiopViewModel(
                 if (version != lastProfileVersion) {
                     lastProfileVersion = version
                     val plsolSettings = session.settings.loadPlsolModelSettings()
-                    writtenCalculatedMap = null
+                    clearWrittenTorqueMaps()
                     rebuildState {
                         it.copy(
                             userEditedTarget = false,
@@ -331,6 +331,7 @@ class KfmiopViewModel(
         rebuildState { it.copy(kfmirl = change(it.kfmirl), writeOutcome = null) }
 
     fun updateKfmirlRpmAxis(axis: Array<Array<Double>>) = rebuildState {
+        writtenKfmirl = null
         it.withoutCellEdits().copy(kfmirl = it.kfmirl.copy(rpmAxis = axis, edits = null), writeOutcome = null)
     }
 
@@ -365,7 +366,10 @@ class KfmiopViewModel(
         return CellEdits.between(base, typed)
     }
 
-    fun resetKfmirlLoads() = updateKfmirl { it.copy(edits = null) }
+    fun resetKfmirlLoads() = updateKfmirl {
+        writtenKfmirl = null
+        it.copy(edits = null)
+    }
 
     // A load request belongs to the scale it was set on.
     fun updateKfmirlTargetMaxLoad(value: String) = rebuildState {
@@ -376,9 +380,14 @@ class KfmiopViewModel(
 
     private fun KfmiopUiState.withoutCellEdits() = copy(kfmiopEdits = null, kfmirl = kfmirl.copy(edits = null))
 
+    private fun clearWrittenTorqueMaps() {
+        writtenCalculatedMap = null
+        writtenKfmirl = null
+    }
+
     /** Clears all user target/axis/MDNORM/scalar actions on KFMIOP back to the file's analyzed values. */
     fun resetTargetToCurrent() {
-        writtenCalculatedMap = null
+        clearWrittenTorqueMaps()
         yAxisUserEdited = false
         val currentMdnorm = _uiState.value.currentMdnormNm
         val currentScalar = _uiState.value.currentScalarValue
@@ -422,7 +431,7 @@ class KfmiopViewModel(
             }
             return
         }
-        writtenCalculatedMap = null
+        clearWrittenTorqueMaps()
         value.parseDecimalOrNull()?.takeIf { it > 0.0 }?.let { parsed ->
             val current = session.settings.loadKfmiopSettings()
             session.settings.saveKfmiopSettings(current.copy(maxMapPressure = parsed))
@@ -431,7 +440,7 @@ class KfmiopViewModel(
     }
 
     fun updateDesiredMaxBoostPressure(value: String) {
-        writtenCalculatedMap = null
+        clearWrittenTorqueMaps()
         value.parseDecimalOrNull()?.takeIf { it > 0.0 }?.let { parsed ->
             val current = session.settings.loadKfmiopSettings()
             session.settings.saveKfmiopSettings(current.copy(maxBoostPressure = parsed))
@@ -440,24 +449,24 @@ class KfmiopViewModel(
     }
 
     fun updateEditedXAxis(axis: Array<Double>) {
-        writtenCalculatedMap = null
+        clearWrittenTorqueMaps()
         rebuildState { it.withoutCellEdits().copy(typedLoadAxis = axis.copyOf(), userActedOnKfmiop = true, writeOutcome = null) }
     }
 
     fun updateEditedYAxis(axis: Array<Array<Double>>) {
-        writtenCalculatedMap = null
+        clearWrittenTorqueMaps()
         yAxisUserEdited = true
         rebuildState { it.withoutCellEdits().copy(editedYAxis = axis, userActedOnKfmiop = true, writeOutcome = null) }
     }
 
     fun applySyncYAxis(axis: Array<Double>) {
-        writtenCalculatedMap = null
+        clearWrittenTorqueMaps()
         yAxisUserEdited = true
         rebuildState { it.withoutCellEdits().copy(editedYAxis = arrayOf(axis.copyOf()), userActedOnKfmiop = true, writeOutcome = null) }
     }
 
     fun updateTargetMdnormText(value: String) {
-        writtenCalculatedMap = null
+        clearWrittenTorqueMaps()
         rebuildState { it.withoutCellEdits().copy(targetMdnormText = value, userActedOnKfmiop = true, writeOutcome = null) }
     }
 
@@ -465,13 +474,13 @@ class KfmiopViewModel(
         val rec = _uiState.value.recommendedMdnormNm
         val cur = _uiState.value.currentMdnormNm ?: return
         if (rec > cur + 0.5) {
-            writtenCalculatedMap = null
+            clearWrittenTorqueMaps()
             rebuildState { it.withoutCellEdits().copy(targetMdnormText = rec.toLong().toString(), userActedOnKfmiop = true, writeOutcome = null) }
         }
     }
 
     fun setUseMed17PlsolModel(enabled: Boolean) {
-        writtenCalculatedMap = null
+        clearWrittenTorqueMaps()
         rebuildState { it.withoutCellEdits().copy(useMed17PlsolModel = enabled, writeOutcome = null) }
     }
 
@@ -479,7 +488,7 @@ class KfmiopViewModel(
         val env = _uiState.value.loggedEnvelope ?: return
         val logFupsrls = env.meanFupsrls ?: return
         val nextPbrints = env.meanPbrintsMbar ?: _uiState.value.med17Pbrints
-        writtenCalculatedMap = null
+        clearWrittenTorqueMaps()
         session.settings.savePlsolModelSettings(PlsolModelSettings(kfurl = logFupsrls, pbrints = nextPbrints))
         rebuildState {
             it.withoutCellEdits().copy(
@@ -550,7 +559,7 @@ class KfmiopViewModel(
         val definition = state.kfmiopPair?.first ?: return state.kfmirl
         val writable = handoff.maximum?.let { KfmiopUiMapper.atEncodableMaximum(handoff.map, it) } ?: handoff.map
         val stored = asStored(KfmiopAxisConvention.denormalize(writable, state.storedRpmOnX), definition, state.storedRpmOnX)
-        return KfmirlUiMapper.next(state.kfmirl, inputs.copy(kfmiop = stored))
+        return KfmirlUiMapper.next(state.kfmirl, inputs.copy(kfmiop = stored, written = null))
     }
 
     /** Stage [handoff] for Signal Chain's own write. */
@@ -582,7 +591,7 @@ class KfmiopViewModel(
         isScalar: Boolean = false
     ) {
         if (outcome is BinWriteOutcome.Success) {
-            this.writtenKfmirl = writtenKfmirl
+            if (writtenKfmirl != null || writtenMapSnapshot != null) this.writtenKfmirl = writtenKfmirl
             if (!isScalar && writtenMapSnapshot != null) {
                 writtenCalculatedMap = writtenMapSnapshot
                 yAxisUserEdited = false
@@ -594,6 +603,7 @@ class KfmiopViewModel(
                     writeOutcome = outcome,
                     userActedOnKfmiop = false,
                     kfmiopEdits = prev.kfmiopEdits.takeIf { writtenMapSnapshot == null },
+                    kfmirl = if (!isScalar && writtenKfmirl != null) prev.kfmirl.copy(edits = null) else prev.kfmirl,
                     userEditedTarget = prev.userEditedTarget && (!mapSensorFromAirModel || writtenMapSnapshot == null),
                     typedLoadAxis = prev.typedLoadAxis.takeIf { writtenMapSnapshot == null },
                     handoff = null,
@@ -677,9 +687,10 @@ class KfmiopViewModel(
         }
         if (pinChanged) {
             lastWrittenPinKey = pinKey
-            writtenCalculatedMap = null
-            writtenKfmirl = null
-            if (dropEdits) yAxisUserEdited = false
+            if (dropEdits) {
+                clearWrittenTorqueMaps()
+                yAxisUserEdited = false
+            }
         }
 
         val normalizedChanged = normalizedKfmiop != lastNormalizedKfmiop || isScalar != lastIsScalar
@@ -687,7 +698,12 @@ class KfmiopViewModel(
         val mdnormValueChanged = currentMdnormNm != lastCurrentMdnorm
         fun asStored(map: Map3d): Map3d? = kfmiopPair?.first?.let { asStored(KfmiopAxisConvention.denormalize(map, storedRpmOnX), it, storedRpmOnX) }
         // The file holds another KFMIOP than the one written here: a write of KFZW or another program changed it.
-        if (normalizedChanged && writtenCalculatedMap?.let(::asStored) != normalizedKfmiop) writtenCalculatedMap = null
+        if (normalizedChanged && writtenCalculatedMap?.let(::asStored) != normalizedKfmiop) clearWrittenTorqueMaps()
+        val previousIrl = _uiState.value.kfmirl.pair
+        val currentIrl = kfmirlPair?.let { (def, map) -> def to KfmiopAxisConvention.normalize(map, kfmirlStoredRpmOnX) }
+        if (previousIrl != currentIrl && (previousIrl?.first != currentIrl?.first || currentIrl?.second != writtenKfmirl)) {
+            writtenKfmirl = null
+        }
         lastNormalizedKfmiop = normalizedKfmiop
         lastIsScalar = isScalar
         lastScalarValue = currentScalarValue
@@ -705,7 +721,7 @@ class KfmiopViewModel(
         val sensorRange = shownMapSensorRange(hardware).takeIf { mapSensorFromAirModel }
         val sensorChanged = sensorRange != previousSensorRange
         previousSensorRange = sensorRange
-        if (sensorChanged) writtenCalculatedMap = null
+        if (sensorChanged) clearWrittenTorqueMaps()
         val sensorTarget = if (mapSensorFromAirModel && !isScalar && normalizedKfmiop != null && kfmiopPair != null) {
             val workspace = session.workspace.state.value
             val revision = workspace.revisions.firstOrNull { it.number == 0 }
@@ -809,8 +825,7 @@ class KfmiopViewModel(
             val desiredMapText = if (mapSensorFromAirModel) (sensorTarget?.rangeMbar ?: sensorRange)?.toString()?.removeSuffix(".0").orEmpty() else analyzedBaseline?.maxMapSensorPressure
                 ?.let { KfmiopUiMapper.analyzedPressureText(it).takeIf { t -> t.isNotEmpty() } }
                 ?: state.desiredMaxMapPressure
-            val defaultBoost = if (!state.userEditedTarget && sensorTarget?.pending == true) loadToPressureFn(sensorTarget.boostLoad) else analyzedBaseline?.maxBoostPressure
-            val desiredBoostText = defaultBoost
+            val desiredBoostText = analyzedBaseline?.maxBoostPressure
                 ?.let { KfmiopUiMapper.analyzedPressureText(it).takeIf { t -> t.isNotEmpty() } }
                 ?: state.desiredMaxBoostPressure
 
@@ -819,6 +834,7 @@ class KfmiopViewModel(
                 val boostVal = desiredBoostText.parseDecimalOrNull()
                 val mapLoad = sensorTarget?.sensorLoad ?: if (mapVal != null && mapVal.isFinite() && mapVal > 0.0) pressureToLoadFn(mapVal) else Double.NaN
                 val boostLoad = if (boostVal != null && boostVal.isFinite() && boostVal > 0.0) pressureToLoadFn(boostVal) else Double.NaN
+                val effectiveBoostLoad = sensorTarget?.boostLoad(boostLoad) ?: boostLoad
                 val axisStart = normalizedKfmiop?.xAxis?.takeIf { it.size >= 2 && it.last() > it.first() }?.firstOrNull()
                 when {
                     !mapSensorFromAirModel && (mapVal == null || !mapVal.isFinite() || mapVal <= 0.0) ->
@@ -831,6 +847,8 @@ class KfmiopViewModel(
                         "Target Boost Pressure Max ($boostVal mbar) is too low to produce positive engine load."
                     axisStart != null && boostLoad <= axisStart ->
                         "Target Boost Pressure Max ($boostVal mbar) corresponds to ${String.format(Locale.ROOT, "%.1f", boostLoad)}% load, which must exceed the first load breakpoint (${String.format(Locale.ROOT, "%.1f", axisStart)}%)."
+                    axisStart != null && effectiveBoostLoad <= axisStart ->
+                        "MAP Sensor Max ($mapVal mbar) must allow more than the first load breakpoint (${String.format(Locale.ROOT, "%.1f", axisStart)}%)."
                     else -> null
                 }
             }
@@ -841,11 +859,12 @@ class KfmiopViewModel(
                 val maxSensorLoad = sensorTarget?.sensorLoad ?: if (!state.userEditedTarget) fileSensorLoad
                     else KfmiopUiMapper.targetLoad(desiredMapText.parseDecimalOrNull()!!, fileSensorLoad, pressureToLoadFn, loadToPressureFn)
                 val maxBoostPressureVal = desiredBoostText.parseDecimalOrNull()!!
+                val requestedBoostLoad = if (!state.userEditedTarget) fileBoostLoad
+                    else KfmiopUiMapper.targetLoad(maxBoostPressureVal, fileBoostLoad, pressureToLoadFn, loadToPressureFn)
                 Kfmiop.calculateKfmiop(
                     baseKfmiop = normalizedKfmiop,
                     maxMapSensorLoad = maxSensorLoad,
-                    maxBoostPressureLoad = if (!state.userEditedTarget) sensorTarget?.boostLoad ?: fileBoostLoad
-                        else KfmiopUiMapper.targetLoad(maxBoostPressureVal, fileBoostLoad, pressureToLoadFn, loadToPressureFn),
+                    maxBoostPressureLoad = sensorTarget?.boostLoad(requestedBoostLoad) ?: requestedBoostLoad,
                     mdnormScale = mdnormScale,
                     loadToPressureFn = loadToPressureFn
                 )
@@ -866,7 +885,7 @@ class KfmiopViewModel(
             } else 0.0
             val needsHigherMdnorm = zEncoding != null && rawPeakTorquePct > zEncoding.max + Kfmiop.TORQUE_SINGLE_COUNT_TOLERANCE
 
-            val editedYAxis = if (normalizedChanged) {
+            val editedYAxis = if (dropEdits || (normalizedChanged && !yAxisUserEdited)) {
                 if (!isScalar && normalizedKfmiop != null && normalizedKfmiop.yAxis.isNotEmpty()) {
                     arrayOf(normalizedKfmiop.yAxis.copyOf())
                 } else arrayOf(emptyArray())
@@ -903,7 +922,7 @@ class KfmiopViewModel(
             kfmirlInputs = inverseInputs
             val inverse = KfmirlUiMapper.next(
                 // What the user set on KFMIRL belongs to the file and the definitions it was set on.
-                (if (pinChanged) KfmirlUiState() else state.kfmirl).copy(label = workflow.nomenclature.kfmirlLabel),
+                (if (dropEdits) KfmirlUiState() else state.kfmirl).copy(label = workflow.nomenclature.kfmirlLabel),
                 inverseInputs
             )
             val irlFile = inverse.rpmRescale?.rescaledMap ?: inverse.original

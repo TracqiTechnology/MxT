@@ -366,7 +366,7 @@ class TorqueTimingWriteProofTest {
             assertTrue(switchMaps.all { it.otherAxis(before).address == zwAxis }, "one load axis for all 20")
             val modes = listOf("", " BDE must be able to SRE", " BDE op", " SRE op").map { titled("Opt model ref ignition$it") }
             val zwLoad = oracle.follows(switchMaps, oracle.now(iop).load.last())
-            oracle.sharers(zwAxis, zwLoad)
+            oracle.sharers(zwAxis, zwLoad, extendLoad = true)
             // The reference ignition map on the page has a load axis of its own, so it is calculated onto it too; the three
             // other modes stand on the same one.
             val op = modes.first()
