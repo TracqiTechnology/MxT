@@ -1,13 +1,20 @@
 package ui.screens.configuration
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toAwtImage
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import data.model.EcuPlatform
@@ -19,7 +26,9 @@ import support.runDesktopComposeUiTest
 import ui.components.LocalFileChooser
 import ui.navigation.NavigationState
 import ui.theme.MxTTheme
+import ui.theme.TqTheme
 import java.io.File
+import javax.imageio.ImageIO
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -161,4 +170,59 @@ class SetupDefinitionsTest {
             assertEquals(2, rows.size, rows.toString())
             assertTrue(a2l.name !in rows[0] && a2l.name in rows[1], "only the merged row names the A2L: $rows")
         }
+
+    /** Setup on a car with a WinOLS CSV and, beside it, what [withXdf] and [withKp] say. */
+    private fun ComposeUiTest.openSetupWithCsv(withXdf: Boolean = false, withKp: Boolean = false): Pair<String, File> {
+        val csv = File("example/me7/kp/8D0907551M-20190711.csv").copyTo(File(fixture.root, "added-damos.csv"))
+        val car = fixture.openCar(
+            family = EcuPlatform.ME7,
+            bin = File("example/me7/bin/8D0907551M-0002.bin").copyTo(File(fixture.root, "stock.bin")),
+            xdf = xdf.takeIf { withXdf },
+            kp = kp.takeIf { withKp },
+            winOlsCsv = csv,
+            carName = "2001 Audi S4",
+        ).car
+        setContent {
+            MxTTheme(darkTheme = true) {
+                Box(Modifier.fillMaxSize().background(TqTheme.colors.bg)) {
+                    fixture.ProvideKoin { ConfigurationScreen(NavigationState()) }
+                }
+            }
+        }
+        awaitTag("setup-add-definition")
+        return car.id to csv
+    }
+
+    @Test
+    fun `a car with only a CSV has its name in the library and no Clear for it`() =
+        runDesktopComposeUiTest(width = 1440, height = 900) {
+            val (_, csv) = openSetupWithCsv()
+
+            assertTrue(csv.name in textUnder("setup-definition-row-0"), textUnder("setup-definition-row-0"))
+            onNodeWithTag("setup-clear-csv").assertDoesNotExist()
+            System.getenv("MXT_SCREENSHOT_DIR")?.let { directory ->
+                onNodeWithTag("setup-attach-overlay").performScrollTo()
+                val folder = File(directory).apply { mkdirs() }
+                ImageIO.write(onRoot().captureToImage().toAwtImage(), "png", File(folder, "csv-only-setup-1440x900-dark.png"))
+            }
+        }
+
+    private fun clearingTheCsvLeaves(expected: CarDefinitions, withXdf: Boolean = false, withKp: Boolean = false) =
+        runDesktopComposeUiTest(width = 1440, height = 4000) {
+            val (carId, _) = openSetupWithCsv(withXdf, withKp)
+            awaitTag("setup-clear-csv")
+
+            click("setup-clear-csv")
+
+            assertEquals(expected.normalized(), car(carId).definitions.normalized())
+            onNodeWithTag("setup-clear-csv").assertDoesNotExist()
+        }
+
+    @Test
+    fun `a CSV beside an XDF can be cleared`() =
+        clearingTheCsvLeaves(CarDefinitions(xdf = xdf.absolutePath), withXdf = true)
+
+    @Test
+    fun `a CSV beside a KP can be cleared`() =
+        clearingTheCsvLeaves(CarDefinitions(kp = kp.absolutePath), withKp = true)
 }

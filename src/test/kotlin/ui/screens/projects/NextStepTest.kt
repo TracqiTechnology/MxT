@@ -3,6 +3,9 @@ package ui.screens.projects
 import data.model.EcuPlatform
 import data.project.Car
 import data.project.CarDefinitions
+import data.project.CarSetup
+import data.project.MapAssignment
+import ecu.registry.EcuModules
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
@@ -24,6 +27,23 @@ class NextStepTest {
             assertEquals("Pick the stock BIN", nextStep(car(null)))
             val bin = File(dir, "a.bin").also { it.writeBytes(ByteArray(8)) }
             assertEquals("Assign maps in Setup", nextStep(car(bin.absolutePath, xdf.absolutePath)))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `a car with only a WinOLS CSV goes on to Setup's maps, and is ready once they are assigned`() {
+        val dir = Files.createTempDirectory("mxt-next-step-csv").toFile()
+        try {
+            val bin = File(dir, "a.bin").also { it.writeBytes(ByteArray(8)) }
+            val csv = File(dir, "a.csv").also { it.writeText("x") }
+            val csvOnly = car(bin.absolutePath).copy(definitions = CarDefinitions(winOlsCsv = csv.absolutePath))
+            assertEquals("Assign maps in Setup", nextStep(csvOnly))
+            val every = EcuModules.forPlatform(EcuPlatform.ME7).mapCatalog.setupSlots
+                .associate { it.slot.storageKey to MapAssignment("Map", "", "") }
+            assertEquals("Ready to calibrate", nextStep(csvOnly.copy(setup = CarSetup(maps = every))))
+            assertEquals("Add an XDF", nextStep(car(bin.absolutePath)))
         } finally {
             dir.deleteRecursively()
         }

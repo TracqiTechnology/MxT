@@ -1,6 +1,6 @@
 # WinOLS KP Format Support
 
-> **Status:** Full binary parsing implemented.
+> **Status:** The counted record stream is parsed; records MxT cannot describe stay name and address hints.
 > Reference: `example/me7/kp/8D0907551M-20190711.kp`
 > CSV ground truth: `example/me7/kp/8D0907551M-20190711.csv`
 
@@ -16,108 +16,183 @@ The WinOLS `.kp` file is **NOT XML**. It is a proprietary closed-source binary c
   └─ intern            236 KB        — flat binary record database (WinOLS internal format)
 ```
 
-### The `intern` Binary Database
+### The `intern` stream
 
-The `intern` blob is a flat sequence of variable-length binary records. Each record describes one map/table/scalar. The first 4 bytes of each record are a `uint32_le` specifying the total record length.
+`intern` is one counted stream. `KpV2Parser.entries` reads it from the first byte to the last:
+
+```
+flag      1 byte      must be 0
+count     int32_le    number of records
+records   count ×     one after another
+```
+
+A record has no length field. Its fields are read in order, so the start of a record is known only
+after every record before it has been read, and the stream must end exactly after the last one.
+`KpV2Parser` reads it for containers whose outer format (`uint32_le` at offset 16 of the `.kp` file)
+is `0x124` or `0x149`. The 551M sample is `0x124` and holds 476 records.
+
+### Primitives
+
+| Name | Bytes |
+|------|-------|
+| int | `int32_le` |
+| double | `float64_le` |
+| flag | 1 byte, 0 or 1 |
+| string | int length, that many Latin-1 bytes, one NUL. A length of 0 has no NUL |
+| value | string description, string unit, double factor, double offset |
+
+A physical value is `factor × raw + offset`.
+
+### Record layout
+
+| # | Field | Type |
+|---|-------|------|
+| 1 | marker | flag |
+| 2 | link | int |
+| 3 | comment | string |
+| 4 | comment flag | flag |
+| 5 | description | string |
+| 6 | organization | int |
+| 7 | display pane | int |
+| 8 | cell type | int |
+| 9 | cell width in bytes | int |
+| 10 | base, folder | 2 ints |
+| 11 | name | string |
+| 12 | ID state and raw display ranges | 9 + 48 bytes, skipped |
+| 13 | reciprocal | flag |
+| 14 | **signed** | flag |
+| 15 | two further flags | 2 flags |
+| 16 | columns, rows (each 1 to 8192) | 2 ints |
+| 17 | cursor and precision | 12 bytes, skipped |
+| 18 | map value (description, unit, factor, offset) | value |
+| 19 | data address, data end address, image size | 3 ints |
+| 20 | image padding, secondary address, image metadata | 28 bytes, skipped |
+| 21 | X axis | axis block |
+| 22 | Y axis | axis block |
+| 23 | not named by the parser | 6 bytes, skipped |
+| 24 | stored columns, stored rows | 2 ints |
+| 25 | not named by the parser | 63 bytes, skipped |
+| 26 | trailing flags (the 551M sample has `1, 1, 0` once and `1, 1, 1` otherwise) | 3 flags |
+
+An axis block is:
+
+| # | Field | Type |
+|---|-------|------|
+| 1 | axis value (description, unit, factor, offset) | value |
+| 2 | source | int |
+| 3 | address | int |
+| 4 | cell type | int |
+| 5 | cell width in bytes | int |
+| 6 | display base | int |
+| 7 | mirrored (0 or 1) | int |
+| 8 | not named by the parser | 9 bytes, skipped |
+| 9 | reciprocal | flag |
+| 10 | precision | int |
+| 11 | **signed** | flag |
+| 12 | length of the free-editable values (0 to 400000, a multiple of 4) | int |
+| 13 | free-editable values, not offered as a writable axis | that many bytes |
+| 14 | header length before the data address, signature byte | 2 ints |
+
+### Cell type, byte order and sign
+
+Sign is stored: the map and each axis have their own signed flag. Byte order and floating point follow
+from the cell type, and the type has to agree with the width:
+
+| Type | Width | Byte order | Floating point |
+|------|-------|------------|----------------|
+| 1 | 1 | one byte | no |
+| 2 | 2 | high byte first | no |
+| 3 | 2 | low byte first | no |
+| 4 | 4 | high byte first | no |
+| 5 | 4 | low byte first | no |
+| 6 | 4 | high byte first | yes |
+| 7 | 4 | low byte first | yes |
+
+The stored factor is WinOLS's, with six decimals. `WinOlsScale.exact` puts Bosch's exact factor in its
+place where it knows it.
+
+### Records that stay a name and address
+
+Every named record is read. It becomes a definition that can be opened and written only when the parser
+can describe all of its bytes:
+
+- A record with a blank name is read past and left out (37 in the 551M sample). WinOLS keeps such
+  entries, often a map's axis on its own.
+- A record whose image size or data address is not positive, or whose end address is not after the data
+  address and inside the image, is a hint when it has a data address and is left out when it has none.
+- It is a hint when the organization is not 2 to 5, the map is reciprocal, the type and width do not
+  agree, the factor is zero or a number is not finite, or `end − address` is not
+  `rows × columns × width`.
+
+### Records without axes
+
+A dimension of 1 has no axis: the parser does not use that axis block. So a single value needs neither.
+A dimension above 1 needs its axis block to name an axis stored in the file: source 1, not mirrored, not
+reciprocal, an agreeing type and width, a finite non-zero factor, and an address whose values all lie
+inside the image. Otherwise, as for an axis WinOLS computes (the source is then not 1), the whole record
+stays a hint. The parser never invents breakpoints.
+
+### Stored counts that differ from the size
+
+The stored columns and rows (field 24) have to equal the size. Organization 5, WinOLS's "2D inverse",
+stores the two counts swapped. Only the counts are swapped: the cells are still row by row, `columns`
+next to each other. A record whose counts differ in any other way stays a hint.
+
+One record is the exception. `NMAXOG` in the 551M sample has size 2×1 and stored counts 1×1, both axis
+sources 0, at `0x16312` to `0x16316`. Its first 16-bit word is `NMAXOG`; the second belongs to the next
+quantity. The parser offers a record of this shape (one row, two columns, counts 1×1, both sources 0,
+two words long) as a single value of its first word, so that no write reaches the second.
+
+### Copies of a map
+
+Some folders repeat a map. Identical definitions count once. When the definitions of one name differ,
+the name is withheld, except for two copies that differ only by a factor of two in the map's scale, for
+two MAP sensors: the one in the ECU's own units is kept.
 
 ---
 
-## Decoded Record Layout
+## What the app reads
 
-Cross-referencing 25 matched KP records against WinOLS CSV ground truth, the binary record layout is:
+`KpHintParser.parseFileFull` first runs an older heuristic scan, described below. For a `0x124` or
+`0x149` container whose counted stream reads cleanly:
 
-### Fixed offsets within each record
+- if the scan found nothing, the counted reading is the result;
+- otherwise a map named like `KFMIOP (AR 167FE)` takes the counted layout of its first record, plain
+  names such as `KFZW 16` and maps with an `(RS4 …)` note are added from the counted reading, and the
+  rest stays as scanned. A map the counted reading has but cannot describe stays a hint.
 
-```
-Offset  Size  Content
-0       4     record_length (uint32_le) — total bytes including this field
-4       6     unknown flags/metadata
-10      4     unknown
-14      2     unknown (description length hint?)
-16      ?     description string (null-terminated, ASCII/Latin-1)
-?       28    dimension fields (6 × uint32_le — row/col counts, data counts)
-?       ?     name string — format: "MAPNAME (AR HEXADDR)" or "MAPNAME"
-              e.g. "KFPBRK (AR 1E3B0)" or "KFLDRQ2 (AR 27C02)"
-```
+### Legacy heuristic scan
 
-### Anchored off name string end (`ne`)
+This is not a walk of the records. It steps through the blob taking any plausible `uint32_le` as the
+size of a window, then looks for a map name in the window and reads fields at offsets from the end of
+that name (`ne`):
 
-The name string (including the null terminator) ends at position `ne`. All subsequent fields are relative to this anchor:
+| Offset | Content |
+|--------|---------|
+| window + 16 | description, NUL-terminated |
+| `ne+61` | columns, rows (`uint32_le` each) |
+| `ne+89` | z units, NUL-terminated; its end is `ue` |
+| `ue+0` | z scale (`float64_le`) |
+| `ue+16`, `ue+20` | z address, z end address |
+| about `ue+64` | x units; after it (`xue`) the x scale at `+0` and x address at `+20` |
+| about `xue+75` | y units; after it (`yue`) the y scale at `+0` and y address at `+20` |
 
-```
-ne+61   4+4   cols (u32_le), rows (u32_le)       — 11/11 non-scalar maps match CSV
-ne+89   ?     z_units string (null-terminated)    — 21/25 records found (e.g. "%/100hPa", "Upm")
-```
+It derives the cell width from `(end − address) / (columns × rows)` and reads every cell as
+little-endian. It reads no signed flag: the map is taken as signed when its scale is negative, and the
+axes as unsigned.
 
-### Anchored off z_units string end (`ue`)
-
-```
-ue+0    8     z_scale (float64_le)               — 17/21 exact match, 4 off by 2×
-ue+8    8     zero padding
-ue+16   4     z_addr (u32_le)                    — 20/21 match (95%)
-ue+20   4     z_end_addr (u32_le)                — bit_width derivation source
-ue+24   4     0x100000 flag (constant)
-ue+~64  ?     x_units string (null-terminated)   — if x-axis exists
-```
-
-### Anchored off x_units string end (`xue`)
-
-```
-xue+0   8     x_scale (float64_le)              — 10/10 exact match
-xue+20  4     x_addr (u32_le)                   — 10/10 match
-xue+75  ?     y_units string (null-terminated)   — if y-axis exists
-```
-
-### Anchored off y_units string end (`yue`)
-
-```
-yue+0   8     y_scale (float64_le)              — 5/5 exact match
-yue+20  4     y_addr (u32_le)                   — 5/5 exact match
-```
-
-### Key derivations
-
-- **`bit_width`** = `(z_end_addr - z_addr) * 8 / (cols × rows)` — works for 20/21 records, snapped to 8/16/32
-- **`byte_order`** — assumed little-endian (LoHi) for all ME7 ECUs, consistent with XDF defaults
-- **`signed`** — derived from scale sign or `value_min < 0`
-
-### Scale anomaly
-
-4/21 records have binary scale ≠ CSV scale:
-- 3 records: binary scale = 2× CSV scale
-- 1 record: binary scale = 0.5× CSV scale
-
-These may be related to flags in the `ne+69..88` region. For production use, the binary scale is used directly — it is close enough for reading, and BinWriter's equation inversion is scale-independent.
+Measured against the CSV export, 4 of 21 scanned records have a z scale of 2× (3 records) or 0.5×
+(1 record) the CSV's.
 
 ---
 
-## What We CAN Extract
-
-| Extractable | How | Accuracy |
-|-------------|-----|----------|
-| Map name (string) | Regex `[A-Z][A-Z0-9_]{1,20}` in name field | 100% |
-| Binary address (AR addr) | Regex `\(AR ([0-9A-F]{5,6})\)` in name string | 100% |
-| Description string | Null-terminated string at offset 16 | 100% |
-| Dimensions (cols × rows) | u32 pair at ne+61 | 100% (11/11) |
-| Z-axis units | Null-terminated string at ne+89 | 84% (21/25) |
-| Z-axis scale | float64_le at ue+0 | 81% exact, 19% within 2× |
-| Z-axis address | u32_le at ue+16 | 95% (20/21) |
-| Bit width | Derived from (z_end - z_addr) | 95% (20/21) |
-| X-axis units | Null-terminated string at ~ue+64 | 100% (10/10) |
-| X-axis scale | float64_le at xue+0 | 100% (10/10) |
-| X-axis address | u32_le at xue+20 | 100% (10/10) |
-| Y-axis units | Null-terminated string at ~xue+75 | 100% (5/5) |
-| Y-axis scale | float64_le at yue+0 | 100% (5/5) |
-| Y-axis address | u32_le at yue+20 | 100% (5/5) |
-
-## What We Cannot Extract
+## What the counted stream does not give
 
 | Field | Why |
 |-------|-----|
-| Axis breakpoint values | Stored at the axis address in the BIN, not in the KP record |
-| Byte order flag | No known flag field — assumed LE (correct for ME7) |
-| Explicit signed/unsigned | No known flag field — derived from scale sign |
-| Records without AR address | ~62/152 records have no `(AR HEXADDR)` annotation |
+| Axis breakpoint values | They are in the BIN, at the axis address |
+| Axes that are computed or otherwise not stored (source other than 1) | No address to read them from |
+| A binary address from the name | Only names with an `(AR HEXADDR)` note have one; the record's data address is used otherwise |
 
 ---
 
@@ -126,12 +201,13 @@ These may be related to flags in the `ne+69..88` region. For production use, the
 | Feature | XDF (TunerPro) | KP (WinOLS binary) | CSV (WinOLS export) |
 |---------|---------------|---------------------|---------------------|
 | Format | XML (open) | Proprietary binary | Text (open) |
-| Addresses | Explicit | From name annotation + binary field | Explicit column |
-| Scaling | Explicit equation | float64 in binary record | Explicit column |
-| Dimensions | Explicit | u32 pair in binary record | Explicit column |
+| Addresses | Explicit | int fields in the record (and the name note) | Explicit column |
+| Scaling | Explicit equation | factor and offset in the record | Explicit column |
+| Dimensions | Explicit | int pair in the record | Explicit column |
 | Axis addresses | Explicit | From binary record | Explicit columns |
-| Units | Explicit | Null-terminated strings | Explicit column |
-| Bit width | Explicit | Derived from address range | Explicit column |
+| Units | Explicit | Counted strings | Explicit column |
+| Bit width | Explicit | Cell width field | Explicit column |
+| Signed values | Explicit | Signed flag, per map and axis | From the raw min/max columns |
 | Map count (this ECU) | ~393 | ~90 with address | ~90 |
 | Writeability | Full | Full (via equation inversion) | Full |
 | Documentation | Public (TunerPro SDK) | Reverse-engineered | N/A (text format) |
@@ -178,7 +254,8 @@ the binary format encodes is present here.
 **KP binary parser files:**
 - `data/parser/kp/KpMapHint.kt` — lightweight name + address hint
 - `data/parser/kp/KpMapDefinition.kt` — full definition (dimensions, scaling, units, axes)
-- `data/parser/kp/KpHintParser.kt` — ZIP extraction + binary record parsing
+- `data/parser/kp/KpHintParser.kt` — ZIP extraction, legacy scan, choosing between the two readings
+- `data/parser/kp/KpV2Parser.kt` — the counted stream
 - `data/parser/kp/KpDefinitionAdapter.kt` — KpMapDefinition → TableDefinition bridge
 
 **Definition merge priority (in BinParser):**

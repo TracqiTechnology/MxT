@@ -12,6 +12,8 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
@@ -184,6 +186,75 @@ class DefinitionLibraryTest {
             assertEquals(car.definitionLibrary.first().id, finalCar.revisions.first { it.number == 0 }.definitionId, "R0 keeps its original XDF")
             assertEquals(defB.id, finalCar.revisions.first { it.number == 2 }.definitionId, "Finished R2 records the draft's XDF")
             assertTrue(finalCar.activeRevision == 2)
+        } finally {
+            controller.close()
+        }
+    }
+
+    private val winOlsCsv = File("example/me7/kp/8D0907551M-20190711.csv").absoluteFile
+
+    @Test
+    fun `a WinOLS CSV alone is a definition source, and no file or a blank path is none`() {
+        assertTrue(CarDefinitions(winOlsCsv = winOlsCsv.path).hasDefinitionSource)
+        assertFalse(CarDefinitions().hasDefinitionSource)
+        assertFalse(CarDefinitions(winOlsCsv = "  ").normalized().hasDefinitionSource)
+    }
+
+    @Test
+    fun `a new car with only a WinOLS CSV has it in its library, with or without a BIN`() {
+        val store = ProjectStore(root)
+        val customer = store.addCustomer("Kaleb")
+        val csv = CarDefinitions(winOlsCsv = winOlsCsv.path)
+        val withBin = store.createCar(
+            customerId = customer.id, name = "With BIN", family = EcuPlatform.ME7, stockBin = bin0,
+            definitions = csv, profileName = null, partNumber = null,
+        )
+        val withoutBin = store.createCarWithoutBin(
+            customerId = customer.id, name = "Without BIN", family = EcuPlatform.ME7, workingBin = null,
+            definitions = csv, profileName = null, partNumber = null,
+        )
+
+        val saved = ProjectStore(root).cars.value.associateBy { it.id }
+        for (car in listOf(withBin, withoutBin)) {
+            val entry = saved.getValue(car.id).definitionLibrary.single()
+            assertEquals("8D0907551M-20190711.csv", entry.name)
+            assertEquals(winOlsCsv.path, entry.definitions.winOlsCsv)
+        }
+        val revision = saved.getValue(withBin.id).revisions.single()
+        assertEquals(saved.getValue(withBin.id).definitionLibrary.single().id, revision.definitionId)
+    }
+
+    @Test
+    fun `a WinOLS CSV is added to the library once, and no file at all is refused`() {
+        val store = ProjectStore(root)
+        val car = store.createCar(
+            customerId = store.addCustomer("Kaleb").id, name = "S4", family = EcuPlatform.ME7, stockBin = bin0,
+            definitions = CarDefinitions(xdf = xdfA.absolutePath), profileName = null, partNumber = null,
+        )
+
+        val added = store.addDefinition(car.id, CarDefinitions(winOlsCsv = winOlsCsv.path))
+        val again = store.addDefinition(car.id, CarDefinitions(winOlsCsv = winOlsCsv.path))
+
+        assertEquals(added.id, again.id)
+        assertEquals(2, store.cars.value.single().definitionLibrary.size)
+        val refused = assertFailsWith<IllegalArgumentException> { store.addDefinition(car.id, CarDefinitions()) }
+        assertTrue("WinOLS CSV" in refused.message.orEmpty(), refused.message)
+    }
+
+    @Test
+    fun `Setup's map assignments on a car with only a WinOLS CSV are on its library entry`() {
+        val store = ProjectStore(root)
+        val controller = AppProjectController(store)
+        try {
+            val car = store.createCar(
+                customerId = store.addCustomer("Kaleb").id, name = "S4", family = EcuPlatform.ME7, stockBin = bin0,
+                definitions = CarDefinitions(winOlsCsv = winOlsCsv.path), profileName = null, partNumber = null,
+            )
+            val assigned = mapOf(CalibrationMapSlot.KFZW.storageKey to MapAssignment("KFZW", "Ignition", "grad KW"))
+
+            controller.updateCarSetup(car.id) { it.copy(maps = assigned) }
+
+            assertEquals(assigned, ProjectStore(root).cars.value.single().definitionLibrary.singleOrNull()?.maps)
         } finally {
             controller.close()
         }
