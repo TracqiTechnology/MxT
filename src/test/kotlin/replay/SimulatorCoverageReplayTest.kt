@@ -178,6 +178,11 @@ class SimulatorCoverageReplayTest : ReplayTestBase() {
             assertTrue(Regex("Overboost cut from \\d{4} rpm.*").matches(shown), shown)
             assertEquals(1, inPullPlate("sim-overboost-cut").size)
         }
+        openSimulate(window = Size(1100f, 1600f), dark = false, noCutMargin = true) {
+            val plate = onNodeWithTag("sim-pull").fetchSemanticsNode().boundsInRoot
+            val at = inPullPlate("sim-overboost-cut").single().boundsInRoot
+            assertTrue(at.width > 0f && at.height > 0f && at.left >= plate.left && at.right <= plate.right, "$at in $plate")
+        }
     }
 
     @Test
