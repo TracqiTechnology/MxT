@@ -492,6 +492,7 @@ class Me7LogParser(
                                     ilimitRef.add(optionalOpt(ilimitRefIndex))
                                     ilimitCorr.add(optionalOpt(ilimitCorrIndex))
                                     ilimitLimit.add(optionalOpt(ilimitIndex))
+                                    ilimitBaseBoost.add(optionalOpt(baseBoostPressureIndex))
                                 }
                             }
                         } catch (_: NumberFormatException) {
