@@ -2,6 +2,8 @@ package replay
 
 import domain.model.me7.Me7Checksum
 import domain.port.BinWriteOutcome
+import domain.port.ClosedLoopFilterSettings
+import domain.port.OpenLoopFilterSettings
 import replay.MafPublicCar.KFKHFM
 import replay.MafPublicCar.KFMLDMX
 import replay.MafPublicCar.MLHFM
@@ -194,6 +196,21 @@ class MafOneWriteReplayTest : ReplayTestBase() {
 
             assertNull(MafPublicCar.draft(car), "no draft was opened")
         }
+
+    @Test
+    fun `the filters saved for each loop before are the ones the page opens with`() = MafPublicCar.install().use { car ->
+        val closed = ClosedLoopFilterSettings(minThrottleAngle = 3.0, minRpm = 900.0, maxDerivative = 1.5)
+        car.fixture.settings.saveClosedLoopSettings(closed)
+        car.fixture.settings.saveOpenLoopSettings(OpenLoopFilterSettings(minThrottleAngle = 70.0, minRpm = 1800.0))
+        car.reopen()
+        car.fixture.awaitTables()
+
+        MafPublicCar.Page(car).use { page ->
+            val state = page.vm.uiState.value
+            assertEquals(closed, state.closedSettings)
+            assertEquals(70.0 to 1800.0, state.openSettings.minThrottleAngle to state.openSettings.minRpm)
+        }
+    }
 
     /** Within one count of the word the arithmetic gives: the writer may round it down. */
     private fun assertCount(expected: Double, written: Int, what: String) =
