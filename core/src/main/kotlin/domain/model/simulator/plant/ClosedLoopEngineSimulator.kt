@@ -583,8 +583,17 @@ object ClosedLoopEngineSimulator {
         // ── Link 5: Fueling & Lambda ───────────────────────────────────
         val exhaustTempC = plant.fueling.exhaustTemperatureAt(rpm, rlTrue)
         val baseTrim = plant.fueling.baseTrimFactorAt(rpm, rlTrue)
-        val targetLam = calibration.targetLambdaAt(rpm, rlTrue, exhaustTempC)
-            ?: plant.fueling.targetLambdaAt(rpm, rlTrue)
+        val baseLoggedLam = plant.fueling.targetLambdaAt(rpm, rlTrue)
+        val candCalLam = calibration.targetLambdaAt(rpm, rlTrue, exhaustTempC)
+        val targetLam = if (calibration.platform == EcuPlatform.MED17 && candCalLam != null) {
+            // DS1's selected bank and slot already give the absolute fueling target.
+            candCalLam
+        } else {
+            val baseCalLam = referenceBase.targetLambdaAt(rpm, rlTrue, exhaustTempC)
+            if (baseCalLam != null && candCalLam != null) {
+                (baseLoggedLam + (candCalLam - baseCalLam)).coerceIn(0.62, 1.05)
+            } else baseLoggedLam
+        }
         val fuelRatio = plant.fueling.commandedFuelRatio(
             base = referenceBase,
             candidate = calibration,

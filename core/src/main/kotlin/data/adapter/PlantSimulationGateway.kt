@@ -121,14 +121,17 @@ class PlantSimulationGateway : ConfiguredColumnsGateway, ConditionChecksGateway 
 
         val baseMaps = loadMapsFor(request.baseChoice)
         val candMaps = loadMapsFor(request.candidateChoice, reuseOther = request.baseChoice to baseMaps)
-        val hasSwitchCal = ecuModule.mapCatalog.hasActiveMapSwitchCalibration(baseMaps) ||
-            ecuModule.mapCatalog.hasActiveMapSwitchCalibration(candMaps)
+        val switchesMaps = ecuModule.writeTargetPolicy.supportsMapSwitching && (
+            ecuModule.mapCatalog.hasActiveMapSwitchCalibration(baseMaps) ||
+                ecuModule.mapCatalog.hasActiveMapSwitchCalibration(candMaps)
+        )
 
         // Where no map is switched, the slot changes nothing and is never a what-if.
-        val switchesMaps = ecuModule.writeTargetPolicy.supportsMapSwitching && hasSwitchCal
+        val mapsUnknown = baseMaps.isEmpty() && candMaps.isEmpty()
+        val canInferLoggedSlot = switchesMaps || (mapsUnknown && ecuModule.writeTargetPolicy.supportsMapSwitching)
         // A request that leaves the slot to the logs names what to run where they give none; a hand-picked one does not.
         val unlogged = if (request.ds1SwitchAutoDetect) request.ds1MapSwitchLabel else UNLOGGED_DS1_LABEL
-        val loggedDs1Label = if (switchesMaps) detectDs1MapSwitchLabel(samplesByLog, unlogged) else null
+        val loggedDs1Label = if (canInferLoggedSlot) detectDs1MapSwitchLabel(samplesByLog, unlogged) else null
         val effectiveDs1Label =
             if (request.ds1SwitchAutoDetect && loggedDs1Label != null) loggedDs1Label else request.ds1MapSwitchLabel
 

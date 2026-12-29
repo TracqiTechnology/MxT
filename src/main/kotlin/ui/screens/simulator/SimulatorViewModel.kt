@@ -4,7 +4,6 @@ import data.contract.Me7LogFileContract
 import data.logs.LogKind
 import data.model.EcuPlatform
 import data.profile.ConfigurationProfile
-import data.profile.ProfileCatalog
 import data.project.Car
 import data.project.MapAssignment
 import data.project.revLabel
@@ -207,6 +206,11 @@ class SimulatorViewModel(
         viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
             session.settings.feedForward.collect { recomputeAndMaybeSimulate() }
         }
+        if (cars != null) {
+            viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
+                cars.collect { recomputeAndMaybeSimulate() }
+            }
+        }
     }
 
     fun onToolLogsChanged(input: SimulatorToolLogsInput?) {
@@ -407,7 +411,7 @@ class SimulatorViewModel(
 
             val car = cars?.value?.firstOrNull { it.id == ws.openCarId }
                 ?: session.context.car?.takeIf { it.id == ws.openCarId }
-            val activeProfile = car?.let { ProfileCatalog.profileFor(it, ws.defaultProfiles, ws.userProfiles) }
+            val activeProfile = car?.profileFrom(ws.defaultProfiles, ws.userProfiles)
             val selectedMaps = session.calibration.selectedMapAssignments()
             val runKey = SimulationRunKey(
                 carId = ws.openCarId,
