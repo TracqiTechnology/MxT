@@ -26,6 +26,7 @@ import ui.components.tq.TqTab
 import ui.components.tq.TqTabStrip
 import ui.theme.TqTheme
 import ui.screens.closedloop.ClosedLoopScreen
+import ui.screens.displacement.DisplacementScreen
 import ui.screens.drivetrain.SpeedLimitScreen
 import ui.screens.drivetrain.TractionScreen
 import ui.screens.drivetrain.WheelsGearsScreen
@@ -126,6 +127,7 @@ fun CalibrationContent(navState: NavigationState, group: CalibrationGroupId) {
                         CalibrationStepId.MAP_SENSOR -> Me7ProtectionScreen()
                         CalibrationStepId.VE_MODEL -> VeModelScreen()
                         CalibrationStepId.ALPHA_N -> WdkugdnScreen()
+                        CalibrationStepId.DISPLACEMENT -> DisplacementScreen()
                         CalibrationStepId.TORQUE_TIMING -> TorqueTimingScreen(navState = navState)
                         CalibrationStepId.SIGNAL_CHAIN -> SignalChainScreen()
                         CalibrationStepId.BOOST_REQUEST -> PlsolScreen(

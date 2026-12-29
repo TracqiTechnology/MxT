@@ -109,6 +109,8 @@ data class CarHardware(
     val displacementUnset: Boolean = false,
     /** True on a newly created unprofiled non-EA855 MED17 car until cylinder count is typed. */
     val cylindersUnset: Boolean = false,
+    /** Displacement in litres keyed by the file's stored KUMSRL and, when defined, KISRM. */
+    val fileDisplacementByIntakeConstants: Map<String, Double> = emptyMap(),
 ) {
     /** This hardware with a conflict settled by a chosen size; throws on a value that no part can have. */
     fun validated(): CarHardware {
@@ -134,6 +136,15 @@ data class CarHardware(
             require(VehicleDynoProfile.parseTireDiameterMm(tyre) != null) {
                 "Invalid tyre size '$tyre'"
             }
+        }
+        fileDisplacementByIntakeConstants.forEach { (key, displacement) ->
+            val constants = key.split('|').map { it.toDoubleOrNull() }
+            require(constants.size in 1..2 && constants.all { it != null && it.isFinite() } &&
+                (constants.firstOrNull() ?: 0.0) > 0.0
+            ) {
+                "Invalid intake constant key '$key'"
+            }
+            require(displacement.isFinite() && displacement > 0.0) { "Invalid file displacement '$displacement'" }
         }
         return if (injectorCcMin != null) copy(legacyInjectorConflict = null) else this
     }

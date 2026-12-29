@@ -62,6 +62,7 @@ import ui.screens.simulator.SimulatorViewModel
 import ui.screens.torquetiming.TorqueTimingViewModel
 import ui.screens.vemodel.VeModelViewModel
 import ui.screens.wdkugdn.WdkugdnViewModel
+import ui.screens.displacement.DisplacementViewModel
 import java.io.Closeable
 import java.util.concurrent.atomic.AtomicLong
 
@@ -272,6 +273,10 @@ fun rememberVeModelViewModel(): VeModelViewModel =
 @Composable
 fun rememberWdkugdnViewModel(): WdkugdnViewModel =
     rememberCarScopedViewModel("standalone-wdkugdn")
+
+@Composable
+internal fun rememberDisplacementViewModel(): DisplacementViewModel =
+    rememberCarScopedViewModel("standalone-displacement")
 
 @Composable
 fun rememberLdrpidViewModel(): LdrpidViewModel =

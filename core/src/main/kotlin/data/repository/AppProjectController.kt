@@ -10,6 +10,8 @@ import data.logs.summary
 import data.model.EcuPlatform
 import data.parser.xdf.TableDefinition
 import data.profile.ConfigurationProfile
+import data.profile.PlsolConfig
+import data.profile.PrimaryFuelingConfig
 import data.profile.ProfileCatalog
 import data.project.Car
 import data.project.CarDefinitions
@@ -55,6 +57,7 @@ import java.io.File
 import java.time.LocalDate
 import java.util.UUID
 import java.util.prefs.Preferences
+import kotlin.math.abs
 
 /**
  * Pure store-backed app-level project controller replacing the legacy `CurrentProject`, `PrefsBridge`,
@@ -282,19 +285,9 @@ class AppProjectController(
         val loaded = if (draftEntry != null && draftEntry.definitions.normalized() != saved.definitions.normalized()) {
             store.updateCar(id) { it.using(draftEntry) }
         } else saved
-        val pf = loaded.setup.settings?.primaryFueling
-        val normalizedDisp = pf?.let { ProfileCatalog.totalDisplacement(it.displacement, it.numCylinders) }
-        val car = if (pf != null && normalizedDisp != null && normalizedDisp != pf.displacement) {
+        val car = if (reconcileDisplacement(loaded) != loaded.setup.settings) {
             store.updateCar(loaded.id) { current ->
-                val curSettings = current.setup.settings ?: return@updateCar current
-                val curPf = curSettings.primaryFueling
-                val fixed = ProfileCatalog.totalDisplacement(curPf.displacement, curPf.numCylinders)
-                if (fixed == curPf.displacement) current
-                else current.copy(
-                    setup = current.setup.copy(
-                        settings = curSettings.copy(primaryFueling = curPf.copy(displacement = fixed))
-                    )
-                )
+                current.copy(setup = current.setup.copy(settings = reconcileDisplacement(current)))
             }
         } else {
             loaded
@@ -309,6 +302,29 @@ class AppProjectController(
         left?.let { draftService.removeUnconfirmedWrite(DraftCar(it, store.carDir(it))) }
         store.lastCustomerId = car.customerId
         store.lastCarId = car.id
+    }
+
+    private fun reconcileDisplacement(car: Car): ConfigurationProfile? {
+        val settings = car.setup.settings ?: return null
+        val primary = settings.primaryFueling
+        val total = ProfileCatalog.totalDisplacement(primary.displacement, primary.numCylinders)
+        val normalized = settings.copy(primaryFueling = primary.copy(displacement = total))
+        // MED17 engine inputs belong to the injection setup, including cars where they have yet to be entered.
+        if (car.family == EcuPlatform.MED17) return normalized
+        val bundled = defaultProfiles.value.firstOrNull { it.name == car.profileName }
+        val defaultPrimary = bundled?.primaryFueling ?: PrimaryFuelingConfig()
+        val defaultTotal = ProfileCatalog.totalDisplacement(defaultPrimary.displacement, defaultPrimary.numCylinders)
+        val defaultPlsol = bundled?.plsol?.displacement ?: PlsolConfig().displacement
+        val plsol = settings.plsol.displacement
+        // A stored per-cylinder value is explicit even when it normalizes to today's default total.
+        val primaryChanged = total != primary.displacement || abs(total - defaultTotal) >= 1e-6
+        val plsolChanged = abs(plsol - defaultPlsol) >= 1e-6
+        if (!primaryChanged && !plsolChanged) return normalized
+        val retained = if (!primaryChanged && plsol.isFinite() && plsol > 0.0) plsol else total
+        return normalized.copy(
+            primaryFueling = primary.copy(displacement = retained),
+            plsol = settings.plsol.copy(displacement = retained),
+        )
     }
 
     override fun closeCar() {
