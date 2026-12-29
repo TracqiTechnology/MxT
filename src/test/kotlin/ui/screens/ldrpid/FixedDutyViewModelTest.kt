@@ -53,6 +53,8 @@ class FixedDutyViewModelTest {
     fun `writer failure leaves the draft and band intact and shows the gateway error`(@TempDir dir: File) = runTest {
         page(dir) { vm, _, _, writer, draft, _ ->
             advanceUntilIdle()
+            assertEquals(FixedDutyBandMode.Finish, vm.uiState.value.bandMode)
+            vm.setFixedDutyRun(true)
             val mode = FixedDutyBandMode.Next(0)
             assertEquals(mode, vm.uiState.value.bandMode)
             val before = draft.binFile.readBytes()
@@ -104,7 +106,7 @@ class FixedDutyViewModelTest {
             val edited = Map3d(arrayOf(800.0), arrayOf(3000.0), arrayOf(arrayOf(850.0)))
             vm.editSweepMap(FixedDutyMap.CUT, edited)
             vm.tickSweepMap(FixedDutyMap.CUT, false)
-            vm.useTheseLogs()
+            vm.setFixedDutyRun(true)
             val next = previous.copy(number = 2, binFile = File(dir, "R2.bin").apply { writeBytes(byteArrayOf(2)) })
             workspace.updateState {
                 it.copy(binFile = next.binFile, openDraft = WorkspaceOpenDraft(next.number, 0, next.binFile))
@@ -122,7 +124,7 @@ class FixedDutyViewModelTest {
             assertEquals(2, reloaded.fixedDuty?.revision)
             assertEquals(edited, reloaded.sweepEdits[FixedDutyMap.CUT])
             assertEquals(false, reloaded.sweepTicks[FixedDutyMap.CUT])
-            assertTrue(reloaded.useTheseLogs)
+            assertTrue(reloaded.fixedDutyRun)
         }
     }
 
@@ -141,23 +143,23 @@ class FixedDutyViewModelTest {
         }
     }
 
-    // Verify-Guard: ui.screens.ldrpid.FixedDutyViewModelTest#Use these logs resets when selection changes - pins the editor reset on another log selection
+    // Verify-Guard: ui.screens.ldrpid.FixedDutyViewModelTest#Fixed-duty run tick resets when selection changes - pins the editor reset on another log selection
     @Test
-    fun `Use these logs resets when selection changes`(@TempDir dir: File) = runTest {
+    fun `Fixed-duty run tick resets when selection changes`(@TempDir dir: File) = runTest {
         page(dir) { vm, _, _, _, _, _ ->
             val first = File(dir, "baseline.csv")
             val second = File(dir, "steady-duty.csv")
             vm.onToolLogsChanged("baseline", listOf(first), "Baseline", hasLogs = true)
             advanceUntilIdle()
-            assertEquals(FixedDutyBandMode.Next(0), vm.uiState.value.bandMode)
-            vm.useTheseLogs()
             assertEquals(FixedDutyBandMode.Finish, vm.uiState.value.bandMode)
+            vm.setFixedDutyRun(true)
+            assertEquals(FixedDutyBandMode.Next(0), vm.uiState.value.bandMode)
             vm.onToolLogsChanged("baseline", listOf(first), "Baseline", hasLogs = true)
-            assertTrue(vm.uiState.value.useTheseLogs)
+            assertTrue(vm.uiState.value.fixedDutyRun)
             vm.onToolLogsChanged("steady-duty", listOf(second), "Steady duty", hasLogs = true)
             advanceUntilIdle()
-            assertEquals(false, vm.uiState.value.useTheseLogs)
-            assertEquals(FixedDutyBandMode.Next(0), vm.uiState.value.bandMode)
+            assertEquals(false, vm.uiState.value.fixedDutyRun)
+            assertEquals(FixedDutyBandMode.Finish, vm.uiState.value.bandMode)
         }
     }
 

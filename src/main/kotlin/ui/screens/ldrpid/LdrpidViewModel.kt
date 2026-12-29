@@ -67,7 +67,7 @@ import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
 
 internal const val LDRPID_NOTHING_TO_WRITE =
-    "no RPM row of these logs can be linearized. A row needs at least two measured duty cells, " +
+    "no RPM row of these logs can be linearized. A row needs at least 2 duties, " +
         "with boost rising from each to the next."
 
 internal const val LDRPID_NOTHING_ON_REQUEST =
@@ -188,7 +188,7 @@ data class LdrpidUiState(
     val fixedDuty: FixedDutyContext? = null,
     val fixedDutyLoading: Boolean = false,
     val chosenDuty: Int? = null,
-    val useTheseLogs: Boolean = false,
+    val fixedDutyRun: Boolean = false,
     val loggedRevisions: Set<Int> = emptySet(),
     val lastWrittenRun: Pair<Int, Int>? = null,
     val measuredBaselineEdits: Map<Double, Double> = emptyMap(),
@@ -210,8 +210,8 @@ data class LdrpidUiState(
                     FixedDutyBandMode.Written(duty, revision)
                 revision != null && duty != null && !context.draft && revision !in loggedRevisions ->
                     FixedDutyBandMode.Import(duty, revision)
-                showsBoostStrategy && !feedForward && !invertThroughKfldrl && !kfldimxFromSteadyDuty &&
-                    !sweep.complete && !useTheseLogs -> FixedDutyBandMode.Next(sweep.next)
+                fixedDutyRun && showsBoostStrategy && !feedForward && !invertThroughKfldrl && !kfldimxFromSteadyDuty ->
+                    FixedDutyBandMode.Next(sweep.next)
                 else -> FixedDutyBandMode.Finish
             }
         }
@@ -387,7 +387,7 @@ class LdrpidViewModel(
     private var lastSweepSource: SweepSource? = null
     private var lastLoadTriggerKey: String? = null
     private var lastTableEditorInputs: Pair<Boolean, List<Any?>>? = null
-    private var chosenAtReach: Int? = null
+    private var chosenAtSweep: Pair<Int, Int>? = null
     private var sweepWriteInProgress = false
     private val parked = mutableMapOf<Boolean, Parked>()
 
@@ -521,10 +521,10 @@ class LdrpidViewModel(
     ) {
         synchronized(stateLock) {
             if (signature != activeLogSignature || files != activeLogFiles) {
-                chosenAtReach = null
+                chosenAtSweep = null
                 _uiState.update {
                     it.copy(
-                        useTheseLogs = false, chosenDuty = null,
+                        fixedDutyRun = false, chosenDuty = null,
                         editedKfldrl = null, editedKfldimx = null,
                         measuredBaselineEdits = emptyMap(), sweepEdits = emptyMap(), sweepTicks = emptyMap()
                     )
@@ -642,12 +642,14 @@ class LdrpidViewModel(
         }
     }
 
-    fun useTheseLogs() = _uiState.update { it.copy(useTheseLogs = true, writeOutcome = null) }
+    fun setFixedDutyRun(enabled: Boolean) = _uiState.update { it.copy(fixedDutyRun = enabled, writeOutcome = null) }
+
+    fun useTheseLogs() = setFixedDutyRun(false)
 
     fun stepDuty(step: Int) {
         synchronized(stateLock) {
             val sweep = _uiState.value.sweep
-            chosenAtReach = sweep.reach
+            chosenAtSweep = sweep.reach to sweep.highestLogged
             _uiState.update { it.copy(chosenDuty = (sweep.next + step).coerceIn(sweep.lo, sweep.hi), writeOutcome = null) }
         }
     }
@@ -858,11 +860,12 @@ class LdrpidViewModel(
 
         synchronized(stateLock) {
             sweepWriteInProgress = false
-            if (outcome == BinWriteOutcome.Success) chosenAtReach = null
+            if (outcome == BinWriteOutcome.Success) chosenAtSweep = null
             _uiState.update {
                 it.copy(
                     writeOutcome = outcome,
                     chosenDuty = if (outcome == BinWriteOutcome.Success) null else it.chosenDuty,
+                    fixedDutyRun = if (outcome == BinWriteOutcome.Success && pending.duty != null) false else it.fixedDutyRun,
                     lastWrittenRun = if (outcome == BinWriteOutcome.Success) pending.duty?.let { duty ->
                         pending.revision to duty
                     } else it.lastWrittenRun
@@ -1056,7 +1059,7 @@ class LdrpidViewModel(
                 loadJob?.cancel()
             }
             if (restart) lastLoadTriggerKey = null
-            if (snap.sourcesChanged) chosenAtReach = null
+            if (snap.sourcesChanged) chosenAtSweep = null
             if (snap.pairsChanged || snap.sourcesChanged) parked.clear()
             else if (snap.feedForward != _uiState.value.feedForward) park(_uiState.value)
             _uiState.update { prev ->
@@ -1591,7 +1594,9 @@ class LdrpidViewModel(
                     }
                     _uiState.update { prev ->
                         val updated = prev.withSweepContext(context).copy(
-                            chosenDuty = prev.chosenDuty.takeIf { chosenAtReach == result.sweepCurve?.sweep()?.reach },
+                            chosenDuty = prev.chosenDuty.takeIf {
+                                result.sweepCurve?.sweep()?.let { s -> s.reach to s.highestLogged } == chosenAtSweep
+                            },
                             logDirName = parsedLogs.skippedNote ?: prev.logDirName,
                             proposal = result,
                             tracking = tracking,

@@ -9,7 +9,6 @@ import domain.model.ldrpid.BoostTracking
 import domain.model.ldrpid.FixedDutyMeasurements
 import domain.model.ldrpid.FixedDutyMeasurements.LogProvenance
 import domain.model.ldrpid.FixedDutyRevision
-import domain.model.ldrpid.FixedDutyRun
 import domain.model.sharedaxis.SharedAxisWritePlanner
 import domain.model.simulator.plant.EcuCalibrationSnapshot
 import domain.port.CalibrationMapSlot.KFLDIMX
@@ -97,15 +96,6 @@ internal fun prepareBoostLinearization(inputs: StepInputs, runWorkflow: Boolean 
         val sweep = curve?.sweep()
         val pressureScale = analysis.pressureScale
         val cutScale = boostRunCutScale(runMaps, inputs.workspace.openCarHack5120)
-        if (runWorkflow && !feedForward && sweep != null && !sweep.complete) {
-            // The initial 0 % setup is available even without a measured result.
-            if (sweep.reach < 0) return@StepProposal null
-            val tracking = BoostTracking.perRpm(pooled, proposal.measured.nonLinearOutput.yAxis)
-            return@StepProposal (FixedDutyRun.plan(sweep.next, sweep, runMaps, cutChange = {
-                calculateBoostRunCut(sweep.next, runMaps, original, curve, tracking, sweep, pressureScale, cutScale, session.binWriter)
-            }, validate = { null }) as? FixedDutyRun.RunPlan.Write)?.batch
-        }
-        if (runWorkflow && !feedForward && sweep == null) return@StepProposal null
         buildList {
             val drlWritten = if (openRun.heldDuty != null && original != null) {
                 val file = original.kfldrl

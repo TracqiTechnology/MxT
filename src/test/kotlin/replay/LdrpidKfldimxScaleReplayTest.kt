@@ -88,9 +88,10 @@ class LdrpidKfldimxScaleReplayTest {
             for (part in listOf("0x12B26", "'SPL08LDUW'", "250\u20131000 hPa", "500\u20132000 hPa")) {
                 assertTrue(part in notice, "the notice must contain $part, it reads: $notice")
             }
-            // Hand: 6400 * 0.039063 = 250.0032 and 25600 * 0.039063 = 1000.0128, the stock words at KFLDIMX's own scale.
+            // Hand: row 9's logged boost starts at 412.1 hPa -> floor to 400 hPa (word 10239 * 0.039063 = 399.97)
+            // and 25600 * 0.039063 = 1000.01 at KFLDIMX's own scale.
             val axis = texts("ldrpid-kfldimx-x_cell_0_", 8)
-            assertEquals("250.00" to "1000.01", axis.first() to axis.last(), "the default reading keeps the stock breakpoints")
+            assertEquals("399.97" to "1000.01", axis.first() to axis.last(), "the default reading keeps KFLDIMX's own scale")
         }
     }
 

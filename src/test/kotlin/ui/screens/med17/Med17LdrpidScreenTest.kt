@@ -54,9 +54,8 @@ class Med17LdrpidScreenTest : Med17ScreenTestBase() {
         }
 
         waitUntil(timeoutMillis = 10_000) {
-            onAllNodesWithTag("ldrpid-use-these-logs").fetchSemanticsNodes().isNotEmpty()
+            onAllNodesWithText("KFLDRL · KFLDIMX").fetchSemanticsNodes().isNotEmpty()
         }
-        onNodeWithTag("ldrpid-use-these-logs").performClick()
         onNodeWithText("KFLDRL · KFLDIMX").assertExists()
         onNodeWithText("Write 2 maps to Rev. 1").assertDoesNotExist()
     }
@@ -68,9 +67,8 @@ class Med17LdrpidScreenTest : Med17ScreenTestBase() {
         }
 
         waitUntil(timeoutMillis = 10_000) {
-            onAllNodesWithTag("ldrpid-use-these-logs").fetchSemanticsNodes().isNotEmpty()
+            onAllNodesWithText("KFLDRL · KFLDIMX").fetchSemanticsNodes().isNotEmpty()
         }
-        onNodeWithTag("ldrpid-use-these-logs").performClick()
         onNodeWithText("Write 2 maps to Rev. 1").assertDoesNotExist()
         onAllNodesWithText("Are you sure you want to write", substring = true).assertCountEquals(0)
     }
@@ -158,7 +156,6 @@ class Med17LdrpidScreenTest : Med17ScreenTestBase() {
                 }
                 onNodeWithTag("ldrpid-nonlinear-cell-$row-$col")
                     .assertTextEquals("14.5")
-                onNodeWithTag("ldrpid-use-these-logs").performClick()
                 // This single measured cell supplies diagnostics but no writable map.
                 onNodeWithText("Write 2 maps to Rev. 1").assertDoesNotExist()
 

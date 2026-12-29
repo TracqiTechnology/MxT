@@ -17,7 +17,8 @@ object FixedDutySweep {
         val columns: Map<Int, Int>,
         val lo: Int,
         val hi: Int,
-        val next: Int
+        val next: Int,
+        val highestLogged: Int = reach
     )
 
     /** Run samples are counted only in the column for the duty that was held in that revision's BIN. */
@@ -36,20 +37,30 @@ object FixedDutySweep {
         val olderDuties = columns.keys.filter { otherColumns.getOrNull(columns.getValue(it))?.let { rows ->
             rows >= MIN_MEASURED_RPM_ROWS
         } == true }
+        val highestLogged = (runs + olderDuties).maxOrNull() ?: -1
         val goal = olderDuties.filter { it > 0 }.minOrNull()?.let { minOf(MAX_SWEEP_GOAL, it - MAX_RUN_GAP) } ?: MAX_SWEEP_GOAL
-        if (0 !in runs && 0 !in olderDuties) return State(-1, goal, false, runs, columns, 0, 0, 0)
-        var reach = 0
-        for (duty in runs) {
-            if (duty > reach + MAX_RUN_GAP) break
-            reach = duty
+        if (highestLogged < 0) return State(-1, goal, false, runs, columns, 0, 0, 0, -1)
+        val hasBaseline = 0 in runs || 0 in olderDuties
+        var reach = if (hasBaseline) 0 else -1
+        if (hasBaseline) {
+            for (duty in runs) {
+                if (duty > reach + MAX_RUN_GAP) break
+                reach = duty
+            }
         }
-        val lo = minOf(95, reach + DUTY_STEP)
-        val hi = minOf(95, reach + MAX_RUN_GAP)
-        val preferred = (lo..hi step DUTY_STEP).lastOrNull { duty ->
-            duty <= maxOf(goal, lo) && preferredDutyAxis.any { kotlin.math.abs(it - duty) < 0.01 }
+        val lo = 0
+        val hi = minOf(95, highestLogged + MAX_RUN_GAP)
+        val defaultNext = if (reach < 0) {
+            0
+        } else {
+            val stepLo = minOf(95, reach + DUTY_STEP)
+            val stepHi = minOf(hi, reach + MAX_RUN_GAP)
+            val preferred = (stepLo..stepHi step DUTY_STEP).lastOrNull { duty ->
+                duty <= maxOf(goal, stepLo) && preferredDutyAxis.any { kotlin.math.abs(it - duty) < 0.01 }
+            }
+            preferred ?: if (goal <= stepLo) stepLo else stepHi
         }
-        val next = chosen?.takeIf { it % DUTY_STEP == 0 }?.coerceIn(lo, hi)
-            ?: preferred ?: if (goal <= lo) lo else hi
-        return State(reach, goal, reach >= goal, runs, columns, lo, hi, next)
+        val next = chosen?.takeIf { it % DUTY_STEP == 0 }?.coerceIn(lo, hi) ?: defaultNext
+        return State(reach, goal, reach >= 0 && reach >= goal, runs, columns, lo, hi, next, highestLogged)
     }
 }

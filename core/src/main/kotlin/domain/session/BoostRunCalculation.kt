@@ -72,8 +72,9 @@ fun calculateBoostRunCut(
     if (curve == null) return null
     if (!cutHpaPerUnit.isFinite()) error("Refusing to write '${cut.symbol}'. Unknown pressure scale.")
     val axis = cut.table.first.zAxis
+    val runsOnly = sweep.reach >= 0 && duty <= sweep.reach + FixedDutySweep.MAX_RUN_GAP
     return OverboostCut.forRun(
-        duty, curve.measuredOverAmbient(pressureHpaPerUnit, runsOnly = true), curve.counts(runsOnly = true),
+        duty, curve.measuredOverAmbient(pressureHpaPerUnit, runsOnly = runsOnly), curve.counts(runsOnly = runsOnly),
         tracking.map { row -> row.copy(requested = row.requested?.times(pressureHpaPerUnit)) }, sweep,
         originalCut.table.second, cut.table.second, cutHpaPerUnit,
     ) { value ->

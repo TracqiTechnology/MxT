@@ -41,10 +41,17 @@ class FixedDutyRunTest {
     @Test
     fun `unsupported duty never reaches batch validation`() {
         val missing = FixedDutyRun.plan(5, sweep(-1), maps) { error("Validated a refused run") }
-        assertEquals("Write the 0 % baseline run first.", assertIs<FixedDutyRun.RunPlan.Refused>(missing).reason)
+        assertEquals("With no logs, only a 0 % run is offered.", assertIs<FixedDutyRun.RunPlan.Refused>(missing).reason)
+        val noBaselineOrdinary = FixedDutySweep.State(-1, 50, false, emptyList(), emptyMap(), 0, 50, 0, highestLogged = 40)
+        assertIs<FixedDutyRun.RunPlan.Write>(FixedDutyRun.plan(50, noBaselineOrdinary, maps) { null })
+        val aboveOrdinary = FixedDutyRun.plan(55, noBaselineOrdinary, maps) { error("Validated a refused run") }
+        assertEquals(
+            "A run may be at most 10 % above the 40 % already logged.",
+            assertIs<FixedDutyRun.RunPlan.Refused>(aboveOrdinary).reason
+        )
         val gap = FixedDutyRun.plan(25, sweep(10), maps) { error("Validated a refused run") }
         assertEquals(
-            "A run may be at most 10 % above the 10 % already measured.",
+            "A run may be at most 10 % above the 10 % already logged.",
             assertIs<FixedDutyRun.RunPlan.Refused>(gap).reason
         )
         val offGrid = FixedDutyRun.plan(12, sweep(10), maps) { error("Validated a refused run") }

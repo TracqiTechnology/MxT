@@ -163,11 +163,7 @@ object LdrpidW4Interactions {
         !hasText("% run", substring = true) and hasAnyAncestor(hasTestTag("ldrpid-write-band"))
 
     fun ComposeUiTest.useExistingBoostLogs() {
-        val use = onAllNodes(hasTestTag("ldrpid-use-these-logs"))
-        if (use.fetchSemanticsNodes().isNotEmpty()) {
-            use[0].performClick()
-            waitForIdle()
-        }
+        // Default band is Finish; no button click needed unless fixed-duty run was ticked on.
     }
 
     /** Waits until the write band offers [map] from the logs; without fixed-duty runs that is behind "Use these logs". */

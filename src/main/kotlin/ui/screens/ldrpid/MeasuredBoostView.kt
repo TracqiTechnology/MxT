@@ -23,6 +23,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import domain.math.map.Map3d
 import domain.model.ldrpid.FixedDutyMeasurements
+import domain.model.ldrpid.FixedDutySweep
 import domain.model.ldrpid.OverboostCut
 import ui.components.ChartSeries
 import ui.components.LineChart
@@ -229,21 +230,25 @@ private fun BoostCurve(state: LdrpidUiState, display: BoostDisplay, row: Int, si
             add(ChartSeries("Measured", measured, colors.violet, showPoints = true))
             // A row that could not be linearized is all zeros there, which is no line to compare with.
             if (linear.zAxis[row].any { it > 0.0 }) {
-                // The line spans every duty, so it is drawn over the ambient of all the rows pooled at this rpm.
+                // The line spans the logged duty range (or 0 % when anchored by wastegate spring).
                 val ambient = logged.sumOf { ambients[it] * counts[row][it] } / logged.sumOf { counts[row][it] }
-                val line = linear.xAxis.indices.map { c -> linear.xAxis[c] to physicalPsi(linear.zAxis[row][c], ambient) }
+                val lo = if (state.parsedSpringPsi != null) 0 else logged.first()
+                val hi = logged.last()
+                val line = (lo..hi).map { c -> linear.xAxis[c] to physicalPsi(linear.zAxis[row][c], ambient) }
                 add(ChartSeries("Linear", line, colors.text2, dashed = true))
             }
         }
         val next = state.bandMode as? FixedDutyBandMode.Next
         if (next != null && curve != null) {
-            val reach = state.sweep.reach
-            val from = curve.runCell(reach, row)
+            val runsOnly = state.sweep.reach >= 0 && next.duty <= state.sweep.reach + FixedDutySweep.MAX_RUN_GAP
+            val anchor = if (runsOnly) state.sweep.reach else state.sweep.highestLogged
+            val from = if (runsOnly) curve.runCell(anchor, row) else curve.cell(anchor, row)
             val predicted = OverboostCut.predictedByRpm(
-                next.duty, curve.measuredOverAmbient(1.0 / pressureUnit, runsOnly = true), curve.counts(runsOnly = true), state.sweep
+                next.duty, curve.measuredOverAmbient(1.0 / pressureUnit, runsOnly = runsOnly),
+                curve.counts(runsOnly = runsOnly), state.sweep
             )[nonLinear.yAxis[row]]
-            if (from != null && predicted != null && next.duty > reach) {
-                val start = reach.toDouble() to physicalMbar(from.boost, from.ambient)
+            if (anchor >= 0 && from != null && predicted != null && next.duty > anchor) {
+                val start = anchor.toDouble() to physicalMbar(from.boost, from.ambient)
                 val end = next.duty.toDouble() to display.fromRelativeMbar(predicted, from.ambient / pressureUnit)
                 add(ChartSeries("Next run", listOf(start, end), colors.violet, dashed = true))
             }

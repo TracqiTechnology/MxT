@@ -270,11 +270,12 @@ class LdrpidCalculatorTest {
         for (row in 1..3) {
             assertContentEquals(stockDrlRow(row), result.kfldrl.zAxis[row], "KFLDRL ${rpm[row]} rpm")
         }
-        // The rising 5000 rpm row is linearized: its line starts at 0 % duty and ends at 95 %.
-        assertEquals(0.0, result.kfldrl.zAxis[0].first(), 1e-6)
+        // The rising 5000 rpm row is linearized over its logged span [45 % .. 95 %].
+        assertEquals(45.0, result.kfldrl.zAxis[0].first(), 1e-6)
         assertEquals(95.0, result.kfldrl.zAxis[0].last(), 1e-6)
-        // Only that row sets the new KFLDIMX load axis (about 0 .. 1180 hPa, rounded to 100 hPa);
+        // Only that row sets the new KFLDIMX load axis (700 .. 1180 hPa, rounded to 100 hPa);
         // the kept rows' 1892 hPa must not stretch it to the 1600 hPa end of the BIN's axis.
+        assertEquals(700.0, result.kfldimx.xAxis.first(), 1e-6)
         assertEquals(1200.0, result.kfldimx.xAxis.last(), 1e-6)
         // 6000 rpm keeps the BIN's KFLDIMX row, read at 1200 hPa: 58.62 + 200/300 * 9.07 = 64.666667
         assertEquals(64.666667, result.kfldimx.zAxis[2].last(), 1e-6)
@@ -330,13 +331,14 @@ class LdrpidCalculatorTest {
         for (column in 1 until shown.size) {
             assertTrue(shown[column] >= shown[column - 1], "filled cells follow: ${shown.contentToString()}")
         }
-        // 0 % is read off the 45 % pull in proportion to duty (1000 / 45 hPa), 95 % is the 1600 hPa pull.
-        val low = 1000.0 / 45.0 * 0.0145038
+        // The linear line runs from the lowest logged duty (45 % -> 1000 hPa) to the highest (95 % -> 1600 hPa).
+        val low = 1000.0 * 0.0145038
         val high = 1600.0 * 0.0145038
         for (column in tv404e.indices) {
-            assertEquals(low + (high - low) * tv404e[column] / 95.0, result.linearOutput.zAxis[1][column], 1e-9)
+            val t = ((tv404e[column] - 45.0) / (95.0 - 45.0)).coerceIn(0.0, 1.0)
+            assertEquals(low + (high - low) * t, result.linearOutput.zAxis[1][column], 1e-9)
         }
-        assertEquals(0.0, result.kfldrl.zAxis[1].first(), 1e-6)
+        assertEquals(45.0, result.kfldrl.zAxis[1].first(), 1e-6)
         assertEquals(95.0, result.kfldrl.zAxis[1].last(), 1e-6)
     }
 

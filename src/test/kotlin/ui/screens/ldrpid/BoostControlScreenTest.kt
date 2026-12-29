@@ -179,7 +179,7 @@ class BoostControlScreenTest : Med17ScreenTestBase() {
         val before = tempBinFile.readBytes()
         runComposeUiTest {
             open()
-            onNodeWithTag("ldrpid-use-these-logs").performClick()
+            onNodeWithTag("ldrpid-fixed-duty-run-tick").assertIsOff()
             onNodeWithText("KFLDRL · KFLDIMX").assertExists()
 
             onNodeWithTag("ldrpid-write-kfldimx-tick").performClick()
@@ -263,7 +263,6 @@ class BoostControlScreenTest : Med17ScreenTestBase() {
     fun `at 1100 by 800 in the light theme the write button stays on the page in every writing view`() =
         runDesktopComposeUiTest(width = 1100, height = 800) {
             open(darkTheme = false)
-            onNodeWithTag("ldrpid-use-these-logs").performClick()
             for (view in 0..2) {
                 pick("ldrpid-view-$view")
                 val button = onNodeWithText("Write 2 maps to Rev. 1")

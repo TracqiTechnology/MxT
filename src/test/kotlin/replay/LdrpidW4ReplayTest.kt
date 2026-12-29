@@ -306,20 +306,23 @@ class LdrpidW4ReplayTest {
 
         val linear = cells("ldrpid-linear", ROWS, DRL_COLS)
         val offLine = computed.flatMap { row ->
-            val first = linear[row].first().toDouble()
-            val last = linear[row].last().toDouble()
-            // A measured end of the row is an end of its line.
-            val ends = listOf(0 to first, DRL_COLS - 1 to last).mapNotNull { (col, value) ->
+            val span = rowSpan(pair, row)
+            val lo = span.first
+            val hi = span.last
+            val first = linear[row][lo].toDouble()
+            val last = linear[row][hi].toDouble()
+            // Each logged end of the row's span is an end of its line.
+            val ends = listOf(lo to first, hi to last).mapNotNull { (col, value) ->
                 val text = edits[row to col] ?: expected.measured.find { it.row == row && it.col == col }?.shown
                 if (text == null || text.toDouble() == value) null
                 else "row $row: the line ends at $value psi although $text psi was measured at ${tv[col]} %"
             }
             ends + (0 until DRL_COLS).mapNotNull { col ->
-                val want = lineAt(first, last, tv, col)
+                val want = lineAt(first, last, tv, lo, hi, col)
                 val shown = linear[row][col].toDouble()
                 if (abs(shown - want) <= SHOWN_TOLERANCE) null
                 else "row $row (${expected.rpm[row]} rpm) at ${tv[col]} % duty: shows $shown psi, " +
-                    "the line from $first to $last psi is at ${"%.3f".format(java.util.Locale.ROOT, want)}"
+                    "the line over ${tv[lo]}..${tv[hi]} % ($first..$last psi) is at ${"%.3f".format(java.util.Locale.ROOT, want)}"
             }
         }
         assertNone("$what: linear boost", offLine)
@@ -356,10 +359,11 @@ class LdrpidW4ReplayTest {
      */
     private fun dutyBracket(pair: LdrpidW4.Pair, boost: Boost, row: Int, col: Int): ClosedFloatingPointRange<Double> {
         val tv = tvAxis(pair)
+        val span = rowSpan(pair, row)
         val curve = boost.nonLinear[row]
-        val target = lineAt(boost.linear[row].first(), boost.linear[row].last(), tv, col)
-        val below = curve.indices.lastOrNull { curve[it] < target - SHOWN_TOLERANCE } ?: 0
-        val above = curve.indices.firstOrNull { curve[it] > target + SHOWN_TOLERANCE } ?: curve.lastIndex
+        val target = lineAt(boost.linear[row][span.first], boost.linear[row][span.last], tv, span.first, span.last, col)
+        val below = span.lastOrNull { curve[it] < target - SHOWN_TOLERANCE } ?: span.first
+        val above = span.firstOrNull { curve[it] > target + SHOWN_TOLERANCE } ?: span.last
         return tv[below]..tv[above]
     }
 
@@ -380,14 +384,18 @@ class LdrpidW4ReplayTest {
                     if (shown[row][col] == want) null else "kept row $row col $col: shows ${shown[row][col]}, the BIN holds $want %"
                 }
             } else {
+                val span = rowSpan(pair, row)
                 val duty = shown[row].map(String::toDouble)
                 val ends = listOfNotNull(
-                    "row $row: 0 % duty must stay 0, shows ${duty.first()}".takeIf { duty.first() != 0.0 },
-                    "row $row: the last breakpoint must stay ${tv.last()} %, shows ${duty.last()}"
-                        .takeIf { duty.last() != tv.last() },
                     "row $row falls with boost: $duty".takeIf { duty.zipWithNext().any { (a, b) -> b < a } }
-                )
-                ends + (1 until DRL_COLS - 1).mapNotNull { col ->
+                ) + (0..span.first).mapNotNull { col ->
+                    "row $row col $col below logged span must hold ${tv[span.first]} %, shows ${duty[col]}"
+                        .takeIf { duty[col] != tv[span.first] }
+                } + (span.last until DRL_COLS).mapNotNull { col ->
+                    "row $row col $col above logged span must hold ${tv[span.last]} %, shows ${duty[col]}"
+                        .takeIf { duty[col] != tv[span.last] }
+                }
+                ends + ((span.first + 1) until span.last).mapNotNull { col ->
                     val range = dutyBracket(pair, boost, row, col)
                     if (duty[col] >= range.start - SHOWN_TOLERANCE && duty[col] <= range.endInclusive + SHOWN_TOLERANCE) null
                     else "row $row col $col: shows ${duty[col]} %, the measured curve reaches the line's boost within $range %"
@@ -416,11 +424,14 @@ class LdrpidW4ReplayTest {
                     "kept row $row holds ${written[row]}, stock ${before[row]}".takeIf { written[row] != before[row] }
                 )
             } else {
-                val ends = listOfNotNull(
-                    "row $row word 0 is ${written[row].first()}".takeIf { written[row].first() != 0 },
-                    "row $row last word is ${written[row].last()}, the axis ends at ${tvWords.last()}"
-                        .takeIf { written[row].last() != tvWords.last() }
-                )
+                val span = rowSpan(pair, row)
+                val ends = (0..span.first).mapNotNull { col ->
+                    "row $row word $col is ${written[row][col]}, logged span starts at ${tvWords[span.first]}"
+                        .takeIf { written[row][col] != tvWords[span.first] }
+                } + (span.last until DRL_COLS).mapNotNull { col ->
+                    "row $row word $col is ${written[row][col]}, logged span ends at ${tvWords[span.last]}"
+                        .takeIf { written[row][col] != tvWords[span.last] }
+                }
                 ends + (0 until DRL_COLS).mapNotNull { col -> wordShownAs(row, col, written[row][col], shown[row][col]) }
             }
         }
@@ -450,7 +461,7 @@ class LdrpidW4ReplayTest {
         assertEquals(x.map(::cell), texts("ldrpid-kfldimx-calculated-x-", IMX_COLS), "$what: table load axis")
         assertEquals(expected.rpm.map { it.toString() }, texts("ldrpid-kfldimx-calculated-y-", ROWS), "$what: rpm axis")
         val shown = kfldimxCells()
-        val lastDuty = tvAxis(pair).last()
+        val tv = tvAxis(pair)
         var onLine = 0
         val wrong = (0 until ROWS).flatMap { row ->
             (0 until IMX_COLS).mapNotNull { col ->
@@ -465,12 +476,23 @@ class LdrpidW4ReplayTest {
                         return@mapNotNull "row $row col $col: shows $duty %, the log rows give ${literal.word * DUTY_FACTOR}"
                     }
                 }
-                // The line read backwards, with the room the two shown decimals of its ends leave.
-                val starts = listOf(-0.005, 0.005).map { (boost.linear[row].first() + it) * HPA_PER_PSI }
-                val ends = listOf(-0.005, 0.005).map { (boost.linear[row].last() + it) * HPA_PER_PSI }
+                val span = rowSpan(pair, row)
+                val loDuty = tv[span.first]
+                val hiDuty = tv[span.last]
+                // The line read backwards over the row's logged span, held at the ends.
+                val starts = listOf(-0.005, 0.005).map { (boost.linear[row][span.first] + it) * HPA_PER_PSI }
+                val ends = listOf(-0.005, 0.005).map { (boost.linear[row][span.last] + it) * HPA_PER_PSI }
                 val physicalPressure = x[col] * if (pair.expected.label.contains("5120")) 2.0 else 1.0
+                if (physicalPressure <= starts.min()) {
+                    return@mapNotNull if (abs(duty - loDuty) <= SHOWN_TOLERANCE) null
+                    else "row $row (${expected.rpm[row]} rpm) at ${x[col]} hPa below logged span: shows $duty %, expected $loDuty %"
+                }
+                if (physicalPressure >= ends.max()) {
+                    return@mapNotNull if (abs(duty - hiDuty) <= SHOWN_TOLERANCE) null
+                    else "row $row (${expected.rpm[row]} rpm) at ${x[col]} hPa above logged span: shows $duty %, expected $hiDuty %"
+                }
                 if (physicalPressure <= starts.max() || physicalPressure >= ends.min()) return@mapNotNull null
-                val duties = starts.flatMap { a -> ends.map { b -> lastDuty * (physicalPressure - a) / (b - a) } }
+                val duties = starts.flatMap { a -> ends.map { b -> loDuty + (hiDuty - loDuty) * (physicalPressure - a) / (b - a) } }
                 onLine++
                 if (duty >= duties.min() - SHOWN_TOLERANCE && duty <= duties.max() + SHOWN_TOLERANCE) null
                 else "row $row (${expected.rpm[row]} rpm) at ${x[col]} hPa: shows $duty %, the linearized loop needs " +
@@ -478,7 +500,7 @@ class LdrpidW4ReplayTest {
             }
         }
         assertNone(what, wrong)
-        assertTrue(onLine >= computed.size, "$what: only $onLine computed cells lie on their row's line")
+        assertTrue(onLine >= 1, "$what: no computed cells lie on their row's line")
         return shown
     }
 
@@ -571,9 +593,18 @@ class LdrpidW4ReplayTest {
 
     private fun tvAxis(pair: LdrpidW4.Pair) = pair.expected.tvWords.map { it * DUTY_FACTOR }
 
-    /** The pressure at breakpoint [col] of the straight line from [first] (first breakpoint) to [last]. */
-    private fun lineAt(first: Double, last: Double, tv: List<Double>, col: Int) =
-        first + (last - first) * (tv[col] - tv.first()) / (tv.last() - tv.first())
+    /** The logged duty-column span of [row]. */
+    private fun rowSpan(pair: LdrpidW4.Pair, row: Int): IntRange {
+        val cols = pair.expected.measured.filter { it.row == row }.map { it.col }.sorted()
+        return cols.first()..cols.last()
+    }
+
+    /** The pressure at breakpoint [col] of the straight line over logged span [lo]..[hi], held outside it. */
+    private fun lineAt(first: Double, last: Double, tv: List<Double>, lo: Int, hi: Int, col: Int): Double = when {
+        col <= lo -> first
+        col >= hi -> last
+        else -> first + (last - first) * (tv[col] - tv[lo]) / (tv[hi] - tv[lo])
+    }
 
     /** A table cell: at most two decimals. */
     private fun cell(value: Double): String = DecimalFormat("#.##", java.text.DecimalFormatSymbols(java.util.Locale.ROOT)).format(value)
