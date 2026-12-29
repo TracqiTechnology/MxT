@@ -221,7 +221,13 @@ data class CarSetup(
     val hardware: CarHardware = CarHardware(),
     /** The MAF housing diameter (mm) each MLHFM curve of this car was made for, by the curve's fingerprint. */
     val mlhfmHousingByCurve: Map<String, Double> = emptyMap(),
+    /** The Virtual Dyno settings somebody changed for this car; null while the preset applies. Read [usableDynoProfile]. */
+    @Serializable(with = SavedDynoProfileSerializer::class)
+    val dynoProfile: VehicleDynoProfile? = null,
 )
+
+/** The saved dyno profile, or null when there is none that can be used. */
+val CarSetup.usableDynoProfile: VehicleDynoProfile? get() = dynoProfile?.takeIf { it.usable }
 
 /** Keep [existing]'s three gasoline densities when applying a profile that must not overwrite them. */
 internal fun ConfigurationProfile.withGasolineDensitiesFrom(existing: ConfigurationProfile): ConfigurationProfile = copy(

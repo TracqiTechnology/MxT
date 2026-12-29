@@ -5,6 +5,7 @@ import data.model.EcuPlatform
 import data.project.revLabel
 import domain.model.optimizer.PullSegmenter
 import java.io.File
+import kotlinx.serialization.Serializable
 
 /**
  * Display unit system for the Log Plotter and Virtual Dyno.
@@ -24,6 +25,7 @@ enum class PlotterUnits(val label: String) {
 }
 
 /** Atmospheric correction standard applied to Virtual Dyno wheel power & torque. */
+@Serializable
 enum class DynoCorrectionStandard(val label: String) {
     UNCORRECTED("Uncorrected"),
     SAE_J1349("SAE J1349"),
@@ -46,6 +48,7 @@ enum class SaeDataAvailability(val label: String) {
 }
 
 /** Source of road speed used by the Virtual Dyno road-load equation. */
+@Serializable
 enum class DynoSpeedSource(val label: String) {
     AUTO_GEAR_OR_VSS("Auto (Gearing ↔ VSS)"),
     RPM_AND_GEARING("RPM + Gearing"),
@@ -229,6 +232,7 @@ data class LogTable(
  * estimation. Stores **individual transmission gear ratios** AND **final drive ratio(s)** separately
  * so tuners can enter exact gearbox & diff specs (including dual-final-drive DSG boxes like DQ500).
  */
+@Serializable
 data class VehicleDynoProfile(
     val name: String,
     val curbWeightKg: Double,
@@ -284,6 +288,32 @@ data class VehicleDynoProfile(
     /** Convenience map of overall ratios for all defined gears. */
     val totalGearRatios: Map<Int, Double>
         get() = gearRatios.mapValues { (g, r) -> r * finalDriveForGear(g) }
+
+    /** Why no car has these settings, or null when they can be used. */
+    fun unusableReason(): String? {
+        fun outside(name: String, value: Double, range: ClosedFloatingPointRange<Double>, unit: String = ""): String? =
+            if (value in range) null else "$name must be ${range.start} to ${range.endInclusive}$unit"
+        return outside("Curb weight", curbWeightKg, 500.0..4500.0, " kg")
+            ?: outside("Driver and fuel", occupantCargoKg, 0.0..600.0, " kg")
+            ?: outside("Drag Cd", dragCoefficientCd, 0.15..0.80)
+            ?: outside("Frontal area", frontalAreaM2, 0.8..5.0, " m²")
+            ?: outside("Rolling Crr", rollingResistanceCrr, 0.005..0.05)
+            ?: "Tyre size is not one MxT can read".takeIf { parseTireDiameterMm(tireSizeSpec) == null }
+            ?: outside("Tyre diameter", tireDiameterMm, 400.0..1100.0, " mm")
+            ?: "There must be at least one gear ratio".takeIf { gearRatios.isEmpty() }
+            ?: gearRatios.entries.firstNotNullOfOrNull { (gear, ratio) -> outside("G$gear ratio", ratio, 0.4..6.0) }
+            ?: "Default gear $defaultGear has no gear ratio".takeIf { defaultGear !in gearRatios }
+            ?: outside("Final drive", finalDriveRatio, 1.5..8.0)
+            ?: secondaryFinalDriveRatio?.let { outside("Second final drive", it, 1.5..8.0) }
+            ?: outside("Drivetrain loss", drivetrainLossPct, 0.0..35.0, " %")
+            ?: outside("Rotating inertia factor", rotatingInertiaFactor, 1.0..2.0)
+            ?: outside("Road grade", roadGradePct, -15.0..15.0, " %")
+            ?: outside("Ambient temperature", ambientTempC, -30.0..60.0, " °C")
+            ?: outside("Barometric pressure", baroMbar, 650.0..1150.0, " mbar")
+            ?: "Smoothing must be 0 to 7".takeIf { smoothingLevel !in 0..7 }
+    }
+
+    val usable: Boolean get() = unusableReason() == null
 
     companion object {
         const val KG_TO_LB = 2.20462262185
