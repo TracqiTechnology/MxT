@@ -88,7 +88,7 @@ def run(scale, klaf, cams):
         rl = bilinear(cam_url, RPM_URL, url, c_url, n) * (0.95 * 1013 - bilinear(cam_prg, RPM_PRG, prg, c_prg, n))
         m = rl * kum * n / klaf
         w = interp(KY, [interp(KX, row, n) for row in kz], m)
-        out.append((n, w, int(w / s.get('pct_out', pct))))
+        out.append((n, w, round(w / s.get('pct_out', pct))))
     return out
 
 

@@ -116,7 +116,7 @@ object SharedAxisBatch {
             val newY = hit(def.yAxis)?.let { movedAxis(def, def.yAxis!!, it.axis, it.values, current.yAxis) }
             if (newX == null && newY == null) continue
             // #216: two siblings over the same z storage (KFZW2 and "KFZW2 16") are resampled against differently
-            // scaled axes, so their interpolation fractions differ and a cell near a count boundary truncates one
+            // scaled axes, so their interpolation fractions differ and a cell near a count boundary rounds one
             // count apart. The entry already in the batch writes those bytes (the writer's own rule), so this
             // sibling adds nothing and is left out.
             if (result.drop(1).any { (written, _) ->

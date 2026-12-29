@@ -61,13 +61,13 @@ class SharedAxisConfirmationWriterCheckTest {
         val siblings: List<Pair<TableDefinition, Map3d>>
     )
 
-    /** The KFZW screen's write of "33" over load breakpoint 2 (stock 1152 counts, 27.0006), on the XDF + KP definitions. */
+    /** The KFZW screen's write of "32.9886" over load breakpoint 2 (stock 1152 counts, 27.0006), on the XDF + KP definitions. */
     private fun kfzwLoadWrite(): KfzwLoadWrite {
         val (_, xdfDefs) = XdfParser.parseToList(FileInputStream(XDF))
         val merged = BinParser.mergeDefinitions(xdfDefs, emptyList(), KpHintParser.parseFileDefinitions(KP))
         val parsed = BinParser.parseToList(FileInputStream(BIN), merged)
         val (def, current) = parsed.first { it.first.tableName == "KFZW" && it.first.xAxis?.address == LOAD_AXIS }
-        val primary = def to Map3d(current.xAxis.copyOf().also { it[2] = 33.0 }, current.yAxis, current.zAxis)
+        val primary = def to Map3d(current.xAxis.copyOf().also { it[2] = 32.9886 }, current.yAxis, current.zAxis)
         val impacts = SharedAxisQuery.affectedTables(merged, def, primary.second, current)
         return KfzwLoadWrite(merged, parsed, impacts, primary, SharedAxisWritePlanner.siblingPairs(impacts, parsed))
     }
@@ -91,9 +91,9 @@ class SharedAxisConfirmationWriterCheckTest {
         assertTrue("KFZW2 16" in listed && "KFZW2" in listed, "premise: the KP's KFZW2 16 is listed with KFZW2: $listed")
         val bin = shownBin()
 
-        // Every listed map, each at the one value the user typed: the XDF's maps read 33 as 1407 counts
-        // (33 / 0.023438 = 1407.97, truncated), the KP's "KFZW2 16" as 1408 (33 / 0.0234375). The maps are all in
-        // the batch, so only the writer can tell it holds two counts for the one breakpoint.
+        // Every listed map, each at the one value the user typed: the XDF's maps read 32.9886 as 1407 counts
+        // (32.9886 / 0.023438 = 1407.48, rounded), the KP's "KFZW2 16" as 1408 (32.9886 / 0.0234375 = 1407.51). The
+        // maps are all in the batch, so only the writer can tell it holds two counts for the one breakpoint.
         val refused = listOf(write.primary) + write.siblings.map { (def, current) ->
             def to Map3d(write.primary.second.xAxis, current.yAxis, current.zAxis)
         }

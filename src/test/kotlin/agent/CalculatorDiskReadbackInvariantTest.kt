@@ -268,7 +268,7 @@ class CalculatorDiskReadbackInvariantTest {
                 put("draft_path", matDraft.absolutePath)
             })["ok"]!!.jsonPrimitive.boolean)
 
-            // Pass non-10Nm-aligned 756.0 -> BinWriter storedValue truncates (756.0 / 10.0).toLong() = 75 -> 750.0 Nm
+            // Pass non-10Nm-aligned 756.0 -> BinWriter storedValue rounds (756.0 / 10.0) = 75.6 -> 76 -> 760.0 Nm
             // across ALL 3 scalars (including 0.1 Nm MoX_trqNorm_C, which would otherwise store 756.0 Nm)!
             val res = engine.callTool("mxt_calibrate_med17", buildJsonObject {
                 put("calculator", "kfmiop")
@@ -288,7 +288,7 @@ class CalculatorDiskReadbackInvariantTest {
         val mdnormScalars = matDiskList.filter { it.first.tableName == "Max indexed eng tq for tq normalization" }
         assertEquals(3, mdnormScalars.size, "Expected all 3 synchronized torque-normalization scalars")
         for ((mDef, mMap) in mdnormScalars) {
-            assertEquals(750.0, mMap.zAxis[0][0], 0.1, "Scalar ${mDef.tableDescription} must synchronize to snapped 750.0 Nm (not 756.0 on 0.1 Nm MoX)")
+            assertEquals(760.0, mMap.zAxis[0][0], 0.1, "Scalar ${mDef.tableDescription} must synchronize to snapped 760.0 Nm (not 756.0 on 0.1 Nm MoX)")
         }
         assertTrue(iopDisk.xAxis.last() > 280.0, "Rescaled KFMIOP load axis on disk must exceed 280%: ${iopDisk.xAxis.toList()}")
         assertTrue(iopDisk.zAxis.all { row -> row.all { it in 0.0..100.0 } }, "Scaled KFMIOP Z must fit cleanly within 0..100%")

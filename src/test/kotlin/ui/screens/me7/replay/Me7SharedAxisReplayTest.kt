@@ -73,8 +73,8 @@ class Me7SharedAxisReplayTest : ReplayTestBase() {
         // (me7-raw.txt l.54322, l.130334-130343), inverted; src/test/resources/me7session/derive_me7_session.py.
         // New load axis = proportional stretch keeping the first breakpoint:
         //   new[i] = a0 + (stock[i] − a0)/(stock[10] − a0) × (239.29080013826285 − a0)
-        // Encoded raw u16 (value / 0.023438, snap-or-truncate):
-        private val NEW_AXIS_RAW = intArrayOf(416, 861, 1346, 2601, 3248, 3896, 5150, 6405, 7700, 8954, 10209)
+        // Encoded raw u16 (value / 0.023438, rounded to nearest #452):
+        private val NEW_AXIS_RAW = intArrayOf(416, 861, 1347, 2601, 3249, 3896, 5151, 6405, 7700, 8955, 10210)
 
         // What MapAxis (DecimalFormat "0.00", #187) must display for the computed axis.
         private val NEW_AXIS_DISPLAY =
@@ -83,16 +83,16 @@ class Me7SharedAxisReplayTest : ReplayTestBase() {
         // Hand-pinned resampled KFZWOP rows (engineering, after write quantization):
         // stock row 0 [25.5, 25.5, 19.5, 15.75, 14.25, 12.75, 9.75, 6.75, 5.25, 3.0, 2.25]
         // resampled onto the new breakpoints (linear inside the old 9.75..191.25 %,
-        // truncated to the 0.75 LSB). Changed for #136 (Admiral ruling, edge hold): the
+        // rounded to the nearest 0.75 LSB #452). Changed for #136 (Admiral ruling, edge hold): the
         // new 209.89 and 239.29 % lie past the old end, so columns 9 and 10 hold the
         // old column 10 (row 0: 2.25 held, not extrapolated; row 15: 23.25 held; KFZWOP2 row 0: 4.5 held).
-        private val KFZWOP_ROW0 = doubleArrayOf(25.5, 24.0, 18.75, 14.25, 12.0, 10.5, 6.75, 4.5, 2.25, 2.25, 2.25)
-        private val KFZWOP_ROW15 = doubleArrayOf(46.5, 40.5, 36.0, 31.5, 28.5, 27.75, 27.0, 25.5, 23.25, 23.25, 23.25)
+        private val KFZWOP_ROW0 = doubleArrayOf(25.5, 24.0, 18.75, 14.25, 12.75, 10.5, 6.75, 4.5, 2.25, 2.25, 2.25)
+        private val KFZWOP_ROW15 = doubleArrayOf(46.5, 40.5, 36.0, 31.5, 29.25, 28.5, 27.0, 26.25, 24.0, 23.25, 23.25)
         /** The dialog's wording on a path that resamples the listed maps. */
         private const val RESAMPLED_WORDING = "resampled onto the new breakpoints"
 
         // Stock KFZWOP2 row 0 (`xxd -s 0x114be -l 11`): 33.75 33.75 30 20.25 17.25 12.75 10.5 9.75 8.25 6.75 4.5.
-        private val KFZWOP2_ROW0 = doubleArrayOf(33.75, 32.25, 27.75, 17.25, 12.0, 10.5, 9.75, 7.5, 5.25, 4.5, 4.5)
+        private val KFZWOP2_ROW0 = doubleArrayOf(33.75, 33.0, 27.75, 17.25, 12.75, 11.25, 9.75, 8.25, 5.25, 4.5, 4.5)
     }
 
     private lateinit var stock: ByteArray
@@ -238,7 +238,7 @@ class Me7SharedAxisReplayTest : ReplayTestBase() {
     private fun awaitReparsedNewAxis() {
         workspace.awaitMapList(what = "re-parse with the new load axis") { maps ->
             maps.firstOrNull { it.first.tableName == "KFZWOP" }?.second?.xAxis
-                ?.lastOrNull()?.let { abs(it - 10209 * LOAD_SCALE) < 1e-6 } == true
+                ?.lastOrNull()?.let { abs(it - NEW_AXIS_RAW.last() * LOAD_SCALE) < 1e-6 } == true
         }
     }
 
