@@ -198,10 +198,27 @@ data class CarSetup(
     val mlhfmHousingByCurve: Map<String, Double> = emptyMap(),
 )
 
+/** Keep [existing]'s three gasoline densities when applying a profile that must not overwrite them. */
+internal fun ConfigurationProfile.withGasolineDensitiesFrom(existing: ConfigurationProfile): ConfigurationProfile = copy(
+    primaryFueling = primaryFueling.copy(
+        e0Density = existing.primaryFueling.e0Density,
+        gasolineGramsPerCcm = existing.primaryFueling.gasolineGramsPerCcm,
+    ),
+    openLoopFueling = openLoopFueling.copy(
+        gasolineGramsPerCcm = existing.openLoopFueling.gasolineGramsPerCcm,
+    ),
+)
+
 /** Seed calculator defaults only when creating a new unconfigured MED17 car. */
-internal fun CarSetup.forNewCar(family: EcuPlatform, profileName: String?, stockBin: File? = null): CarSetup {
+internal fun CarSetup.forNewCar(
+    family: EcuPlatform,
+    profileName: String?,
+    stockBin: File? = null,
+    profileSource: String? = null,
+): CarSetup {
     if (family != EcuPlatform.MED17 || settings != null) return this
     if (!profileName.isNullOrBlank() && profileName != Car.NO_PROFILE) {
+        if (profileSource == Car.USER_PROFILE) return this
         val bundled = ProfileCatalog.loadBundledProfiles()
             .firstOrNull { it.name == profileName && it.ecuPlatform == family.name }
             ?: return this

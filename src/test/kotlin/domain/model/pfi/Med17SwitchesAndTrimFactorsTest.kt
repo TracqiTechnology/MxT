@@ -253,16 +253,48 @@ class Med17SwitchesAndTrimFactorsTest {
     }
 
     @Test
-    fun `autoApplyProfileForCar keeps stored gasoline density on existing cars and 0_7135 on new cars`(@TempDir tmp: File) {
+    fun `profile apply keeps stored gasoline densities in all three fields for bundled or auto-apply while user profile brings its own`(@TempDir tmp: File) {
         val store = ProjectStore(tmp)
         val controller = AppProjectController(store)
         try {
             val customer = store.addCustomer("Tuner")
             val dummyBin = File(tmp, "daza.bin").apply { writeBytes(ByteArray(4096)) }
-            val bundledProfile = ProfileCatalog.loadBundledProfiles()
+            val bundledProfile = controller.defaultProfiles.value
                 .first { it.ecuPlatform == EcuPlatform.MED17.name && it.name.contains("DAZA") }
+            val userProfileSameName = bundledProfile.copy(
+                primaryFueling = bundledProfile.primaryFueling.copy(
+                    e0Density = 0.74,
+                    gasolineGramsPerCcm = 0.74,
+                ),
+                openLoopFueling = bundledProfile.openLoopFueling.copy(
+                    gasolineGramsPerCcm = 0.74,
+                ),
+            )
+            val userProfileCustom = userProfileSameName.copy(name = "Tuner Custom E10")
 
-            // Existing car storing 0.755 keeps 0.755 after autoApplyProfileForCar
+            fun assertAllThreeDensities(expected: Double, carId: String, label: String) {
+                val s = store.cars.value.first { it.id == carId }.setup.settings!!
+                assertEquals(expected, s.primaryFueling.e0Density, 1e-6, "$label: primaryFueling.e0Density")
+                assertEquals(expected, s.primaryFueling.gasolineGramsPerCcm, 1e-6, "$label: primaryFueling.gasolineGramsPerCcm")
+                assertEquals(expected, s.openLoopFueling.gasolineGramsPerCcm, 1e-6, "$label: openLoopFueling.gasolineGramsPerCcm")
+            }
+
+            // 1. New MED17 car with bundled profile, auto-applied -> 0.7135 in all three fields
+            val carNew = store.createCar(
+                customerId = customer.id,
+                name = "New DAZA",
+                family = EcuPlatform.MED17,
+                stockBin = dummyBin,
+                definitions = CarDefinitions(),
+                profileName = bundledProfile.name,
+                partNumber = null,
+                profileSource = Car.BUNDLED_PROFILE,
+            )
+            controller.openCar(carNew.id)
+            controller.autoApplyProfileForCar(carNew.id, bundledProfile, emptyList())
+            assertAllThreeDensities(0.7135, carNew.id, "new bundled auto-applied")
+
+            // 2. Existing car with 0.755 -> unchanged on auto-apply AND when bundled profile is picked by hand
             val car755 = store.createCar(
                 customerId = customer.id,
                 name = "Legacy 0.755",
@@ -272,15 +304,22 @@ class Med17SwitchesAndTrimFactorsTest {
                 profileName = bundledProfile.name,
                 partNumber = null,
             )
+            controller.openCar(car755.id)
             controller.updateCarSetup(car755.id) { setup ->
                 val cur = setup.settings ?: bundledProfile
-                setup.copy(settings = cur.copy(primaryFueling = cur.primaryFueling.copy(e0Density = 0.755, gasolineGramsPerCcm = 0.755)))
+                setup.copy(
+                    settings = cur.copy(
+                        primaryFueling = cur.primaryFueling.copy(e0Density = 0.755, gasolineGramsPerCcm = 0.755),
+                        openLoopFueling = cur.openLoopFueling.copy(gasolineGramsPerCcm = 0.755),
+                    ),
+                )
             }
             controller.autoApplyProfileForCar(car755.id, bundledProfile, emptyList())
-            val after755 = store.cars.value.first { it.id == car755.id }
-            assertEquals(0.755, after755.setup.settings?.primaryFueling?.e0Density)
+            assertAllThreeDensities(0.755, car755.id, "existing 0.755 auto-applied")
+            controller.applyProfile(bundledProfile, emptyList())
+            assertAllThreeDensities(0.755, car755.id, "existing 0.755 bundled picked by hand")
 
-            // Existing car storing custom 0.74 keeps 0.74 after autoApplyProfileForCar
+            // 3. Existing car with 0.74 -> unchanged on auto-apply AND when bundled profile is picked by hand
             val car74 = store.createCar(
                 customerId = customer.id,
                 name = "Custom 0.74",
@@ -290,27 +329,67 @@ class Med17SwitchesAndTrimFactorsTest {
                 profileName = bundledProfile.name,
                 partNumber = null,
             )
+            controller.openCar(car74.id)
             controller.updateCarSetup(car74.id) { setup ->
                 val cur = setup.settings ?: bundledProfile
-                setup.copy(settings = cur.copy(primaryFueling = cur.primaryFueling.copy(e0Density = 0.74, gasolineGramsPerCcm = 0.74)))
+                setup.copy(
+                    settings = cur.copy(
+                        primaryFueling = cur.primaryFueling.copy(e0Density = 0.74, gasolineGramsPerCcm = 0.74),
+                        openLoopFueling = cur.openLoopFueling.copy(gasolineGramsPerCcm = 0.74),
+                    ),
+                )
             }
             controller.autoApplyProfileForCar(car74.id, bundledProfile, emptyList())
-            val after74 = store.cars.value.first { it.id == car74.id }
-            assertEquals(0.74, after74.setup.settings?.primaryFueling?.e0Density)
+            assertAllThreeDensities(0.74, car74.id, "existing 0.74 auto-applied")
+            controller.applyProfile(bundledProfile, emptyList())
+            assertAllThreeDensities(0.74, car74.id, "existing 0.74 bundled picked by hand")
 
-            // Newly created MED17 car with bundled profile keeps 0.7135 after autoApplyProfileForCar
-            val carNew = store.createCar(
+            // 4. Tuner's own profile with 0.74 picked by hand -> brings 0.74 to all three fields
+            controller.openCar(carNew.id)
+            controller.applyProfile(userProfileCustom, emptyList())
+            assertAllThreeDensities(0.74, carNew.id, "user profile picked by hand")
+
+            // 5. New car with a tuner's profile named like a bundled one (#331) -> brings tuner's 0.74
+            val carUserSameName = store.createCar(
                 customerId = customer.id,
-                name = "New DAZA",
+                name = "User Profile Same Name",
                 family = EcuPlatform.MED17,
                 stockBin = dummyBin,
                 definitions = CarDefinitions(),
-                profileName = bundledProfile.name,
+                profileName = userProfileSameName.name,
+                partNumber = null,
+                profileSource = Car.USER_PROFILE,
+            )
+            controller.openCar(carUserSameName.id)
+            controller.autoApplyProfileForCar(carUserSameName.id, userProfileSameName, emptyList())
+            assertAllThreeDensities(0.74, carUserSameName.id, "new car with user profile sharing bundled name")
+
+            // 6. ME7 car is unchanged: bundled profile picked by hand applies its own density
+            val bundledMe7 = controller.defaultProfiles.value
+                .first { it.ecuPlatform == EcuPlatform.ME7.name }
+            val carMe7 = store.createCar(
+                customerId = customer.id,
+                name = "ME7 S4",
+                family = EcuPlatform.ME7,
+                stockBin = dummyBin,
+                definitions = CarDefinitions(),
+                profileName = bundledMe7.name,
                 partNumber = null,
             )
-            controller.autoApplyProfileForCar(carNew.id, bundledProfile, emptyList())
-            val afterNew = store.cars.value.first { it.id == carNew.id }
-            assertEquals(0.7135, afterNew.setup.settings?.primaryFueling?.e0Density)
+            controller.openCar(carMe7.id)
+            controller.updateCarSetup(carMe7.id) { setup ->
+                val cur = setup.settings ?: bundledMe7
+                setup.copy(
+                    settings = cur.copy(
+                        primaryFueling = cur.primaryFueling.copy(gasolineGramsPerCcm = 0.74),
+                        openLoopFueling = cur.openLoopFueling.copy(gasolineGramsPerCcm = 0.74),
+                    ),
+                )
+            }
+            controller.applyProfile(bundledMe7, emptyList())
+            val me7Settings = store.cars.value.first { it.id == carMe7.id }.setup.settings!!
+            assertEquals(bundledMe7.primaryFueling.gasolineGramsPerCcm, me7Settings.primaryFueling.gasolineGramsPerCcm, 1e-6)
+            assertEquals(bundledMe7.openLoopFueling.gasolineGramsPerCcm, me7Settings.openLoopFueling.gasolineGramsPerCcm, 1e-6)
         } finally {
             controller.close()
         }
