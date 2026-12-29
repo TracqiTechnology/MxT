@@ -190,13 +190,12 @@ object ThrottleHandoff {
         val steadyHeld = steady?.let { held(log, it.second.yAxis, maxWgdcPercent) }
         val highest = (steadyHeld ?: primaryHeld).ratios.max()
 
-        fun axisOf(table: Pair<TableDefinition, Map3d>) = RescaleAxis.rescaleAxis(table.second.xAxis, highest)
+        fun axisOf(table: Pair<TableDefinition, Map3d>) =
+            snapAxis(table.first.xAxis, RescaleAxis.rescaleAxis(table.second.xAxis, highest))
 
-        // The cells are decided on the calculated breakpoints: the last one is the highest ratio held, and the count
-        // it is stored as may lie just above that.
-        fun snapped(table: Pair<TableDefinition, Map3d>, suggestion: Suggestion) = suggestion.map.let {
-            suggestion.copy(map = Map3d(snapAxis(table.first.xAxis, it.xAxis), it.yAxis, it.zAxis))
-        }
+        // Compared with the breakpoints as the axis stores both: the last breakpoint is the highest ratio held, and
+        // the count it is stored as may lie just above that.
+        fun onAxis(table: Pair<TableDefinition, Map3d>, ratios: Array<Double>) = snapAxis(table.first.xAxis, ratios)
 
         val primaryAxis = axisOf(primary)
         var tipInRows: TipInRows? = null
@@ -206,15 +205,17 @@ object ThrottleHandoff {
             tipInRows = TipInRows(measuredRows(byRow).size, primary.second.yAxis.size, found.size)
             within(primary.second.yAxis, byRow, TipIn::ratio, primaryHeld.ratios)
         }
-        val primaryMap = suggest(primary, primaryAxis, primaryRatios, primaryHeld.unsampled, pspvdkug, smoothRamp, writer)
+        val primaryMap = suggest(
+            primary, primaryAxis, onAxis(primary, primaryRatios), primaryHeld.unsampled, pspvdkug, smoothRamp, writer,
+        )
         val steadyMap = steady?.let { table ->
             val shared = table.first.xAxis?.address == primary.first.xAxis?.address
             suggest(
-                table, if (shared) primaryAxis else axisOf(table), steadyHeld!!.ratios, steadyHeld.unsampled,
+                table, if (shared) primaryAxis else axisOf(table), onAxis(table, steadyHeld!!.ratios), steadyHeld.unsampled,
                 pspvdkug, smoothRamp, writer,
             )
         }
-        return Maps(snapped(primary, primaryMap), steadyMap?.let { snapped(steady, it) }, tipInRows)
+        return Maps(primaryMap, steadyMap, tipInRows)
     }
 
     private const val LIMIT_EPSILON = 1e-9
