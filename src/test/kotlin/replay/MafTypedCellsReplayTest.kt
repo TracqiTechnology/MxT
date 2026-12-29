@@ -6,6 +6,7 @@ import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
 import data.project.draft.DraftCar
 import domain.math.map.Map3d
 import domain.port.BinWriteOutcome
@@ -202,6 +203,71 @@ class MafTypedCellsReplayTest : ReplayTestBase() {
             assertEquals(correction.correctedMlhfm, correction.fitMlhfm, "the logs' own curve is offered")
             assertTrue("MLHFM" in page.vm.changedMaps(state).map { it.first.tableName })
             page.awaitDot(StepStatus.READY)
+        }
+    }
+
+    @Test
+    fun `Reset goes back from a written fit to the logs' own curve, on the page and on the dot`() = withLog { car, stock ->
+        val raw = word(stock, MLHFM + 2 * 205) + 500
+        MafPublicCar.Page(car).use { page ->
+            page.readPickedLogs()
+            page.fit(degree = 4, monotone = false)
+            // One point typed over the fit, and a KFKHFM cell, which this Reset does not concern.
+            page.vm.editMlhfm(Map3d(checkNotNull(page.vm.uiState.value.shownMlhfm)).also { it.zAxis[205][0] = raw * 0.1 })
+            page.vm.editKfkhfm(Map3d(checkNotNull(page.vm.uiState.value.shownKfkhfm)).also { it.zAxis[0][0] = 150 * 0.007813 })
+            assertEquals(BinWriteOutcome.Success, page.write())
+            val draft = checkNotNull(MafPublicCar.draft(car))
+            assertNothingToWrite(page, page.readAgain(draft))
+
+            page.vm.resetMlhfm()
+
+            assertOffersOwnCurve(page, page.vm.uiState.value)
+            page.awaitDot(StepStatus.READY)
+
+            page.openAgain()
+            page.readPickedLogs()
+            assertOffersOwnCurve(page, page.await("the logs are corrected from") {
+                it.proposal.mlmax != null && !it.readingLogs && !it.calculating
+            })
+
+            assertEquals(BinWriteOutcome.Success, page.write())
+            assertNothingToWrite(page, page.readAgain(draft))
+            assertEquals(150, draft.readBytes()[at(0 to 0)].toInt() and 0xFF, "the KFKHFM cell typed before stays")
+        }
+    }
+
+    private fun assertOffersOwnCurve(page: MafPublicCar.Page, state: MafUiState) {
+        val own = checkNotNull(state.correction).correctedMlhfm
+        assertEquals(own, state.shownMlhfm, "the logs' own curve is offered, without the point typed over the fit")
+        assertEquals(own, state.correction?.fitMlhfm, "the chart shows no fit")
+        assertTrue("MLHFM" in page.vm.changedMaps(state).map { it.first.tableName })
+    }
+
+    @Test
+    fun `Reset beside MLHFM is there while a fit is applied, written or not`() = withLog { car, _ ->
+        val nav = NavigationState()
+        runReplayUiTest(size = Size(1440f, 1900f)) {
+            showCarApp(FakeFileChooser(), nav, fixture = car.fixture)
+            runOnUiThread { check(nav.openStep(MAF, "MLHFM")) }
+            waitUntil("the logs produce a page write", timeoutMillis = 30_000) { isBandWriteEnabled("maf-write-band") }
+            onNodeWithTag("mlhfm-reset").assertDoesNotExist()
+
+            onNodeWithTag("maf-fit-mlhfm").performClick()
+            awaitTag("mlhfm-reset")
+            onNodeWithTag("mlhfm-reset").performClick()
+            waitUntil("nothing is left to reset", timeoutMillis = 30_000) {
+                onAllNodes(hasTestTag("mlhfm-reset")).fetchSemanticsNodes().isEmpty()
+            }
+
+            onNodeWithTag("maf-fit-mlhfm").performClick()
+            awaitTag("mlhfm-reset")
+            clickFuelingBandWrite("maf-write-band")
+            waitUntil("the dot says done", timeoutMillis = 30_000) { markUnderTag("step-MAF") == "Written" }
+            assertEquals(false, isBandWriteEnabled("maf-write-band"), "the page offers to write again")
+
+            onNodeWithTag("mlhfm-reset").performClick()
+            waitUntil("the logs' own curve can be written", timeoutMillis = 30_000) { isBandWriteEnabled("maf-write-band") }
+            onNodeWithTag("mlhfm-reset").assertDoesNotExist()
         }
     }
 

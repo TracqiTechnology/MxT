@@ -76,7 +76,9 @@ data class MafInputs(
 )
 
 /** [fit] is the one [correction] has its curve from; null while that is the logs' own. */
-data class MafCalculation(val inputs: MafInputs, val correction: MafCorrection?, val fit: MafFit? = null)
+data class MafCalculation(val inputs: MafInputs, val correction: MafCorrection?, val fit: MafFit? = null) {
+    fun withoutFit() = copy(correction = correction?.let { it.copy(fitMlhfm = it.correctedMlhfm) }, fit = null)
+}
 
 /** Immutable state of the MAF page. */
 data class MafUiState(
@@ -142,6 +144,9 @@ data class MafUiState(
     /** The curve the logs or the new housing propose, with anything typed; null where there is neither. */
     val effectiveMlhfm: Map3d?
         get() = editedMlhfm ?: startingMlhfm ?: correctedMlhfm
+
+    /** The curve proposed is a fit of the logs' own, written or not. */
+    val isFitted: Boolean get() = correctedMlhfm != null && calculation?.fit != null
 
     /** The curve the page shows as the one to write. */
     val shownMlhfm: Map3d? get() = effectiveMlhfm ?: mlhfmPair?.second
@@ -601,7 +606,17 @@ class MafViewModel(
         return null
     }
 
-    fun resetEditedMlhfm() = change { it.copy(editedMlhfm = null).withProposal() }
+    /** Back to the logs' own curve: what was typed over MLHFM and its fit are given up, a written fit too. */
+    fun resetMlhfm() = synchronized(lock) {
+        val state = _uiState.value
+        if (state.isFitted) state.mlhfmPair?.let { typed.forgetFit(state.source(), it.first) }
+        change {
+            it.copy(
+                editedMlhfm = null,
+                calculation = if (it.isFitted) it.calculation?.withoutFit() else it.calculation,
+            ).withProposal()
+        }
+    }
 
     /** Cells typed over KFKHFM. An edit that reaches an axis is not one: the page writes values only. */
     fun editKfkhfm(updated: Map3d) = change { state ->

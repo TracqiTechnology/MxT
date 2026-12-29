@@ -67,6 +67,12 @@ class MafTypedCells {
     /** The fit written last from [source]; null when it was the logs' own curve, or nothing was written from it. */
     fun fit(source: MafProposalSource?): MafFit? = _record.value?.takeIf { it.source == source }?.fit
 
+    /** The fit written from [source] is given up, and with it the cells typed over the [curve] it made. */
+    fun forgetFit(source: MafProposalSource?, curve: TableDefinition) {
+        val record = _record.value?.takeIf { it.source == source && it.fit != null } ?: return
+        _record.value = record.copy(cells = record.cells.filterNot { it.address == curve.zAxis.address }, fit = null)
+    }
+
     /**
      * [proposed] with the typed cells of [definition] left as [file] has them, for as long as the proposal comes from
      * the same [source] and the file still holds what was written.

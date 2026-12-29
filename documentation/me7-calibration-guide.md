@@ -122,40 +122,41 @@ By the groups and steps of the car's rail.
 
 1. Injectors: [Injectors](#injectors)
 2. MAF: [MAF (MLHFM)](#maf-mlhfm)
+3. [Lambda Target](#lambda-target)
 
 **Air Model**
 
-3. MAP Sensor: [Limits & MAP](#limits--map)
-4. [VE Model](#ve-model)
-5. Alpha-N: [WDKUGDN (Throttle Body Choke Point)](#wdkugdn-throttle-body-choke-point)
+4. MAP Sensor: [Limits & MAP](#limits--map)
+5. [VE Model](#ve-model)
+6. Alpha-N: [WDKUGDN (Throttle Body Choke Point)](#wdkugdn-throttle-body-choke-point)
    - [Alpha-N Calibration & Diagnostic Tool](#alpha-n-calibration--diagnostic-tool)
-6. [Displacement](#displacement)
+7. [Displacement](#displacement)
 
 **Torque & Timing**
 
-7. [KFMIOP (Load/Fill to Torque)](#kfmiop-loadfill-to-torque)
-8. [KFMIRL (Torque Request to Load/Fill Request)](#kfmirl-torque-request-to-loadfill-request)
-9. [KFZWOP (Optimal Ignition Timing)](#kfzwop-optimal-ignition-timing)
-10. [KFZW/2 (Ignition Timing)](#kfzw2-ignition-timing)
+8. [KFMIOP (Load/Fill to Torque)](#kfmiop-loadfill-to-torque)
+9. [KFMIRL (Torque Request to Load/Fill Request)](#kfmirl-torque-request-to-loadfill-request)
+10. [KFZWOP (Optimal Ignition Timing)](#kfzwop-optimal-ignition-timing)
+11. [KFZW/2 (Ignition Timing)](#kfzw2-ignition-timing)
 
 **Boost**
 
-11. [Signal Chain](#optimizer)
-12. Boost Request: [PLSOL - Pressure to Load Conversion](#plsol---pressure-to-load-conversion)
-13. Throttle Handoff: [KFVPDKSD (Throttle Transition)](#kfvpdksd-throttle-transition)
-14. Boost Control: [LDRPID (Feed-Forward PID)](#ldrpid-feed-forward-pid)
-15. [Intake Temp](#intake-temp)
+12. [Signal Chain](#optimizer)
+13. Boost Request: [PLSOL - Pressure to Load Conversion](#plsol---pressure-to-load-conversion)
+14. Throttle Handoff: [KFVPDKSD (Throttle Transition)](#kfvpdksd-throttle-transition)
+15. Boost Control: [LDRPID (Feed-Forward PID)](#ldrpid-feed-forward-pid)
+16. [Intake Temp](#intake-temp)
 
 **Engine Speed**
 
-16. [Rev Limit](#rev-limit)
-17. [Idle](#idle)
+17. [Rev Limit](#rev-limit)
+18. [Idle](#idle)
 
 **Drivetrain**
 
-18. [Speed Limit](#speed-limit)
-19. [Wheels & Gears](#wheels--gears)
-20. [Traction](#traction)
+19. [Speed Limit](#speed-limit)
+20. [Wheels & Gears](#wheels--gears)
+21. [Traction](#traction)
 
 ---
 
@@ -375,7 +376,7 @@ Open **Fueling → MAF**. Its views are **MLHFM** (default), **Correction**, and
 
 The header holds both log bars (ME7 and Zeitronix; pick or import with **Import logs into Rev. 0…** or **Change logs**) and the two filters: **Closed loop filter** (minimum throttle angle, minimum RPM, maximum derivative — start with 1) and **Open loop filter** (minimum throttle angle, minimum RPM, minimum points per pull for ME7Logger and Zeitronix, and maximum AFR). Zeitronix logs at 40Hz while ME7Logger typically runs at 20Hz, so adjust your point thresholds accordingly.
 
-The **MLHFM** view shows the chart (`In Rev. <n>`, corrected and fitted curves), the original table beside the editable, paste-able calculated table, the **Correction** card with what each loop asked for, the polynomial degree stepper, **Monotone** and **Fit MLHFM**, the **MAF limits** card and `KFKHFM`. The pinned write band holds the write, which names the maps that change.
+The **MLHFM** view shows the chart (`In Rev. <n>`, corrected and fitted curves), the original table beside the editable, paste-able calculated table, the **Correction** card with what each loop asked for, the polynomial degree stepper, **Monotone** and **Fit MLHFM**, the **MAF limits** card and `KFKHFM`. **Reset** beside the calculated table drops typed points and the fit, also one already written, and goes back to the corrected curve. The pinned write band holds the write, which names the maps that change.
 
 <img src="/documentation/images/maf.png" alt="MAF: the current MLHFM and the corrected one, the two loops' corrections, the airflow limits and KFKHFM" width="800">
 
