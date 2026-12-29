@@ -269,16 +269,13 @@ class ConfigurationViewModel(
     }
 
     fun onLoadProfileFile(file: File) {
-        val message = session.workspace.loadProfileFromFile(file).fold(
-            onSuccess = { profile ->
-                val refusal = session.workspace.applyProfileToCar(profile)
-                if (refusal == null) session.workspace.addUserProfile(profile)
-                refusal ?: "Loaded and applied profile: ${profile.name}"
-            },
-            onFailure = { err ->
-                "Failed to load profile: ${err.message}"
-            }
-        )
+        val message = runCatching {
+            val profile = session.workspace.loadProfileFromFile(file).getOrThrow()
+            session.workspace.loadProfileIntoCar(profile)
+                ?: "Loaded and applied profile: ${profile.name}"
+        }.getOrElse { err ->
+            "Failed to load profile: ${err.message ?: err.javaClass.simpleName}"
+        }
         synchronized(stateLock) {
             _uiState.update { it.copy(profileStatusMessage = message) }
         }

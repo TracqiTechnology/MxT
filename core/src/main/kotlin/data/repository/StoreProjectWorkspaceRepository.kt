@@ -206,6 +206,11 @@ class StoreProjectWorkspaceRepository(
         return controller.applyProfileForCar(carId, profile, calibration.state.value.tableDefinitions)
     }
 
+    override fun loadProfileIntoCar(profile: ConfigurationProfile): String? {
+        val carId = targetCarId() ?: return null
+        return controller.loadProfileForCar(carId, profile, calibration.state.value.tableDefinitions)
+    }
+
     override fun autoApplyProfile(profile: ConfigurationProfile) {
         val carId = targetCarId() ?: return
         controller.autoApplyProfileForCar(carId, profile, calibration.state.value.tableDefinitions)
