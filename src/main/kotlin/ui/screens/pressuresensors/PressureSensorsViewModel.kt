@@ -52,19 +52,19 @@ internal data class PressureSensorsUiState(
     val nothingToWrite: Boolean = false,
 )
 
-/** The file's value as its field shows it, with [atLeast] that many decimals. */
+/** The file's value as its field shows it, with [atLeast] that many decimals unless it is a whole number. */
 internal fun sensorFieldText(
     value: Double,
     constant: PressureSensorConstant,
     type: PressureSensorInterface?,
     atLeast: Int = 0,
 ): String {
-    val usual = when (constant) {
+    val decimals = when (constant) {
         PressureSensorConstant.SensorType -> 0
-        PressureSensorConstant.Factor -> if (type == PressureSensorInterface.Sent) 4 else 2
-        else -> 2
+        PressureSensorConstant.Factor -> maxOf(atLeast, if (type == PressureSensorInterface.Sent) 4 else 2)
+        else -> maxOf(atLeast, 2)
     }
-    return String.format(Locale.ROOT, "%.${maxOf(usual, atLeast)}f", value)
+    return String.format(Locale.ROOT, "%.${decimals}f", value)
 }
 
 internal class PressureSensorsViewModel(private val session: CarSession) : Closeable {
