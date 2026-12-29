@@ -14,8 +14,7 @@ import domain.session.StepStatus
 import domain.session.currentFlow
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.BOOST_CONTROL
-import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.CLOSED_LOOP
-import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.OPEN_LOOP
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.MAF
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.TORQUE_TIMING
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.VE_MODEL
 import replay.FuelingBandTestHelpers.isBandWriteEnabled
@@ -34,8 +33,8 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalTestApi::class)
 class OnCarCorrectionStatusReplayTest : ReplayTestBase() {
     @Test
-    fun `Closed Loop and its MLHFM dot agree when the on-car revision differs from the open revision`() {
-        verify(CLOSED_LOOP, "MLHFM", "cl-write-band", CalibrationMapSlot.MLHFM, "MLHFM", "Fueling differs") {
+    fun `MAF and its MLHFM dot agree when the on-car revision differs from the open revision`() {
+        verify(MAF, "MLHFM", "maf-write-band", CalibrationMapSlot.MLHFM, "MLHFM", "Fueling differs") {
             File(ClosedOpenLoopW8.ME7_LOG)
         }
     }
@@ -67,15 +66,15 @@ class OnCarCorrectionStatusReplayTest : ReplayTestBase() {
     }
 
     @Test
-    fun `Closed Loop and its dot agree for logs of another revision ticked by hand`() {
-        verifyHandPick(CLOSED_LOOP, "MLHFM", "cl-write-band", CalibrationMapSlot.MLHFM, "MLHFM", "Fueling differs",
+    fun `MAF and its dot agree for closed-loop logs of another revision ticked by hand`() {
+        verifyHandPick(MAF, "MLHFM", "maf-write-band", CalibrationMapSlot.MLHFM, "MLHFM", "Fueling differs",
             onCar = { listOf(File(ClosedOpenLoopW8.ME7_LOG)) },
             open = { listOf(File(ClosedOpenLoopW8.ME7_LOG_2)) })
     }
 
     @Test
-    fun `Open Loop and its dot agree for logs of another revision ticked by hand`() {
-        verifyHandPick(OPEN_LOOP, "MLHFM", "ol-write-band", CalibrationMapSlot.MLHFM, "MLHFM", "Fueling differs",
+    fun `MAF and its dot agree for open-loop logs of another revision ticked by hand`() {
+        verifyHandPick(MAF, "MLHFM", "maf-write-band", CalibrationMapSlot.MLHFM, "MLHFM", "Fueling differs",
             onCar = { listOf(File(ClosedOpenLoopW8.OPEN_LOG), File(ClosedOpenLoopW8.AFR_LOG)) },
             open = { listOf(File(ClosedOpenLoopW8.ME7_LOG)) })
     }

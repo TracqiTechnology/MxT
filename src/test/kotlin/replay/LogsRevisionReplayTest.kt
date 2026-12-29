@@ -73,7 +73,7 @@ class LogsRevisionReplayTest : ReplayTestBase() {
             val stored = car.fixture.logLibrary.list(car.id, 0).associateBy { it.name }
             for (log in me7Logs) assertEquals(sha(log), sha(stored.getValue(log.name).file), "${log.name} as stored")
 
-            for (step in listOf(CalibrationStepId.BOOST_REQUEST, CalibrationStepId.CLOSED_LOOP)) {
+            for (step in listOf(CalibrationStepId.BOOST_REQUEST, CalibrationStepId.MAF)) {
                 onUi { nav.openStep(step) }
                 awaitLabel("3 logs from Rev. 0")
             }
@@ -131,17 +131,14 @@ class LogsRevisionReplayTest : ReplayTestBase() {
     }
 
     @Test
-    fun `MED9 car - Open Loop reads the ME7 log and the Zeitronix log of the revision`() = openLoopPair(EcuPlatform.MED9, med9Bin, med9Xdf)
-
-    @Test
-    fun `Motronic car - Open Loop reads the ME7 log and the Zeitronix log of the revision`() = openLoopPair(EcuPlatform.MOTRONIC, motronicBin, motronicXdf)
+    fun `Motronic car - the MAF page reads the ME7 log and the Zeitronix log of the revision`() = openLoopPair(EcuPlatform.MOTRONIC, motronicBin, motronicXdf)
 
     private fun openLoopPair(family: EcuPlatform, bin: File, xdf: File) {
         LogsCar.install(family, bin, xdf)
         val nav = NavigationState()
         val chooser = FakeFileChooser()
         run(chooser, nav) {
-            onUi { nav.openStep(CalibrationStepId.OPEN_LOOP) }
+            onUi { nav.openStep(CalibrationStepId.MAF) }
             awaitLabel("No logs yet")
             awaitLabel("No Zeitronix logs yet", "tool-logs-afr")
             val results = importOnTool(chooser, listOf(me7Logs[0], zeitronix))

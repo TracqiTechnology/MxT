@@ -42,6 +42,12 @@ object CalibrationDefaults {
     // The handoff of December 27 marks these starting values as the designer's own picks: not measurements, kept here so
     // the owner can change them in one place.
 
+    /** How close logged airflow comes to a KFMLDMX cell before the cell is lifted to leave this much above it. */
+    const val MAF_LIMIT_MARGIN = 0.10
+
+    /** Closed-loop rows a KFKHFM cell needs before it moves from the file's value. */
+    const val MAF_KFKHFM_MIN_ROWS = 5
+
     /** NMAXF, the overspeed fault, follows this far above the higher limit when the file's is lower. */
     const val OVERSPEED_FAULT_ABOVE_RPM = 300.0
 
