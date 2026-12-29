@@ -541,6 +541,11 @@ object BinWriter {
      * over the axis it shows (see [isSquareAxisView]), or the count-word view
      * over its axis. Where the written cells are the axis itself (see
      * [cellsAreAxis]), its count-word view is judged as for an axis write.
+     *
+     * Two maps a definition lists over the same cells may each be written: only
+     * one of them can be right for the file, and the tuner picks it. A batch
+     * with both is refused where their bytes differ. A single value inside a
+     * map is still refused: that is a definition of another file.
      */
     private fun validatePartialOverlaps(
         writes: List<Pair<TableDefinition, Map3d>>,
@@ -566,11 +571,13 @@ object BinWriter {
             }
             if (changed.none { it }) continue
             val axisInCells = axes[start]?.takeIf { isZ && cellsAreAxis(region.tableDefinition, it) }
+            val writesMap = isZ && region.tableDefinition.zAxis.let { maxOf(it.rowCount, 1) * maxOf(it.columnCount, 1) > 1 }
             for (def in knownDefinitions) {
                 val defKey = def.tableName to def.zAxis.address
                 if (defKey == regionKey) continue
                 for (storage in storagesOf(def, axes)) {
                     if (storage.byteSize <= 0) continue
+                    if (writesMap && storage.zData != null) continue
                     // Exact alias: same address and same size — allowed.
                     if (storage.address == start && storage.byteSize == region.bytes.size) continue
                     if (isZ && storage.address == start && storage.declaredByteSize == region.bytes.size) continue
