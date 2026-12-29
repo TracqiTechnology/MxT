@@ -315,7 +315,6 @@ class DraftFlowReplayTest : ProjectReplayTest() {
     private fun SkikoComposeUiTest.writeLoadRequest(case: Case, irl: Irl, draft: File) {
         val before = draft.readBytes()
         openStep(CalibrationStepId.TORQUE_TIMING, irl.tab)
-        click("kfmiop-keep")
         val request = "kfmirl-calculated-cell-3-${irl.cols - 1}"
         val typed = "%.2f".format(java.util.Locale.ROOT, text(request).toDouble() + 5)
         editCell(request, typed)

@@ -659,7 +659,6 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
 
                 // ── R2 Step 10: KFLMIRL came with the KFLMIOP write; 540 % typed in at the top, and KFLMIRL written alone ─
                 assertKfmirlFollows("KFLMIRL")
-                click("kfmiop-keep")
                 val irlMapShape = checkNotNull(projectFixture!!.findMap(CalibrationMapSlot.KFMIRL)?.second)
                 val irlRows = irlMapShape.yAxis.size
                 val irlCols = irlMapShape.xAxis.size

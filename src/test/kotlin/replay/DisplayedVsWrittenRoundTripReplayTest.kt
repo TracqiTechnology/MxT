@@ -1,5 +1,6 @@
 package replay
 
+import replay.ComposeInteractions.setMe7MapRange
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 
 import androidx.compose.runtime.CompositionLocalProvider
@@ -305,22 +306,7 @@ class DisplayedVsWrittenRoundTripReplayTest : ProjectReplayTest() {
             assertEquals(13.5, text("kfzw-calculated-cell-1-0").toDouble(), 0.01)
             assertEquals(14.25, text("kfzw-calculated-cell-1-1").toDouble(), 0.01)
 
-            // 1B. Press Cmd+V with garbage on READ-ONLY kfzw-original ->
-            //     must be silently ignored (no validation error shown, cell value untouched!)
-            waitForTag("kfzw-original-cell-0-0")
-            val origBefore = text("kfzw-original-cell-0-0")
-            onNodeWithTag("kfzw-original-cell-0-0").performClick()
-            waitForIdle()
-            clipboard.setText(AnnotatedString("NaN\tcorrupt"))
-            onNodeWithTag("kfzw-original-root").performKeyInput {
-                withKeyDown(Key.MetaLeft) { pressKey(Key.V) }
-            }
-            waitForIdle()
-            assertEquals(origBefore, text("kfzw-original-cell-0-0"), "Read-only table cell must not change on Cmd+V")
-            assertTrue(
-                onAllNodesWithTag("kfzw-original-error").fetchSemanticsNodes().isEmpty(),
-                "Read-only MapTable must ignore Cmd+V without displaying a paste validation error"
-            )
+            onNodeWithTag("kfzw-original-root").assertDoesNotExist()
         }
     }
 
@@ -358,7 +344,7 @@ class DisplayedVsWrittenRoundTripReplayTest : ProjectReplayTest() {
             // ── A. KFMIOP: edit target pressure + editable RPM axis -> displayed output == disk BIN ──
             openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
             waitForTag("kfmiop-target-boost-pressure")
-            typeInto("kfmiop-target-map-pressure", "2550")
+            setMe7MapRange("2550")
             typeInto("kfmiop-target-boost-pressure", "2250")
             val kfmiopDef = assertNotNull(projectFixture!!.findMap(CalibrationMapSlot.KFMIOP)).first
             val kfmiopRows = kfmiopDef.zAxis.rowCount

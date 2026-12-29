@@ -1,5 +1,6 @@
 package replay
 
+import replay.ComposeInteractions.setMe7MapRange
 import androidx.compose.ui.test.hasAnyAncestor
 import replay.ComposeInteractions.clickBandWrite
 import replay.ComposeInteractions.bandWriteButton
@@ -380,7 +381,7 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
 
                 // ── R1 Step 4: KFMIOP Stage 2 (3400/3000 mbar + RPM 7200) ────────
                 openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
-                onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("3400")
+                setMe7MapRange("3400")
                 onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("3000")
                 waitForIdle()
                 editCell("kfmiop-output-y_cell_0_15", "7200")
@@ -448,7 +449,7 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
 
                 // ── R2 Step 8: KFMIOP 900 HP 4.5-bar MAP (4500/4200 mbar + 7000/7600 RPM) ─
                 openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
-                onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("4500")
+                setMe7MapRange("4500")
                 onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("4200")
                 waitForIdle()
                 editCell("kfmiop-output-y_cell_0_14", "7000")
@@ -470,7 +471,6 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
 
                 // ── R2 Step 9: KFMIRL came with the KFMIOP write; one load request typed in, and KFMIRL written alone ─
                 assertKfmirlFollows()
-                click("kfmiop-keep")
                 assertEquals("7600", textUnder("kfmirl-output-y_cell_0_15").toDouble().toInt().toString(), "KFMIRL takes KFMIOP's 7600 rpm")
                 val peakLoadBeforeEdit = grid("kfmirl-calculated", 16, 12)[15][11].toDouble()
                 editCell("kfmirl-calculated-cell-15-11", "390")

@@ -651,10 +651,11 @@ object TunerSession404e {
         return text.joinToString(" ")
     }
 
-    /** The read-only "Current (Analyzed)" fields of the KFLMIOP screen: MAP sensor max, then boost max. */
+    /** The displayed torque targets. At rest they describe the open file and Air Model. */
     fun ComposeUiTest.analyzedPressures(): List<String> =
-        listOf("kfmiop-current-map-pressure", "kfmiop-current-boost-pressure").map { tag ->
-            onNodeWithTag(tag).fetchSemanticsNode().config[SemanticsProperties.Text].joinToString("") { it.text }
+        listOf("kfmiop-target-map-pressure", "kfmiop-target-boost-pressure").map { tag ->
+            val node = onNodeWithTag(tag).fetchSemanticsNode().config
+            node.getOrNull(SemanticsProperties.EditableText)?.text ?: node[SemanticsProperties.Text].joinToString("") { it.text }
         }
 
     /** The editable text of a pressure field. */

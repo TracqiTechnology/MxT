@@ -1,5 +1,6 @@
 package ui.screens.replay
 
+import replay.ComposeInteractions.setMe7MapRange
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
@@ -75,7 +76,7 @@ class ReplayMe7Kfmiop5200Test : Me7RealWiringTestBase() {
         runReplayUiTest {
             setFixtureContent { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFMIOP) }
             waitForIdle()
-            onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("2550")
+            setMe7MapRange("2550")
             onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("5200")
             waitForIdle()
 
@@ -100,7 +101,7 @@ class ReplayMe7Kfmiop5200Test : Me7RealWiringTestBase() {
         runReplayUiTest {
             setFixtureContent { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFMIOP) }
             waitForIdle()
-            onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("5200")
+            setMe7MapRange("5200")
             onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("5200")
             waitForIdle()
 

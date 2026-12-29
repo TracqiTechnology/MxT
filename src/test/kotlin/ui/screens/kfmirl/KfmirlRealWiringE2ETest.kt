@@ -57,6 +57,7 @@ class KfmirlRealWiringE2ETest : KfmirlRealWiringTestBase(
     @Test
     fun `write persists the ECU-style inverse to disk and the re-parse shows it`() = runSkikoComposeUiTest(size = Size(1800f, 1400f)) {
         openKfmirl("KFMIRL")
+        moveARequestRpmBreakpoint()
 
         onNodeWithText("Write KFMIRL to Rev. 1").performClick()
         onNodeWithText("Are you sure you want to write KFMIRL to the binary?").assertExists()
@@ -90,7 +91,7 @@ class KfmirlRealWiringE2ETest : KfmirlRealWiringTestBase(
                 ?.let { abs(it - 8149 * 0.023438) < 0.02 } == true
         }
         waitForIdle()
-        onNodeWithTag("kfmirl-original-cell-0-7").assertTextEquals("191") // not 191.25 — the clamp never reached the disk
-        onNodeWithTag("kfmirl-original-cell-15-3").assertTextEquals("30.38") // 7000 rpm row untouched after the round trip
+        onNodeWithTag("kfmirl-calculated-cell-0-7").assertTextEquals("191") // not 191.25 — the clamp never reached the disk
+        onNodeWithTag("kfmirl-calculated-cell-15-3").assertTextEquals("30.38") // 7000 rpm row untouched after the round trip
     }
 }

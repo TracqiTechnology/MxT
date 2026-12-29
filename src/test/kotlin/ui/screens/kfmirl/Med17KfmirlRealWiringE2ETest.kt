@@ -78,8 +78,9 @@ class Med17KfmirlRealWiringE2ETest : KfmirlRealWiringTestBase(
     @Test
     fun `write persists the ECU-style inverse to disk and the re-parse shows it`() = runSkikoComposeUiTest(size = Size(1800f, 1400f)) {
         openKfmirl("KFLMIRL")
+        moveARequestRpmBreakpoint()
 
-        // Unedited screen: write the calculated map.
+        // The RPM edit makes the inverse ready to write.
         onNodeWithText("Write KFLMIRL to Rev. 1").performClick()
         onNodeWithText("Are you sure you want to write KFLMIRL to the binary?").assertExists()
         onNodeWithText("Yes").performClick()
@@ -112,8 +113,8 @@ class Med17KfmirlRealWiringE2ETest : KfmirlRealWiringTestBase(
                 ?.let { abs(it - writtenLoad) < 1e-6 } == true
         }
         waitForIdle()
-        onNodeWithTag("kfmirl-original-cell-0-13").assertTextEquals("409.41") // preserved past-top survives the round trip
-        onNodeWithTag("kfmirl-original-cell-0-7")
+        onNodeWithTag("kfmirl-calculated-cell-0-13").assertTextEquals("409.41") // preserved past-top survives the round trip
+        onNodeWithTag("kfmirl-calculated-cell-0-7")
             .assertTextEquals(java.text.DecimalFormat("#.##", java.text.DecimalFormatSymbols(java.util.Locale.ROOT)).format(writtenLoad))
     }
 }

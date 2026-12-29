@@ -1,5 +1,6 @@
 package replay
 
+import replay.ComposeInteractions.setMe7MapRange
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 
 import androidx.compose.ui.geometry.Size
@@ -234,23 +235,15 @@ class Me7CornerAndInvalidCasesReplayTest : ProjectReplayTest() {
             val writeBtn = pageWriteMatcher
 
             // Sub-residual-gas pressures (0, -200, 50 mbar where rlsol <= 0) must disable Write!
-            for ((mapP, boostP) in listOf(
-                "0" to "2500",
-                "-200" to "2500",
-                "50" to "2500",
-                "3000" to "0",
-                "3000" to "-100",
-                "3000" to "50",
-                "abc" to "2500"
-            )) {
-                onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement(mapP)
+            setMe7MapRange("3000")
+            for (boostP in listOf("0", "-100", "50", "abc")) {
                 onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement(boostP)
                 waitForIdle()
                 onNode(writeBtn).assertIsNotEnabled()
             }
 
             // Torque overflow: boost (3500 mbar) > MAP sensor (3000 mbar) asks > 100% torque (> 16-bit max 99.998%)
-            onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("3000")
+            setMe7MapRange("3000")
             onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("3500")
             waitForIdle()
             onNode(writeBtn).assertIsNotEnabled()
@@ -261,7 +254,7 @@ class Me7CornerAndInvalidCasesReplayTest : ProjectReplayTest() {
             //   1. Obvious inversion (5500 <= 6000): MapAxis immediately rejects in-UI without committing
             //   2. Quantization collision (6000.1 > 6000 as Double, both round to raw word 24000 at 0.25*X):
             //      MapAxis accepts 6000.1, then BinWriter refuses with "strictly increasing"!
-            onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("3000")
+            setMe7MapRange("3000")
             onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("2500")
             waitForIdle()
             editCell("kfmiop-output-y_cell_0_15", "5500")

@@ -310,22 +310,6 @@ class KfmiopKfmirlKfzwopViewModelTest {
     }
 
     @Test
-    fun `keeping KFMIOP writes KFMIRL alone, from the KFMIOP in the file`(@TempDir tmp: File) = torquePage(tmp) { ttVm, _, writer ->
-        val vm = assertNotNull(ttVm.kfmiop)
-        ttVm.updateDesiredMaxBoostPressure("not a number")
-        assertFalse(vm.uiState.value.canWrite)
-        ttVm.setKeepKfmiop(true)
-        assertEquals(listOf("KFMIRL"), vm.uiState.value.writtenMaps)
-        // The file's 1000 rpm row is 10 + 18 per column over 20, 60, 100 %: 50 % torque is 100 + 4 / 18 x 50 = 111.11 % load.
-        assertEquals(100.0 + 4.0 / 18.0 * 50.0, vm.uiState.value.kfmirl.output!!.zAxis[0][2], 1e-9)
-        ttVm.requestWrite()
-        assertEquals(BinWriteOutcome.Success, ttVm.confirmWrite())
-        assertEquals(listOf("KFMIRL"), writer.names())
-        ttVm.setKeepKfmiop(false)
-        assertEquals(listOf("KFMIOP", "KFMIRL"), vm.uiState.value.writtenMaps)
-    }
-
-    @Test
     fun `without a KFMIRL the page writes KFMIOP alone`(@TempDir tmp: File) = torquePage(tmp) { ttVm, cal, writer ->
         val vm = assertNotNull(ttVm.kfmiop)
         cal.assignSlot(CalibrationMapSlot.KFMIRL, null)
@@ -418,10 +402,9 @@ class KfmiopKfmirlKfzwopViewModelTest {
             ttVm.updateDesiredMaxMapPressure("3000")
             ttVm.updateDesiredMaxBoostPressure("3600")
             ttVm.autoFitMdnorm()
-            ttVm.setKeepKfmiop(true)
-            assertFalse(vm.uiState.value.mdnormChanged, "MDNORM is the scale KFMIOP is in: it stays with it")
-            ttVm.setKeepKfmiop(false)
             assertTrue(vm.uiState.value.mdnormChanged)
+            ttVm.resetTargetToCurrent()
+            assertFalse(vm.uiState.value.mdnormChanged, "Reset Target returns to the file's torque scale")
 
             // Start async MED17 log envelope summary and close CarScope mid-flight -> must cancel cleanly
             vm.syncMed17Logs("rev0:ds1", listOf(File(tmp, "ds1.csv")))

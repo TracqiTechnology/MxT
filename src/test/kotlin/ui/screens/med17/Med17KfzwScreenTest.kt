@@ -104,7 +104,7 @@ class Med17KfzwScreenTest : Med17ScreenTestBase() {
         onNodeWithTag("kfzw-input-x_cell_0_0").assertTextEquals(expectedAxis)
         onNodeWithTag("kfzw-calculated-cell-0-0").assertTextEquals(expectedCell)
         waitForIdle()
-        onNodeWithTag("kfzw-original-cell-0-0").assertTextEquals(expectedCell)
+        onNodeWithTag("kfzw-calculated-cell-0-0").assertTextEquals(expectedCell)
         onNodeWithTag("kfzw-calculated-cell-0-0").assertTextEquals(expectedCell)
     }
 }

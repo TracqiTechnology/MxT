@@ -1,5 +1,6 @@
 package ui.screens.me7.replay
 
+import replay.ComposeInteractions.setMe7MapRange
 import replay.pageWriteButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -216,7 +217,7 @@ class Me7SharedAxisReplayTest : ReplayTestBase() {
     /** Drives the Torque & Timing screen on the KFMIOP pill: type pressures, optionally verify the shown axis, write. */
     private fun driveKfmiopScreen(write: Boolean, verifyDisplayedAxis: Boolean = false) = runReplayUiTest {
         setContent { ProvideSharedCar { TorqueTimingScreen(navState = null, initialPill = TorqueTimingPill.KFMIOP) } }
-        onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement(MAX_MAP_PRESSURE)
+        setMe7MapRange(MAX_MAP_PRESSURE)
         onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement(MAX_BOOST_PRESSURE)
         waitForIdle()
         if (verifyDisplayedAxis) {
@@ -271,7 +272,7 @@ class Me7SharedAxisReplayTest : ReplayTestBase() {
     fun `reverse order - target change puts KFMIOP and KFZWOP in one batch with KFZWOP on KFMIOP axis`() {
         runReplayUiTest {
             setContent { ProvideSharedCar { TorqueTimingScreen(navState = null, initialPill = TorqueTimingPill.KFMIOP) } }
-            onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement(MAX_MAP_PRESSURE)
+            setMe7MapRange(MAX_MAP_PRESSURE)
             onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement(MAX_BOOST_PRESSURE)
             waitForIdle()
 

@@ -559,7 +559,6 @@ class Med17BalazsFeedbackReplayTest : ProjectReplayTest() {
                 boostTexts.any { it.toDoubleOrNull()?.let { v -> v in 5184.0..5188.0 } == true },
                 "KFLMIOP Boost tab must NOT show the old 5186 mbar offset!"
             )
-            onNodeWithTag("torque-timing-mode-tables").performClick()
             waitForIdle()
 
             // Back to the KFLMIOP view, edit RPM 7000 -> 9000 (DO NOT write KFLMIOP yet!)
@@ -582,11 +581,11 @@ class Med17BalazsFeedbackReplayTest : ProjectReplayTest() {
             assertTrue(pageStatus().contains("Written successfully"), "KFLMIOP 5200/5200 write must succeed")
 
             waitUntil(timeoutMillis = WAIT_MS) {
-                onAllNodes(hasTestTag("kfmiop-current-map-pressure") and hasText("5200")).fetchSemanticsNodes().isNotEmpty() &&
-                    onAllNodes(hasTestTag("kfmiop-current-boost-pressure") and hasText("5200")).fetchSemanticsNodes().isNotEmpty()
+                onAllNodes(hasTestTag("kfmiop-target-map-pressure") and hasText("5200")).fetchSemanticsNodes().isNotEmpty() &&
+                    onAllNodes(hasTestTag("kfmiop-target-boost-pressure") and hasText("5200")).fetchSemanticsNodes().isNotEmpty()
             }
-            onNode(hasTestTag("kfmiop-current-map-pressure") and hasText("5200")).assertExists()
-            onNode(hasTestTag("kfmiop-current-boost-pressure") and hasText("5200")).assertExists()
+            onNode(hasTestTag("kfmiop-target-map-pressure") and hasText("5200")).assertExists()
+            onNode(hasTestTag("kfmiop-target-boost-pressure") and hasText("5200")).assertExists()
 
             // D. KFLMIRL is in the file with it
             assertKfmirlFollows("KFLMIRL")
@@ -650,8 +649,8 @@ class Med17BalazsFeedbackReplayTest : ProjectReplayTest() {
                 confirmTorqueWrite(PrivateTestData.file(XDF_404E)) { r1.readBytes() }
                 assertTrue(pageStatus().contains("Written successfully"), "$label: KFLMIOP write failed: ${pageStatus()}")
                 waitUntil(timeoutMillis = WAIT_MS) {
-                    onAllNodes(hasTestTag("kfmiop-current-map-pressure") and hasText("5200")).fetchSemanticsNodes().isNotEmpty() &&
-                        onAllNodes(hasTestTag("kfmiop-current-boost-pressure") and hasText("5200")).fetchSemanticsNodes().isNotEmpty()
+                    onAllNodes(hasTestTag("kfmiop-target-map-pressure") and hasText("5200")).fetchSemanticsNodes().isNotEmpty() &&
+                        onAllNodes(hasTestTag("kfmiop-target-boost-pressure") and hasText("5200")).fetchSemanticsNodes().isNotEmpty()
                 }
 
                 assertKfmirlFollows("KFLMIRL")

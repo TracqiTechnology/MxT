@@ -838,17 +838,13 @@ The pattern is clear: once you exceed what the stock 2.5 bar MAP sensor can meas
 
 All torque and timing maps share the unified **Torque & Timing** page with one pinned write band at the bottom:
 
-* On opening, **Target (Desired)** starts at the file's **Current (Analyzed)** values so zero maps are queued until you act on one. Stored profile defaults do not dirty `KFMIOP` automatically.
-* Entering a new target MAP sensor or boost limit scales `KFMIOP`, `KFMIRL`, `KFMDS` (× scale), `MDNORM` (÷ scale, capped at 1270 Nm), `KFMRES`, `KFMRESK`, `KFDMDARO`, `KFDMDADP`, `KFMI_UM`, `KFZWOP`/`KFZWOP2`, `KFZW_UM`, and `KFZW`/`KFZW2` together in **one atomic write** (`Write N maps to Rev. <n>`).
-* Editing only `KFZW` or `KFZWOP` cells writes only the changed map (plus `KFZW_UM` when `KFZWOP` moves); `KFMIOP` and both its axes stay byte-identical. Tick **Keep KFMIOP as it is** after entering a target to take back any propagated timing axes and leave `KFMIOP` unchanged.
-* Use the **Charts** toggle inside the **KFMIOP** pill to inspect boost curves and deltas (`PSI` / `mbar abs`), replacing the former **Boost** and **Boost Comparison** tabs.
+* Set the ME7 sensor range in **Air Model → MAP Sensor**. **MAP Sensor Max** here shows that range. With the existing sensor or an empty range, KFMIOP keeps its file scale.
+* A new sensor range marks **Torque & Timing** ready. Writing the MAP transfer line in Air Model leaves the torque maps queued here until you write them. Set **Boost Pressure Max** here if you also want to change the boost limit.
+* The write band lists the maps that will change together, including the torque scale, the monitor copy, and any timing maps whose axes move. **Reset Target** takes back edits to the targets and the axes that followed them.
+* Type into **KFMIOP** to change an optimum torque value. **KFMIRL** recalculates the load requests at the affected engine speed. Use **Reset** above the grid to clear its hand edits.
 * The **Torque Monitor** pill sits after the divider on the right with a red dot whenever `KFMI_UM`, `KFMIZUFIL`, `KFMIZUOF`, or `KFZW_UM` differs from the file.
 
-<img src="/documentation/images/workflow/me7-calibration.png" alt="KFMIOP / KFMIRL: the analyzed calibration, the target, and the current table beside the rescaled one" width="800">
-
-<img src="/documentation/images/kfmiop_boost.png" alt="KFMIOP, Boost Comparison: the boost each torque cell stands for, before and after" width="800">
-
-Note that KFMIOP also produces axes for KFMIOP, KFZWOP, and KFZW so you can scale your ignition timing correctly.
+<img src="/documentation/images/workflow/me7-calibration.png" alt="Torque and Timing with the Air Model sensor range, a boost target, and the proposed KFMIOP grid" width="800">
 
 #### Torque Monitor
 
@@ -856,7 +852,11 @@ ME7 works the engine's torque out twice. The second time it uses `KFMI_UM`, a co
 
 A rescale puts KFMIOP on a new torque scale. If `KFMI_UM` stays on the old one, the monitor reads more torque than the engine is asked for. At full pedal nothing happens, because the monitor allows 99.6 % there. At part throttle the tolerance is mostly 12 %. Worked out from the stock 551M's maps, with LDRXN raised in proportion, a rescale for a 4 bar sensor uses it up around 40 % pedal and 1500 to 2000 rpm; one for 3.5 bar does not.
 
-The **Torque Monitor** tab compares three maps with the file as it is now, so it also finds what an older tune left behind. Each has its own write button:
+The **KFMIOP** pill shows the proposed **KFMI_UM** when it needs to catch up. The write band includes it automatically when KFMIOP moves the load axis or the monitor copy is behind. Enable **Torque Monitor** in the write band to review and edit **KFMIZUOF** in the same write.
+
+<img src="/documentation/images/kfmiop_monitor_follower.png" alt="Proposed KFMI_UM and editable KFMIZUOF below KFMIOP with Torque Monitor enabled" width="800">
+
+Open the **Torque Monitor** pill for checks against the file and separate writes:
 
 | Map | What MxT checks |
 |---|---|
@@ -885,7 +885,7 @@ KFMIRL is the inverse of KFMIOP. It exists entirely as a lookup optimization —
 
 This means KFMIRL is mechanically derived from KFMIOP. If you change KFMIOP, you must regenerate KFMIRL or the ECU's torque-to-load conversion won't match its load-to-torque conversion. ME7 will notice this inconsistency and it will not be subtle about letting you know. That is why both maps are pills of the **Torque & Timing** page and share its one write.
 
-<img src="/documentation/images/kfmirl.png" alt="KFMIRL: the original map beside the one inverted from the rescaled KFMIOP" width="800">
+<img src="/documentation/images/kfmirl.png" alt="KFMIRL load requests calculated from KFMIOP" width="800">
 
 #### Algorithm
 
@@ -893,10 +893,9 @@ Inverts the input for the output. That's it. It's a matrix inversion, not a pers
 
 #### Usage
 
-* Open the **KFMIRL** pill of the **Torque & Timing** page. **KFMIRL (Calculated)** is the inverse of the KFMIOP on the page; check it against **KFMIRL (Original)**
-* To ask for another load at a torque request, type it into **KFMIRL (Calculated)**. **Reset** goes back to the inverse. A later KFMIOP write works KFMIRL out afresh, so do this last
-* The RPM axis follows KFMIOP's. Type a breakpoint to change it
-* The write band writes KFMIRL with KFMIOP. Tick **Keep KFMIOP as it is** to write KFMIRL alone, for example to put right a tune whose KFMIRL was never regenerated
+* Open **KFMIRL** to see load requests calculated from KFMIOP. Type a different load request to update KFMIOP at the affected engine speed.
+* The grid marks hand edits and **Reset** clears them. Changing a target or breakpoint clears hand edits on both torque tables.
+* The RPM axis follows KFMIOP's. Type a breakpoint to change it.
 
 ---
 
@@ -923,9 +922,9 @@ If you extrapolate ignition timing and flash it without checking, you deserve wh
 
 KFZWOP, KFZWOP2, KFZW, KFZW2, and Knock all live on the unified **Torque & Timing** page with one pinned write band.
 
-* Changing **Target (Desired)** puts `KFMIOP`, `KFZWOP`, and `KFZW` on the new load axis together and commits them in one atomic batch. Hand-editing an axis shared with `KFMIOP` resamples `KFMIOP` (and updates `KFMI_UM`) in the same batch.
+* Changing a target moves the timing maps that can follow the new load axis and writes them with `KFMIOP`. Hand-editing an axis shared with `KFMIOP` resamples `KFMIOP` and updates `KFMI_UM` in the same batch.
 * Editing only `KFZWOP` cells writes `KFZWOP` (and `KFZW_UM` when it follows) and leaves `KFMIOP` untouched.
-* **KFZWOP (Original)** sits beside **KFZWOP (Calculated, Editable)** with changed cells ringed. Type or paste to edit, **Reset** to revert, or toggle **Charts** for delta heatmaps, load slices, and contours.
+* Type or paste into the KFZWOP grid to edit its proposed values. Use **Reset** to clear the hand edits.
 * **KFZWOP2** is optimal timing with the intake cam switched. The ECU blends the two maps by the cam factor `fnwue`, so an edit usually belongs in both.
 
 #### Torque Monitor and Optimal Timing
@@ -938,7 +937,7 @@ The torque monitor works torque out with an optimal timing map of its own, `KFZW
 
 Same story as KFZWOP — if you modified KFMIRL/KFMIOP, you need to extend KFZW/2 to cover the new load range. KFZW defines the *actual* ignition timing map (as opposed to KFZWOP's *optimal* timing), so the same warnings about extrapolation apply — arguably more so, since KFZW is what the ECU actually fires the spark plugs with.
 
-<img src="/documentation/images/kfzw.png" alt="KFZW: the original map beside the one rescaled to the new load axis" width="800">
+<img src="/documentation/images/kfzw.png" alt="KFZW proposed timing on the selected load and RPM breakpoints" width="800">
 
 #### Algorithm
 
@@ -950,7 +949,7 @@ The input KFZW/2 is extrapolated to the input KFZW/2 x-axis range (engine load f
 
 * Pick the **KFZW** or **KFZW2** pill on the **Torque & Timing** page. KFZW is used with the intake cam at rest, KFZW2 with it switched, and the ECU blends them by `fnwue`. They share their axes: moving one moves both
 * The page reads the map from the BIN and takes its new load axis from KFMIOP; edit the load and RPM axes if you need other breakpoints
-* **KFZW (Original)** is the map in the file and **KFZW (Calculated, Editable)** the one that is written. Type or paste into it to change the timing. **Reset** takes back what you typed. **Charts** shows both
+* Type or paste into the KFZW grid to change the proposed timing. **Reset** takes back what you typed.
 * A cell you typed keeps its load and RPM when you move an axis afterwards. MxT says how many cells are past the original axis range, and whether they were extrapolated or hold the edge value
 * **Write KFZW to Rev. 1**
 
@@ -988,8 +987,8 @@ for the step behind each link:
 | VE | **VE Model** | KFPBRK |
 
 Each card says how many WOT rows were on target, and the link to work on is marked **Fix first**. **Show rows** draws what
-was counted, requested against actual over engine speed. A card opens its step. Following the Torque card takes the KFMIOP
-the logs ask for to Torque & Timing, where **Take back** returns the page to its own.
+was counted, requested against actual over engine speed. The Torque card opens **Torque & Timing** with that page's own proposal.
+Use the Signal Chain write band to write the KFMIOP proposal calculated from the logs.
 
 The load target is the file's **LDRXN** at each engine speed. It is not typed. A warning appears only for what the logs
 reached: MAF sensor, MAF voltage, injectors, turbo, MAP sensor, throttle body, boost ceiling or a lean wideband.

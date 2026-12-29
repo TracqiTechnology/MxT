@@ -1,5 +1,6 @@
 package ui.screens.replay
 
+import replay.ComposeInteractions.setMe7MapRange
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTextReplacement
 import replay.clickPageWrite
@@ -62,7 +63,7 @@ class ReplayMe7KfzwAxisSyncTest : Me7RealWiringTestBase() {
                 }
             }
             // KFMIOP is in the same write: the sensor target scales the torque reference so that KFMIOP can be encoded.
-            onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("2550")
+            setMe7MapRange("2550")
             typeKfmiopTargetBoost("2550")
 
             screen = 1

@@ -6,9 +6,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
@@ -22,13 +20,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import domain.math.map.Map3d
-import ui.components.ChartSeries
-import ui.components.HeatmapChart
-import ui.components.LineChart
+import domain.math.CellEdits
+import ui.components.MapCellCommit
 import ui.components.MapPickerDialog
-import ui.components.OriginalAndCalculated
-import ui.components.SideBySideTables
-import ui.components.TimingCharts
+import ui.components.MapTable
+import ui.components.TypedCellActions
 import ui.components.tq.Plate
 import ui.components.tq.TqButtonSize
 import ui.components.tq.TqOutlineButton
@@ -39,33 +35,10 @@ import ui.screens.kfzw.KfzwNotices
 import ui.screens.kfzw.KfzwTargetMaxLoadRow
 import ui.screens.kfzw.SwitchMapList
 import ui.screens.kfzwop.KfzwopNotices
+import ui.theme.MxtDimens
 import ui.theme.TqTheme
 import kotlin.math.abs
 
-private enum class BoostDisplayUnit(val label: String) {
-    PSI("PSI"),
-    MBAR("mbar abs");
-
-    fun convert(psi: Double): Double = when (this) {
-        PSI -> psi
-        MBAR -> psi / 0.0145038 + 1013.0
-    }
-
-    fun convertMap(map: Map3d): Map3d {
-        if (this == PSI) return map
-        val newZ = Array(map.zAxis.size) { r ->
-            Array(map.zAxis[r].size) { c -> convert(map.zAxis[r][c]) }
-        }
-        return Map3d(map.xAxis, map.yAxis, newZ)
-    }
-
-    fun convertPoints(points: List<Pair<Double, Double>>): List<Pair<Double, Double>> =
-        if (this == PSI) points else points.map { (rpm, psi) -> rpm to convert(psi) }
-}
-
-/**
- * Per-pill Tables / Charts content inside the active map [Plate] of [TorqueTimingScreen].
- */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun TorqueTimingMapContent(
@@ -87,28 +60,21 @@ internal fun TorqueTimingMapContent(
 
     Plate(
         modifier = Modifier.fillMaxWidth().testTag("torque-timing-map-plate"),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(18.dp),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(MxtDimens.space4),
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            // Controls row: Tables / Charts toggle, optional MED17 sub-pickers, and Select Map.
+        Column(verticalArrangement = Arrangement.spacedBy(MxtDimens.space3)) {
+            // Optional MED17 sub-pickers and the map definition.
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(MxtDimens.space2),
                 itemVerticalAlignment = Alignment.CenterVertically,
             ) {
                 FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(MxtDimens.space3),
+                    verticalArrangement = Arrangement.spacedBy(MxtDimens.space2),
                     itemVerticalAlignment = Alignment.CenterVertically,
                 ) {
-                    TqSegmented(
-                        options = TorqueTimingViewMode.entries,
-                        selected = state.viewMode,
-                        onSelect = vm::selectViewMode,
-                        label = { it.label },
-                        optionTag = { "torque-timing-mode-${it.name.lowercase()}" },
-                    )
                     // MED17 4-mode KFZWOP picker
                     if (state.activePill == TorqueTimingPill.KFZWOP && state.kfzwopState.hasDualInjectionVariants) {
                         val modes = state.kfzwopState.med17Variants.filter { it.second != null }
@@ -151,7 +117,7 @@ internal fun TorqueTimingMapContent(
                     }
                 }
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(MxtDimens.space3),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
@@ -182,7 +148,7 @@ internal fun TorqueTimingMapContent(
                 when (state.activePill) {
                     TorqueTimingPill.KFMIOP -> {
                         KfmiopNotices(state.kfmiopState, onApplyRpmAxis = vm::applyKfmirlRpmAxisToKfmiop)
-                        KfmiopPillContent(state)
+                        KfmiopPillContent(state, vm)
                     }
                     TorqueTimingPill.KFMIRL -> {
                         KfmirlNotices(
@@ -199,117 +165,66 @@ internal fun TorqueTimingMapContent(
                     TorqueTimingPill.KNOCK, TorqueTimingPill.TORQUE_MONITOR -> Unit
                 }
             }
+            if (state.activePill == TorqueTimingPill.KFMIOP) TorqueMonitorTables(state, vm)
         }
     }
 }
 
 @Composable
-private fun KfmiopPillContent(state: TorqueTimingUiState) {
+private fun KfmiopPillContent(state: TorqueTimingUiState, vm: TorqueTimingViewModel) {
     val iop = state.kfmiopState
-    if (state.viewMode == TorqueTimingViewMode.TABLES) {
-        if (iop.isScalar) {
-            SideBySideTables(
-                inputLabel = "${state.kfmiopLabel} (Original)",
-                inputMap = iop.normalizedKfmiop,
-                outputLabel = "${state.kfmiopLabel} (Calculated)",
-                outputMap = iop.scalarOutputMap,
-                tag = "kfmiop",
-                modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp),
-            )
-        } else {
-            SideBySideTables(
-                inputLabel = "${state.kfmiopLabel} (Original)",
-                inputMap = iop.normalizedKfmiop,
-                outputLabel = "${state.kfmiopLabel} (Calculated)",
-                outputMap = iop.finalOutputKfmiop,
-                tag = "kfmiop",
-                modifier = Modifier.fillMaxWidth().heightIn(min = 360.dp),
+    if (iop.isScalar) {
+        val scalar = iop.scalarOutputMap?.zAxis?.firstOrNull()?.firstOrNull()
+        if (scalar != null) {
+            val map = Map3d(arrayOf(0.0), arrayOf(0.0), arrayOf(arrayOf(scalar)))
+            TorqueMapTable(
+                name = "Max Load", map = map, original = null, tag = "kfmiop", prefix = "kfmiop-output",
+                onEdited = { vm.updateEditedScalarValue(it.zAxis[0][0].toString()) },
             )
         }
     } else {
-        // Boost charts live exclusively under KFMIOP -> Charts (Boost / Boost Comparison tabs removed).
-        var unit by remember { mutableStateOf(BoostDisplayUnit.PSI) }
-        val colors = TqTheme.colors
-        val currentPoints = remember(iop.currentPeakBoost, unit) { unit.convertPoints(iop.currentPeakBoost) }
-        val targetPoints = remember(iop.targetPeakBoost, unit) { unit.convertPoints(iop.targetPeakBoost) }
-        val inputBoost = remember(iop.kfmiopResult?.inputBoost, unit) { iop.kfmiopResult?.inputBoost?.let(unit::convertMap) }
-        val outputBoost = remember(iop.finalOutputBoost, unit) { iop.finalOutputBoost?.let(unit::convertMap) }
+        TorqueMapTable(
+            name = "${state.kfmiopLabel} · % torque",
+            map = iop.writableKfmiop,
+            original = iop.normalizedKfmiop,
+            tag = "kfmiop",
+            prefix = "kfmiop-output",
+            edits = iop.kfmiopEdits,
+            onCommitted = { vm.kfmiop?.commitKfmiopCells(it) },
+            onReset = if (iop.kfmiopEdits != null) ({ vm.kfmiop?.resetKfmiopCells() }) else null,
+        )
+    }
+}
 
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                TqSegmented(
-                    options = BoostDisplayUnit.entries,
-                    selected = unit,
-                    onSelect = { unit = it },
-                    label = { it.label },
-                    optionTag = { "kfmiop-boost-unit-${it.name.lowercase()}" },
-                )
-            }
-            SideBySideTables(
-                inputLabel = "Boost (Current) — ${unit.label}",
-                inputMap = inputBoost,
-                outputLabel = "Boost (Rescaled) — ${unit.label}",
-                outputMap = outputBoost ?: iop.kfmiopResult?.outputBoost?.let(unit::convertMap),
-                tag = "kfmiop",
-                modifier = Modifier.fillMaxWidth().heightIn(min = 360.dp),
-            )
-            LineChart(
-                series = listOfNotNull(
-                    currentPoints.takeIf { it.isNotEmpty() }?.let {
-                        ChartSeries(name = "Current", points = it, color = colors.text2, strokeWidth = 2f)
-                    },
-                    targetPoints.takeIf { it.isNotEmpty() }?.let {
-                        ChartSeries(name = "Target", points = it, color = colors.amber, strokeWidth = 2.5f)
-                    },
-                ),
-                title = "Peak Boost vs RPM (${unit.label})",
-                xAxisLabel = "RPM",
-                yAxisLabel = unit.label,
-                modifier = Modifier.fillMaxWidth().height(280.dp).testTag("kfmiop-boost-chart"),
-            )
-            if (inputBoost != null && outputBoost != null) {
-                HeatmapChart(
-                    originalMap = inputBoost,
-                    calculatedMap = outputBoost,
-                    title = "Boost Delta (${unit.label})",
-                    modifier = Modifier.fillMaxWidth().height(260.dp).testTag("kfmiop-boost-heatmap"),
-                )
-            }
-        }
+@Composable
+private fun TorqueMonitorTables(state: TorqueTimingUiState, vm: TorqueTimingViewModel) {
+    listOfNotNull(state.kfmiUmPreview, state.kfmizuofPreview).forEach { monitor ->
+        val tag = "torque-monitor-${monitor.map.name.lowercase()}"
+        val edits = state.monitorEdits[monitor.map]
+        TorqueMapTable(
+            name = monitor.map.name,
+            map = monitor.proposed,
+            original = monitor.current,
+            tag = tag,
+            edits = edits,
+            onEdited = { vm.editMonitorCells(monitor.map, it) },
+            onReset = edits?.let { { vm.editMonitorCells(monitor.map, null) } },
+        )
     }
 }
 
 @Composable
 private fun KfmirlPillContent(state: TorqueTimingUiState, vm: TorqueTimingViewModel) {
-    val kfmirl = state.kfmiopState.kfmirl
-    if (state.viewMode == TorqueTimingViewMode.TABLES) {
-        val original = kfmirl.pair?.second
-        val output = kfmirl.output
-        OriginalAndCalculated(
-            name = state.kfmirlLabel,
-            original = original,
-            calculated = output,
-            onEdited = { vm.kfmiop?.updateKfmirlLoads(it) },
-            onReset = if (kfmirl.edits != null) ({ vm.kfmiop?.resetKfmirlLoads() }) else null,
-            tag = "kfmirl",
-            ringed = cellChangedPredicate(original, output),
-            modifier = Modifier.fillMaxWidth().heightIn(min = 360.dp),
-        )
-    } else {
-        TimingCharts(
-            originalMap = kfmirl.pair?.second,
-            calculatedMap = kfmirl.output,
-            heatmapTitle = "${state.kfmirlLabel} Delta",
-            sliceTitle = "${state.kfmirlLabel} Load vs RPM",
-            sliceYLabel = "Load (%)",
-            contourTitle = "${state.kfmirlLabel} Contours",
-            modifier = Modifier.fillMaxWidth().height(420.dp),
-        )
-    }
+    val irl = state.kfmiopState.kfmirl
+    TorqueMapTable(
+        name = "${state.kfmirlLabel} · % load",
+        original = irl.original,
+        map = irl.output,
+        tag = "kfmirl",
+        edits = irl.edits,
+        onCommitted = { vm.kfmiop?.commitKfmirlCells(it) },
+        onReset = if (irl.edits != null) ({ vm.kfmiop?.resetKfmirlLoads() }) else null,
+    )
 }
 
 @Composable
@@ -326,45 +241,36 @@ private fun KfzwopPillContent(state: TorqueTimingUiState, vm: TorqueTimingViewMo
         onApplyXAxis = vm::applyKfmiopLoadAxisToKfzwop,
         onApplyYAxis = vm::applyKfmiopRpmAxisToKfzwop,
     )
-    if (state.viewMode == TorqueTimingViewMode.TABLES) {
-        OriginalAndCalculated(
-            name = name,
-            original = original,
-            calculated = output,
-            onEdited = {
-                vm.kfzwop?.showSwitched(switched)
-                vm.kfzwop?.updateCalculated(it)
-            },
-            onReset = if (isEdited) ({
-                vm.kfzwop?.showSwitched(switched)
-                vm.kfzwop?.resetShown()
-            }) else null,
-            onMapPasted = {
-                vm.kfzwop?.showSwitched(switched)
-                vm.kfzwop?.pasteMap(it)
-            },
-            tag = if (switched) "kfzwop2" else "kfzwop",
-            ringed = cellChangedPredicate(original, output),
-            modifier = Modifier.fillMaxWidth().heightIn(min = 360.dp),
-        )
-    } else {
-        TimingCharts(
-            originalMap = original,
-            calculatedMap = output,
-            modifier = Modifier.fillMaxWidth().height(420.dp),
-        )
-    }
+    TorqueMapTable(
+        name = "$name · ° crank",
+        original = original,
+        map = output,
+        edits = if (switched) op.switched?.edits else op.edits,
+        onEdited = {
+            vm.kfzwop?.showSwitched(switched)
+            vm.kfzwop?.updateCalculated(it)
+        },
+        onReset = if (isEdited) ({
+            vm.kfzwop?.showSwitched(switched)
+            vm.kfzwop?.resetShown()
+        }) else null,
+        onMapPasted = {
+            vm.kfzwop?.showSwitched(switched)
+            vm.kfzwop?.pasteMap(it)
+        },
+        tag = if (switched) "kfzwop2" else "kfzwop",
+    )
 }
 
 @Composable
 private fun KfzwPillContent(state: TorqueTimingUiState, vm: TorqueTimingViewModel, switched: Boolean) {
     val zw = state.kfzwState
     val useMulti = !switched && zw.useMultiSwitchMode
+    val switchDefinition = zw.switchMaps.getOrNull(zw.activeSwitchIndex)?.second?.first
     val name = when {
         switched -> "KFZW2"
         useMulti -> {
-            val rawName = zw.switchMaps.getOrNull(zw.activeSwitchIndex)?.second?.first?.tableName.orEmpty()
-            val match = Regex("""(Gasoline|Ethanol)\s+(\d+)""", RegexOption.IGNORE_CASE).find(rawName)
+            val match = Regex("""(Gasoline|Ethanol)\s+(\d+)""", RegexOption.IGNORE_CASE).find(switchDefinition?.tableName.orEmpty())
             if (match != null) "KFZW ${match.groupValues[1]} ${match.groupValues[2]}" else "KFZW"
         }
         else -> "KFZW"
@@ -384,6 +290,11 @@ private fun KfzwPillContent(state: TorqueTimingUiState, vm: TorqueTimingViewMode
         useMulti -> zw.activeSwitchIsEdited
         else -> zw.edits != null || zw.source != zw.originalKfzw
     }
+    val edits = when {
+        switched -> zw.switched?.edits
+        useMulti -> vm.activeKfzwSwitchEdits(zw, switchDefinition)
+        else -> zw.edits
+    }
 
     KfzwNotices(
         state = zw,
@@ -391,45 +302,72 @@ private fun KfzwPillContent(state: TorqueTimingUiState, vm: TorqueTimingViewMode
         onApplyXAxis = vm::applyKfmiopLoadAxisToKfzw,
         onApplyYAxis = vm::applyKfmiopRpmAxisToKfzw,
     )
-    if (state.viewMode == TorqueTimingViewMode.TABLES) {
-        OriginalAndCalculated(
-            name = name,
-            original = original,
-            calculated = output,
-            onEdited = {
-                if (useMulti) {
-                    vm.kfzw?.updateSwitchCalculated(it)
-                } else {
-                    vm.kfzw?.showSwitched(switched)
-                    vm.kfzw?.updateSingleCalculated(it)
-                }
-            },
-            onReset = if (isEdited) ({
-                if (useMulti) {
-                    vm.kfzw?.resetSwitch()
-                } else {
-                    vm.kfzw?.showSwitched(switched)
-                    vm.kfzw?.resetSingle()
-                }
-            }) else null,
-            onMapPasted = {
-                if (useMulti) {
-                    vm.kfzw?.pasteSwitchMap(it)
-                } else {
-                    vm.kfzw?.showSwitched(switched)
-                    vm.kfzw?.pasteSingleMap(it)
-                }
-            },
-            tag = if (switched) "kfzw2" else "kfzw",
-            ringed = cellChangedPredicate(original, output),
-            modifier = Modifier.fillMaxWidth().heightIn(min = 360.dp),
+    TorqueMapTable(
+        name = "$name · ° crank",
+        original = original,
+        map = output,
+        edits = edits,
+        onEdited = {
+            if (useMulti) {
+                vm.kfzw?.updateSwitchCalculated(it)
+            } else {
+                vm.kfzw?.showSwitched(switched)
+                vm.kfzw?.updateSingleCalculated(it)
+            }
+        },
+        onReset = if (isEdited) ({
+            if (useMulti) {
+                vm.kfzw?.resetSwitch()
+            } else {
+                vm.kfzw?.showSwitched(switched)
+                vm.kfzw?.resetSingle()
+            }
+        }) else null,
+        onMapPasted = {
+            if (useMulti) {
+                vm.kfzw?.pasteSwitchMap(it)
+            } else {
+                vm.kfzw?.showSwitched(switched)
+                vm.kfzw?.pasteSingleMap(it)
+            }
+        },
+        tag = if (switched) "kfzw2" else "kfzw",
+    )
+}
+
+@Composable
+private fun TorqueMapTable(
+    name: String,
+    map: Map3d?,
+    original: Map3d?,
+    tag: String,
+    prefix: String = "$tag-calculated",
+    edits: CellEdits? = null,
+    onEdited: ((Map3d) -> Unit)? = null,
+    onCommitted: ((List<MapCellCommit>) -> Unit)? = null,
+    onReset: (() -> Unit)? = null,
+    onMapPasted: ((Map3d) -> String?)? = null,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(name, style = TqTheme.typography.titleCard, color = TqTheme.colors.text)
+        TypedCellActions(edits?.count ?: 0, tag, onReset)
+    }
+    if (map != null) {
+        MapTable(
+            map = map,
+            onMapChanged = onEdited,
+            onCellsCommitted = onCommitted,
+            onMapPasted = onMapPasted,
+            testTagPrefix = prefix,
+            typed = edits?.let { it::isTyped },
+            ringed = cellChangedPredicate(original, map),
         )
     } else {
-        TimingCharts(
-            originalMap = original,
-            calculatedMap = output,
-            modifier = Modifier.fillMaxWidth().height(420.dp),
-        )
+        Text("No data", style = TqTheme.typography.bodySmall, color = TqTheme.colors.text2)
     }
 }
 
@@ -450,8 +388,8 @@ private fun KfzwModeRow(state: TorqueTimingUiState, vm: TorqueTimingViewModel) {
     }
     FlowRow(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(MxtDimens.space3),
+        verticalArrangement = Arrangement.spacedBy(MxtDimens.space2),
         itemVerticalAlignment = Alignment.CenterVertically,
     ) {
         if (zw.canToggleMultiSwitch) {
@@ -522,7 +460,7 @@ internal fun MissingMapEmptyState(
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(MxtDimens.space3),
         ) {
             Text(
                 text = "$mapLabel is not in this definition",

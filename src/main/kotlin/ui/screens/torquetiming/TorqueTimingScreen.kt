@@ -1,22 +1,17 @@
 package ui.screens.torquetiming
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -29,6 +24,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import data.project.draft.WriteTarget
 import di.rememberTorqueTimingViewModel
@@ -54,23 +51,21 @@ import ui.components.tq.StatusDot
 import ui.components.tq.StatusKind
 import ui.components.tq.TqButtonSize
 import ui.components.tq.TqChip
-import ui.components.tq.TqLink
 import ui.components.tq.TqOutlineButton
 import ui.components.tq.TqPillField
 import ui.components.tq.TqPrimaryButton
 import ui.components.tq.TqSegmented
+import ui.components.tq.TqSwitch
 import ui.components.tq.TqViewPills
 import ui.components.writeQuestion
 import ui.navigation.CarSection
 import ui.navigation.LocalNavigationState
 import ui.navigation.NavigationState
 import ui.screens.kfmiop.ClearWrittenMonitors
-import ui.screens.kfmiop.KfmiopUiMapper
 import ui.screens.kfzw.toWriteStatus
-import ui.screens.kfmiop.KfmiopHandoff
-import ui.screens.kfmiop.keptRowsText
 import ui.screens.logs.LogTool
 import ui.screens.logs.rememberToolLogs
+import ui.theme.MxtDimens
 import ui.theme.TqTheme
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -117,12 +112,6 @@ fun TorqueTimingScreen(
     val med17Logs = if (state.kfmiopState.usesAdaptiveVeModel) rememberToolLogs(LogTool.PLSOL) else null
     LaunchedEffect(med17Logs?.signature) {
         vm.kfmiop?.syncMed17Logs(med17Logs?.signature, med17Logs?.files.orEmpty())
-    }
-
-    // Signal Chain's KFMIOP goes when its logs change, wherever that was done.
-    val chainLogs = if (state.kfmiopState.handoff != null) rememberToolLogs(LogTool.OPTIMIZER) else null
-    LaunchedEffect(chainLogs?.selection, state.kfmiopState.handoff) {
-        chainLogs?.let { vm.onSignalChainLogs(it.selection) }
     }
 
     // Load knock retard logs for the Knock pill (and table overlays).
@@ -272,6 +261,7 @@ fun TorqueTimingScreen(
                     state.kfzwState.activeKnockTarget != null && !state.kfzwState.knockIsRead),
                 onWriteBatch = { vm.requestWrite(writeTarget) },
                 onWriteMonitor = { pendingMonitorWrite = it to writeTarget },
+                onIncludeTorqueMonitor = vm::setIncludeTorqueMonitor,
                 onKnockMarginChange = { vm.kfzw?.setKnockMarginFactor(it) },
                 onPickKnockSwitches = { vm.kfzw?.pickKnockSwitches(it) },
                 onSetKnockAllSwitches = { vm.kfzw?.setKnockAllSwitches(it) },
@@ -319,10 +309,6 @@ fun TorqueTimingScreen(
                 })
             }
 
-            state.kfmiopState.handoff?.takeIf { state.kfmiopState.handedOver && state.activePill != TorqueTimingPill.KNOCK }?.let {
-                SignalChainKfmiopNotice(it, state.kfmiopState.mapLabel, onTakeBack = vm::takeBackSignalChainKfmiop)
-            }
-
             // Active Pill Content
             when (state.activePill) {
                 TorqueTimingPill.KNOCK -> TorqueTimingKnockView(
@@ -356,23 +342,6 @@ private fun pillFromViewLabel(view: String?, state: TorqueTimingUiState): Torque
 
 /** Says that the calculated KFMIOP is Signal Chain's, and which rows it could not raise. */
 @OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun SignalChainKfmiopNotice(handoff: KfmiopHandoff, mapLabel: String, onTakeBack: () -> Unit) {
-    FlowRow(
-        modifier = Modifier.fillMaxWidth().testTag("torque-timing-from-signal-chain"),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-        itemVerticalAlignment = Alignment.CenterVertically,
-    ) {
-        Kicker("From Signal Chain")
-        keptRowsText(handoff, mapLabel)?.let {
-            Text(it, style = TqTheme.typography.bodyMedium, color = TqTheme.colors.warn,
-                modifier = Modifier.testTag("torque-timing-kept-rows"))
-        }
-        TqLink("Take back", onClick = onTakeBack, modifier = Modifier.testTag("torque-timing-take-back"))
-    }
-}
-
 /** Names the monitoring maps that do not fit the file: KFMI_UM left behind cuts fuel at part throttle. */
 @Composable
 private fun MonitorMismatchNotice(page: String, off: List<MonitorTable>, onShow: () -> Unit) {
@@ -400,174 +369,92 @@ private fun TargetAndAxesPlate(
 ) {
     val colors = TqTheme.colors
     val iop = state.kfmiopState
-    val analyzedResult = iop.kfmiopResult
-    val isScalar = iop.isScalar
-    val currentMapText = analyzedResult?.let { KfmiopUiMapper.analyzedPressureText(it.maxMapSensorPressure) }.orEmpty()
-    val currentBoostText = analyzedResult?.let { KfmiopUiMapper.analyzedPressureText(it.maxBoostPressure) }.orEmpty()
-    val currentScalarText = if (iop.currentScalarValue > 0.0) String.format(Locale.ROOT, "%.1f", iop.currentScalarValue) else "—"
-    val currentMdnormText = iop.currentMdnormNm?.let(KfmiopUiMapper::formatMdnorm) ?: "—"
+    val canEditPressure = iop.kfmiopMapConfigured && iop.platformWriteBlockedReason == null
 
     Plate(
         modifier = Modifier.fillMaxWidth().testTag("torque-timing-top-plate"),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(18.dp),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(MxtDimens.space4),
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(MxtDimens.space2)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(24.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                // Left column: Current (Analyzed)
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Kicker("Current (Analyzed)")
-                        if (iop.hack5120) {
-                            TqChip("5120", ChipKind.Warn, small = true, modifier = Modifier.testTag("kfmiop-5120-badge"))
-                        }
-                    }
-                    if (isScalar) {
-                        AnalyzedValueRow("Max Load", currentScalarText, "%")
-                        AnalyzedValueRow("Boost Pressure Max (absolute)", currentBoostText, "mbar")
-                    } else {
-                        AnalyzedValueRow("MAP Sensor Max", currentMapText, "mbar", "kfmiop-current-map-pressure")
-                        AnalyzedValueRow("Boost Pressure Max", currentBoostText, "mbar", "kfmiop-current-boost-pressure")
-                    }
-                    if (iop.supportsMdnormScaling && iop.mdnormPair != null) {
-                        AnalyzedValueRow("MDNORM", currentMdnormText, "Nm")
-                    }
+                Row(horizontalArrangement = Arrangement.spacedBy(MxtDimens.space2), verticalAlignment = Alignment.CenterVertically) {
+                    Kicker("Target")
+                    if (iop.hack5120) TqChip("5120", ChipKind.Warn, small = true, modifier = Modifier.testTag("kfmiop-5120-badge"))
                 }
+                if (iop.userActedOnKfmiop) {
+                    TqOutlineButton(
+                        text = "Reset Target",
+                        onClick = vm::resetTargetToCurrent,
+                        size = TqButtonSize.SMALL,
+                        modifier = Modifier.testTag("torque-timing-reset-target"),
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(MxtDimens.space4),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (iop.isScalar) {
+                    TargetFieldRow(
+                        label = "Max Load", value = iop.editedScalarValue, unit = "%",
+                        onValueChange = vm::updateEditedScalarValue, tag = "kfmiop-scalar-value", enabled = canEditPressure,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TargetFieldRow(
+                        label = "Boost Pressure Max (absolute)", value = iop.scalarBoostPressureInput, unit = "mbar",
+                        onValueChange = { vm.kfmiop?.updateScalarBoostPressureInput(it) }, tag = "kfmiop-scalar-boost-input",
+                        enabled = iop.kfmiopMapConfigured, modifier = Modifier.weight(1f),
+                    )
+                    iop.suggestedScalarLoad?.let { suggested ->
+                        TqOutlineButton(
+                            text = "Use ${String.format(Locale.ROOT, "%.1f", suggested)}%",
+                            onClick = vm::applySuggestedScalarLoad,
+                            size = TqButtonSize.SMALL,
+                            modifier = Modifier.testTag("kfmiop-scalar-use-suggested"),
+                        )
+                    }
+                } else {
+                    if (iop.mapSensorFromAirModel) {
+                        ReadOnlyTarget(
+                            label = "MAP Sensor Max", value = iop.desiredMaxMapPressure.ifBlank { "—" }, unit = "mbar",
+                            tag = "kfmiop-target-map-pressure", modifier = Modifier.weight(1f),
+                        )
+                    } else {
+                        TargetFieldRow(
+                            label = "MAP Sensor Max", value = iop.desiredMaxMapPressure, unit = "mbar",
+                            onValueChange = vm::updateDesiredMaxMapPressure, tag = "kfmiop-target-map-pressure",
+                            enabled = canEditPressure, modifier = Modifier.weight(1f),
+                        )
+                    }
+                    TargetFieldRow(
+                        label = "Boost Pressure Max", value = iop.desiredMaxBoostPressure, unit = "mbar",
+                        onValueChange = vm::updateDesiredMaxBoostPressure, tag = "kfmiop-target-boost-pressure",
+                        enabled = canEditPressure, modifier = Modifier.weight(1f),
+                    )
+                }
+            }
 
-                // Vertical hairline divider
-                Box(
-                    modifier = Modifier
-                        .width(1.dp)
-                        .height(if (iop.supportsMdnormScaling && iop.mdnormPair != null) 128.dp else 88.dp)
-                        .background(colors.line),
+            if (iop.supportsMdnormScaling && iop.mdnormPair != null) {
+                TargetFieldRow(
+                    label = "MDNORM", value = iop.targetMdnormText, unit = "Nm",
+                    onValueChange = vm::updateTargetMdnormText, tag = "kfmiop-target-mdnorm", enabled = true,
+                    modifier = Modifier.widthIn(max = MxtDimens.sizeContentForm),
+                    trailing = if (iop.needsHigherMdnorm && iop.recommendedMdnormNm > (iop.currentMdnormNm ?: 0.0) + 0.5) {
+                        {
+                            TqOutlineButton(
+                                text = "Auto-fit (${iop.recommendedMdnormNm.roundToInt()} Nm)",
+                                onClick = vm::autoFitMdnorm,
+                                size = TqButtonSize.SMALL,
+                                modifier = Modifier.testTag("kfmiop-mdnorm-autofit"),
+                            )
+                        }
+                    } else null,
                 )
-
-                // Right column: Target (Desired)
-                Column(
-                    modifier = Modifier.weight(1.2f),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    // Wraps at narrow widths, where the button and the checkbox do not fit beside the heading.
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        itemVerticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Kicker("Target (Desired)")
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            if (iop.userActedOnKfmiop && !iop.keepKfmiop) {
-                                TqOutlineButton(
-                                    text = "Reset Target",
-                                    onClick = vm::resetTargetToCurrent,
-                                    size = TqButtonSize.SMALL,
-                                    modifier = Modifier.testTag("torque-timing-reset-target"),
-                                )
-                            }
-                            if (!isScalar && iop.kfmiopPair != null) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                ) {
-                                    Checkbox(
-                                        checked = iop.keepKfmiop,
-                                        onCheckedChange = vm::setKeepKfmiop,
-                                        colors = CheckboxDefaults.colors(
-                                            checkedColor = colors.violet,
-                                            uncheckedColor = colors.text3,
-                                            checkmarkColor = colors.bg,
-                                        ),
-                                        modifier = Modifier.testTag("kfmiop-keep"),
-                                    )
-                                    Text(
-                                        text = "Keep ${state.kfmiopLabel} as it is",
-                                        style = TqTheme.typography.bodySmall,
-                                        color = colors.text,
-                                        maxLines = 1,
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    if (isScalar) {
-                        TargetFieldRow(
-                            label = "Max Load",
-                            value = iop.editedScalarValue,
-                            unit = "%",
-                            onValueChange = vm::updateEditedScalarValue,
-                            tag = "kfmiop-scalar-value",
-                            enabled = iop.kfmiopMapConfigured && iop.platformWriteBlockedReason == null,
-                            trailing = iop.suggestedScalarLoad?.let { sug ->
-                                {
-                                    TqOutlineButton(
-                                        text = "Use ${String.format(Locale.ROOT, "%.1f", sug)}%",
-                                        onClick = vm::applySuggestedScalarLoad,
-                                        size = TqButtonSize.SMALL,
-                                        modifier = Modifier.testTag("kfmiop-scalar-use-suggested"),
-                                    )
-                                }
-                            },
-                        )
-                        TargetFieldRow(
-                            label = "Boost Pressure Max (absolute)",
-                            value = iop.scalarBoostPressureInput,
-                            unit = "mbar",
-                            onValueChange = { vm.kfmiop?.updateScalarBoostPressureInput(it) },
-                            tag = "kfmiop-scalar-boost-input",
-                            enabled = iop.kfmiopMapConfigured,
-                        )
-                    } else {
-                        TargetFieldRow(
-                            label = "MAP Sensor Max",
-                            value = iop.desiredMaxMapPressure,
-                            unit = "mbar",
-                            onValueChange = vm::updateDesiredMaxMapPressure,
-                            tag = "kfmiop-target-map-pressure",
-                            enabled = !iop.keepKfmiop && iop.kfmiopMapConfigured && iop.platformWriteBlockedReason == null,
-                        )
-                        TargetFieldRow(
-                            label = "Boost Pressure Max",
-                            value = iop.desiredMaxBoostPressure,
-                            unit = "mbar",
-                            onValueChange = vm::updateDesiredMaxBoostPressure,
-                            tag = "kfmiop-target-boost-pressure",
-                            enabled = !iop.keepKfmiop && iop.kfmiopMapConfigured && iop.platformWriteBlockedReason == null,
-                        )
-                    }
-
-                    if (iop.supportsMdnormScaling && iop.mdnormPair != null) {
-                        TargetFieldRow(
-                            label = "MDNORM",
-                            value = iop.targetMdnormText,
-                            unit = "Nm",
-                            onValueChange = vm::updateTargetMdnormText,
-                            tag = "kfmiop-target-mdnorm",
-                            enabled = !iop.keepKfmiop,
-                            trailing = if (iop.needsHigherMdnorm && iop.recommendedMdnormNm > (iop.currentMdnormNm ?: 0.0) + 0.5) {
-                                {
-                                    TqOutlineButton(
-                                        text = "Auto-fit (${iop.recommendedMdnormNm.roundToInt()} Nm)",
-                                        onClick = vm::autoFitMdnorm,
-                                        size = TqButtonSize.SMALL,
-                                        modifier = Modifier.testTag("kfmiop-mdnorm-autofit"),
-                                    )
-                                }
-                            } else null,
-                        )
-                    }
-                }
             }
 
             // MED17 PLSOL model toggle & WOT log envelope actions (when available).
@@ -655,7 +542,7 @@ private fun TargetAndAxesPlate(
                     text = loadAxisLabel,
                     style = TqTheme.typography.bodySmall,
                     color = colors.text2,
-                    modifier = Modifier.width(160.dp),
+                    modifier = Modifier.width(MxtDimens.sizeInputSm * 4),
                 )
                 if (loadAxisValues.isNotEmpty()) {
                     Box(modifier = Modifier.weight(1f)) {
@@ -685,7 +572,7 @@ private fun TargetAndAxesPlate(
                     text = "RPM Axis (Editable)",
                     style = TqTheme.typography.bodySmall,
                     color = colors.text2,
-                    modifier = Modifier.width(160.dp),
+                    modifier = Modifier.width(MxtDimens.sizeInputSm * 4),
                 )
                 if (rpmAxisValues.isNotEmpty()) {
                     Box(modifier = Modifier.weight(1f)) {
@@ -738,10 +625,10 @@ private fun activeLoadAxisSpec(state: TorqueTimingUiState): Triple<String, Array
             Triple("Load Axis (Editable)", axis, axis.isNotEmpty())
         }
         TorqueTimingPill.KFMIOP, TorqueTimingPill.TORQUE_MONITOR, TorqueTimingPill.KNOCK -> {
-            val axis = state.kfmiopState.finalOutputKfmiop?.xAxis
+            val axis = state.kfmiopState.typedLoadAxis ?: state.kfmiopState.finalOutputKfmiop?.xAxis
                 ?: state.kfmiopState.normalizedKfmiop?.xAxis
                 ?: emptyArray()
-            Triple("Load Axis", axis, false)
+            Triple("Load Axis", axis, state.activePill == TorqueTimingPill.KFMIOP && axis.isNotEmpty())
         }
     }
 
@@ -763,23 +650,23 @@ private fun activeRpmAxisValues(state: TorqueTimingUiState): Array<Double> =
     }
 
 @Composable
-private fun AnalyzedValueRow(label: String, value: String, unit: String, tag: String? = null) {
+private fun ReadOnlyTarget(label: String, value: String, unit: String, tag: String, modifier: Modifier = Modifier) {
     val colors = TqTheme.colors
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier,
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Text(text = label, style = TqTheme.typography.bodyMedium, color = colors.text2)
         Row(
             verticalAlignment = Alignment.Bottom,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(MxtDimens.space2),
         ) {
             Text(
                 text = value,
                 style = TqTheme.typography.monoNumbers,
                 color = colors.text,
-                modifier = if (tag == null) Modifier else Modifier.testTag(tag),
+                modifier = Modifier.testTag(tag),
             )
             Text(text = unit, style = TqTheme.typography.bodySmall, color = colors.text3)
         }
@@ -794,13 +681,14 @@ private fun TargetFieldRow(
     onValueChange: (String) -> Unit,
     tag: String,
     enabled: Boolean,
+    modifier: Modifier = Modifier,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val colors = TqTheme.colors
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier,
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(MxtDimens.space2),
     ) {
         Text(
             text = label,
@@ -814,13 +702,13 @@ private fun TargetFieldRow(
             onValueChange = onValueChange,
             enabled = enabled,
             singleLine = true,
-            modifier = Modifier.widthIn(min = 110.dp, max = 140.dp).testTag(tag),
+            modifier = Modifier.width(MxtDimens.sizeInputSm * 3).testTag(tag),
         )
         Text(
             text = unit,
             style = TqTheme.typography.bodySmall,
             color = colors.text3,
-            modifier = Modifier.width(36.dp),
+            modifier = Modifier.width(MxtDimens.sizeInputSm),
         )
     }
 }
@@ -832,6 +720,7 @@ private fun TorqueTimingWriteBand(
     knockPending: Boolean,
     onWriteBatch: () -> Unit,
     onWriteMonitor: (MonitorTable) -> Unit,
+    onIncludeTorqueMonitor: (Boolean) -> Unit,
     onKnockMarginChange: (Double) -> Unit,
     onPickKnockSwitches: (Set<Int>) -> Unit,
     onSetKnockAllSwitches: (Boolean) -> Unit,
@@ -918,6 +807,18 @@ private fun TorqueTimingWriteBand(
                     reason = batch.refusal,
                     status = status.takeIf { below == null },
                     onWrite = onWriteBatch,
+                    controls = {
+                        if (state.canIncludeTorqueMonitor) {
+                            Text("Torque Monitor", style = TqTheme.typography.bodySmall, color = TqTheme.colors.text2)
+                            TqSwitch(
+                                checked = state.includeTorqueMonitor,
+                                onCheckedChange = onIncludeTorqueMonitor,
+                                modifier = Modifier.testTag("torque-monitor-include-offset").semantics {
+                                    contentDescription = "Torque Monitor, KFMIZUOF"
+                                },
+                            )
+                        }
+                    },
                 )
                 below?.let { WriteStatusLine(it, Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp)) }
             }

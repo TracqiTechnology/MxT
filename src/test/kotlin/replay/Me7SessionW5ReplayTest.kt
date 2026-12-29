@@ -1,5 +1,6 @@
 package replay
 
+import replay.ComposeInteractions.setMe7MapRange
 import java.io.File
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 
@@ -257,24 +258,10 @@ class Me7SessionW5ReplayTest {
 
     // ── KFMIOP ────────────────────────────────────────────────────────────
 
-    /** The peak of the Boost tab's [prefix] table in mbar absolute; returns to the KFMIOP view. */
-    private fun ComposeUiTest.peakBoost(prefix: String, label: String): Double {
-        openView("Charts")
-        onNode(hasText("mbar abs") and hasClickAction()).performClick()
-        waitForIdle()
-        assertTrue(allTexts().any { it == label }, "'$label' table is not shown")
-        val peak = grid(prefix, 16, 11).flatten().maxOf { it.toDouble() }
-        onNodeWithTag("torque-timing-mode-tables").performClick()
-        waitForIdle()
-        openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
-        return peak
-    }
-
     private fun ComposeUiTest.assertCurrentKfmiop(what: String, image: ByteArray) {
-        assertMapTable("$what: KFMIOP input", "kfmiop-input", Me7SessionW5.IOP, image)
+        assertMapTable("$what: KFMIOP input", "kfmiop-output", Me7SessionW5.IOP, image)
         assertEquals(ANALYZED_AFTER_WRITE, analyzedPressures(), "$what: analyzed pressures")
-        val peak = peakBoost("kfmiop-input", "Boost (Current) — mbar abs")
-        assertTrue(abs(peak - 2500) <= 1, "$what: Boost (Current) peaks at $peak mbar")
+        assertClose("$what: shown maximum load", doubleArrayOf(Me7SessionW5.IOP.x.decode(image).last()), axisTexts("kfmiop-shared-x", 11).takeLast(1), 0.01)
     }
 
     /**
@@ -304,15 +291,14 @@ class Me7SessionW5ReplayTest {
         openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
         val selected = s.fixture.findMap(CalibrationMapSlot.KFMIOP)?.first ?: fail("$pair: no KFMIOP selected")
         assertEquals(iop.z.at, selected.zAxis.address, "$pair: KFMIOP selected")
-        assertMapTable("$pair: stock KFMIOP input", "kfmiop-input", iop, pre)
+        assertMapTable("$pair: stock KFMIOP input", "kfmiop-output", iop, pre)
 
-        onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("3000")
+        setMe7MapRange("3000")
         onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("2500")
         waitForIdle()
         editCell("kfmiop-output-y_cell_0_15", "7000")
         assertTrue(allTexts().contains(KFMIOP_PAST), "$pair: rpm extrapolation notice: ${allTexts().filter { "cells" in it }}")
-        val rescaledPeak = peakBoost("kfmiop-output", "Boost (Rescaled) — mbar abs")
-        assertTrue(abs(rescaledPeak - 2500) <= 1, "$pair: Boost (Rescaled) peaks at $rescaledPeak mbar")
+        assertEquals(239.31, axisTexts("kfmiop-shared-x", 11).last().toDouble(), 0.05, "$pair: 2500 mbar load target")
         val shownZ = grid("kfmiop-output", 16, 11)
         val shownX = axisTexts("kfmiop-shared-x", 11)
 
@@ -376,7 +362,7 @@ class Me7SessionW5ReplayTest {
     // ── KFMIRL ────────────────────────────────────────────────────────────
 
     private fun ComposeUiTest.assertKfmirlOriginal(what: String, image: ByteArray) =
-        assertMapTable("$what: KFMIRL (Original)", "kfmirl-original", Me7SessionW5.IRL, image)
+        assertMapTable("$what: KFMIRL (Original)", "kfmirl-calculated", Me7SessionW5.IRL, image)
 
     /** KFMIRL went into the file with KFMIOP ([Me7SessionW5.torqueWritten] checks its bytes): the page shows it, and nothing is left to do. */
     private fun ComposeUiTest.kfmirlStep(pair: BinPair, image: ByteArray) {
@@ -498,16 +484,10 @@ class Me7SessionW5ReplayTest {
         )
         assertImage("$pair after the refused KFZW write", pre, s.bytes())
 
-        // The page keeps what was applied while the car is open. Ticking Keep KFMIOP takes back the axes taken from it:
-        // the native axes are back and the rpm banner is offered again.
-        onNodeWithTag("kfmiop-keep").performClick()
-        waitForIdle()
-        onNodeWithTag("kfmiop-keep").performClick()
-        waitForIdle()
-        openStep(CalibrationStepId.TORQUE_TIMING, "KFMIRL")
-        openKfzw(pair, false, pre, "$pair back on KFZW")
-        assertKfzwNotice(null)
-        applyKfzwRpmBanner(pair)
+        // Restore KFZW's file load breakpoints, keeping the RPM change.
+        Me7SessionW5.kfzwLoad(sixteenBit = false).decode(pre).forEachIndexed { index, load ->
+            editCell("kfzw-input-x_cell_0_$index", load.toString())
+        }
         assertKfzwNotice(KFZW_PAST_RPM)
 
         writeKfzw(pair)

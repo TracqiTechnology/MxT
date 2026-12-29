@@ -1,5 +1,6 @@
 package replay
 
+import replay.ComposeInteractions.setMe7MapRange
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertTextEquals
@@ -84,7 +85,7 @@ class Me7KfmiopReplayTest : ReplayTestBase() {
             onNodeWithTag(CELL_TAG).assertTextEquals("5000.00")
 
             // The profile's targets, entered: a stored target alone does not put KFMIOP in the write.
-            onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("2550")
+            setMe7MapRange("2550")
             onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("1900")
             editCell(CELL_TAG, "5200")
             onNodeWithTag(CELL_TAG).assertTextEquals("5200.00")

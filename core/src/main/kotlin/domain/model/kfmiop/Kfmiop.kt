@@ -1,6 +1,7 @@
 package domain.model.kfmiop
 
 import data.contract.Med17LogFileContract
+import data.parser.xdf.AxisDefinition
 import data.parser.xdf.TableDefinition
 import domain.math.RescaleAxis
 import domain.math.map.Map3d
@@ -219,6 +220,21 @@ data class Kfmiop(
             return if (maxTorque > 0.0 && kfmiop.xAxis.isNotEmpty()) (kfmiop.xAxis.last() / maxTorque) * 100 else Double.NaN
         }
 
+        /** The engineering values the BIN's encoding will hold for this candidate. */
+        fun asStored(
+            map: Map3d,
+            definition: TableDefinition,
+            storedValue: (AxisDefinition, Double) -> Double,
+            storeAxes: Boolean = true,
+        ): Map3d {
+            fun Array<Double>.stored(axis: AxisDefinition?) = if (axis == null) copyOf() else Array(size) { storedValue(axis, this[it]) }
+            return Map3d(
+                if (storeAxes) map.xAxis.stored(definition.xAxis) else map.xAxis,
+                if (storeAxes) map.yAxis.stored(definition.yAxis) else map.yAxis,
+                Array(map.zAxis.size) { map.zAxis[it].stored(definition.zAxis) },
+            )
+        }
+
         fun calculateKfmiop(
             baseKfmiop: Map3d,
             maxMapSensorLoad: Double,
@@ -253,7 +269,7 @@ data class Kfmiop(
             val rescaledXAxis = if (xAxis.size >= 2 && xAxis.all { it.isFinite() } &&
                 xAxis.last() > xAxis.first() && maxBoostPressureLoad.isFinite() && maxBoostPressureLoad > xAxis.first()
             ) {
-                RescaleAxis.rescaleAxis(xAxis, maxBoostPressureLoad)
+                if (maxBoostPressureLoad == topLoad) xAxis.copyOf() else RescaleAxis.rescaleAxis(xAxis, maxBoostPressureLoad)
             } else {
                 Array(xAxis.size) { Double.NaN }
             }
@@ -261,11 +277,12 @@ data class Kfmiop(
             val kfmiop = Array(rows) { Array(cols) { 0.0 } }
             val inputBoost = Array(rows) { Array(cols) { 0.0 } }
             val outputBoost = Array(rows) { Array(cols) { 0.0 } }
+            val atFileTargets = maxMapSensorLoad == currentMaxLoad && mdnormScale == 1.0 && rescaledXAxis.contentEquals(xAxis)
 
             for (i in 0 until rows) {
                 for (j in 0 until cols) {
                     val axisRatio = if (xAxis[j] == 0.0) 1.0 else rescaledXAxis[j] / xAxis[j]
-                    val rawTorque = (currentMaxLoad / maxMapSensorLoad * zAxis[i][j]) * axisRatio
+                    val rawTorque = if (atFileTargets) zAxis[i][j] else (currentMaxLoad / maxMapSensorLoad * zAxis[i][j]) * axisRatio
                     kfmiop[i][j] = rawTorque * mdnormScale
                     inputBoost[i][j] = (loadToPressureFn(zAxis[i][j] / 100 * currentMaxLoad) - 1013) * 0.0145038
                     outputBoost[i][j] = (loadToPressureFn(rawTorque / 100 * maxMapSensorLoad) - 1013) * 0.0145038

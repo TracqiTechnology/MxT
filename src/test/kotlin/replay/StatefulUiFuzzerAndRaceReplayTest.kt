@@ -1,5 +1,6 @@
 package replay
 
+import replay.ComposeInteractions.setMe7MapRange
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 
 import androidx.compose.runtime.CompositionLocalProvider
@@ -295,7 +296,7 @@ class StatefulUiFuzzerAndRaceReplayTest : ProjectReplayTest() {
                         // Attempt write on KFMIOP when draft open with valid pressure, else verify read-only disabled
                         openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
                         if (openDraftOf(car.id) != null && exists("kfmiop-target-boost-pressure")) {
-                            typeInto("kfmiop-target-map-pressure", "2550")
+                            setMe7MapRange("2550")
                             typeInto("kfmiop-target-boost-pressure", "2200")
                             val writeMatcher = hasText("Write KFMIOP", substring = true) and hasClickAction() and isEnabled()
                             if (onAllNodes(writeMatcher).fetchSemanticsNodes().isNotEmpty()) {

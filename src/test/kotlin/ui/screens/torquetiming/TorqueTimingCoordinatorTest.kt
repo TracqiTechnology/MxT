@@ -32,6 +32,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.koin.core.parameter.parametersOf
+import ui.components.MapCellCommit
 import java.io.File
 import java.time.Instant
 import kotlin.test.assertContentEquals
@@ -89,6 +90,7 @@ class TorqueTimingCoordinatorTest {
         settings: FakeCarSettingsRepository = FakeCarSettingsRepository(),
         writeTarget: WriteTarget? = null,
         includeMonitors: Boolean = true,
+        platform: EcuPlatform = EcuPlatform.ME7,
         sharedKfzwopWithKfmiop: Boolean = true,
         logs: FakeLogSessionRepository = FakeLogSessionRepository(),
         block: TestScope.(TorqueTimingViewModel, FakeBinWriteGateway, FakeCalibrationRepository, FakeSharedAxisWorkspace) -> Unit
@@ -133,7 +135,7 @@ class TorqueTimingCoordinatorTest {
             listOf(fakeMxTModule(TestDispatcherProvider(StandardTestDispatcher(testScheduler)), cal, writer, settings, workspace, logsFactory = { logs }))
         )
         try {
-            val ctx = CarContext.forPlatform(EcuPlatform.ME7)
+            val ctx = CarContext.forPlatform(platform)
             val (scope, _) = MxTKoin.openCarScope(koinApp.koin, ctx, "tt-coord")
             val ttVm = scope.get<TorqueTimingViewModel> { parametersOf(ctx) }
             advanceUntilIdle()
@@ -153,6 +155,39 @@ class TorqueTimingCoordinatorTest {
             findMap(slot)?.let { pair -> written[pair.first.zAxis.address]?.let { assignSlot(slot, it) } }
         }
     }
+
+    @Test
+    fun `each torque grid follows only edited RPM rows and retains its own hand cells`(@TempDir tmp: File) =
+        me7Setup(tmp = tmp) { ttVm, _, _, _ ->
+            val vm = assertNotNull(ttVm.kfmiop)
+            val beforeIop = assertNotNull(vm.uiState.value.writableKfmiop)
+            val beforeIrl = assertNotNull(vm.uiState.value.kfmirl.output)
+
+            vm.commitKfmiopCells(listOf(MapCellCommit(1, 2, 48.0)))
+            val afterIopEdit = vm.uiState.value
+            val followingIrl = assertNotNull(afterIopEdit.kfmirl.output)
+            assertEquals(48.0, afterIopEdit.writableKfmiop!!.zAxis[1][2])
+            // 50% torque lies between 48% at load 100 and 59% at load 140.
+            assertEquals(100.0 + 2.0 / 11.0 * 40.0, followingIrl.zAxis[1][2], 1e-9)
+            for (r in listOf(0, 2, 3)) assertContentEquals(beforeIrl.zAxis[r], followingIrl.zAxis[r])
+            assertEquals(1, afterIopEdit.kfmiopEdits?.count)
+            assertNull(afterIopEdit.kfmirl.edits)
+
+            vm.commitKfmirlCells(listOf(MapCellCommit(2, 2, 105.0)))
+            val afterIrlEdit = vm.uiState.value
+            val followingIop = assertNotNull(afterIrlEdit.writableKfmiop)
+            val loadAt30 = 20.0 + 14.0 / 15.0 * 40.0
+            assertEquals(30.0 + (100.0 - loadAt30) / (105.0 - loadAt30) * 20.0, followingIop.zAxis[2][2], 1e-9)
+            assertEquals(105.0, afterIrlEdit.kfmirl.output!!.zAxis[2][2])
+            assertEquals(48.0, followingIop.zAxis[1][2])
+            for (r in listOf(0, 3)) assertContentEquals(beforeIop.zAxis[r], followingIop.zAxis[r])
+            assertEquals(1, afterIrlEdit.kfmirl.edits?.count)
+            assertEquals(1, afterIrlEdit.kfmiopEdits?.count)
+
+            ttVm.updateDesiredMaxBoostPressure("1750")
+            assertNull(vm.uiState.value.kfmiopEdits)
+            assertNull(vm.uiState.value.kfmirl.edits)
+        }
 
     @Test
     fun `KFZWOP values pasted after a target are written, not the file's resampled`(@TempDir tmp: File) =
@@ -204,15 +239,15 @@ class TorqueTimingCoordinatorTest {
         }
 
     @Test
-    fun `ticking Keep leaves a load axis typed on KFZW after the target`(@TempDir tmp: File) =
-        me7Setup(tmp = tmp) { ttVm, _, _, _ ->
+    fun `resetting the target leaves a load axis typed on KFZW`(@TempDir tmp: File) =
+        me7Setup(tmp = tmp, platform = EcuPlatform.MED9) { ttVm, _, _, _ ->
             ttVm.updateDesiredMaxMapPressure("3500")
             ttVm.updateDesiredMaxBoostPressure("2800")
             val zw = assertNotNull(ttVm.kfzw)
             val typed = zw.uiState.value.editedXAxis[0].copyOf().also { it[it.lastIndex] = 205.0 }
             zw.updateSingleXAxis(arrayOf(typed.copyOf()))
 
-            ttVm.setKeepKfmiop(true)
+            ttVm.resetTargetToCurrent()
 
             assertEquals(typed.toList(), zw.uiState.value.outputKfzw!!.xAxis.toList())
         }
@@ -341,8 +376,8 @@ class TorqueTimingCoordinatorTest {
         }
 
     @Test
-    fun `emptying a pressure field leaves the other typed target`(@TempDir tmp: File) =
-        me7Setup(tmp = tmp) { ttVm, writer, _, _ ->
+    fun `emptying a MED9 pressure field leaves the other typed target`(@TempDir tmp: File) =
+        me7Setup(tmp = tmp, platform = EcuPlatform.MED9) { ttVm, writer, _, _ ->
             val page = assertNotNull(ttVm.kfmiop)
             ttVm.updateDesiredMaxBoostPressure("2800")
             ttVm.updateDesiredMaxMapPressure("")
@@ -359,31 +394,6 @@ class TorqueTimingCoordinatorTest {
             ttVm.requestWrite()
             assertEquals(BinWriteOutcome.Success, ttVm.confirmWrite())
             assertTrue(writer.writtenBatches.single().second.any { it.first.tableName == "KFMIOP" })
-        }
-
-    @Test
-    fun `a target typed before Keep is written once Keep is taken off, also after a write without KFMIOP`(@TempDir tmp: File) =
-        me7Setup(tmp = tmp) { ttVm, writer, cal, _ ->
-            ttVm.updateDesiredMaxMapPressure("3500")
-            ttVm.updateDesiredMaxBoostPressure("2800")
-            val target = assertNotNull(ttVm.kfmiop!!.uiState.value.writableKfmiop).xAxis.last()
-            ttVm.setKeepKfmiop(true)
-            val zw = assertNotNull(ttVm.kfzw)
-            zw.updateSingleCalculated(Map3d(zw.uiState.value.outputKfzw!!).also { it.zAxis[1][2] -= 1.5 })
-            fun write(): List<String> {
-                ttVm.requestWrite()
-                assertEquals(BinWriteOutcome.Success, ttVm.confirmWrite())
-                cal.reread(writer)
-                return writer.writtenBatches.last().second.map { it.first.tableName }
-            }
-            assertFalse("KFMIOP" in write())
-            ttVm.requestWrite()
-            assertNull(ttVm.uiState.value.pendingWrite, "after the write nothing is left to write")
-
-            ttVm.setKeepKfmiop(false)
-            assertEquals("3500" to "2800", ttVm.kfmiop!!.uiState.value.run { desiredMaxMapPressure to desiredMaxBoostPressure })
-            assertTrue("KFMIOP" in write(), "the page shows the target, so the write holds it")
-            assertEquals(target, writer.writtenBatches.last().second.single { it.first.tableName == "KFMIOP" }.second.xAxis.last(), 1e-6)
         }
 
     @Test
@@ -504,8 +514,8 @@ class TorqueTimingCoordinatorTest {
         }
 
     @Test
-    fun `ticking Keep after entering target reverts timing maps to file axis and leaves KFMIOP untouched`(@TempDir tmp: File) =
-        me7Setup(tmp = tmp) { ttVm, writer, _, _ ->
+    fun `resetting the target reverts following timing axes and leaves KFMIOP untouched`(@TempDir tmp: File) =
+        me7Setup(tmp = tmp, platform = EcuPlatform.MED9) { ttVm, writer, _, _ ->
             val fileOpAxis = ttVm.kfzwop!!.uiState.value.originalKfzwop!!.xAxis.copyOf()
             val fileZwAxis = ttVm.kfzw!!.uiState.value.originalKfzw!!.xAxis.copyOf()
 
@@ -514,11 +524,10 @@ class TorqueTimingCoordinatorTest {
             assertTrue(ttVm.kfzwop!!.uiState.value.editedXAxis[0].last() > fileOpAxis.last() + 5.0)
             assertTrue(ttVm.kfzw!!.uiState.value.editedXAxis[0].last() > fileZwAxis.last() + 5.0)
 
-            ttVm.setKeepKfmiop(true)
-            assertContentEquals(fileOpAxis, ttVm.kfzwop!!.uiState.value.editedXAxis[0], "Keep must revert KFZWOP x-axis")
-            assertContentEquals(fileZwAxis, ttVm.kfzw!!.uiState.value.editedXAxis[0], "Keep must revert KFZW x-axis")
-            // Keep leaves KFMIRL alone to be written: the inverse of the KFMIOP in the file.
-            assertEquals(listOf("KFMIRL"), ttVm.uiState.value.batchSummary.labels)
+            ttVm.resetTargetToCurrent()
+            assertContentEquals(fileOpAxis, ttVm.kfzwop!!.uiState.value.editedXAxis[0], "Reset Target must revert KFZWOP x-axis")
+            assertContentEquals(fileZwAxis, ttVm.kfzw!!.uiState.value.editedXAxis[0], "Reset Target must revert KFZW x-axis")
+            assertTrue(ttVm.uiState.value.batchSummary.labels.isEmpty())
 
             // Now edit only KFZWOP cell and write -> KFMIOP stays completely out of the batch!
             val opEdited = Map3d(ttVm.kfzwop!!.uiState.value.outputKfzwop!!).also { it.zAxis[0][0] -= 1.5 }
@@ -529,7 +538,7 @@ class TorqueTimingCoordinatorTest {
             ttVm.requestWrite()
             assertEquals(BinWriteOutcome.Success, ttVm.confirmWrite())
             val names = writer.writtenBatches.single().second.map { it.first.tableName }
-            assertFalse("KFMIOP" in names, "KFMIOP must NOT be written when Keep is ticked")
+            assertFalse("KFMIOP" in names, "KFMIOP stays at its file target")
             assertTrue("KFZWOP" in names)
         }
 

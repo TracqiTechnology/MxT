@@ -1,5 +1,6 @@
 package replay
 
+import replay.ComposeInteractions.setMe7MapRange
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.toAwtImage
@@ -240,7 +241,7 @@ class GuidedStepsReplayTest {
             awaitScan()
             onNodeWithTag(rail).assert(noStatus).performClick()
             onNodeWithTag(step).assert(noStatus).performClick()
-            onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("3000")
+            setMe7MapRange("3000")
             onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("2500")
             editCell("kfmiop-output-y_cell_0_15", "7000")
             write("torque-timing-write-band", hasTestTag("write-confirm-yes")) { bytes ->

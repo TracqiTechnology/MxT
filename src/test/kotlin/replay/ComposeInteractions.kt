@@ -18,6 +18,8 @@ import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
+import data.model.EcuPlatform
+import domain.model.me7.withMapSensorRange
 
 /**
  * Compose interaction helpers for real-wiring replay tests.
@@ -30,6 +32,14 @@ import androidx.compose.ui.test.pressKey
  */
 @OptIn(ExperimentalTestApi::class)
 object ComposeInteractions {
+
+    /** Enter a sensor range through the car settings seam for replays that begin on Torque & Timing. */
+    fun ComposeUiTest.setMe7MapRange(value: String?) {
+        val fixture = ReplayHarness.currentFixture()
+        check(fixture.openCar?.family == EcuPlatform.ME7)
+        fixture.settings.updateHardware { it.withMapSensorRange(value?.replace(',', '.')?.toDouble()) }
+        waitForIdle()
+    }
 
     /**
      * Edits one cell by test tag: click to select, click to enter edit mode, replace the

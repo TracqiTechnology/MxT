@@ -357,7 +357,6 @@ abstract class KfmiopKfmirlHandoffReplayTest : ReplayTestBase() {
         val before = tempBinFile.copyTo(File.createTempFile("both_", ".bin").also { it.deleteOnExit() }, overwrite = true)
         screenVisit {
             setContent { ProvideSessionCar { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFMIOP) } }
-            onNodeWithTag("kfmiop-keep").performClick()
             view(kfmirlLabel)
             editCell("kfmirl-calculated-cell-3-4", "112")
             onNodeWithText("Write $kfmirlLabel to Rev. 1").assertExists()

@@ -2,6 +2,7 @@
 
 package replay
 
+import replay.ComposeInteractions.setMe7MapRange
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeUiTest
@@ -169,7 +170,7 @@ class AxisRescalerFamilyWriteReplayTest : Me7RealWiringTestBase() {
         setFixtureContent { MxTApp(navState) }
         waitUntil(timeoutMillis = WAIT_MS) { onAllNodesWithTag("kfmiop-target-map-pressure").fetchSemanticsNodes().isNotEmpty() }
         val before = axisShown("kfmiop-shared-x")
-        onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("3000")
+        setMe7MapRange("3000")
         onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("2500")
         waitUntil(timeoutMillis = WAIT_MS) { axisShown("kfmiop-shared-x") != before }
         val torqueTiming = axisShown("kfmiop-shared-x")

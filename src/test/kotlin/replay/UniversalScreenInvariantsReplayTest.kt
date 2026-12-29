@@ -1,5 +1,6 @@
 package replay
 
+import replay.ComposeInteractions.setMe7MapRange
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 
 import androidx.compose.ui.geometry.Size
@@ -275,7 +276,7 @@ class UniversalScreenInvariantsReplayTest : ProjectReplayTest() {
 
             // KFMIOP + KFMIRL write -> wait for re-parse -> the same write again, and KFMIRL alone -> identical bytes
             openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
-            onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("3000")
+            setMe7MapRange("3000")
             onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("2500")
             waitForIdle()
             clickPageWrite()
@@ -292,12 +293,10 @@ class UniversalScreenInvariantsReplayTest : ProjectReplayTest() {
             // Read back, neither KFMIOP with KFMIRL nor KFMIRL alone holds anything to write: the file stays as it is.
             waitForIdle()
             pageWriteButton().assertDoesNotExist()
-            click("kfmiop-keep")
             pageWriteButton().assertDoesNotExist()
             assertContentEquals(afterIrl1, r1.readBytes(), "nothing to write after the re-read")
 
             // The same target entered again asks for what the file already holds.
-            click("kfmiop-keep")
             onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("")
             waitForIdle()
             onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("2500")
@@ -340,7 +339,7 @@ class UniversalScreenInvariantsReplayTest : ProjectReplayTest() {
                 assertTrue(resultText.toDoubleOrNull() != null && "," !in resultText, "krkte result must parse as dot-decimal in sv_SE: '$resultText'")
 
                 openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
-                onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("3000")
+                setMe7MapRange("3000")
                 onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("2500")
                 waitForIdle()
                 val shownX = axisTexts("kfmiop-shared-x", 11)

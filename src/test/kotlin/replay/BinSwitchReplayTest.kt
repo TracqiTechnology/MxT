@@ -113,7 +113,7 @@ class BinSwitchReplayTest : ReplayTestBase() {
                 assertContentEquals(original, files.first.readBytes(), "the first file")
                 second.awaitShownMatchesDisk(listOf(assertNotNull(ReplayHarness.currentFixture().findMap(CalibrationMapSlot.KFZW)).first))
                 waitForIdle()
-                assertEquals("-10.5", tagText("kfzw-original-cell-0-8"), "the re-read KFZW")
+                assertEquals("-10.5", tagText("kfzw-calculated-cell-0-8"), "the re-read KFZW")
             }
 
             // The app closed and opened again, and the second file chosen from its card.

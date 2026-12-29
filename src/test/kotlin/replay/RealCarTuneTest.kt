@@ -37,6 +37,7 @@ import org.junit.jupiter.params.provider.ArgumentsSource
 import replay.ComposeInteractions.bandWriteButton
 import replay.ComposeInteractions.clickBandWrite
 import replay.ComposeInteractions.editCell
+import replay.ComposeInteractions.setMe7MapRange
 import domain.model.me7.Me7ProtectionMaps
 import domain.model.me7.Me7ProtectionMaps.Me7MapSpec
 import replay.FuelingBandTestHelpers.bandHasText
@@ -491,23 +492,29 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             tab("KFMIOP")
             val table = table(CalibrationMapSlot.KFMIOP)
             val before = bin()
-            proof.assertShows("KFMIOP on opening", table.z, before, cells("kfmiop-input"))
-            val analyzed = analyzedPressures().map(::number)
+            proof.assertShows("KFMIOP on opening", table.z, before, cells("kfmiop-output"))
+            val analyzed = analyzedPressures()
             assertEquals(2, analyzed.size, "$name: KFMIOP shows the sensor's and the boost maximum")
             // The sensor limit moves a little further than the boost, so 100 % torque stays inside the table. A staged
             // tune asks for up to 400 % load, far over what its turbo gives: less boost there starts at 200 %.
             val ceiling = table.otherAxis(before).values(before).flatten().last()
             val factor = if (tune == Tune.MORE) 1.10 else if (ceiling > 300) 200 / ceiling else 0.85
             val sensor = factor + 0.05
-            onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("%.0f".format(Locale.ROOT, analyzed[0] * sensor))
-            onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("%.0f".format(Locale.ROOT, analyzed[1] * factor))
+            val fileSensorPressure = if (pair.platform == "ME7") {
+                val fullTorqueLoad = ceiling * 100 / table.z.values(before).flatten().max()
+                (fullTorqueLoad / 0.096925 + 71.175) / 1.016
+            } else number(analyzed[0])
+            val newSensor = "%.0f".format(Locale.ROOT, fileSensorPressure * sensor)
+            if (pair.platform == "ME7") setMe7MapRange(newSensor)
+            else onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement(newSensor)
+            onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("%.0f".format(Locale.ROOT, number(analyzed[1]) * factor))
             waitForIdle()
             val shownLoad = axis("kfmiop-shared-x")
             val shown = cells("kfmiop-output")
             val requests = projectFixture!!.findMap(CalibrationMapSlot.KFMIRL)?.let { table(CalibrationMapSlot.KFMIRL) }
             if (requests != null) {
                 tab("KFMIRL")
-                proof.assertShows("KFMIRL on opening", requests.z, before, cells("kfmirl-original"))
+                awaitApp(CalibrationMapSlot.KFMIRL)
                 requestsShown = cells("kfmirl-calculated")
                 tab("KFMIOP")
             }
@@ -604,7 +611,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
 
         /**
          * KFMIRL / KFLMIRL is the inverse of the torque map it was written with: the requested load follows the boost. Then
-         * one request is typed over, with KFMIOP kept, and only that cell of the file changes.
+         * one request is typed over and the visible KFMIRL and its coupled KFMIOP are checked against the BIN.
          */
         private fun SkikoComposeUiTest.loadRequest() {
             if (projectFixture!!.findMap(CalibrationMapSlot.KFMIRL) == null || projectFixture!!.findMap(CalibrationMapSlot.KFMIOP) == null) return
@@ -618,21 +625,25 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             awaitApp(CalibrationMapSlot.KFMIRL)
 
             tab("KFMIRL")
-            click("kfmiop-keep")
             val offered = cells("kfmirl-calculated")
             val row = offered.size / 2; val column = offered[row].lastIndex
             val typed = "%.1f".format(Locale.ROOT, number(offered[row][column]) * (1 + tune.by(0.01)))
+            val held = bin()
             editCell("kfmirl-calculated-cell-$row-$column", typed)
             val shown = cells("kfmirl-calculated")
-            assertEquals(number(typed), number(shown[row][column]), 0.0501, "$name: the typed load request")
-            val held = bin()
+            assertEquals(number(typed), number(shown[row][column]), table.z.oneCount(held) / 2 + 0.005, "$name: the typed load request")
+            for (r in offered.indices) for (c in offered[r].indices) {
+                if (r != row || c != column) assertEquals(offered[r][c], shown[r][c], "$name: other load requests stay unchanged")
+            }
+            tab("KFMIOP")
+            val iop = table(CalibrationMapSlot.KFMIOP)
+            val shownTorque = cells("kfmiop-output")
             val listed = writeTorquePage()
             val edited = bin()
-            proof.wrote("Load request typed", "KFMIRL", table, held, edited, shown, direction = tune.sign, listed = listed)
-            val changed = table.z.values(held).flatten().zip(table.z.values(edited).flatten()).count { (old, new) -> old != new }
-            assertEquals(1, changed, "$name: only the typed load request changes")
+            proof.wrote("Load request typed", "KFMIRL", table, held, edited, shown, direction = 0,
+                shares = listOf(iop) + monitorCopies("KFMI_UM"), listed = listed)
+            proof.assertShows("Coupled KFMIOP", iop.z, edited, shownTorque, rounding = true)
             awaitApp(CalibrationMapSlot.KFMIRL)
-            click("kfmiop-keep")
         }
 
         /**
@@ -1452,7 +1463,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
 
         /**
          * Signal Chain offers no KFMIOP when every torque row it would raise already is so high that the map cannot hold
-         * the result. Torque & Timing, followed from the chain's link, then names those rows and KFMIOP's maximum.
+         * the result. Signal Chain names those rows and KFMIOP's maximum.
          */
         private fun SkikoComposeUiTest.torqueAtItsCeiling(bin: ByteArray) {
             openStep(CalibrationStepId.SIGNAL_CHAIN)
@@ -1460,15 +1471,14 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             val named = listOf("sc-note-TORQUE", "sc-reason-TORQUE").firstOrNull { exists(it) }?.let { textUnder(it) }
             press("sc-link-TORQUE")
             waitUntil("$name: Torque & Timing opens from the chain", timeoutMillis = WAIT_MS) { exists("torque-timing-page") && idle() }
-            assertEquals(named, if (exists("torque-timing-kept-rows")) textUnder("torque-timing-kept-rows") else null, "$name: the KFMIOP rows past the maximum, on Signal Chain and on Torque & Timing")
-            if (!exists("torque-timing-kept-rows")) return // RealCars.required decides whether this car may do without
-            val said = textUnder("torque-timing-kept-rows")
+            assertTrue(!exists("torque-timing-kept-rows"), "$name: Torque & Timing shows its own proposal")
+            val said = named ?: return // RealCars.required decides whether this car may do without
             val torque = table(CalibrationMapSlot.KFMIOP)
             val speeds = torque.speedAxis(bin)!!.values(bin).flatten()
             val rows = said.substringBefore(" rpm keep").split(", ").map { it.toDouble() }
             for (rpm in rows) {
                 val nearest = speeds.minBy { abs(it - rpm) }
-                assertEquals(rpm, nearest, 0.51, "$name: Torque & Timing names a KFMIOP row the BIN does not have")
+                assertEquals(rpm, nearest, 0.51, "$name: Signal Chain names a KFMIOP row the BIN does not have")
             }
             val most = Regex("maximum of ([\\d.]+) %").find(said)?.groupValues?.get(1)?.toDouble() ?: fail("$name: no KFMIOP maximum in '$said'")
             assertEquals(torque.z.largest(), most, 0.001, "$name: KFMIOP's maximum")
@@ -1525,11 +1535,11 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
                 }
                 if (projectFixture!!.findMap(CalibrationMapSlot.KFMIOP) != null) {
                     tab("KFMIOP")
-                    proof.assertShows("KFMIOP after a restart", table(CalibrationMapSlot.KFMIOP).z, finished, cells("kfmiop-input"))
+                    proof.assertShows("KFMIOP after a restart", table(CalibrationMapSlot.KFMIOP).z, finished, cells("kfmiop-output"))
                 }
                 if (projectFixture!!.findMap(CalibrationMapSlot.KFMIRL) != null && projectFixture!!.findMap(CalibrationMapSlot.KFMIOP) != null) {
                     tab("KFMIRL")
-                    proof.assertShows("KFMIRL after a restart", table(CalibrationMapSlot.KFMIRL).z, finished, cells("kfmirl-original"))
+                    awaitApp(CalibrationMapSlot.KFMIRL)
                 }
                 listOf(CalibrationMapSlot.KRKTE_PFI, CalibrationMapSlot.KRKTE).firstOrNull { projectFixture!!.findMap(it) != null }?.let { slot ->
                     tab("FUELING")
