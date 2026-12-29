@@ -339,12 +339,18 @@ class TuneProof(val pair: BinPair, val tune: Tune, val xdf: RawXdf) {
     fun rescaledCopies(step: String, before: ByteArray, after: ByteArray, count: Int, target: Double, shown: List<String>, listed: List<String>, warned: Boolean) {
         val changed = xdf.tables.filter { t -> t.x?.address != null && t.y?.address != null && listOfNotNull(t.x, t.y, t.z).any { it.values(before) != it.values(after) } }.distinctBy { it.z.address }
         val copies = changed.filter { Regex(".* (Gasoline|Ethanol) \\d+").matches(it.name) }
+        val unlisted = unlistedCopies(xdf, changed.filter { it.isIgnitionAngle }, before)
         assertEquals(count, copies.size, "$pair ${tune.word}: $step: maps on screen and changed in the BIN")
         for (t in changed) {
             if (t !in copies) assertTrue(listed.any { t.name in it }, "$pair ${tune.word}: $step: ${t.name} changed too, but the write dialog does not name it")
             follows(step, t, before, after, onlyCovered = true)
         }
         val load = copies.first().otherAxis(before)
+        for (t in unlisted) {
+            val label = "${t.name} (z 0x${t.z.address!!.toString(16)})"
+            assertTrue(label in listed, "$pair ${tune.word}: $step: the write dialog does not name $label")
+            follows(step, t, before, after, ignitionAxes = setOf(requireNotNull(load.address)))
+        }
         for (t in copies) if (!warned) { // past the old end the angles are guessed: never more than the last known one, or the screen must have warned
             val end = load.values(before).flatten().last(); val loads = load.values(after).flatten()
             val old = t.z.values(before); val new = t.z.values(after)
@@ -354,7 +360,7 @@ class TuneProof(val pair: BinPair, val tune: Tune, val xdf: RawXdf) {
         assertTrue(copies.all { it.otherAxis(before).address == load.address }, "$pair ${tune.word}: $step: the switch maps read different load axes")
         assertEquals(target, load.values(after).flatten().last(), load.oneCount(after) * 1.01, "$pair ${tune.word}: $step: the end of the load axis")
         wroteAxis(step, "KFZW load axis x $count", load, before, after, shown, tune.sign)
-        wrote(step, "KFZW x $count", copies.first { it.z.values(before) != it.z.values(after) }, before, after, direction = 0, shares = changed, movesAxes = true)
+        wrote(step, "KFZW x $count", copies.first { it.z.values(before) != it.z.values(after) }, before, after, direction = 0, shares = changed + unlisted, movesAxes = true)
     }
 
     /**

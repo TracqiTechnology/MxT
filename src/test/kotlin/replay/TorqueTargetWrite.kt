@@ -138,15 +138,20 @@ internal fun med17IgnitionLoadAddresses(xdf: RawXdf): Set<Int> = xdf.tables.filt
     table.isIgnitionAngle && (table.name.contains("(MAIN)", ignoreCase = true) || table.name == "KFZW")
 }.mapNotNull { it.x?.address }.toSet()
 
+internal fun kfzwListedFollowers(raw: RawXdf, primary: RawXdf.Table): List<RawXdf.Table> {
+    val moved = setOfNotNull(primary.x?.address, primary.y?.address)
+    return raw.tables.filter { table ->
+        table.z.address != null && listOfNotNull(table.x, table.y).any { it.address in moved }
+    }.distinctBy { it.z.address }
+}
+
 /** The MED17 KFZW axis edits resample both XDF maps and independently identified copies in the BIN. */
 internal fun withKfzwFollowers(raw: RawXdf, primary: RawXdf.Table, before: ByteArray, after: ByteArray, requestedLoad: Double): ByteArray {
     val load = requireNotNull(primary.x)
     val speed = requireNotNull(primary.y)
     val loadAddress = requireNotNull(load.address)
     val rpmAddress = requireNotNull(speed.address)
-    val maps = raw.tables.filter { table ->
-        table.z.address != null && (table.x?.address == loadAddress || table.y?.address == rpmAddress)
-    }.distinctBy { it.z.address }
+    val maps = kfzwListedFollowers(raw, primary)
     val followers = (maps + unlistedCopies(raw, maps.filter { it.isIgnitionAngle }, before))
         .filter { it.z.address != primary.z.address }
     for (map in followers) {

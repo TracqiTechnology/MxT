@@ -489,6 +489,22 @@ object TunerSession404e {
         return withKfzwFollowers(raw, map, pre, after, requestedLoad = 475.0)
     }
 
+    fun assertKfzwSharers(variant: Variant, definition: File, before: ByteArray, shown: List<String>) {
+        val raw = RawXdf(definition)
+        val primary = raw.tables.first { it.name == variant.zwTitle && it.z.address == variant.zw.z.bytes.first }
+        val listed = kfzwListedFollowers(raw, primary)
+        fun labels(maps: List<RawXdf.Table>): List<String> = maps.filterNot { it.z.address == primary.z.address }
+            .groupBy { it.name }.flatMap { (name, same) ->
+                if (same.size == 1 && name != primary.name) listOf(name)
+                else same.map { "$name (z 0x${it.z.address!!.toString(16)})" }
+            }.sorted()
+        val xdfNames = labels(listed)
+        if (variant == VARIANTS.getValue("404E")) assertEquals(SHARERS_404E.sorted(), xdfNames, "404E XDF axis readers")
+        assertEquals(variant.sharersSha, sha256(xdfNames.joinToString("\n").toByteArray()), "XDF axis readers")
+        val copies = unlistedCopies(raw, listed.filter { it.isIgnitionAngle }, before)
+        assertEquals(labels(listed + copies), shown.sorted(), "one prompt entry for each physical axis reader")
+    }
+
     // ── KFLMIRL is the inverse of the KFLMIOP on disk ─────────────────────
 
     /**

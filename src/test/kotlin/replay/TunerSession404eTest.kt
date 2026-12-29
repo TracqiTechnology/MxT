@@ -326,10 +326,8 @@ class TunerSession404eTest {
     /** KFLMIRL went into the file with KFLMIOP ([expectedTorque] checks its bytes): the page shows it, and nothing is left to do. */
     private fun ComposeUiTest.kflmirlStep(pair: BinPair, variant: Variant, image: ByteArray) {
         openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIRL")
-        assertKflmirlOriginal("$pair after re-parse", variant, image)
-        val calculated = grid("kfmirl-calculated", 16, 14)
-        val onDisk = variant.irl.rows(image)
-        for (r in 0 until 16) assertClose("$pair: KFLMIRL (Calculated) row $r", onDisk[r], calculated[r], SHOWN_LOAD)
+        assertKflmirlAxes("$pair after re-parse", variant, image)
+        assertGrid("$pair: just-written KFLMIRL", variant.irl.table(image), grid("kfmirl-calculated", 16, 14))
     }
 
     /**
@@ -355,8 +353,7 @@ class TunerSession404eTest {
         }
     }
 
-    private fun ComposeUiTest.assertKflmirlOriginal(what: String, variant: Variant, image: ByteArray) {
-        assertGrid("$what: KFLMIRL (Original)", variant.irl.table(image), grid("kfmirl-calculated", 16, 14))
+    private fun ComposeUiTest.assertKflmirlAxes(what: String, variant: Variant, image: ByteArray) {
         assertEquals(variant.irl.x.decode(image).map(::table), headers("kfmirl-calculated-x-", 14), "$what: torque axis")
         assertEquals(variant.irl.y.decode(image).map(::table), headers("kfmirl-calculated-y-", 16), "$what: rpm axis")
     }
@@ -426,9 +423,7 @@ class TunerSession404eTest {
 
         val kfzw = s.fixture.findMap(CalibrationMapSlot.KFZW)!!.first
         clickPageWrite()
-        val listed = listedSharers().sorted()
-        if (pair.label.startsWith("404E")) assertEquals(TunerSession404e.SHARERS_404E.sorted(), listed, "$pair: sharers")
-        assertEquals(variant.sharersSha, sha256(listed.joinToString("\n").toByteArray()), "$pair: sharers listed: $listed")
+        TunerSession404e.assertKfzwSharers(variant, File(pair.xdfPath), pre, listedSharers())
         confirm("Write anyway")
         assertWritten(pair)
         assertImage("$pair after the KFZW write", after, s.bytes())
@@ -449,7 +444,14 @@ class TunerSession404eTest {
         assertEquals(ANALYZED_AFTER_WRITE, analyzedPressures(), "$what: analyzed pressures")
 
         openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIRL")
-        assertKflmirlOriginal(what, variant, written)
+        assertKflmirlAxes(what, variant, written)
+        val file = checkNotNull(ReplayHarness.currentFixture().findMap(CalibrationMapSlot.KFMIRL)).second
+        val proposal = grid("kfmirl-calculated", 16, 14)
+        for ((r, row) in variant.irl.rows(written).withIndex()) {
+            assertContentEquals(row.toTypedArray(), file.zAxis[r], "$what: stored KFLMIRL row $r")
+            assertClose("$what: KFLMIRL proposal row $r", row, proposal[r], SHOWN_LOAD)
+        }
+        pageWriteButton().assertDoesNotExist()
 
         openKfzw(variant, written, what)
     }

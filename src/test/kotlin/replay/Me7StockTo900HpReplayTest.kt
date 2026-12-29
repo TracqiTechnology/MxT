@@ -471,9 +471,10 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
                 }
                 assertEquals(listOf("4500", "4200"), analyzedPressures(), "R2 KFMIOP analyzed pressures on 4.5-bar MAP")
 
-                // ── R2 Step 9: KFMIRL came with the KFMIOP write; one load request typed in, and KFMIRL written alone ─
+                // ── R2 Step 9: one typed load request updates the matched KFMIOP row ─
                 assertKfmirlFollows()
                 assertEquals("7600", textUnder("kfmirl-output-y_cell_0_15").toDouble().toInt().toString(), "KFMIRL takes KFMIOP's 7600 rpm")
+                val beforeRequest = r2.readBytes()
                 val peakLoadBeforeEdit = grid("kfmirl-calculated", 16, 12)[15][11].toDouble()
                 editCell("kfmirl-calculated-cell-15-11", "390")
                 val peakLoadAfterEdit = grid("kfmirl-calculated", 16, 12)[15][11].toDouble()
@@ -481,7 +482,22 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
                 clickPageWrite()
                 confirm("Yes")
                 assertEquals("Written successfully", pageStatus(), "R2 900HP KFMIRL status")
-                r2KfmirlWritten = findDiskMap(parseFromDisk(r2, defs), CalibrationMapSlot.KFMIRL, "KFMIRL R2")
+                val afterRequest = r2.readBytes()
+                val tables = RawXdf(xdfCopy).tables
+                val optimum = tables.single { it.name == "KFMIOP" }
+                val request = tables.single { it.name == "KFMIRL" }
+                val monitor = tables.single { it.name == "KFMI_UM" }
+                val beforeTorque = optimum.z.values(beforeRequest)
+                val afterTorque = optimum.z.values(afterRequest)
+                assertEquals(beforeTorque.dropLast(1), afterTorque.dropLast(1), "only the 7600 rpm torque row can follow the edit")
+                assertTrue(beforeTorque.last() != afterTorque.last(), "the 7600 rpm torque row follows the edit")
+                monitor.assertFollows(optimum, beforeRequest, afterRequest, "R2 900HP KFMIRL write", mustMove = false)
+                val allowed = listOfNotNull(optimum.z.bytes, request.z.bytes, monitor.z.bytes)
+                val changed = SweepOracles.nonChecksumChangedOffsets(beforeRequest, afterRequest)
+                assertTrue(changed.all { address -> allowed.any { address in it } }, "the load request write leaves the axes and other maps alone")
+                val afterRequestMaps = parseFromDisk(r2, defs)
+                r2KfmiopWritten = findDiskMap(afterRequestMaps, CalibrationMapSlot.KFMIOP, "KFMIOP R2 after the request edit")
+                r2KfmirlWritten = findDiskMap(afterRequestMaps, CalibrationMapSlot.KFMIRL, "KFMIRL R2")
                 assertEquals(7600.0, r2KfmirlWritten.yAxis[15], 1.0, "R2 KFMIRL edited RPM[15]=7600 on disk")
                 assertEquals(peakLoadAfterEdit, r2KfmirlWritten.zAxis[15][11], 0.15, "R2 900HP KFMIRL peak load on disk must match recalculated UI cell")
                 awaitMapParsed {
