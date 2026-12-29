@@ -216,7 +216,27 @@ class NewTuningWorkflowsReplayTest : ProjectReplayTest() {
             val lamfaAfter = Me7ProtectionMaps.resolve(parseFromDisk(r1, defs), Me7MapSpec.LAMFA)!!.second
             assertEquals(0.85, lamfaAfter.zAxis[0][0], 0.02, "LAMFA written value on disk")
 
-            // 6) Independent TVUB and TEMIN writes.
+            // 6) Fueling -> FKKVS analysis + write from synthetic warm closed-loop log
+            openStep(CalibrationStepId.INJECTORS)
+            safeClick("fueling-tab-fkkvs")
+            importOnTool(chooser, listOf(syntheticLog))
+            waitUntil(timeoutMillis = WAIT_MS) {
+                onAllNodesWithTag("fkkvs-summary", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+            }
+            val fkkvsBefore = stockDiskMaps.first { (d, _) -> d.tableName.equals("FKKVS", ignoreCase = true) }.second
+            clickFuelingBandWrite("fkkvs-write-band")
+            confirmYes()
+            waitUntil(timeoutMillis = WAIT_MS) { bandHasText("fkkvs-write-band", "Written successfully") }
+            val fkkvsAfter = parseFromDisk(r1, defs).first { (d, _) -> d.tableName.equals("FKKVS", ignoreCase = true) }.second
+            var fkkvsChangedCells = 0
+            for (r in fkkvsBefore.zAxis.indices) {
+                for (c in fkkvsBefore.zAxis[r].indices) {
+                    if (abs(fkkvsAfter.zAxis[r][c] - fkkvsBefore.zAxis[r][c]) > 0.005) fkkvsChangedCells++
+                }
+            }
+            assertTrue(fkkvsChangedCells >= 1, "FKKVS write must modify at least one cell on disk")
+
+            // 7) Independent TVUB and TEMIN writes.
             openStep(CalibrationStepId.INJECTORS)
             safeClick("fueling-tab-tvub")
             safeReplace("fueling-tvub-input", "0.85")
@@ -237,25 +257,6 @@ class NewTuningWorkflowsReplayTest : ProjectReplayTest() {
             waitUntil(timeoutMillis = WAIT_MS) { onAllNodesWithText("Written successfully").fetchSemanticsNodes().isNotEmpty() }
             val teminAfter = parseFromDisk(r1, defs).first { (d, _) -> d.tableName.equals("TEMIN", ignoreCase = true) }.second
             assertEquals(0.35, teminAfter.zAxis[0][0], 0.03, "TEMIN scalar written to disk")
-
-            // 7) Fueling -> FKKVS analysis + write from synthetic warm closed-loop log
-            safeClick("fueling-tab-fkkvs")
-            importOnTool(chooser, listOf(syntheticLog))
-            waitUntil(timeoutMillis = WAIT_MS) {
-                onAllNodesWithTag("fkkvs-summary", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
-            }
-            val fkkvsBefore = stockDiskMaps.first { (d, _) -> d.tableName.equals("FKKVS", ignoreCase = true) }.second
-            clickFuelingBandWrite("fkkvs-write-band")
-            confirmYes()
-            waitUntil(timeoutMillis = WAIT_MS) { bandHasText("fkkvs-write-band", "Written successfully") }
-            val fkkvsAfter = parseFromDisk(r1, defs).first { (d, _) -> d.tableName.equals("FKKVS", ignoreCase = true) }.second
-            var fkkvsChangedCells = 0
-            for (r in fkkvsBefore.zAxis.indices) {
-                for (c in fkkvsBefore.zAxis[r].indices) {
-                    if (abs(fkkvsAfter.zAxis[r][c] - fkkvsBefore.zAxis[r][c]) > 0.005) fkkvsChangedCells++
-                }
-            }
-            assertTrue(fkkvsChangedCells >= 1, "FKKVS write must modify at least one cell on disk")
 
             // 8) KFZW -> Knock tab -> apply safe knock retard -> write to disk
             openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")

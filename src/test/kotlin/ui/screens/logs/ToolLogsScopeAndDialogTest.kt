@@ -148,7 +148,7 @@ class ToolLogsScopeAndDialogTest {
             assertEquals(LogScope.ON_THE_CAR, LogTool.CLOSED_LOOP.scope(family))
             assertEquals(LogScope.ON_THE_CAR, LogTool.OPEN_LOOP.scope(family))
             assertEquals(LogScope.THIS_REVISION, LogTool.WDKUGDN.scope(family))
-            assertEquals(LogScope.THIS_REVISION, LogTool.FKKVS.scope(family))
+            assertEquals(LogScope.ON_THE_CAR, LogTool.FKKVS.scope(family))
             assertEquals(LogScope.ON_THE_CAR, LogTool.KFZW.scope(family))
             assertEquals(LogScope.THIS_REVISION, LogTool.SIMULATOR.scope(family))
         }
@@ -172,7 +172,7 @@ class ToolLogsScopeAndDialogTest {
             snapshotProvider = { CarLogAnalysisSnapshot(ready = true) }
         }
 
-        for (tool in listOf(LogTool.CLOSED_LOOP, LogTool.OPEN_LOOP, LogTool.VE_MODEL, LogTool.KFZW)) {
+        for (tool in listOf(LogTool.CLOSED_LOOP, LogTool.OPEN_LOOP, LogTool.VE_MODEL, LogTool.KFZW, LogTool.FKKVS)) {
             assertEquals(listOf(first), resolveToolLogs(car, tool, lib).logs, tool.label)
             lib.setChoice(car.id, tool.key, CarLogLibraryRepository.ToolLogChoice(1, setOf(second.id)))
             assertEquals(listOf(second), resolveToolLogs(car.copy(activeRevision = 1), tool, lib).logs, tool.label)
@@ -181,7 +181,6 @@ class ToolLogsScopeAndDialogTest {
             assertEquals(listOf(second), resolved.logs, tool.label)
             assertFalse(resolved.customised, tool.label)
         }
-        assertEquals(listOf(second), resolveToolLogs(car, LogTool.FKKVS, lib).logs)
     }
 
     @Test

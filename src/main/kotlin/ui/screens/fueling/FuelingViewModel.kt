@@ -1,8 +1,10 @@
 package ui.screens.fueling
 
+import data.logs.FuelChangeBoundary
 import data.parser.xdf.TableDefinition
 import data.project.draft.WriteTarget
 import domain.math.map.Map3d
+import domain.model.calibration.MapSlotResolver
 import domain.model.fkkvs.FkkvsAnalysisResult
 import domain.model.fkkvs.FkkvsAnalyzer
 import domain.model.injector.InjectorScalingSolver
@@ -24,11 +26,14 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import ui.components.UnenteredText
 import ui.components.parseDecimalOrNull
 import ui.components.writeQuestion
 import java.io.Closeable
 import java.io.File
 import java.util.Locale
+
+internal const val TVUB_AXIS_REASON = "TVUB needs a valid voltage axis."
 
 /** Prepared confirmation dialog payloads for Fueling's TVUB, TEMIN/TEMINVA, and FKKVS writes. */
 sealed interface FuelingPendingWrite {
@@ -67,6 +72,7 @@ data class FuelingUiState(
     val tvubText: String = "",
     val tvubInputInvalid: Boolean = false,
     val tvubCurve: TvubCurve? = null,
+    val tvubTyping: UnenteredText<Map3d>? = null,
     val tvubWriteReason: String? = null,
     val teminPair: Pair<TableDefinition, Map3d>? = null,
     val teminVaPair: Pair<TableDefinition, Map3d>? = null,
@@ -87,7 +93,9 @@ data class FuelingUiState(
     val fkkvsDampingText: String = "1.0",
     val fkkvsAnalysis: FkkvsAnalysisResult? = null,
     val editedFkkvs: Map3d? = null,
+    val fkkvsTyping: UnenteredText<Map3d>? = null,
     val isAnalyzingFkkvs: Boolean = false,
+    val fkkvsDraftFuelDiffers: Boolean = false,
     val fkkvsWriteReason: String? = null,
     val fkkvsModifiedCount: Int = 0,
     val fkkvsWriteOutcome: BinWriteOutcome? = null,
@@ -110,6 +118,10 @@ data class FuelingUiState(
 
     val effectiveFkkvs: Map3d?
         get() = if (isAnalyzingFkkvs) null else editedFkkvs ?: fkkvsAnalysis?.proposedFkkvs ?: fkkvsPair?.second
+
+    // Keep the map passed to the editor stable while a cell is open. The write still sees its text.
+    val tvubToWrite: Map3d? get() = tvubTyping?.data ?: tvubCurve?.proposed
+    val fkkvsToWrite: Map3d? get() = if (isAnalyzingFkkvs) null else fkkvsTyping?.data ?: effectiveFkkvs
 }
 
 /** Owns the injector editors and serializes analysis, rereads, and user edits. */
@@ -127,14 +139,35 @@ class FuelingViewModel(
     private var fkkvsGeneration = 0L
     private var fkkvsJob: Job? = null
     private var lastFkkvsFiles: List<File> = emptyList()
+    private var manuallyPickedFkkvsFiles: Set<File> = emptySet()
     private var lastFkkvsInput: FkkvsInput? = null
 
     /** What an FKKVS result is worked out from; files by path, size and time of last change. */
     private data class FkkvsInput(
         val files: List<Triple<String, Long, Long>>,
+        val manuallyPicked: Set<File>,
+        val definition: TableDefinition?,
         val base: Map3d?,
+        val draft: FkkvsDraftInput?,
         val settings: Triple<Int, Double, Double>?,
     )
+
+    private data class FkkvsDraftInput(
+        val file: File,
+        val parent: File?,
+        // The published values let a calibration reread invalidate just the relevant inputs.
+        // Eligibility itself is determined by the raw bytes.
+        val otherFueling: List<Pair<TableDefinition, Map3d?>>,
+    ) {
+        fun fuelDiffers(): Boolean {
+            val parentFile = parent ?: return true
+            val definitions = otherFueling.map { it.first }
+            if (definitions.isEmpty()) return false
+            val current = FuelChangeBoundary.fingerprintBin(file, definitions) ?: return false
+            val previous = FuelChangeBoundary.fingerprintBin(parentFile, definitions) ?: return false
+            return current != previous
+        }
+    }
 
     private val _uiState = MutableStateFlow(projectWrites(projectCalibration(
         FuelingUiState(primaryTabLabel = workflow.nomenclature.fuelingPrimaryTabLabel)
@@ -145,24 +178,32 @@ class FuelingViewModel(
         viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
             session.calibration.state.collect {
                 synchronized(stateLock) {
-                    val prev = _uiState.value
                     updateState(::projectCalibration)
-                    if (prev.fkkvsPair != _uiState.value.fkkvsPair) refreshFkkvsAnalysis(lastFkkvsFiles)
+                    refreshFkkvsAnalysisLocked()
                 }
             }
+        }
+        viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
+            session.workspace.state.collect { synchronized(stateLock) { refreshFkkvsAnalysisLocked() } }
         }
     }
 
     fun updateTvubAt14V(text: String) = updateState { state ->
         val value = text.parseDecimalOrNull()?.takeIf { it >= 0.0 }
-        state.copy(tvubText = text, tvubInputInvalid = value == null, tvubCurve = state.tvubCurve?.fill(value))
+        val curve = state.tvubCurve
+        val invalid = value == null && (text.isNotBlank() || curve?.hasVoltageAxis == true)
+        state.copy(tvubText = text, tvubInputInvalid = invalid, tvubCurve = curve?.fill(value), tvubTyping = null)
     }
 
     fun editTvub(updated: Map3d) = updateState { state ->
         if (state.tvubInputInvalid) state else state.copy(tvubCurve = state.tvubCurve?.edit(updated))
     }
 
-    fun resetTvubEdits() = updateState { state -> state.copy(tvubCurve = state.tvubCurve?.copy(edits = null)) }
+    fun typeTvubCell(draft: UnenteredText<Map3d>?) = updateState { it.copy(tvubTyping = draft) }
+
+    fun resetTvubEdits() = updateState { state ->
+        state.copy(tvubCurve = state.tvubCurve?.copy(edits = null), tvubTyping = null)
+    }
 
     fun updateIdleLoadText(v: String) = updateState { projectTeminRecommendation(it.copy(idleLoadText = v)) }
 
@@ -181,67 +222,114 @@ class FuelingViewModel(
 
     fun updateFkkvsMinSamples(v: String) = synchronized(stateLock) {
         updateState { it.copy(fkkvsMinSamplesText = v) }
-        refreshFkkvsAnalysis(lastFkkvsFiles)
+        refreshFkkvsAnalysisLocked()
     }
 
     fun updateFkkvsThreshold(v: String) = synchronized(stateLock) {
         updateState { it.copy(fkkvsThresholdText = v) }
-        refreshFkkvsAnalysis(lastFkkvsFiles)
+        refreshFkkvsAnalysisLocked()
     }
 
     fun updateFkkvsDamping(v: String) = synchronized(stateLock) {
         updateState { it.copy(fkkvsDampingText = v) }
-        refreshFkkvsAnalysis(lastFkkvsFiles)
+        refreshFkkvsAnalysisLocked()
     }
 
-    fun refreshFkkvsAnalysis(files: List<File>): Unit = synchronized(stateLock) {
-        lastFkkvsFiles = files
+    fun refreshFkkvsAnalysis(files: List<File>, manuallyPicked: Set<File> = emptySet()) {
+        synchronized(stateLock) {
+            lastFkkvsFiles = files
+            manuallyPickedFkkvsFiles = manuallyPicked
+            refreshFkkvsAnalysisLocked()
+        }
+    }
+
+    private fun refreshFkkvsAnalysisLocked() {
+        val files = lastFkkvsFiles
+        val manuallyPicked = manuallyPickedFkkvsFiles
         val state = _uiState.value
+        val definition = state.fkkvsPair?.first
         val baseMap = state.fkkvsPair?.second
+        val cal = session.calibration.state.value
+        val draft = if (files.isNotEmpty() && baseMap != null) fkkvsDraftInput() else null
         val minSamples = state.fkkvsMinSamplesText.trim().toIntOrNull()?.coerceAtLeast(1) ?: 5
         val threshold = state.fkkvsThresholdText.parseDecimalOrNull()?.coerceAtLeast(0.0) ?: 1.5
         val damping = state.fkkvsDampingText.parseDecimalOrNull()?.coerceIn(0.1, 1.0) ?: 1.0
+        val settings = Triple(minSamples, threshold, damping).takeIf { files.isNotEmpty() }
         val input = FkkvsInput(
             files = files.map { Triple(it.path, it.length(), it.lastModified()) },
-            base = baseMap,
-            settings = Triple(minSamples, threshold, damping).takeIf { files.isNotEmpty() },
+            manuallyPicked = manuallyPicked,
+            definition = definition,
+            base = if (draft != null && baseMap != null) Map3d(baseMap.xAxis, baseMap.yAxis, emptyArray()) else baseMap,
+            draft = draft,
+            settings = settings,
         )
-        // The view asks each time it is opened. The same input gives the same result, so it stays, edits and all.
-        if (input == lastFkkvsInput && (files.isEmpty() || state.isAnalyzingFkkvs || state.fkkvsAnalysis != null)) return
-        lastFkkvsInput = input
+        if (input == lastFkkvsInput && (files.isEmpty() || state.isAnalyzingFkkvs ||
+                state.fkkvsAnalysis != null || state.fkkvsDraftFuelDiffers)) return
 
+        lastFkkvsInput = input
         val gen = ++fkkvsGeneration
         fkkvsJob?.cancel()
-        val analyse = baseMap != null && files.isNotEmpty()
-        // What came from the earlier input goes at once, with a confirmation still open for it.
+        val analyse = definition != null && baseMap != null && files.isNotEmpty() && !cal.isReading
+        // A changed input withdraws its former proposal and any confirmation for it.
         updateState {
             it.copy(
                 fkkvsAnalysis = null,
                 editedFkkvs = null,
+                fkkvsTyping = null,
                 isAnalyzingFkkvs = analyse,
+                fkkvsDraftFuelDiffers = false,
                 pendingWrite = it.pendingWrite.takeUnless { write -> write is FuelingPendingWrite.Fkkvs },
             )
         }
-        if (baseMap == null || !analyse) return
+        if (!analyse) return
 
         fkkvsJob = viewModelScope.launch {
             try {
-                val rawResult = session.logs.analyzeFkkvsFiles(
-                    files = files,
-                    baseFkkvs = baseMap,
-                    minSamplesPerCell = minSamples,
-                    trimThresholdPercent = threshold,
-                    dampingFactor = damping
-                )
-                val skipped = withContext(session.dispatchers.io) { FkkvsAnalyzer.findSkippedFileWarnings(files) }
-                val result = rawResult.copy(warnings = rawResult.warnings + skipped)
-                updateState { if (gen == fkkvsGeneration) it.copy(fkkvsAnalysis = result, isAnalyzingFkkvs = false) else it }
+                val fuelDiffers = draft != null && withContext(session.dispatchers.io) { draft.fuelDiffers() }
+                val accepted = if (fuelDiffers) files.filter { it in manuallyPicked } else files
+                val base = if (accepted.isEmpty()) null else if (draft == null) baseMap else withContext(session.dispatchers.io) {
+                    draft.parent?.let { session.calibration.readTablesFromBin(it, listOf(definition)).getOrNull() }
+                        ?.singleOrNull()?.second?.let { FkkvsAnalyzer.onEcuTimes(definition, it) }
+                        ?.takeIf { it.xAxis.contentEquals(baseMap.xAxis) && it.yAxis.contentEquals(baseMap.yAxis) }
+                }
+                val result = base?.let {
+                    val raw = session.logs.analyzeFkkvsFiles(accepted, it, minSamples, threshold, damping)
+                    val skipped = withContext(session.dispatchers.io) { FkkvsAnalyzer.findSkippedFileWarnings(accepted) }
+                    raw.copy(warnings = raw.warnings + skipped)
+                }
+                updateState { current ->
+                    if (gen != fkkvsGeneration) current else current.copy(
+                        fkkvsAnalysis = result,
+                        isAnalyzingFkkvs = false,
+                        fkkvsDraftFuelDiffers = fuelDiffers,
+                    )
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
                 updateState { if (gen == fkkvsGeneration) it.copy(fkkvsAnalysis = null, isAnalyzingFkkvs = false) else it }
             }
         }
+    }
+
+    private fun fkkvsDraftInput(): FkkvsDraftInput? {
+        val workspace = session.workspace.state.value
+        val cal = session.calibration.state.value
+        val draft = workspace.openDraft?.takeIf { it.binFile == cal.mapSource } ?: return null
+        val family = workspace.openCarFamily ?: return null
+        val parentFile = workspace.revisions.firstOrNull { it.number == draft.parent && it.hasOpenDefinition }?.file
+        val assignments = session.calibration.selectedMapAssignments()
+        val tables = cal.tables
+        val fuelDefs = FuelChangeBoundary.selectFuelDefinitions(family, tables, assignments, cal.allTableDefinitions)
+        val mlhfm = session.calibration.findMapByStorageKey(CalibrationMapSlot.MLHFM.storageKey, tables)
+            ?: InjectorTables.find(tables, "MLHFM")?.let { MapSlotResolver.liveVariant(it, tables) }
+        val kfkhfm = InjectorTables.find(tables, "KFKHFM")?.let { MapSlotResolver.liveVariant(it, tables) }
+        val corrections = listOfNotNull(mlhfm?.first, kfkhfm?.first)
+        val fkkvs = _uiState.value.fkkvsPair?.first
+        val tableMaps = tables.toMap()
+        val otherFueling = (fuelDefs + corrections).distinct().filter { it != fkkvs && !InjectorTables.matches(it, "FKKVS") }
+            .map { it to tableMaps[it] }
+        return FkkvsDraftInput(draft.binFile, parentFile, otherFueling)
     }
 
     fun editFkkvs(updated: Map3d): Unit = synchronized(stateLock) {
@@ -270,15 +358,17 @@ class FuelingViewModel(
         return null
     }
 
+    fun typeFkkvsCell(draft: UnenteredText<Map3d>?) = updateState { it.copy(fkkvsTyping = draft) }
+
     fun resetEditedFkkvs() {
-        updateState { it.copy(editedFkkvs = null) }
+        updateState { it.copy(editedFkkvs = null, fkkvsTyping = null) }
     }
 
     // ── Writes ────────────────────────────────────────────────────────────
 
     fun requestTvubWrite(writeTarget: WriteTarget = session.binWriter.resolveWriteTarget()) = updateState { state ->
         val (definition, current) = state.tvubPair ?: return@updateState state
-        val proposed = state.tvubCurve?.proposed?.zOnly() ?: return@updateState state
+        val proposed = state.tvubToWrite?.zOnly() ?: return@updateState state
         if (state.tvubWriteReason != null || changedCells(definition, current, proposed) == 0) return@updateState state
         state.copy(pendingWrite = FuelingPendingWrite.Tvub(
             target = writeTarget,
@@ -303,8 +393,9 @@ class FuelingViewModel(
 
     fun requestFkkvsWrite(writeTarget: WriteTarget = session.binWriter.resolveWriteTarget()) = updateState { state ->
         val definition = state.fkkvsPair?.first ?: return@updateState state
-        val effective = state.effectiveFkkvs ?: return@updateState state
-        if (state.fkkvsWriteReason != null || state.fkkvsModifiedCount == 0) return@updateState state
+        val effective = state.fkkvsToWrite ?: return@updateState state
+        if (session.calibration.state.value.isRereadPending ||
+            state.fkkvsWriteReason != null || state.fkkvsModifiedCount == 0) return@updateState state
         state.copy(pendingWrite = FuelingPendingWrite.Fkkvs(
             target = writeTarget,
             title = writeTarget.writeQuestion("FKKVS"),
@@ -375,8 +466,9 @@ class FuelingViewModel(
         val teminPair = InjectorTables.find(tables, "TEMIN")
         val teminVaPair = InjectorTables.find(tables, "TEMINVA")
         val fkkvsPair = InjectorTables.find(tables, "FKKVS")?.let { (def, map) -> def to FkkvsAnalyzer.onEcuTimes(def, map) }
-        val currentKrkte = (session.calibration.findMapByStorageKey(CalibrationMapSlot.KRKTE.storageKey, tables)
-            ?: InjectorTables.find(tables, "KRKTE", "KRKATE"))
+        val assignedKrkte = session.calibration.findMapByStorageKey(CalibrationMapSlot.KRKTE.storageKey, tables)
+            ?.takeUnless { caps.usesFgat0InsteadOfKrkte }
+        val currentKrkte = (assignedKrkte ?: InjectorTables.find(tables, "KRKTE", "KRKATE"))
             ?.second?.zAxis?.firstOrNull()?.firstOrNull()
 
         val tvubChanged = tvubPair != state.tvubPair
@@ -387,10 +479,12 @@ class FuelingViewModel(
             tvubCurve = tvubCurve,
             tvubText = if (tvubChanged) tvubCurve?.originalAt14V?.let(::formatMs).orEmpty() else state.tvubText,
             tvubInputInvalid = !tvubChanged && state.tvubInputInvalid,
+            tvubTyping = state.tvubTyping.takeUnless { tvubChanged },
             teminPair = teminPair,
             teminVaPair = teminVaPair,
             currentBinKrkte = currentKrkte,
             fkkvsPair = fkkvsPair,
+            fkkvsTyping = state.fkkvsTyping.takeIf { fkkvsPair == state.fkkvsPair },
             targetTeminEdited = !teminChanged && state.targetTeminEdited,
             teminSwitchEdited = !teminChanged && state.teminSwitchEdited,
         )
@@ -408,10 +502,11 @@ class FuelingViewModel(
     }
 
     private fun projectWrites(state: FuelingUiState): FuelingUiState {
-        val tvub = state.tvubCurve?.proposed
+        val tvub = state.tvubToWrite
         val tvubReason = when {
             state.tvubInputInvalid -> "Enter a non-negative dead time."
-            state.tvubCurve != null && tvub == null -> "TVUB needs a valid voltage axis."
+            state.tvubTyping != null && state.tvubTyping.data == null -> "Enter a number for TVUB."
+            state.tvubCurve != null && tvub == null -> TVUB_AXIS_REASON
             else -> rangeReason(state.tvubPair?.first, tvub)
         }
 
@@ -430,8 +525,9 @@ class FuelingViewModel(
                 .map { it.first to teminMap }
         } else emptyList()
 
-        val fkkvs = state.effectiveFkkvs
-        val fkkvsReason = rangeReason(state.fkkvsPair?.first, fkkvs)
+        val fkkvs = state.fkkvsToWrite
+        val fkkvsReason = if (state.fkkvsTyping != null && state.fkkvsTyping.data == null) "Enter a number for FKKVS."
+            else rangeReason(state.fkkvsPair?.first, fkkvs)
         val fkkvsCount = if (fkkvs != null && fkkvsReason == null) {
             state.fkkvsPair?.let { (definition, current) -> changedCells(definition, current, fkkvs) } ?: 0
         } else 0

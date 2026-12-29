@@ -208,7 +208,7 @@ class WriteQuestionTargetTest {
                 }
                 assertEquals(listOf(0x1A4D7, 0x1C2BC, 0x1C2BD), calibrationDiff)
                 fixture.awaitCalibrationState { it.readCommit > 0 && !it.isRereadPending }
-                assertEquals("KRKTE", vm.uiState.value.singleWriteTitle)
+                assertTrue(!vm.hasChangeToWrite(vm.uiState.value))
                 vm.requestSingleWrite()
                 vm.confirmWrite()
                 assertContentEquals(written, draft.readBytes())

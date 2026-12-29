@@ -1,5 +1,6 @@
 package ui.screens.fueling
 
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertTextEquals
@@ -7,13 +8,19 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.performTextReplacement
 import data.model.EcuPlatform
 import data.project.CarContext
@@ -28,6 +35,7 @@ import domain.port.CalibrationState
 import kotlinx.coroutines.Dispatchers
 import org.junit.jupiter.api.io.TempDir
 import org.koin.dsl.module
+import replay.ComposeInteractions.editCell
 import support.GatedDispatchers
 import support.TestCarFixture
 import support.WorkGate
@@ -188,7 +196,7 @@ class FuelingInjectorsLayoutTest {
     }
 
     @Test
-    fun `FKKVS with no logs offers a no-op write`(@TempDir dir: File) {
+    fun `FKKVS with no logs offers a no-op write and disables an unencodable typed cell`(@TempDir dir: File) {
         val bin = File(dir, "stock.bin").apply { writeBytes(ByteArray(256)) }
         val fkkvsDef = di.fakeTableDef("FKKVS", "Fuel supply linearization", "-", rows = 2, cols = 2, zAddress = 0x100)
         val fkkvsMap = Map3d(arrayOf(1.0, 2.0), arrayOf(1000.0, 2000.0), arrayOf(arrayOf(1.0, 1.0), arrayOf(1.0, 1.0)))
@@ -214,6 +222,9 @@ class FuelingInjectorsLayoutTest {
                 onNodeWithTag("write-confirm-yes").assertDoesNotExist()
                 onNodeWithTag("fkkvs-original-cell-0-0").assertExists()
                 onNodeWithTag("fkkvs-calculated-cell-0-0").assertExists()
+                editCell("fkkvs-calculated-cell-0-0", "1000000")
+                write.assertIsNotEnabled()
+                onNodeWithTag("write-target-reason").assertTextEquals("FKKVS is outside the storable range.")
             }
         }
     }
@@ -273,14 +284,27 @@ class FuelingInjectorsLayoutTest {
             onNodeWithText("Beta").assertDoesNotExist()
 
             val injectorSize = onNodeWithContentDescription("Injector Size")
+            injectorSize.performTextReplacement("585")
+            onNodeWithText("KRKTE · KVB").assertExists()
+            onNode(hasText("Write 2 maps to Rev. 1") and hasClickAction()).assertIsEnabled()
+            assertFalse(onAllNodesWithText("Consumption display", ignoreCase = true).fetchSemanticsNodes().isEmpty())
             injectorSize.performTextReplacement("0")
             onNode(hasText("Write KRKTE to Rev. 1") and hasClickAction()).assertIsNotEnabled()
             onNodeWithTag("write-target-reason").assertTextEquals("Enter positive values for the injector calculation.")
 
             onNodeWithTag("fueling-tab-tvub").performClick()
+            tvubCell("original", "0.704").assertExists()
             val tvubWrite = onNode(hasText("Write TVUB to Rev. 1") and hasClickAction())
             tvubWrite.assertIsEnabled().performClick()
             onNodeWithTag("write-confirm-yes").assertDoesNotExist()
+            onNodeWithTag("fueling-tvub-input").performTextReplacement("0.700")
+            tvubCell("calculated", "0.696").assertExists()
+            editCell("tvub-calculated-cell-0-3", "0.83")
+            onNodeWithTag("tvub-by-hand").assertTextEquals("1 by hand")
+            tvubCell("calculated", "0.83").assertExists()
+            onNodeWithTag("fueling-tvub-input").performTextReplacement("0.800")
+            onNodeWithTag("tvub-by-hand").assertDoesNotExist()
+            tvubCell("calculated", "0.795").assertExists()
             onNodeWithTag("fueling-tvub-input").performTextReplacement("NaN")
             tvubWrite.assertIsNotEnabled()
             onNodeWithTag("write-target-reason").assertTextEquals("Enter a non-negative dead time.")
@@ -292,6 +316,113 @@ class FuelingInjectorsLayoutTest {
             onNodeWithTag("fueling-temin-input").performTextReplacement("9999")
             teminWrite.assertIsNotEnabled()
             onNodeWithTag("write-target-reason").assertTextEquals("TEMIN is outside the storable range.")
+        }
+    }
+
+    @Test
+    fun `bundled WinOLS CSV TVUB refuses a 14 V fill on its misread voltage axis`(@TempDir dir: File) {
+        val bin = File("example/me7/bin/8D0907551M-0002.bin").copyTo(File(dir, "stock.bin"))
+        val csv = File("example/me7/kp/8D0907551M-20190711.csv").copyTo(File(dir, "551M.csv"))
+        TestCarFixture.unconfined(File(dir, "store")).use { fixture ->
+            val opened = fixture.openCar(EcuPlatform.ME7, bin, winOlsCsv = csv, openDraft = true)
+            val draft = checkNotNull(opened.draft).binFile
+            val before = draft.readBytes()
+            runDesktopComposeUiTest(width = 1100, height = 800) {
+                setContent { fixture.ProvideKoin { MxTTheme(darkTheme = false) { FuelingScreen() } } }
+                onNodeWithTag("fueling-tab-tvub").performClick()
+                val input = onNodeWithTag("fueling-tvub-input")
+                val initial = input.fetchSemanticsNode().config[SemanticsProperties.EditableText].text
+                input.performTextReplacement("0.700")
+                onNode(hasText("Write TVUB to Rev. 1") and hasClickAction()).assertIsNotEnabled().performClick()
+                onNodeWithTag("write-target-reason").assertTextEquals("TVUB needs a valid voltage axis.")
+                onNodeWithTag("write-confirm-yes").assertDoesNotExist()
+                assertContentEquals(before, draft.readBytes())
+                assertEquals("", initial)
+            }
+        }
+    }
+
+    @Test
+    fun `WinOLS CSV TVUB distinguishes values less than a hundredth of a millisecond apart`(@TempDir dir: File) {
+        val axisAddress = 0x14EC0
+        val bin = File(dir, "stock.bin").apply {
+            val image = File("example/me7/bin/8D0907551M-0002.bin").readBytes()
+            // This CSV-only fixture has matching 16-bit X and Z storage. The voltage counts
+            // are the same five counts as the XDF fixture's 8-bit axis at 0x14EE9.
+            for ((i, count) in listOf(100, 143, 171, 200, 254).withIndex()) {
+                image[axisAddress + i * 2] = count.toByte()
+                image[axisAddress + i * 2 + 1] = 0
+            }
+            writeBytes(image)
+        }
+        val export = File("example/me7/kp/8D0907551M-20190711.csv").readLines()
+        val tvub = export.single { it.startsWith("\"TVUB\",") }.replace("0x14ee9", "0x14ec0")
+        val csv = File(dir, "551M.csv").apply { writeText(export.first() + "\n" + tvub + "\n") }
+        TestCarFixture.unconfined(File(dir, "store")).use { fixture ->
+            fixture.openCar(EcuPlatform.ME7, bin, winOlsCsv = csv, openDraft = true)
+            runDesktopComposeUiTest(width = 1100, height = 800) {
+                setContent { fixture.ProvideKoin { MxTTheme(darkTheme = false) { FuelingScreen() } } }
+                onNodeWithTag("fueling-tab-tvub").performClick()
+                tvubCell("original", "0.704").assertExists()
+                onNodeWithTag("fueling-tvub-input").performTextReplacement("0.700")
+                tvubCell("calculated", "0.696").assertExists()
+            }
+        }
+    }
+
+    private fun androidx.compose.ui.test.SkikoComposeUiTest.tvubCell(table: String, shown: String) =
+        onNode(hasTestTag("tvub-$table-cell-0-3") and hasAnyDescendant(hasText(shown)), useUnmergedTree = true)
+
+    @Test
+    fun `TVUB validates unentered text and writes a valid open cell`(@TempDir dir: File) {
+        exerciseOpenCell(dir, "tvub", 0x14EEE, "1.0668", 400)
+    }
+
+    @Test
+    fun `FKKVS validates unentered text and writes a valid open cell`(@TempDir dir: File) {
+        exerciseOpenCell(dir, "fkkvs", 0x1C08E, "1.125", 0x9000)
+    }
+
+    private fun exerciseOpenCell(dir: File, view: String, address: Int, typed: String, expectedCount: Int) {
+        val bin = File("example/me7/bin/8D0907551M-0002.bin").copyTo(File(dir, "stock.bin"))
+        val xdf = File("example/me7/xdf/8D0907551M-20190711.xdf").copyTo(File(dir, "stock.xdf"))
+        TestCarFixture.unconfined(File(dir, "store")).use { fixture ->
+            val draft = checkNotNull(fixture.openCar(EcuPlatform.ME7, bin, xdf, openDraft = true).draft).binFile
+            val before = draft.readBytes()
+            runDesktopComposeUiTest(width = 1100, height = 800) {
+                setContent { fixture.ProvideKoin { MxTTheme(darkTheme = false) { FuelingScreen() } } }
+                onNodeWithTag("fueling-tab-$view").performClick()
+                val symbol = view.uppercase(java.util.Locale.ROOT)
+                val write = onNode(hasText("Write $symbol to Rev. 1") and hasClickAction())
+                val cellTag = "$view-calculated-cell-0-0"
+                val cell = onNodeWithTag(cellTag)
+                val editor = hasSetTextAction() and hasAnyAncestor(hasTestTag(cellTag))
+                fun openEditor() {
+                    repeat(2) {
+                        if (onAllNodes(editor).fetchSemanticsNodes().isEmpty()) cell.performClick()
+                    }
+                }
+
+                openEditor()
+                onNode(editor).performTextReplacement("abc")
+                write.assertIsNotEnabled()
+                onNodeWithTag("write-target-reason").assertTextEquals("Enter a number for $symbol.")
+                onNode(editor).performTextReplacement("1000000")
+                write.assertIsNotEnabled()
+                onNodeWithTag("write-target-reason").assertTextEquals("$symbol is outside the storable range.")
+                onNode(editor).performKeyInput { pressKey(Key.Escape) }
+                write.assertIsEnabled()
+                onNodeWithTag("write-target-reason").assertDoesNotExist()
+                assertContentEquals(before, draft.readBytes())
+
+                openEditor()
+                onNode(editor).performTextReplacement(typed)
+                write.assertIsEnabled().performClick()
+                onNodeWithTag("write-confirm-yes").performClick()
+                val after = draft.readBytes()
+                val actual = after[address].toUByte().toInt() + 256 * after[address + 1].toUByte().toInt()
+                assertEquals(expectedCount, actual)
+            }
         }
     }
 

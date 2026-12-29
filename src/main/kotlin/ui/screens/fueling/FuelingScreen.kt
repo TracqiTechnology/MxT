@@ -66,13 +66,17 @@ fun FuelingScreen(viewModel: FuelingViewModel? = null) {
         }
     }
 
-    val toolLogs = rememberToolLogs(LogTool.FKKVS)
     val fkkvsTabActive = activeTab == "FKKVS"
+    val selectedLogs = if (fkkvsTabActive) rememberToolLogs(LogTool.FKKVS) else null
+    val toolLogs = if (fkkvsTabActive && state.fkkvsDraftFuelDiffers) {
+        rememberToolLogs(LogTool.FKKVS, draftFuelDiffers = true)
+    } else selectedLogs
 
-    LaunchedEffect(vm, fkkvsTabActive, toolLogs?.signature, state.fkkvsPair?.second) {
-        if (fkkvsTabActive) {
-            vm.refreshFkkvsAnalysis(toolLogs?.files.orEmpty())
-        }
+    val manualFkkvsFiles = selectedLogs?.takeIf { it.customised }?.let { selection ->
+        selection.logs.filter { it.id !in selection.autoImportedIds }.map { it.file }.toSet()
+    }.orEmpty()
+    LaunchedEffect(vm, fkkvsTabActive, selectedLogs?.signature, manualFkkvsFiles) {
+        if (fkkvsTabActive) vm.refreshFkkvsAnalysis(selectedLogs?.files.orEmpty(), manualFkkvsFiles)
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -131,6 +135,7 @@ private fun BinWriteOutcome?.toWriteStatus(): BinWriteStatus = when (this) {
 
 @Composable
 private fun TvubView(state: FuelingUiState, target: WriteTarget, vm: FuelingViewModel) {
+    val definition = state.tvubPair?.first ?: return
     val curve = state.tvubCurve ?: return
     PageWithWriteBand(band = {
         WriteBand(
@@ -141,6 +146,11 @@ private fun TvubView(state: FuelingUiState, target: WriteTarget, vm: FuelingView
             alwaysWrite = true,
             reason = state.tvubWriteReason,
             status = state.tvubWriteOutcome.toWriteStatus(),
+            controls = {
+                if (!curve.hasVoltageAxis && state.tvubWriteReason == null) {
+                    Text(TVUB_AXIS_REASON, style = TqTheme.typography.bodySmall, color = TqTheme.colors.warn)
+                }
+            },
             modifier = Modifier.testTag("fueling-write-tvub"),
         )
     }) {
@@ -153,7 +163,7 @@ private fun TvubView(state: FuelingUiState, target: WriteTarget, vm: FuelingView
                     value = state.tvubText,
                     onValueChange = vm::updateTvubAt14V,
                     label = "Dead time at 14 V (ms)",
-                    modifier = Modifier.widthIn(max = MxtDimens.sizeDialog),
+                    modifier = Modifier.widthIn(max = MxtDimens.sizeRail),
                     fieldTag = "fueling-tvub-input",
                 )
             }
@@ -165,8 +175,10 @@ private fun TvubView(state: FuelingUiState, target: WriteTarget, vm: FuelingView
                     onEdited = vm::editTvub,
                     onReset = if (curve.edits != null) vm::resetTvubEdits else null,
                     edits = curve.edits,
+                    onTyping = vm::typeTvubCell,
                     tag = "tvub",
                     modifier = Modifier.fillMaxWidth().heightIn(min = MxtDimens.sizeRowTall),
+                    decimals = definition.zAxis.decimalPl.coerceAtLeast(3),
                 )
             }
         }
@@ -227,7 +239,10 @@ private fun TeminView(state: FuelingUiState, target: WriteTarget, vm: FuelingVie
                         )
                     }
                     if (state.teminVaPair != null) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(MxtDimens.space2),
+                        ) {
                             TqSwitch(
                                 checked = state.alsoWriteTeminVa,
                                 onCheckedChange = vm::setAlsoWriteTeminVa,
@@ -273,7 +288,7 @@ private fun TqFkkvsView(
     vm: FuelingViewModel,
 ) {
     val tq = TqTheme.colors
-    val baseMap = state.fkkvsPair?.second ?: return
+    val (definition, baseMap) = state.fkkvsPair ?: return
 
     PageWithWriteBand(
         band = {
@@ -339,9 +354,10 @@ private fun TqFkkvsView(
             }
 
             val effective = state.effectiveFkkvs
-            if (toolLogs != null && toolLogs.logs.isEmpty()) {
+            val logState = toolLogs?.takeIf { it.logs.isEmpty() }?.label
+            if (logState != null) {
                 Plate(modifier = Modifier.fillMaxWidth()) {
-                    Text(toolLogs.label, style = TqTheme.typography.bodyMedium, color = tq.text2)
+                    Text(logState, style = TqTheme.typography.bodyMedium, color = tq.text2)
                 }
             }
             Plate(modifier = Modifier.fillMaxWidth()) {
@@ -353,7 +369,9 @@ private fun TqFkkvsView(
                     onMapPasted = vm::pasteFkkvs,
                     onReset = if (state.editedFkkvs != null) vm::resetEditedFkkvs else null,
                     tag = "fkkvs",
+                    onTyping = vm::typeFkkvsCell,
                     modifier = Modifier.fillMaxWidth().height(440.dp),
+                    decimals = definition.zAxis.decimalPl.coerceAtLeast(3),
                     cellColorProvider = sampleCountColorProvider(state.fkkvsAnalysis?.sampleCounts, tq),
                     ringed = { r, c ->
                         val orig = baseMap.zAxis.getOrNull(r)?.getOrNull(c)

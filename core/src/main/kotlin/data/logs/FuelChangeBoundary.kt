@@ -5,6 +5,8 @@ import data.parser.xdf.AxisDefinition
 import data.parser.xdf.TableDefinition
 import data.project.MapAssignment
 import domain.math.map.Map3d
+import domain.model.calibration.MapSlotResolver
+import domain.model.injector.InjectorTables
 import domain.port.CalibrationMapSlot
 import ecu.api.MapWriteTargetPolicy.CalibrationMapFamily
 import ecu.registry.EcuModules
@@ -44,6 +46,7 @@ object FuelChangeBoundary {
      * Collects all fueling [TableDefinition]s for [family]:
      * 1. Native and flex-fuel / map-switched tables discovered by [ecu.api.MapWriteTargetPolicy] for [FUEL_FAMILIES].
      * 2. Explicitly assigned tables in [assignments] for [FUEL_SLOTS].
+     * 3. Named FKKVS and TVUB tables on the legacy fueling pages.
      */
     fun selectFuelDefinitions(
         family: EcuPlatform,
@@ -58,12 +61,19 @@ object FuelChangeBoundary {
         }
 
         if (tables.isNotEmpty()) {
-            val policy = EcuModules.forPlatform(family).writeTargetPolicy
+            val module = EcuModules.forPlatform(family)
+            val policy = module.writeTargetPolicy
             for (mapFamily in FUEL_FAMILIES) {
                 val catalog = policy.discoverTargets(mapFamily, tables)
                 for ((def, _) in catalog.nativeTables) record(def)
                 for (slot in catalog.gasolineSlots) record(slot.definition)
                 for (slot in catalog.ethanolSlots) record(slot.definition)
+            }
+            val capabilities = module.workflow.capabilities
+            if (capabilities.hasMlhfmTable || capabilities.hasFkkvsTab) {
+                for (symbols in listOf(arrayOf("FKKVS"), arrayOf("TVUB", "TVUBAT"))) {
+                    InjectorTables.find(tables, *symbols)?.let { record(MapSlotResolver.liveVariant(it, tables).first) }
+                }
             }
         }
 

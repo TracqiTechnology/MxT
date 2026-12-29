@@ -68,7 +68,7 @@ class CalibrationStepsReplayTest : ReplayTestBase() {
             when (step) {
                 CalibrationStepId.INJECTORS -> inStepContent(
                     if (family == EcuPlatform.MED17) hasTestTag("med17-injectors-page")
-                    else hasTestTag("krkte-result") or hasTestTag("fueling-tab-tvub")
+                    else hasTestTag("krkte-write-band")
                 )
                 CalibrationStepId.PFI_SHARE -> inStepContent(hasTestTag("med17-pfi-share-page"))
                 CalibrationStepId.FUEL_TRIM -> inStepContent(hasTestTag("fuel-trim-page"))

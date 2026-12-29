@@ -213,6 +213,17 @@ fun main() {
         return
     }
 
+    if (System.getenv("MXT_SCREENSHOTS_INJECTORS") == "1") {
+        initProjectStore(File(ProjectStore.appDataDir(), "injectors-me7"))
+        try {
+            captureMe7Documentation(onlyInjectors = true)
+        } finally {
+            harnessController.closeCar()
+            harnessKoinApp.close()
+        }
+        return
+    }
+
     if (System.getenv("MXT_SCREENSHOTS_KIT") == "1") {
         initProjectStore(File(ProjectStore.appDataDir(), "kit-me7"))
         captureMe7Documentation(onlyKit = true)
@@ -434,7 +445,7 @@ private fun capturePlatformDocumentation() {
  * uses the single ME7 example car ("2000 Audi S4 551M" under "You"), with draft R1 open for every
  * Calibration capture and R0's logs read wherever a tool uses logs.
  */
-private fun captureMe7Documentation(onlyKit: Boolean = false) {
+private fun captureMe7Documentation(onlyKit: Boolean = false, onlyInjectors: Boolean = false) {
     println("\n--- ME7 Documentation Screenshots ---")
     val carName = "2000 Audi S4 551M"
     val bin = File("example/me7/bin/8D0907551M-0002.bin")
@@ -448,7 +459,7 @@ private fun captureMe7Documentation(onlyKit: Boolean = false) {
         partNumber = "8D0907551M",
     )
 
-    if (!onlyKit) {
+    if (!onlyKit && !onlyInjectors) {
         // Start screen: customer list with "You" (1 car · ME7) and "Without a customer"
         captureScreen("workflow/start.png") {
             MxTApp(NavigationState().also { it.navigateToChooseCustomer() })
@@ -502,6 +513,12 @@ private fun captureMe7Documentation(onlyKit: Boolean = false) {
     check(harnessLogs.defaultRevision(car)?.number == 0)
     useLogs(workflowLogs)
     check(harnessLogs.list(car.id, 0).size == workflowLogs.size)
+
+    if (onlyInjectors) {
+        openDraft()
+        captureInjectorsDocumentation()
+        return
+    }
 
     if (onlyKit) {
         openDraft()
@@ -568,53 +585,7 @@ private fun captureMe7Documentation(onlyKit: Boolean = false) {
     // --- Open draft R1: every Calibration capture shows R1 DRAFT and Write ... to R1 ---
     val draft = openDraft()
 
-    // Fueling: KRKTE (550 cc/min on 2.7 L V6), Injector Scaling (calculated), FKKVS (with R0's logs)
-    captureInteractive(
-        filename = "krkte.png",
-        waitMs = 600,
-        interact = { scene, frame ->
-            // ParameterField for Injector Size sits after air density, displacement, cylinders, gas density, stoich AFR
-            scene.setEditableFieldByLabel("Injector Size", "550", frame)
-            renderFor(scene, 400) { frame[0]++ }
-        },
-    ) {
-        AppBehindDialog(CalibrationStepId.INJECTORS)
-    }
-    captureInteractive(
-        filename = "injector_scaling.png",
-        waitMs = 600,
-        interact = { scene, frame ->
-            scene.clickTag("fueling-tab-injector-scaling", frame)
-            renderFor(scene, 400) { frame[0]++ }
-            // Stock Injector (4 fields) + New Injector (4 fields)
-            scene.setEditableField(0, "349", frame)
-            scene.setEditableField(1, "4.0", frame)
-            scene.setEditableField(2, "4.0", frame)
-            scene.setEditableField(3, "0.78", frame)
-            scene.setEditableField(4, "550", frame)
-            scene.setEditableField(5, "3.0", frame)
-            scene.setEditableField(6, "4.0", frame)
-            scene.setEditableField(7, "1.15", frame)
-            scene.clickText("Calculate", frame)
-            renderFor(scene, 500) { frame[0]++ }
-        },
-    ) {
-        AppBehindDialog(CalibrationStepId.INJECTORS)
-    }
-    captureInteractive(
-        filename = "fkkvs.png",
-        waitMs = 1000,
-        interact = { scene, frame ->
-            scene.clickTag("fueling-tab-fkkvs", frame)
-            check(waitFor(timeoutMs = 15_000) {
-                scene.render((frame[0]++) * 16_000_000L)
-                "fkkvs-summary" in scene.taggedNodes()
-            }) { "fkkvs.png did not populate fkkvs-summary" }
-            renderFor(scene, 600) { frame[0]++ }
-        },
-    ) {
-        AppBehindDialog(CalibrationStepId.INJECTORS)
-    }
+    captureInjectorsDocumentation()
 
     // Closed Loop MLHFM (all with R0's 3 logs)
     captureScreenWithLogData("workflow/me7-closed-loop.png") {
@@ -1405,6 +1376,44 @@ private fun captureMed17NewCar(filename: String, med17Bin: File, med17Xdf: File,
     writeImage(filename, data.bytes)
     scene.close()
     println(" done")
+}
+
+/** Each injector view in Rev. 1, before its own write. Light captures include keyboard focus at each supported width. */
+private fun captureInjectorsDocumentation() {
+    val viewports = if (darkTheme) listOf(1480 to 1080) else listOf(1100 to 800, 1440 to 900, 2000 to 1080)
+    val views = listOf("krkte", "tvub", "temin", "fkkvs")
+    for ((width, height) in viewports) for (view in views) {
+        val file = if (darkTheme) "$view.png" else "injectors/${view}_${width}x$height.png"
+        val tab = "fueling-tab-$view"
+        captureInteractive(
+            filename = file,
+            width = width,
+            height = height,
+            readyTags = setOf(tab, "krkte-write-band"),
+            interact = { scene, frame ->
+                if (view != "krkte") scene.clickTag(tab, frame)
+                when (view) {
+                    "krkte" -> scene.setEditableFieldByLabel("Injector Size", "585", frame)
+                    "tvub" -> scene.setTagText("fueling-tvub-input", "0.700", frame)
+                    "temin" -> scene.setTagText("fueling-temin-input", "0.350", frame)
+                    "fkkvs" -> check(waitFor(timeoutMs = 15_000) {
+                        scene.render((frame[0]++) * 16_000_000L)
+                        "fkkvs-summary" in scene.taggedNodes()
+                    }) { "$file did not populate fkkvs-summary" }
+                }
+                if (!darkTheme) {
+                    val action = scene.taggedNodes().getValue(tab).config[SemanticsActions.RequestFocus].action
+                    check(action?.invoke() == true) { "$file could not focus $tab" }
+                    scene.render((frame[0]++) * 16_000_000L)
+                    check(scene.taggedNodes().getValue(tab).config.getOrNull(SemanticsProperties.Focused) == true) {
+                        "$file did not retain focus on $tab"
+                    }
+                }
+            },
+        ) {
+            AppBehindDialog(CalibrationStepId.INJECTORS)
+        }
+    }
 }
 
 private fun awaitWorkflowBin(bin: File) = runBlocking {

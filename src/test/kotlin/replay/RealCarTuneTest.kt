@@ -993,8 +993,12 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             if (pair.platform != "ME7" || !proof.defines("FKKVS")) return
             tab("FUELING")
             click("fueling-tab-fkkvs")
-            useLogs()
-            waitUntil("$name: FKKVS is calculated: ${if (exists("fkkvs-summary")) textUnder("fkkvs-summary") else ""}", timeoutMillis = LOGS_MS) { isBandWriteEnabled("fkkvs-write-band") && idle() }
+            if (!imported) importOnTool(chooser, logs)
+            imported = true
+            with(RevisionLogsInteractions) { keepOnly(*logs.map { it.name }.toTypedArray()) }
+            waitUntil("$name: FKKVS is calculated", timeoutMillis = LOGS_MS) {
+                exists("fkkvs-summary") && isBandWriteEnabled("fkkvs-write-band") && idle()
+            }
             val table = proof.xdf.tables.first { it.name == "FKKVS" }
             val before = bin()
             proof.assertShows("FKKVS on opening", table.z, before, cells("fkkvs-original"))

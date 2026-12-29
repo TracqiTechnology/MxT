@@ -26,8 +26,10 @@ data class TvubCurve(
                 else map.lookup(TVUB_REFERENCE_VOLTAGE, map.yAxis.first())
         }
 
-    private val hasVoltageAxis: Boolean
+    val hasVoltageAxis: Boolean
         get() = voltages.isNotEmpty() && voltages.all { it.isFinite() && it > 0.0 } &&
+            voltages.asList().zipWithNext().all { (left, right) -> left < right } &&
+            TVUB_REFERENCE_VOLTAGE in voltages.first()..voltages.last() &&
             if (columnVector) original.zAxis.size == voltages.size
             else original.zAxis.size == 1 && original.zAxis[0].size == voltages.size
 

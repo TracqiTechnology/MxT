@@ -716,7 +716,7 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
             awaitMapParsed { it.any { (d, _) -> d.tableName == "KRKTE" } }
             openStep(CalibrationStepId.INJECTORS)
             val write = onNode(hasText("Write KRKTE to Rev. 3") and hasClickAction())
-            write.assertDoesNotExist()
+            write.assertIsEnabled()
             InjectionW7.run { fieldHolding("1700.0") }.performScrollTo().performTextReplacement("1750")
             write.assertIsEnabled()
             openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")

@@ -5,6 +5,10 @@ import data.project.CarContext
 import domain.math.map.Map3d
 import domain.model.me7.Me7Checksum
 import domain.port.BinWriteOutcome
+import domain.port.CalibrationMapSlot
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.koin.core.parameter.parametersOf
@@ -113,6 +117,63 @@ class InjectorTableWritesTest {
             assertNull(vm.confirmWrite())
             assertContentEquals(after, draft.readBytes())
         }
+
+    @Test
+    fun `FKKVS stops using the parent logs once the draft changes MLHFM`(@TempDir dir: File) =
+        withMBox(dir) { vm, _, fixture, _ ->
+            val logs = listOf(fkkvsLog(dir))
+            vm.refreshFkkvsAnalysis(logs)
+            assertEquals(1, vm.awaitFkkvs().fkkvsModifiedCount)
+
+            val (definition, current) = assertNotNull(fixture.findMap(CalibrationMapSlot.MLHFM))
+            val next = Map3d(emptyArray(), emptyArray(), current.zAxis)
+            next.zAxis[0][0] += 3.0
+            val commit = fixture.binWriter.commitCount.value
+            assertEquals(BinWriteOutcome.Success, fixture.binWriter.writeToDraft(definition, next))
+            fixture.awaitCalibrationState { it.readCommit > commit && !it.isRereadPending }
+
+            vm.refreshFkkvsAnalysis(logs)
+            assertNull(vm.awaitFkkvs().fkkvsAnalysis)
+            vm.requestFkkvsWrite()
+            assertNull(vm.confirmWrite())
+        }
+
+    @Test
+    fun `FKKVS does not compound a correction when the same logs are read after writing`(@TempDir dir: File) =
+        withMBox(dir) { vm, _, fixture, draft ->
+            val logs = listOf(fkkvsLog(dir))
+            vm.refreshFkkvsAnalysis(logs)
+            assertEquals(1, vm.awaitFkkvs().fkkvsModifiedCount)
+
+            val commit = fixture.binWriter.commitCount.value
+            vm.requestFkkvsWrite()
+            assertEquals(BinWriteOutcome.Success, vm.confirmWrite())
+            fixture.awaitCalibrationState { it.readCommit > commit && !it.isRereadPending }
+            val after = draft.readBytes()
+            // 720 rpm and 1 ms select the first cell. Stock 1.0 × 1.125 = 1.125, raw 0x9000.
+            assertEquals(0x9000, u16(after, 0x1C08E))
+
+            vm.refreshFkkvsAnalysis(logs)
+            assertEquals(0, vm.awaitFkkvs().fkkvsModifiedCount)
+            // Ten samples still qualify. A new setting forces analysis from the same parent.
+            vm.updateFkkvsMinSamples("6")
+            assertEquals(0, vm.awaitFkkvs().fkkvsModifiedCount)
+            vm.requestFkkvsWrite()
+            assertNull(vm.confirmWrite())
+            assertContentEquals(after, draft.readBytes())
+        }
+
+    private fun fkkvsLog(dir: File): File = File(dir, "steady-idle.csv").apply {
+        writeText(buildString {
+            appendLine("TimeStamp,nmot,ti_b1,fr_w,fra_w,b_lr,lamsbg_w,tmot")
+            appendLine("s,rpm,ms,-,-,-,-,C")
+            repeat(10) { second -> appendLine("$second,720,1.00,1.125,1.0,1,1.0,90") }
+        })
+    }
+
+    private fun FuelingViewModel.awaitFkkvs() = runBlocking {
+        withTimeout(10_000) { uiState.first { !it.isAnalyzingFkkvs } }
+    }
 
     @Test
     fun `a KVB-only write leaves KRKTE and FKVA alone and oversized flow still writes KRKTE`(@TempDir dir: File) =

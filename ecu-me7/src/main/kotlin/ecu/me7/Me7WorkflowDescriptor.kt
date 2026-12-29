@@ -148,7 +148,7 @@ object Me7WorkflowDescriptor : EcuWorkflowDescriptor {
     )
 
     override fun stepGuide(step: CalibrationStepId, view: String?): String = "documentation/me7-calibration-guide.md" + when (step) {
-        CalibrationStepId.INJECTORS -> "#fueling-krkte--injector-scaling"
+        CalibrationStepId.INJECTORS -> "#injectors"
         CalibrationStepId.CLOSED_LOOP -> "#closed-loop-mlhfm"
         CalibrationStepId.OPEN_LOOP -> "#open-loop-mlhfm"
         CalibrationStepId.MAP_SENSOR -> "#limits--map"

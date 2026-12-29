@@ -105,7 +105,7 @@ object Med9WorkflowDescriptor : EcuWorkflowDescriptor {
     )
 
     override fun stepGuide(step: CalibrationStepId, view: String?): String = "technical/med9/med9-tuning-workflow.md" + when (step) {
-        CalibrationStepId.INJECTORS -> "#fueling-krkate-and-injector-scaling"
+        CalibrationStepId.INJECTORS -> "#injectors-krkate"
         CalibrationStepId.CLOSED_LOOP -> "#closed-loop-and-open-loop-not-available"
         CalibrationStepId.OPEN_LOOP -> "#closed-loop-and-open-loop-not-available"
         CalibrationStepId.VE_MODEL, CalibrationStepId.SIGNAL_CHAIN -> "#optimizer"
