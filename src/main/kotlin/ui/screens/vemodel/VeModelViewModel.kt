@@ -204,8 +204,18 @@ class VeModelViewModel(
     private val logGen = AtomicLong(0L)
 
     // Preserve user RPM choice and clear stale hand-edits on map-source changes
+    private data class EditSource(
+        val mapSource: File?,
+        val mapSelectionVersion: Int,
+        val hack5120: Boolean,
+        val parsedKey: String?,
+    )
+
     private var userPickedRpm: Boolean = false
     private var lastEditResetKey: String? = null
+    private var lastEditSource: EditSource? = null
+    /** Suggestions set back to the file's values and kept unwritten across a write until the suggestion changes. */
+    private var declined: Map<VeModelView, Map3d> = emptyMap()
 
     private val _uiState: MutableStateFlow<VeModelUiState>
     val uiState: StateFlow<VeModelUiState>
@@ -337,6 +347,7 @@ class VeModelViewModel(
 
     private fun updateEditedMap(view: VeModelView, updated: Map3d) {
         synchronized(stateLock) {
+            declined = declined - view
             _uiState.update { prev ->
                 val next = when (view) {
                     VeModelView.KFURL -> {
@@ -360,6 +371,7 @@ class VeModelViewModel(
 
     private fun clearEditedMap(view: VeModelView) {
         synchronized(stateLock) {
+            declined = declined - view
             _uiState.update { prev ->
                 val next = when (view) {
                     VeModelView.KFURL -> prev.copy(kfurlEdited = null)
@@ -386,6 +398,7 @@ class VeModelViewModel(
 
             if (key != lastLoadedKey) {
                 lastLoadedKey = key
+                declined = emptyMap()
                 logJob?.cancel()
                 if (key == null) {
                     logGen.incrementAndGet()
@@ -438,12 +451,55 @@ class VeModelViewModel(
         val kfprgSelection = KfprgSolver.selectKfprg(cal.tables, session.calibration.findMap(CalibrationMapSlot.KFPRG))
         val kfpbrkPair = session.calibration.findMap(CalibrationMapSlot.KFPBRK)
 
-        // Reset manual edits when the underlying BIN/map selection/log set changes
+        // Reset manual edits when the underlying BIN/map selection/log set changes. Across a re-read of the same BIN
+        // (or the first write moving to a new draft), keep any map set back to the file's values out of the next write
+        // until its suggestion changes, the user resets it, or other logs are chosen (#506).
+        val editSource = EditSource(cal.mapSource, cal.mapSelectionVersion, hack5120, parsedKey)
         val editKey = "${cal.mapSource?.canonicalPath}|${cal.readCommit}|${cal.mapSelectionVersion}|$hack5120|$parsedKey"
         var working = prev
         if (editKey != lastEditResetKey) {
+            val prevSource = lastEditSource
+            val sameBin = prevSource != null && (
+                prevSource.mapSource == cal.mapSource ||
+                    cal.firstDraftWrite?.moves(prevSource.mapSource, cal.mapSource) == true
+                )
+            val sameEditorSources = prevSource != null && sameBin &&
+                prevSource.mapSelectionVersion == cal.mapSelectionVersion &&
+                prevSource.hack5120 == hack5120 &&
+                prevSource.parsedKey == parsedKey
             lastEditResetKey = editKey
-            working = working.copy(kfurlEdited = null, kfprgEdited = null, kfpbrkEdited = null)
+            lastEditSource = editSource
+
+            fun declinedAcrossRead(
+                view: VeModelView,
+                oldTable: Pair<TableDefinition, Map3d>?,
+                newTable: Pair<TableDefinition, Map3d>?,
+                oldEdited: Map3d?,
+                oldCalculated: Map3d?,
+            ): Pair<Map3d, Map3d>? {
+                if (!sameEditorSources || oldTable == null || newTable == null || oldEdited == null) return null
+                val (oldDef, oldMap) = oldTable
+                val (newDef, newMap) = newTable
+                if (oldDef != newDef) return null
+                if (changesStoredCells(session.binWriter, oldDef, oldMap, oldEdited)) return null
+                if (changesStoredCells(session.binWriter, newDef, oldMap, newMap)) return null
+                val pastSuggestion = declined[view] ?: oldCalculated ?: return null
+                return newMap to pastSuggestion
+            }
+
+            val nextDeclined = mutableMapOf<VeModelView, Map3d>()
+            val keptKfurl = declinedAcrossRead(
+                VeModelView.KFURL, prev.kfurlSelection.table, kfurlSelection.table, prev.kfurlEdited, prev.kfurlCalculated
+            )?.also { nextDeclined[VeModelView.KFURL] = it.second }?.first
+            val keptKfprg = declinedAcrossRead(
+                VeModelView.KFPRG, prev.kfprgSelection.table, kfprgSelection.table, prev.kfprgEdited, prev.kfprgCalculated
+            )?.also { nextDeclined[VeModelView.KFPRG] = it.second }?.first
+            val keptKfpbrk = declinedAcrossRead(
+                VeModelView.KFPBRK, prev.kfpbrkPair, kfpbrkPair, prev.kfpbrkEdited, prev.kfpbrkCalculated
+            )?.also { nextDeclined[VeModelView.KFPBRK] = it.second }?.first
+
+            declined = nextDeclined
+            working = working.copy(kfurlEdited = keptKfurl, kfprgEdited = keptKfprg, kfpbrkEdited = keptKfpbrk)
         }
 
         val snap = if (logsLoading) null else parsedSamples
@@ -497,6 +553,28 @@ class VeModelViewModel(
         val solvedKfurlResult = solved.kfurl
         val solvedKfprgResult = solved.kfprg
 
+        fun expireDeclined(
+            view: VeModelView,
+            pair: Pair<TableDefinition, Map3d>?,
+            calculated: Map3d?,
+            isDone: Boolean,
+        ): Boolean {
+            val past = declined[view] ?: return false
+            val expired = isDone || pair == null || calculated == null ||
+                changesStoredCells(session.binWriter, pair.first, past, calculated)
+            if (expired) declined = declined - view
+            return expired
+        }
+
+        if (!logsLoading) {
+            if (expireDeclined(VeModelView.KFURL, kfurlPair, kfurlCalculated, "KFURL" in done)) {
+                working = working.copy(kfurlEdited = null)
+            }
+            if (expireDeclined(VeModelView.KFPRG, kfprgPair, kfprgCalculated, "KFPRG" in done)) {
+                working = working.copy(kfprgEdited = null)
+            }
+        }
+
         // KFPBRK is for what is left after the KFURL and KFPRG the file will hold after this write. A refused or
         // missing map is the file's own.
         fun afterWrite(name: String, file: Map3d?, refused: Boolean, edited: Map3d?, calculated: Map3d?): Map3d? =
@@ -521,6 +599,9 @@ class VeModelViewModel(
                 }
                 kfpbrkFit
             }
+        }
+        if (!logsLoading && expireDeclined(VeModelView.KFPBRK, kfpbrkPair, kfpbrkCalculated, "KFPBRK" in done)) {
+            working = working.copy(kfpbrkEdited = null)
         }
 
         if (kfpbrkPair == null) kfpbrkRefusal = "KFPBRK is not in this definition"

@@ -15,6 +15,7 @@ import data.parser.xdf.XdfParser
 import data.writer.BinWriter
 import data.project.CarContext
 import data.project.draft.Draft
+import data.project.draft.FirstDraftWrite
 import data.project.draft.WriteTarget
 import di.FakeBinWriteGateway
 import di.FakeCalibrationRepository
@@ -253,6 +254,104 @@ class VeModelViewModelTest {
         assertTrue(again.uiState.value.writeBatch.isEmpty(), "offered again: ${again.uiState.value.writeBatch.map { it.first }}")
     }
 
+    /** #506: setting a map back to the file's values keeps it unwritten across writing another map and re-reading the BIN. */
+    @Test
+    fun `a map set back to the file's values is not offered again after another map is written`(@TempDir tmp: File) =
+        model(tmp) {
+            val initial = state()
+            assertTrue("KFURL" in initial.writeBatch.map { it.first }, "premise: KFURL is offered")
+            assertTrue("KFPRG" in initial.writeBatch.map { it.first }, "premise: KFPRG is offered")
+
+            vm.editKfprg(initial.kfprgOriginal!!)
+            if ("KFPBRK" in state().writeBatch.map { it.first }) {
+                vm.editKfpbrk(state().kfpbrkOriginal!!)
+            }
+            assertEquals(listOf("KFURL"), state().writeBatch.map { it.first }, "premise: only KFURL is in the write")
+
+            val writtenKfurl = state().writeBatch.single().second.second
+            vm.requestWrite()
+            vm.confirmWrite()
+
+            // Re-read the written BIN (bumping readCommit and replacing only KFURL, leaving KFPRG unchanged).
+            val updatedTables = tables.map { (def, map) ->
+                if (def.tableName == "KFURL") def to writtenKfurl else def to map
+            }
+            reread(updatedTables)
+
+            val afterReread = state()
+            assertTrue(
+                "KFPRG" !in afterReread.writeBatch.map { it.first },
+                "declined KFPRG was offered again after writing KFURL: ${afterReread.writeBatch.map { it.first }}"
+            )
+            assertTrue(afterReread.writeBatch.isEmpty(), "expected empty writeBatch, got ${afterReread.writeBatch.map { it.first }}")
+            assertEquals(VeModelViewModel.WRITTEN_REASON, afterReread.writeBandReason)
+        }
+
+    /** #506: first write to a new draft moves mapSource via FirstDraftWrite and still keeps declined maps unwritten. */
+    @Test
+    fun `a declined map stays unwritten across the first draft write and wakes on reset or new logs`(@TempDir tmp: File) =
+        model(tmp) {
+            val initial = state()
+            assertTrue("KFURL" in initial.writeBatch.map { it.first } && "KFPRG" in initial.writeBatch.map { it.first })
+
+            vm.editKfprg(initial.kfprgOriginal!!)
+            if ("KFPBRK" in state().writeBatch.map { it.first }) {
+                vm.editKfpbrk(state().kfpbrkOriginal!!)
+            }
+            val writtenKfurl = state().writeBatch.single().second.second
+            val origFile = calibration.state.value.binFile!!
+            val draftFile = File(tmp, "R1.bin").also { origFile.copyTo(it) }
+            val updatedTables = tables.map { (def, map) ->
+                if (def.tableName == "KFURL") def to writtenKfurl else def to map
+            }
+
+            // Simulate first draft write: calibration switches to draftFile with FirstDraftWrite before recordWrite.
+            vm.requestWrite()
+            reread(updatedTables, draftFile, FirstDraftWrite(origFile, Draft("s4", 1, 0, draftFile, Instant.EPOCH)))
+            vm.confirmWrite()
+
+            val afterFirstWrite = state()
+            assertTrue(afterFirstWrite.writeBatch.isEmpty(), "declined maps re-offered: ${afterFirstWrite.writeBatch.map { it.first }}")
+
+            // Resetting KFPRG explicitly offers it again.
+            vm.resetKfprgEdits()
+            assertTrue("KFPRG" in state().writeBatch.map { it.first }, "reset should re-offer KFPRG")
+
+            // Declining KFPRG again, then choosing other logs, clears the decline and offers KFPRG again.
+            vm.editKfprg(state().kfprgOriginal!!)
+            calibration.updateState { it.copy(readCommit = it.readCommit + 1) }
+            assertTrue("KFPRG" !in state().writeBatch.map { it.first }, "premise: KFPRG declined across re-read")
+
+            vm.onToolLogsChanged("sig-2", listOf(File(tmp, "pull2.csv")), "1 log", hasLogs = true)
+            assertTrue("KFPRG" in state().writeBatch.map { it.first }, "new logs should re-offer KFPRG")
+        }
+
+    /** #506: a declined KFPBRK is offered again when a changed KFURL changes KFPBRK's suggestion. */
+    @Test
+    fun `a declined KFPBRK is offered again when its suggestion changes`(@TempDir tmp: File) =
+        model(tmp, pull = setpointPull(engineKfurl = 0.122)) {
+            open(tables.flat(), File(tmp, "B.bin"))
+            // Decline KFURL by setting it back to the file, which makes KFPBRK take the 15% correction.
+            vm.editKfurl(state().kfurlOriginal!!)
+            assertTrue("KFPBRK" in state().writeBatch.map { it.first }, "premise: KFPBRK is suggested")
+
+            // Now also set KFPBRK back to the file and re-read (carrying both declines across the re-read).
+            vm.editKfpbrk(state().kfpbrkOriginal!!)
+            calibration.updateState { it.copy(readCommit = it.readCommit + 1) }
+            assertTrue("KFURL" !in state().writeBatch.map { it.first }, "premise: KFURL stays declined on re-read")
+            assertTrue("KFPBRK" !in state().writeBatch.map { it.first }, "premise: KFPBRK stays declined on re-read")
+
+            // Hand-edit KFURL to a very different value so KFPBRK's residual suggestion changes.
+            val fileKfurl = state().kfurlOriginal!!
+            vm.editKfurl(Map3d(fileKfurl.xAxis, fileKfurl.yAxis, Array(fileKfurl.zAxis.size) { r ->
+                Array(fileKfurl.zAxis[r].size) { if (fileKfurl.zAxis[r][it] == 0.0) 0.0 else 0.150 }
+            }))
+            assertTrue(
+                "KFPBRK" in state().writeBatch.map { it.first },
+                "KFPBRK should be re-offered when its suggestion changes"
+            )
+        }
+
     /**
      * A log with setpoints (pssol_w, rlsol_w, ldtvm). The file's maps are flat: KFURL 0.106, KFPRG 70, KFPBRK
      * 1.016. The ECU asked for the load those predict at the pressure it ran, and the engine, with a KFURL of
@@ -397,6 +496,26 @@ class VeModelViewModelTest {
             calibration.state.value.binFile!!.copyTo(file)
             assignMaps(calibration, newTables)
             calibration.updateState { it.copy(tables = newTables, binFile = file, mapSource = file) }
+        }
+
+        /** Simulates a BIN re-read after a write (updating tables and readCommit without changing Setup selections). */
+        fun reread(
+            newTables: List<Table>,
+            newFile: File? = null,
+            firstDraftWrite: FirstDraftWrite? = null,
+        ) {
+            for (slot in listOf(CalibrationMapSlot.KFURL, CalibrationMapSlot.KFPRG, CalibrationMapSlot.KFPBRK)) {
+                calibration.slotMaps[slot] = newTables.first { it.first.tableName == slot.name }
+            }
+            calibration.updateState {
+                it.copy(
+                    tables = newTables,
+                    binFile = newFile ?: it.binFile,
+                    mapSource = newFile ?: it.mapSource,
+                    firstDraftWrite = firstDraftWrite ?: it.firstDraftWrite,
+                    readCommit = it.readCommit + 1
+                )
+            }
         }
     }
 
