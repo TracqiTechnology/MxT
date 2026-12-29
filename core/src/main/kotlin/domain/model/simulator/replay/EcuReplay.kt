@@ -40,10 +40,10 @@ object EcuReplay {
         pull: LoggedWotPull,
         calibration: EcuCalibrationSnapshot,
         referenceBase: EcuCalibrationSnapshot,
-        earlierTarget: (rpm: Double) -> Double
+        earlierTarget: (rpm: Double) -> Double,
+        adapter: EcuSimulatorAdapter = ecu.registry.EcuModules.forPlatform(calibration.platform).simulator
     ): List<EcuReplayRow> {
         val module = ecu.registry.EcuModules.forPlatform(calibration.platform)
-        val adapter = module.simulator
         val ecu = adapter as SimulatedEcu
         val me7Cal = calibration.toMe7CalibrationSet()
         // A controller of its own for every pull, moving on by the log's time.
