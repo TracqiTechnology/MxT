@@ -1189,11 +1189,20 @@ The Z-axis of KFVPDKSD is a pressure ratio — effectively the transition zone i
 
 #### Algorithm
 
-MxT reads the revision's logs and determines at what RPM points a given boost level can be achieved.
+ME7 has two of these maps. `KFVPDKSE` is the steady map, the one used in ordinary driving. `KFVPDKSD` is the dynamic map, used on a quick change of the request. MxT calculates each for its job:
+
+* **KFVPDKSE** from the boost held at each RPM at full throttle: the mean of the highest 5 % of `pvdks_w / pus_w` above 80 ° plate.
+* **KFVPDKSD** from the boost that is there within a window after it is asked for, 0.5 s as opened. A **tip-in** starts where `pssol_w` passes `pvdks_w` from below; the ratio is read one window later, at full or part throttle. A row needs two tip-ins (their median is used), a row without them between two measured rows is filled by RPM, and one below or above the measured rows takes the steady value. It never lets go later than the steady map.
+
+A tip-in is not counted if the log ends or has a gap of 1 s or more inside the window, if the request falls below its starting value (a lift), or if it never rises 100 hPa above the boost (cruise). Tip-ins never run from one log into the next.
+
+At the lowest RPM row neither calculated map reaches `PSPVDKUG` (the start functions are disturbed otherwise). `CWLDRPLS` can switch the dynamic map off: MxT says so beside `KFVPDKSD` when it is not 0.
+
+MED9 has a single map, so it shows the held boost only.
 
 #### Usage
 
-You need a large set of logs — the more operating conditions covered, the more accurate the transition map.
+You need a large set of logs — the more operating conditions covered, the more accurate the transition map. One revision's logs usually hold tip-ins on only part of the RPM range.
 
 Required Logged Parameters:
 
@@ -1201,13 +1210,14 @@ Required Logged Parameters:
 * Throttle plate angle - 'wdkba'
 * Barometric Pressure - 'pus_w'
 * Absolute Pressure - 'pvdks_w'
+* Requested Pressure - 'pssol_w' (for the tip-ins; logs without it feed the steady map only)
 
 In MxT (**Throttle Handoff**):
 
 * Import full-throttle logs into the revision. Logs of any wastegate duty calculate at once. **Base-spring only (WGDC ≤ 5%)** leaves out the rows above 5 % duty; it is off unless you tick it.
-* Wait for MxT to finish the parse and calculations. **Boost Chart** plots the maximum boost reached at each RPM. An RPM the logs never reached at full throttle is a gap in the line and a blank cell, not 0 psi.
-* The **KFVPDKSD** pill (and **KFVPDKSE** pill when present) shows the file's original table beside the editable, paste-able calculated table with changed cells ringed. When `PSPVDKUG` is absent from the definition, enter a custom `PSPVDKUG` ratio (`0 < v < 1.0`) or leave it blank to keep the Funktionsrahmen `0.95` default. The value stays for the car until it is closed.
-* Any out-of-range ratio axis or unencodable cell value is refused in the pinned write band before the Write button. **Write KFVPDKSD to Rev. 1** writes the atomic batch (including shared-axis `KFVPDKSE`) into the draft.
+* **Boost Chart** plots **Holds**, the boost held at each RPM, and **Within 0.5 s**, the boost that is there within the window. Type another window (0.1 to 3.0 s) to see what it moves; a write keeps it with the revision. An RPM the logs never reached at full throttle is a gap in the line, not 0 psi.
+* The **KFVPDKSD** and **KFVPDKSE** pills show each file's table beside the editable, paste-able calculated one with changed cells ringed. A definition with `KFVPDKSD` only gets the dynamic calculation. When `PSPVDKUG` is absent from the definition, enter a custom `PSPVDKUG` ratio (`0 < v < 1.0`) or leave it blank to keep the Funktionsrahmen `0.95` default. The value is kept with the car.
+* Any out-of-range ratio axis or unencodable cell value is refused in the pinned write band before the Write button. **Write 2 maps** writes both maps and their shared ratio axis to the draft in one batch; when only one map changes, the button names it.
 
 <img src="/documentation/images/kfvpdksd_table.png" alt="KFVPDKSD Table: the current map beside the suggested one" width="800">
 
