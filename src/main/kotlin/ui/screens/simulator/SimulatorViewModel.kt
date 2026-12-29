@@ -3,6 +3,7 @@ package ui.screens.simulator
 import data.logs.LogKind
 import data.model.EcuPlatform
 import data.project.revLabel
+import data.parser.csv.WithheldCsvMap
 import domain.model.simulator.plant.DraftPrediction
 import domain.model.simulator.plant.BinComparisonResult
 import domain.model.simulator.plant.HeldOutAccuracy
@@ -426,7 +427,7 @@ class SimulatorViewModel(
                 try {
                     val result = withContext(session.dispatchers.io) {
                         session.simulator.runComparison(request)
-                    }
+                    }.withReasons(session.calibration.state.value.withheldDefinitions)
                     synchronized(stateLock) {
                         if (runId == runSequence) {
                             val syncedGear = if (!gearCustomized) result.baseResult.conditions.gear else _uiState.value.selectedGear
@@ -476,6 +477,12 @@ class SimulatorViewModel(
                 }
             }
         }
+    }
+
+    /** A map the definition holds back on purpose says why in the list of inputs. */
+    private fun BinComparisonResult.withReasons(withheld: List<WithheldCsvMap>): BinComparisonResult {
+        val reasons = withheld.associate { it.name to it.reason }
+        return copy(baseCoverage = baseCoverage.withReasons(reasons), candidateCoverage = candidateCoverage.withReasons(reasons))
     }
 
     /** The comparison stands without the check, so one that fails says so in its place. */
