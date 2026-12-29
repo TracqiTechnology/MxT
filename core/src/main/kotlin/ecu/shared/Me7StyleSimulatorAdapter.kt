@@ -187,9 +187,12 @@ open class Me7StyleSimulatorAdapter(
             ftbr = calibration.ftbrAt(rpm, trueLoadPct, iatC, cltC),
             vpsspls = 1.0
         )
+        // These families measure load with the MAF: rl_w is what the manifold model makes of the HFM's air (BGSRM,
+        // me7-raw.txt:54297, 60101), so it is the air taken in as MLHFM and KFKHFM read it. rlEcu is the pressure model.
         return EcuSimulatorAdapter.MeasuredLoadResult(
             rlEcu = (baseModelRl * mlhfmRatio).coerceIn(5.0, 500.0),
-            mlhfmRatio = mlhfmRatio
+            mlhfmRatio = mlhfmRatio,
+            meteredLoadPct = trueLoadPct * mlhfmRatio * plant.fueling.kfkhfmRatio(referenceBase, calibration, rpm, trueLoadPct)
         )
     }
 

@@ -6,6 +6,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -262,12 +263,16 @@ class UniversalScreenInvariantsReplayTest : ProjectReplayTest() {
             waitUntil(timeoutMillis = WAIT_MS) { bandBefore("krkte-write-band") != null }
             InjectionW7.run { fieldHolding("349.0") }.performScrollTo().performTextReplacement("550")
             waitForIdle()
-            onNodeWithText("Write KRKTE to Rev. 1").performClick() // pinned band, nothing to scroll
+            onNodeWithText("Write 2 maps to Rev. 1").performClick() // pinned band, nothing to scroll
             waitForIdle()
             onNodeWithText("Yes").performClick()
             waitForIdle()
             val afterKrkte1 = r1.readBytes()
-            onNodeWithText("Write KRKTE to Rev. 1").assertDoesNotExist()
+            waitUntil(timeoutMillis = WAIT_MS) {
+                onAllNodes(hasText("Write KRKTE to Rev. 1") and hasClickAction()).fetchSemanticsNodes().isNotEmpty()
+            }
+            onNodeWithText("Write KRKTE to Rev. 1").performClick()
+            onNodeWithText("Yes").assertDoesNotExist()
             assertContentEquals(afterKrkte1, r1.readBytes(), "Second identical KRKTE write must produce identical BIN bytes")
 
             // KFMIOP + KFMIRL write -> wait for re-parse -> the same write again, and KFMIRL alone -> identical bytes

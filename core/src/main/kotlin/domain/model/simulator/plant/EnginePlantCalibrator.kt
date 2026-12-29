@@ -1,6 +1,7 @@
 package domain.model.simulator.plant
 
 import data.model.EcuPlatform
+import domain.model.simulator.coverage.SimulatorDefaults
 import domain.model.logplotter.VehicleDynoProfile
 import domain.model.rlsol.Rlsol
 import java.util.IdentityHashMap
@@ -25,6 +26,8 @@ object EnginePlantCalibrator {
     private val FUEL_RPM_GRID = doubleArrayOf(1500.0, 2250.0, 3000.0, 3750.0, 4500.0, 5250.0, 6000.0, 6750.0)
     private val FUEL_LOAD_GRID = doubleArrayOf(25.0, 50.0, 75.0, 100.0, 140.0, 180.0, 230.0, 290.0, 350.0, 420.0)
     private val KNOCK_RPM_GRID = doubleArrayOf(2000.0, 2500.0, 3000.0, 3500.0, 4000.0, 4500.0, 5000.0, 5500.0, 6000.0, 6500.0, 7000.0)
+    /** Fewer rows than this say nothing about a cell's exhaust temperature. */
+    private const val MIN_EXHAUST_ROWS = 3
     private val KNOCK_LOAD_GRID = doubleArrayOf(60.0, 90.0, 120.0, 155.0, 190.0, 230.0, 280.0, 340.0, 420.0)
 
     /**
@@ -37,7 +40,8 @@ object EnginePlantCalibrator {
         samples: List<EngineLogSample>,
         baseCalibration: EcuCalibrationSnapshot,
         history: List<RevisionPulls> = emptyList(),
-        dynoProfile: VehicleDynoProfile = VehicleDynoProfile.defaultFor(baseCalibration.platform)
+        /** The car's own dyno setup; null is the platform's preset and gear ratios. */
+        dynoProfile: VehicleDynoProfile? = null
     ): EnginePlantModel {
         val warnings = mutableListOf<String>()
         val notes = mutableListOf<String>()
@@ -57,7 +61,8 @@ object EnginePlantCalibrator {
         val fueling = fitFuelingPlant(samples, baseCalibration.platform, warnings)
         val measuredWot = wotSamples.count { it.actualLambda.isFinite() }
         if (measuredWot > 0) notes += "Full-throttle lambda measured by a wideband on $measuredWot of ${wotSamples.size} rows."
-        val dyno = fitDynoPlant(pulls, wotSamples, baseCalibration, dynoProfile, refBaro, refIat, warnings)
+        val vehicle = dynoProfile ?: VehicleDynoProfile.defaultFor(baseCalibration.platform)
+        val dyno = fitDynoPlant(pulls, wotSamples, baseCalibration, vehicle, refBaro, refIat, warnings).copy(vehicle = dynoProfile)
         val knock = fitKnockEnvelope(samples)
             .copy(history = KnockHistory.of(listOf(pulls) + history.filter { it.pulls.isNotEmpty() }.map { it.pulls }), refIatC = refIat)
 
@@ -110,7 +115,8 @@ object EnginePlantCalibrator {
             fueling = fueling,
             dyno = dyno,
             knock = knock,
-            summary = summary
+            summary = summary,
+            intakeRise = IntakeTemperatureRise.fit(pulls + history.flatMap { it.pulls })
         )
     }
 
@@ -512,8 +518,34 @@ object EnginePlantCalibrator {
             hasWidebandClosedLoopWot = hasWidebandClosedLoopWot,
             pfiShareByRpm = pfiShareByRpm,
             refBatteryVolts = refVBat,
-            refEthanolPct = refEth
+            refEthanolPct = refEth,
+            exhaustTempGrid = fitExhaustTemperature(samples)
         )
+    }
+
+    /**
+     * The logged exhaust temperature over the fuel grid. A cell no log reaches takes the nearest logged cell's value,
+     * moved by what the estimate says lies between the two. Null when no row has a temperature.
+     */
+    private fun fitExhaustTemperature(samples: List<EngineLogSample>): Array<DoubleArray>? {
+        val logged = samples.filter {
+            it.egtC.isFinite() && it.egtC in 100.0..1200.0 && it.rpm.isFinite() && it.rpm >= 900.0 && it.actualLoadPct.isFinite()
+        }
+        // Each row counts for its own cell only: a temperature does not carry over to another load.
+        val means = logged.groupBy { nearestIndex(FUEL_RPM_GRID, it.rpm) to nearestIndex(FUEL_LOAD_GRID, it.actualLoadPct) }
+            .filterValues { it.size >= MIN_EXHAUST_ROWS }
+            .mapValues { (_, rows) -> rows.sumOf { it.egtC } / rows.size }
+        if (means.isEmpty()) return null
+        fun estimate(r: Int, l: Int) = SimulatorDefaults.estimatedExhaustTempC(FUEL_RPM_GRID[r], FUEL_LOAD_GRID[l])
+        return Array(FUEL_RPM_GRID.size) { r ->
+            DoubleArray(FUEL_LOAD_GRID.size) { l ->
+                means[r to l] ?: means.entries.minBy { (cell, _) ->
+                    val dr = (FUEL_RPM_GRID[cell.first] - FUEL_RPM_GRID[r]) / 750.0
+                    val dl = (FUEL_LOAD_GRID[cell.second] - FUEL_LOAD_GRID[l]) / 40.0
+                    dr * dr + dl * dl
+                }.let { (cell, value) -> value + estimate(r, l) - estimate(cell.first, cell.second) }
+            }
+        }
     }
 
     // ── 4. Virtual Dyno / Pull Kinematics Identification ─────────────────

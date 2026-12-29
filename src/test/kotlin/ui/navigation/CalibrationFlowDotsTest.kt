@@ -36,6 +36,8 @@ class CalibrationFlowDotsTest {
             runComposeUiTest {
                 val state = mutableStateOf(CarFlow(linkedMapOf(
                     FlowStop(INJECTORS, "KRKTE") to StepStatus.READY,
+                    FlowStop(INJECTORS, "TVUB") to StepStatus.DONE,
+                    FlowStop(INJECTORS, "TEMIN") to StepStatus.READY,
                     FlowStop(INJECTORS, "FKKVS") to StepStatus.DONE,
                 )))
                 val nav = NavigationState().apply {
@@ -64,6 +66,8 @@ class CalibrationFlowDotsTest {
                     onAllNodes(hasTestTag("step-INJECTORS") and ready).fetchSemanticsNodes().isNotEmpty()
                 }
                 onNodeWithTag("fueling-tab-krkte").assert(ready)
+                onNodeWithTag("fueling-tab-tvub").assert(written)
+                onNodeWithTag("fueling-tab-temin").assert(ready)
                 onNodeWithTag("fueling-tab-fkkvs").assert(written)
 
                 runOnIdle { state.value = CarFlow(mapOf(FlowStop(INJECTORS, "FKKVS") to StepStatus.DONE)) }

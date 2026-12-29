@@ -1,5 +1,7 @@
 package domain.model.simulator.plant
 
+import domain.model.logplotter.VehicleDynoProfile
+import domain.model.simulator.fuel.InjectionReplayError
 import java.util.stream.Stream
 import kotlin.math.abs
 import kotlin.math.min
@@ -23,7 +25,9 @@ data class BacktestReport(
     val loggedPeakBoostMbar: Double,
     val predictedPeakBoostMbar: Double,
     val loggedDurationSec: Double,
-    val predictedDurationSec: Double
+    val predictedDurationSec: Double,
+    /** How far the replay is from the pull's logged injection time and MAF voltage. */
+    val injectionError: InjectionReplayError? = null
 )
 
 /** How far the simulator was off on revisions it had not seen, each predicted from the ones before it. */
@@ -141,7 +145,8 @@ object PlantBacktestValidator {
             loggedPeakBoostMbar = loggedPeakBoost,
             predictedPeakBoostMbar = predictedPeakBoost,
             loggedDurationSec = testPull.durationSec,
-            predictedDurationSec = dynSim.steps.lastOrNull()?.timeSec ?: 0.0
+            predictedDurationSec = dynSim.steps.lastOrNull()?.timeSec ?: 0.0,
+            injectionError = replayed.injectionError
         )
     }
 
@@ -153,14 +158,16 @@ object PlantBacktestValidator {
      * Predicts the pulls of the newest [count] of [runs] (newest first), each from the revision before it and the history
      * before that, with the BIN it ran.
      */
-    fun heldOut(runs: List<RevisionPulls>, count: Int, calibrationOf: (Int) -> EcuCalibrationSnapshot?): List<HeldOutPull> =
+    fun heldOut(
+        runs: List<RevisionPulls>, count: Int, dynoProfile: VehicleDynoProfile? = null, calibrationOf: (Int) -> EcuCalibrationSnapshot?
+    ): List<HeldOutPull> =
         (0 until min(count, runs.size - 1)).toList().parallelStream().flatMap { i ->
             val before = runs[i + 1]
             val trainCal = calibrationOf(before.revision)
             val testCal = calibrationOf(runs[i].revision)
             if (trainCal == null || testCal == null) return@flatMap Stream.empty<HeldOutPull>()
             val (base, candidate) = trainCal.reconcilePairForComparison(testCal)
-            val plant = EnginePlantCalibrator.calibrate(before.pulls.flatMap { it.samples }, base, runs.drop(i + 2))
+            val plant = EnginePlantCalibrator.calibrate(before.pulls.flatMap { it.samples }, base, runs.drop(i + 2), dynoProfile)
             val boostBefore = curve(before.pulls) { it.relativeBoostMbar }
             val loadBefore = curve(before.pulls) { it.actualLoadPct }
             runs[i].pulls.stream().map { pull ->

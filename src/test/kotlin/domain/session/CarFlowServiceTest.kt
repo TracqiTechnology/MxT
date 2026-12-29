@@ -124,16 +124,12 @@ class CarFlowServiceTest {
             assertEquals(wideband, session.logs.widebandLogs.value)
             assertEquals(throttle, session.logs.kfvpdksdLogs.value)
 
-            val (definition, _) = assertNotNull(session.calibration.findMap(KRKTE))
-            // The default M-box settings calculate the stock injector's value at this file's resolution.
-            // Use the page's displayed default proposal so this also exercises the writer's quantization.
-            val vm = scope.get<ui.screens.krkte.KrkteViewModel> {
+            scope.get<ui.screens.krkte.KrkteViewModel> {
                 org.koin.core.parameter.parametersOf(CarContext.forCar(car))
+            }.use { vm ->
+                vm.requestSingleWrite()
+                assertEquals(BinWriteOutcome.Success, vm.confirmWrite())
             }
-            val pageValue = vm.uiState.value.valueToWrite
-            vm.close()
-            val write = session.binWriter.writeToDraft(definition, Map3d().apply { zAxis = arrayOf(arrayOf(pageValue)) })
-            assertEquals(BinWriteOutcome.Success, write)
             service.state.firstValue { it.settled && it.status(INJECTORS) == StepStatus.DONE }
 
             val draft = assertNotNull(fixture.drafts.draftOf(DraftCar(car.id, fixture.store.carDir(car.id))))

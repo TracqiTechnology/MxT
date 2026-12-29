@@ -118,25 +118,50 @@ private fun TqKrkteScreen(
         }
     }
 
-    val bandReason = when {
-        state.usesFgat0 -> "Motronic uses FGAT0; scale injector flow on Injector Scaling."
-        !state.binLoaded -> "Load a BIN file to write."
-        !state.krkteMapConfigured -> "${state.activeLabel} is not in this definition"
-        !state.canWrite -> "Enter positive values for the injector calculation."
-        else -> null
+    val consumptionValue = state.consumption?.takeIf { it.changed }?.let {
+        WriteBandValue(
+            label = "Consumption display",
+            before = String.format(Locale.ROOT, "%.0f", it.before),
+            after = String.format(Locale.ROOT, "%.0f", it.stored),
+            unit = "cm³/min",
+        )
     }
+    val showKrkteValue = state.singleWrites.isEmpty() || state.singleWrites.any { it.first == state.krkteMapPair?.first }
 
     PageWithWriteBand(
         band = {
             WriteBand(
-                title = state.title,
-                what = state.activeLabel,
+                title = state.singleWriteTitle,
+                what = state.singleWriteLabel,
                 target = writeTarget,
                 onWrite = { vm.requestSingleWrite(writeTarget) },
-                enabled = vm.hasChangeToWrite(state),
+                enabled = if (state.hasDualInjection) vm.hasChangeToWrite(state) else state.canWrite,
+                alwaysWrite = !state.hasDualInjection,
                 writeRefused = !state.usesFgat0 && !state.canWrite,
-                values = bandValues,
-                reason = bandReason,
+                values = bandValues.takeIf { showKrkteValue }.orEmpty() + listOfNotNull(consumptionValue),
+                reason = state.writeReason,
+                controls = {
+                    if (state.usesFgat0) {
+                        state.binValue?.let { value ->
+                            Column {
+                                Text("In ${state.activeRevisionLabel}", style = TqTheme.typography.labelSmall, color = tq.text2)
+                                Text(
+                                    String.format(Locale.ROOT, "%.6f", value),
+                                    style = TqTheme.typography.monoNumbers,
+                                    color = tq.text,
+                                    modifier = Modifier.testTag("fgat0-bin-value"),
+                                )
+                            }
+                        }
+                    }
+                    state.consumptionMax?.let {
+                        Text(
+                            "KVB holds at most ${String.format(Locale.ROOT, "%.2f", it)} cm³/min",
+                            color = tq.text2,
+                            style = TqTheme.typography.bodySmall,
+                        )
+                    }
+                },
                 status = writeStatus,
                 modifier = Modifier.testTag("krkte-write-band"),
             )
@@ -160,7 +185,7 @@ private fun TqKrkteScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Text(
-                            text = "${state.activeLabel} is not in this definition",
+                            text = state.writeReason.orEmpty(),
                             style = TqTheme.typography.bodyMedium,
                             color = tq.text,
                         )
@@ -246,6 +271,7 @@ private fun TqEngineParametersPlate(
 
             TqParameterRow(
                 label = "Engine Displacement",
+                showTooltip = state.hasDualInjection,
                 value = state.displacement,
                 unit = "dm\u00B3",
                 tooltip = "Total swept displacement of the engine in litres (dm³). Determines cylinder volume and is used directly in the ${state.label} fuel constant calculation.",
@@ -254,6 +280,7 @@ private fun TqEngineParametersPlate(
 
             TqParameterRow(
                 label = "Number of Cylinders",
+                showTooltip = state.hasDualInjection,
                 value = state.numCylinders,
                 unit = "",
                 tooltip = "Number of engine cylinders. Divides total displacement into per-cylinder volume for the ${state.label} calculation.",
@@ -354,6 +381,7 @@ private fun TqFuelPropertiesPlate(
                     Text("E0 Endpoint", style = TqTheme.typography.labelMedium, color = tq.text2)
                     TqParameterRow(
                         label = "Gasoline Density",
+                        showTooltip = state.hasDualInjection,
                         value = state.e0Density,
                         unit = "g/cc",
                         tooltip = "E0 (pure gasoline) density for flex fuel blending. Default 0.755 g/cc per FR BGKV; some references use 0.7135 g/cc.",
@@ -364,6 +392,7 @@ private fun TqFuelPropertiesPlate(
                     )
                     TqParameterRow(
                         label = "Stoichiometric AFR",
+                        showTooltip = state.hasDualInjection,
                         value = state.e0Afr,
                         unit = "",
                         tooltip = "E0 (pure gasoline) stoichiometric air-fuel ratio.",
@@ -376,6 +405,7 @@ private fun TqFuelPropertiesPlate(
                     Text("E100 Endpoint", style = TqTheme.typography.labelMedium, color = tq.text2)
                     TqParameterRow(
                         label = "Ethanol Density",
+                        showTooltip = state.hasDualInjection,
                         value = state.e100Density,
                         unit = "g/cc",
                         tooltip = "E100 (pure ethanol) density for flex fuel blending.",
@@ -386,6 +416,7 @@ private fun TqFuelPropertiesPlate(
                     )
                     TqParameterRow(
                         label = "Stoichiometric AFR",
+                        showTooltip = state.hasDualInjection,
                         value = state.e100Afr,
                         unit = "",
                         tooltip = "E100 (pure ethanol) stoichiometric air-fuel ratio.",
@@ -402,6 +433,7 @@ private fun TqFuelPropertiesPlate(
             if (!(expertMode && showBlendSlider)) {
                 TqParameterRow(
                     label = "Gasoline Density",
+                    showTooltip = state.hasDualInjection,
                     value = state.gasolineDensity,
                     unit = "g/cc",
                     tooltip = "Mass of gasoline per cubic centimetre (g/cc). Default: 0.755 g/cc per the Funktionsrahmen " +
@@ -428,6 +460,7 @@ private fun TqFuelPropertiesPlate(
                 }
                 TqParameterRow(
                     label = "Stoichiometric A/F Ratio",
+                    showTooltip = state.hasDualInjection,
                     value = state.stoichiometricAfr,
                     unit = "",
                     tooltip = "Mass ratio of air to fuel at complete combustion. Gasoline ≈ 14.7:1. Affects the calculated fuel mass per cycle in ${state.label}.",
@@ -450,6 +483,7 @@ private fun TqFuelInjectorPlate(
 
             TqParameterRow(
                 label = "Injector Size",
+                showTooltip = state.hasDualInjection,
                 value = state.fuelInjectorSize,
                 unit = "cc/min",
                 tooltip = "Static injector flow rate (cc/min). If operating fuel rail pressure differs from the datasheet rated pressure (e.g. 3-bar rated injector on 4-bar ME7 FPR), enable the rail-pressure adjustment below.",
@@ -474,6 +508,7 @@ private fun TqFuelInjectorPlate(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     TqParameterRow(
                         label = "Rated Pressure (gauge)",
+                        showTooltip = state.hasDualInjection,
                         value = state.ratedPressureBar,
                         unit = "bar gauge",
                         tooltip = "Datasheet test differential pressure (bar gauge / ΔP) at which the injector size above was rated (e.g. 3.0 bar gauge standard).",
@@ -481,6 +516,7 @@ private fun TqFuelInjectorPlate(
                     )
                     TqParameterRow(
                         label = "Operating Rail (gauge)",
+                        showTooltip = state.hasDualInjection,
                         value = state.operatingPressureBar,
                         unit = "bar gauge",
                         tooltip = "Actual operating fuel rail differential pressure (bar gauge / ΔP). Effective flow = Q_rated × √(P_operating / P_rated).",
@@ -531,6 +567,7 @@ private fun TqParameterRow(
     value: String,
     unit: String,
     tooltip: String,
+    showTooltip: Boolean = true,
     onValueChange: (String) -> Unit,
 ) {
     val tq = TqTheme.colors
@@ -544,9 +581,8 @@ private fun TqParameterRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            // The label gives way to the icon when the row is narrow.
             Text(text = label, style = TqTheme.typography.bodyMedium, color = tq.text, modifier = Modifier.weight(1f, fill = false))
-            InfoTooltip(title = label, text = tooltip)
+            if (showTooltip) InfoTooltip(title = label, text = tooltip)
         }
         TqPillField(
             value = value,

@@ -8,6 +8,7 @@ data class LoggedInputs(
     val camFactor: Boolean = false,
     /** The logs show the knock fallback (ME7 `B_kfzk`), under which LDRXNZK and KFTARXZK stand in for LDRXN and KFTARX. */
     val knockFallback: Boolean = false,
+    val exhaustTemperature: Boolean = false,
     val fupsrls: Boolean = false,
     val pbrints: Boolean = false
 )
@@ -29,6 +30,9 @@ data class IgnitionAngles(val baseDeg: Double, val warmUpDeg: Double, val before
 interface SimulatedEcu {
     /** How often the boost controller runs. */
     val boostControllerCycleMs: Double
+
+    /** False for a family that injects directly only: no injection time is modelled for it. */
+    val injectsOnPort: Boolean get() = true
 
     /** Every map, constant and logged signal this family's simulated functions read. */
     fun inputs(): List<SimulatorInput>
@@ -74,6 +78,7 @@ interface SimulatedEcu {
             SimulatorInput.CAM_FACTOR -> if (logs.camFactor || snapshot.kfzw2 == null) return null else absent()
             SimulatorInput.FUPSRLS -> if (logs.fupsrls) return null else absent()
             SimulatorInput.PBRINTS -> if (logs.pbrints) return null else absent()
+            SimulatorInput.EXHAUST_TEMPERATURE -> if (logs.exhaustTemperature) return null else absent()
             // With no KFLDIMX the I-term may go up to the duty ceiling, which is TVLDMX where the BIN has one.
             SimulatorInput.KFLDIMX -> if (input.presentIn(snapshot)) read()
             else snapshot.tvldmx?.let { CoverageSource.Defaulted("$it % (TVLDMX)") } ?: absent()

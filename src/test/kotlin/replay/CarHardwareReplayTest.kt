@@ -118,7 +118,7 @@ class CarHardwareReplayTest : ProjectReplayTest() {
     }
 
     @Test
-    fun `a New flow typed on Injector Scaling is the car's injector size in Setup, KRKTE and Open Loop`() {
+    fun `a flow typed on KRKTE is the car's injector size in Setup and Open Loop`() {
         val store = tempDir("mxt-store")
         firstStart(store)
         val fixture = projectFixture!!
@@ -135,9 +135,9 @@ class CarHardwareReplayTest : ProjectReplayTest() {
             openSection("Setup")
             typeSize("setup-injectors", "630")
 
-            openStep(CalibrationStepId.INJECTORS, "Injector Scaling")
-            waitUntil("New flow starts from 630", timeoutMillis = WAIT_MS) { fieldShows("630") }
-            onNode(hasText("630") and hasSetTextAction()).performTextReplacement("720")
+            openStep(CalibrationStepId.INJECTORS, "KRKTE")
+            waitUntil("Injector size starts from 630", timeoutMillis = WAIT_MS) { fieldShows("630.0") }
+            onNode(hasText("630.0") and hasSetTextAction()).performTextReplacement("720")
             waitForIdle()
 
             openSection("Setup")
@@ -151,8 +151,8 @@ class CarHardwareReplayTest : ProjectReplayTest() {
 
         restart(store)
         app(FakeFileChooser()) {
-            openStep(CalibrationStepId.INJECTORS, "Injector Scaling")
-            waitUntil("New flow is still 720", timeoutMillis = WAIT_MS) { fieldShows("720") }
+            openStep(CalibrationStepId.INJECTORS, "KRKTE")
+            waitUntil("Injector size is still 720", timeoutMillis = WAIT_MS) { fieldShows("720.0") }
         }
         assertContentEquals(stock, bin.readBytes(), "Saying the size writes nothing")
     }
