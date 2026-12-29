@@ -6,6 +6,7 @@ import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
 import domain.model.ldrpid.BoostTracking
 import domain.model.ldrpid.FixedDutyMeasurements
+import domain.model.ldrpid.StorableFloor
 import domain.model.me7.Hack5120Mode
 import domain.model.optimizer.PidGainOptimizer
 import domain.model.pidgains.DynamicGains
@@ -174,8 +175,9 @@ fun calculateDynamicPid(
 }
 
 /**
- * [map] as the BIN reads it back once written. The writer truncates to the step of the definition in use, so a
- * limit is never exceeded and a written suggestion equals the file.
+ * [map] as the BIN reads it back once written, floored to a storable count so an upper limit (FR sweep P/D cap,
+ * I-limit hold/trim, load-step change cap, or maximum encodable value) is never exceeded even when the writer rounds
+ * to the nearest count, and a written suggestion equals the file.
  */
 fun storedPidGain(
     entry: PidGainEntry,
@@ -186,7 +188,9 @@ fun storedPidGain(
     return Map3d(
         map.xAxis.clone(),
         map.yAxis.clone(),
-        Array(map.zAxis.size) { r -> Array(map.zAxis[r].size) { c -> storedValue(axis, map.zAxis[r][c]) } }
+        Array(map.zAxis.size) { r ->
+            Array(map.zAxis[r].size) { c -> StorableFloor.floor(axis, map.zAxis[r][c], storedValue) }
+        }
     )
 }
 

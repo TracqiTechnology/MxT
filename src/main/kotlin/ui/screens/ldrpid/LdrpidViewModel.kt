@@ -21,6 +21,7 @@ import domain.model.ldrpid.FixedDutyRun
 import domain.model.ldrpid.FixedDutySweep
 import domain.model.ldrpid.IlimitChannels
 import domain.model.ldrpid.IlimitMaps
+import domain.model.ldrpid.StorableFloor
 import domain.model.ldrpid.UnderboostFault
 import domain.model.ldrpid.UnderboostFaultMaps
 import domain.model.pidgains.OscillationRun
@@ -946,6 +947,7 @@ class LdrpidViewModel(
             val result = FixedDutyRun.plan(
                 duty, state.sweep, maps,
                 cutChange = { runCut(state, duty) },
+                storedValue = session.binWriter::storedValue,
                 validate = { batch ->
                     val withRestore = mergeRestoreBatch(batch, oscillationRestoreExtras(state).map { it.second })
                     runCatching { validate(withRestore) }.exceptionOrNull()?.let { it.message ?: it.javaClass.simpleName }
@@ -2024,8 +2026,12 @@ class LdrpidViewModel(
     }
 
     private fun LdrpidUiState.withSweepContext(context: FixedDutyContext?): LdrpidUiState {
-        val latest = lastWrittenRun?.takeIf { it.first == context?.revision &&
-            context?.current?.kfldrl?.second?.let { map -> FixedDutyRun.heldDuty(map) }?.let { held -> kotlin.math.abs(held - it.second) < 0.1 } == true
+        val latest = lastWrittenRun?.takeIf { run ->
+            run.first == context?.revision &&
+                context?.current?.kfldrl?.let { (def, map) ->
+                    val expected = StorableFloor.floor(def.zAxis, run.second.toDouble(), session.binWriter::storedValue)
+                    FixedDutyRun.heldDuty(map)?.let { held -> kotlin.math.abs(held - expected) < 0.1 } == true
+                } == true
         }
         val next = copy(fixedDuty = context, fixedDutyLoading = false, lastWrittenRun = latest)
         return if (next.view in next.views) next else next.copy(view = BoostControlView.LINEARIZATION)

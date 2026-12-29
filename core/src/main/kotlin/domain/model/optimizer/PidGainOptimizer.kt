@@ -460,7 +460,12 @@ object PidGainOptimizer {
             var fSum = 0.6 * rawFactors[r]
             if (r > 0 && touched[r - 1]) { wSum += 0.2; fSum += 0.2 * rawFactors[r - 1] }
             if (r + 1 < count && touched[r + 1]) { wSum += 0.2; fSum += 0.2 * rawFactors[r + 1] }
-            val smoothedFactor = fSum / wSum
+            var smoothedFactor = fSum / wSum
+            val windupRate = stats[r].windupCount / stats[r].samples.toDouble()
+            if (windupRate >= 0.25) {
+                smoothedFactor = minOf(smoothedFactor, 1.0)
+            }
+            smoothedFactor = minOf(smoothedFactor, 1.25)
 
             val oldVal = if (rpmOnY) map.zAxis[r][0] else map.zAxis[0][r]
             var candidate = oldVal * smoothedFactor
@@ -648,7 +653,14 @@ object PidGainOptimizer {
                 var fSum = 0.6 * rawFactors[r][c]
                 if (r > 0 && touched[r - 1][c]) { wSum += 0.2; fSum += 0.2 * rawFactors[r - 1][c] }
                 if (r + 1 < rows && touched[r + 1][c]) { wSum += 0.2; fSum += 0.2 * rawFactors[r + 1][c] }
-                val smoothedFactor = fSum / wSum
+                var smoothedFactor = fSum / wSum
+                if (role == GainRole.I) {
+                    val windupRate = stats[r][c].windupCount / stats[r][c].samples.toDouble()
+                    if (windupRate >= 0.25) {
+                        smoothedFactor = minOf(smoothedFactor, 1.0)
+                    }
+                    smoothedFactor = minOf(smoothedFactor, 1.25)
+                }
 
                 val oldVal = map.zAxis[r][c]
                 var candidate = if (role == GainRole.D && oldVal <= 1e-4 && smoothedFactor > 1.05) {

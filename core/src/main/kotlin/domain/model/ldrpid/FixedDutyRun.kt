@@ -1,5 +1,6 @@
 package domain.model.ldrpid
 
+import data.parser.xdf.AxisDefinition
 import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
 import kotlin.math.abs
@@ -25,6 +26,7 @@ object FixedDutyRun {
         sweep: FixedDutySweep.State,
         maps: BoostRunMaps,
         cutChange: () -> CutChange? = { null },
+        storedValue: (AxisDefinition, Double) -> Double = { _, value -> value },
         validate: (List<Pair<TableDefinition, Map3d>>) -> String?
     ): RunPlan {
         if (duty !in 0..95 || duty % FixedDutySweep.DUTY_STEP != 0) {
@@ -53,9 +55,11 @@ object FixedDutyRun {
 
         val cut = if (duty > 0 && maps.cut != null) cutChange() else null
         val batch = buildList {
-            add(maps.kfldrl.first to BoostControlProposal.heldRun(maps.kfldrl.second, duty.toDouble()))
+            val mainDuty = StorableFloor.floor(maps.kfldrl.first.zAxis, duty.toDouble(), storedValue)
+            add(maps.kfldrl.first to BoostControlProposal.heldRun(maps.kfldrl.second, mainDuty))
             maps.kfldrlLowLift?.let { (definition, original) ->
-                add(definition to BoostControlProposal.heldRun(original, duty.toDouble()))
+                val twinDuty = StorableFloor.floor(definition.zAxis, duty.toDouble(), storedValue)
+                add(definition to BoostControlProposal.heldRun(original, twinDuty))
             }
             if (cut != null) add(requireNotNull(maps.cut).table.first to cut.table)
         }
