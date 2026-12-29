@@ -600,6 +600,19 @@ class Med17LambdaTargetWritePrivateDataTest {
                     expectedBytes = expectedImage,
                     draftBytes = draft.binFile.readBytes(),
                 )
+
+                // The page reads the written table back: clean, and every shown cell is the independently expected count.
+                val reread = vm.uiState.await { !it.hasChangesToWrite }
+                val shown = reread.visibleTables.single()
+                val z = gasSw0Def.zAxis
+                val eq = parseLinearEquation(z.equation, z.varId)
+                for (r in shown.map.zAxis.indices) {
+                    for (c in shown.map.zAxis[r].indices) {
+                        val expected = eq.toPhysical(readRawCount(z, expectedImage, cellOffset(z, r, c)))
+                        assertTrue(abs(expected - shown.map.zAxis[r][c]) <= abs(eq.scale) / 2, "Reread cell [$r,$c] differs")
+                    }
+                }
+                assertTrue(shown.typedCells.isEmpty(), "No edit may stay pending after the reread")
             } finally {
                 scope.close()
             }

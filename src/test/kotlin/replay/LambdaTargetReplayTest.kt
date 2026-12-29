@@ -163,6 +163,17 @@ class LambdaTargetReplayTest : ReplayTestBase() {
                 onAllNodes(writeLamfa and isEnabled()).fetchSemanticsNodes().isNotEmpty()
             }
 
+            // PROBE: Enter on the focused target must keep the proposal and focus.
+            onNode(isFocused() and hasTestTag("lambda-target-input")).performKeyInput { pressKey(Key.Enter) }
+            waitForIdle()
+            onNodeWithTag("lambda-target-input").assertIsFocused()
+            val afterEnter = onNodeWithTag("lambda-target-input").fetchSemanticsNode()
+                .config.getOrNull(SemanticsProperties.EditableText)?.text
+            assertEquals("0.85", afterEnter, "Enter on the target dropped the typed proposal")
+            waitUntil("Write LAMFA still enabled after Enter", timeoutMillis = WAIT_MS) {
+                onAllNodes(writeLamfa and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+            }
+
             val reachedAfterInput = mutableListOf<String>()
             repeat(24) {
                 if (onAllNodes(isFocused()).fetchSemanticsNodes().isEmpty()) return@repeat
@@ -186,6 +197,16 @@ class LambdaTargetReplayTest : ReplayTestBase() {
                 onAllNodes(hasTestTag(cellTag), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
             }
             onNodeWithTag(cellTag).performScrollTo().performClick()
+            waitForIdle()
+            // Bring the grid into the page's viewport (the cell's own scroll only moves inside the table), then
+            // open the cell's editor with a second click, so 0.82 is typed into the cell and not the target field.
+            onNodeWithTag("lambda-target-lamfa-root").performScrollTo()
+            waitForIdle()
+            onNodeWithTag(cellTag).performClick()
+            waitForIdle()
+            onNodeWithTag(cellTag).performClick()
+            waitForIdle()
+            onNode(hasSetTextAction() and hasAnyAncestor(hasTestTag(cellTag))).assertIsFocused()
             waitUntil("cell editor focused", timeoutMillis = WAIT_MS) {
                 onAllNodes(hasSetTextAction() and isFocused()).fetchSemanticsNodes().isNotEmpty()
             }
@@ -196,6 +217,12 @@ class LambdaTargetReplayTest : ReplayTestBase() {
             waitUntil("Write LAMFA enabled after grid Enter commit", timeoutMillis = WAIT_MS) {
                 onAllNodes(writeLamfa and isEnabled()).fetchSemanticsNodes().isNotEmpty()
             }
+            assertEquals(
+                "",
+                onNodeWithTag("lambda-target-input").fetchSemanticsNode()
+                    .config.getOrNull(SemanticsProperties.EditableText)?.text,
+                "The grid value must not land in the target field",
+            )
             onNode(writeLamfa).performClick()
             waitUntil("Written successfully", timeoutMillis = WAIT_MS) {
                 onAllNodesWithText("Written successfully").fetchSemanticsNodes().isNotEmpty()
