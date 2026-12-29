@@ -134,6 +134,16 @@ interface ProjectWorkspaceRepository {
     /** Apply [profile] to the active car; returns a refusal message if incompatible, or `null` on success. */
     fun applyProfileToCar(profile: ConfigurationProfile): String?
 
+    /**
+     * Saves [profile] to the user's profile list and applies it to the active car in one operation:
+     * both succeed or neither changes. Returns a refusal message if incompatible, or `null` on success.
+     */
+    fun loadProfileIntoCar(profile: ConfigurationProfile): String? {
+        val refusal = applyProfileToCar(profile)
+        if (refusal == null) addUserProfile(profile)
+        return refusal
+    }
+
     /** Apply [profile] automatically (when no maps are yet configured) and persist the project snapshot. */
     fun autoApplyProfile(profile: ConfigurationProfile)
 

@@ -221,15 +221,20 @@ class CamSwitchedTimingReplayTest : ProjectReplayTest() {
             editCell(if (map.startsWith("KFZWOP")) "kfzwop-output-x_cell_0_2" else "kfzw-input-x_cell_0_2", "%.2f".format(Locale.ROOT, moved))
             val left = (loads[3] - moved) / (loads[3] - loads[2])
             fun between(r: Int) = z[r][3] + (z[r][2] - z[r][3]) * left
-            assertEquals(z[5][8] - 3.0, shown(5, 8), 0.006, "$map: typed on a breakpoint that stays")
-            assertEquals(between(7) - 6.0 * left, shown(7, 2), 0.006, "$map: typed at ${loads[2]} %, now at $moved %")
-            assertEquals(between(8), shown(8, 2), 0.006, "$map: not typed")
+            // 551M KFZW / KFZWOP z-axis is 0.75° per signed byte count (truncated toward zero by BinWriter; #442).
+            fun stored(v: Double) = kotlin.math.truncate(v / 0.75) * 0.75
+            assertEquals(stored(z[5][8] - 3.0), shown(5, 8), 0.006, "$map: typed on a breakpoint that stays")
+            assertEquals(stored(between(7) - 6.0 * left), shown(7, 2), 0.006, "$map: typed at ${loads[2]} %, now at $moved %")
+            assertEquals(stored(between(8)), shown(8, 2), 0.006, "$map: not typed")
             assertEquals(z[7][2], text("$page-original-cell-7-2").toDouble(), 0.006, "$map: the file's own cell")
 
             type(page, 9, 2, z[9][2] - 4.5)
-            // The moved load breakpoints are other maps' too: the question lists them, and warns.
+            // The moved load breakpoints are other maps' too: the question lists maps not already named in it (#446).
             val axis = table(map).otherAxis(before).address
-            val others = xdf.tables.filter { (it.x?.address == axis || it.y?.address == axis) && it.name != map }.distinctBy { it.z.address }
+            val twin = if (map == "KFZWOP") "KFZWOP2" else "KFZW2"
+            val others = xdf.tables.filter {
+                (it.x?.address == axis || it.y?.address == axis) && it.name != map && it.name != twin
+            }.distinctBy { it.z.address }
             writePage(answer = if (others.isEmpty()) "Yes" else "Write anyway") {
                 if (others.isNotEmpty()) {
                     val listed = with(TunerSession404e) { listedSharers() }.map { it.substringBefore(" (z 0x") }

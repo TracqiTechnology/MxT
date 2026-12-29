@@ -65,6 +65,21 @@ class Me7LogParser(
             } + if (lacking.size > 3) " ${lacking.size - 3} more files lack columns." else ""
             return "No usable log data in $source. $detail Column names are set in Setup → Log Headers."
         }
+
+        /**
+         * Short note for a load that other files fed (#307): names each skipped file and the configured
+         * columns it lacks, or null when every file had all required columns.
+         */
+        fun skippedFilesNote(
+            lacking: Map<String, List<Me7LogFileContract.Header>>,
+            headers: Map<Me7LogFileContract.Header, String> = Me7LogFileContract.DEFAULT_HEADERS,
+        ): String? {
+            if (lacking.isEmpty()) return null
+            val detail = lacking.entries.take(3).joinToString(" ") { (file, missing) ->
+                "Skipped $file: lacks ${missing.joinToString { headers[it] ?: it.defaultHeader }}."
+            } + if (lacking.size > 3) " ${lacking.size - 3} more files lack columns." else ""
+            return "$detail Column names are set in Setup → Log Headers."
+        }
     }
 
     private var timeColumnIndex = -1

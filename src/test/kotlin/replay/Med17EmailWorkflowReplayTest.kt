@@ -223,9 +223,11 @@ class Med17EmailWorkflowReplayTest : ProjectReplayTest() {
             val imp = importOnTool(chooser, listOf(log2026))
             assertTrue(imp.any { it.startsWith("Imported ") }, "Real 2026-03-22 DS1 log must import: $imp")
             awaitTag("fuel-trim-status", 60_000L) { it.startsWith("✓ Loaded 2 file(s)") }
+            val trimTables = FuelTrimBulkApply.enumerateRkwTables(projectFixture!!.tables)
+            keepFuelTrimFileAxes(trimTables)
             awaitFuelTrimWrite()
             onNode(fuelTrimWriteButton("Write 3 tables to Rev. 1")).assertExists()
-            val dnwaRkwRanges = FuelTrimBulkApply.enumerateRkwTables(projectFixture!!.tables).map { zByteRange(it.tableDefinition) }
+            val dnwaRkwRanges = trimTables.map { zByteRange(it.tableDefinition) }
             val beforeStep3 = r1.readBytes()
             writeFuelTrim(3)
             val afterStep3 = r1.readBytes()
@@ -349,10 +351,12 @@ class Med17EmailWorkflowReplayTest : ProjectReplayTest() {
             val imp = importOnTool(chooser, listOf(log2026, log2025))
             assertTrue(imp.any { it.startsWith("Imported ") })
             awaitTag("fuel-trim-status", 60_000L) { it.startsWith("✓ Loaded 2 file(s)") }
-            tickAllMapSwitches()
+            val trimTables = FuelTrimBulkApply.enumerateRkwTables(projectFixture!!.tables)
+            keepFuelTrimFileAxes(trimTables)
+            tickAllFuelTrimTables()
             awaitFuelTrimWrite()
             onNode(fuelTrimWriteButton("Write 63 tables to Rev. 1")).assertExists()
-            val rkw63Ranges = FuelTrimBulkApply.enumerateRkwTables(projectFixture!!.tables).map { zByteRange(it.tableDefinition) }
+            val rkw63Ranges = trimTables.map { zByteRange(it.tableDefinition) }
             val beforeFt = r1.readBytes()
             writeFuelTrim(63)
             val afterFt = r1.readBytes()

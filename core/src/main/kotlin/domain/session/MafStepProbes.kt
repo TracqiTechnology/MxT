@@ -294,8 +294,9 @@ private fun prepareMaf(inputs: StepInputs, typed: MafTypedCells): StepProposal? 
                 me7, afr, openSettings.mafPullFilter(), openSettings.stoichAfr,
                 reader::extractEmbeddedAfr, manualOffsets, job::ensureActive,
             )
-            val correction = calculateMaf(baseCurve, closedData, matched.aligned, closedSettings, openSettings)
+            val own = calculateMaf(baseCurve, closedData, matched.aligned, closedSettings, openSettings)
                 ?: return@StepProposal null
+            val correction = typed.fit(source)?.of(own) ?: own
             val curve = typed.keep(source, definition, column, correction.fitMlhfm)
             val proposal = proposeMafMaps(
                 writer, tables, definition, baseCurve, tables.kfkhfm?.let { read[it.first] }, curve, correction.closed,

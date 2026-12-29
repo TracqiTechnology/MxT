@@ -14,7 +14,6 @@ import domain.model.airflow.AirflowEstimationManager
 import domain.model.maf.MafCorrection
 import domain.model.mlhfm.HousingScaling
 import domain.model.mlhfm.MlhfmCurve
-import domain.model.mlhfm.MlhfmFitter
 import domain.model.openloopfueling.align.LogPairKey
 import domain.model.openloopfueling.align.OpenLoopLogMatcher
 import domain.model.openloopfueling.align.OpenLoopLogMatches
@@ -28,6 +27,7 @@ import domain.port.ClosedLoopLogOutcome
 import domain.port.OpenLoopFilterSettings
 import domain.session.CarSession
 import domain.session.FlowTable
+import domain.session.MafFit
 import domain.session.MafMapProposal
 import domain.session.MafProposalSource
 import domain.session.MafTables
@@ -75,7 +75,19 @@ data class MafInputs(
     val openSettings: OpenLoopFilterSettings,
 )
 
-data class MafCalculation(val inputs: MafInputs, val correction: MafCorrection?)
+/**
+ * [fit] is the one [correction] has its curve from; null while that is the logs' own. Once [fitWritten], it holds only
+ * for what it was written from.
+ */
+data class MafCalculation(
+    val inputs: MafInputs,
+    val correction: MafCorrection?,
+    val fit: MafFit? = null,
+    val fitWritten: Boolean = false,
+) {
+    fun withoutFit() =
+        copy(correction = correction?.let { it.copy(fitMlhfm = it.correctedMlhfm) }, fit = null, fitWritten = false)
+}
 
 /** Immutable state of the MAF page. */
 data class MafUiState(
@@ -141,6 +153,9 @@ data class MafUiState(
     /** The curve the logs or the new housing propose, with anything typed; null where there is neither. */
     val effectiveMlhfm: Map3d?
         get() = editedMlhfm ?: startingMlhfm ?: correctedMlhfm
+
+    /** The curve proposed is a fit of the logs' own, written or not. */
+    val isFitted: Boolean get() = correctedMlhfm != null && calculation?.fit != null
 
     /** The curve the page shows as the one to write. */
     val shownMlhfm: Map3d? get() = effectiveMlhfm ?: mlhfmPair?.second
@@ -378,7 +393,28 @@ class MafViewModel(
         _uiState.update(change)
     }
 
-    private fun MafUiState.withProposal(): MafUiState {
+    private fun MafUiState.withProposal(): MafUiState = withWrittenFit().proposed()
+
+    /**
+     * The logs' own curve gives way to the fit that was written from the same draft, logs and filters, and comes back
+     * once one of them is another. A fit only asked for stays until it is written.
+     */
+    private fun MafUiState.withWrittenFit(): MafUiState {
+        val shown = calculation ?: return this
+        val fit = typed.fit(source())
+        val made = if (shown.fitWritten && shown.fit != fit) shown.withoutFit() else shown
+        val plain = copy(calculation = made.copy(fitWritten = made.fit != null && made.fit == fit))
+        if (fit == null || made.fit != null) return plain
+        val correction = made.correction ?: return plain
+        val fitted = try { fit.of(correction) } catch (_: IllegalArgumentException) { return plain }
+        return copy(
+            calculation = made.copy(correction = fitted, fit = fit, fitWritten = true),
+            polynomialDegreeText = fit.degree.toString(),
+            enforceMonotone = fit.monotone,
+        )
+    }
+
+    private fun MafUiState.proposed(): MafUiState {
         val made = calculation
         val definition = mlhfmPair?.first
         val base = made?.inputs?.baseCurve
@@ -488,7 +524,7 @@ class MafViewModel(
         if (signature == lastAfrSignature) return
         lastAfrSignature = signature
         afrLoadJob?.cancel()
-        change { it.copy(afrProblem = null, widebandFiles = files.mapTo(HashSet(), MafProposalSource::file)) }
+        change { it.copy(afrProblem = null, widebandFiles = files.mapTo(HashSet(), MafProposalSource::file)).withProposal() }
         if (files.isEmpty()) {
             session.logs.clearWidebandLogs()
             return
@@ -558,9 +594,9 @@ class MafViewModel(
         val made = state.calculation ?: return state
         val correction = made.correction ?: return state
         return try {
-            val fit = MlhfmFitter.fitMlhfm(correction.correctedMlhfm, degree, enforceMonotone = monotone, mlofsKgH = mlofsKgH)
+            val fit = MafFit(degree, monotone, mlofsKgH)
             state.copy(
-                calculation = made.copy(correction = correction.copy(fitMlhfm = fit)),
+                calculation = made.copy(correction = fit.of(correction), fit = fit, fitWritten = false),
                 editedMlhfm = null,
                 polynomialDegreeText = degree.toString(),
                 fitError = null,
@@ -585,7 +621,17 @@ class MafViewModel(
         return null
     }
 
-    fun resetEditedMlhfm() = change { it.copy(editedMlhfm = null).withProposal() }
+    /** Back to the logs' own curve: what was typed over MLHFM and its fit are given up, a written fit too. */
+    fun resetEditedMlhfm() = synchronized(lock) {
+        val state = _uiState.value
+        if (state.isFitted) state.mlhfmPair?.let { typed.forgetFit(state.source(), it.first) }
+        change {
+            it.copy(
+                editedMlhfm = null,
+                calculation = if (it.isFitted) it.calculation?.withoutFit() else it.calculation,
+            ).withProposal()
+        }
+    }
 
     /** Cells typed over KFKHFM. An edit that reaches an axis is not one: the page writes values only. */
     fun editKfkhfm(updated: Map3d) = change { state ->
@@ -663,7 +709,7 @@ class MafViewModel(
         return outcome
     }
 
-    /** Keeps what was typed into the maps just written from [state], by the value each cell took. */
+    /** Keeps the fit of the curve just written from [state], and what was typed into the maps by the value each cell took. */
     private fun remember(state: MafUiState) = synchronized(lock) {
         val source = state.source() ?: return@synchronized
         val cells = buildList {
@@ -692,7 +738,7 @@ class MafViewModel(
                 }
             }
         }
-        typed.written(source, cells)
+        typed.written(source, cells, state.calculation?.fit)
     }
 
     override fun close() {

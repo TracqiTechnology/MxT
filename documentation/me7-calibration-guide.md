@@ -14,7 +14,7 @@ The calibration tools in this guide are tabs of **Calibration** on a car's rail.
 
 The tools share the same car, draft and logs:
 
-* **Setup holds the car.** Its name, customer, BIN and definitions are on **Setup**. **In use** marks the definition the tools read, **Use** switches, and **Add definition** registers another and puts it in use. The choice stays with what is open, the draft or the revision being viewed, and changes no other one. MxT reads the definition and BIN separately for stock or 5120 pressure scale. The definition picker names a mismatch beside the file, and a definition with both views uses the scale of the BIN. **Attach KP / A2L…** adds a file on top of the XDF. The map each tool reads and writes is assigned under **Maps in the definition** (**Choose** where it says **Not found**, **Change** otherwise), and the log column names under **Log Headers**. A profile under **Profiles** applies its assignments; a profile loaded from a file is kept for the next start.
+* **Setup holds the car.** Its name, customer, BIN and definitions are on **Setup**. **In use** marks the definition the tools read, **Use** switches, and **Add definition** registers another and puts it in use. The choice stays with what is open, the draft or the revision being viewed, and changes no other one. MxT reads the definition and BIN separately for stock or 5120 pressure scale. The definition picker names a mismatch beside the file, and a definition with both views uses the scale of the BIN. **Attach KP / A2L / CSV…** adds a file on top of the XDF. The map each tool reads and writes is assigned under **Maps in the definition** (**Choose** where it says **Not found**, **Change** otherwise), and the log column names under **Log Headers**. A profile under **Profiles** applies its assignments; a profile loaded from a file is kept for the next start.
 * **Tools write only into a draft.** The stock BIN is Rev. 0 and stays locked. The first write starts a draft from the revision on screen. From stock, the button reads **Write KRKTE to Rev. 1**. The changes picker in the bar lists changed maps and lets you discard the draft. MxT updates supported ME7 checksums on each write. The draft bar at the top of the window shows their state: **Checksums OK**, **2 of 68 checksums to fix · Fix**, or **Checksums not updated · run ME7Sum before flashing**.
 * **Logs are filed on the revision that was on the car when they were recorded.** VE Model, MAF, Knock and PID gains start with the logs from that revision. Boost Control, Boost Request, Throttle Handoff and Intake Temp pool logs from revisions whose measured full-throttle boost agrees with the revision on the car. Fuel Trim starts with revisions whose fueling agrees.
 
@@ -122,40 +122,41 @@ By the groups and steps of the car's rail.
 
 1. Injectors: [Injectors](#injectors)
 2. MAF: [MAF (MLHFM)](#maf-mlhfm)
+3. [Lambda Target](#lambda-target)
 
 **Air Model**
 
-3. MAP Sensor: [Limits & MAP](#limits--map)
-4. [VE Model](#ve-model)
-5. Alpha-N: [WDKUGDN (Throttle Body Choke Point)](#wdkugdn-throttle-body-choke-point)
+4. MAP Sensor: [Limits & MAP](#limits--map)
+5. [VE Model](#ve-model)
+6. Alpha-N: [WDKUGDN (Throttle Body Choke Point)](#wdkugdn-throttle-body-choke-point)
    - [Alpha-N Calibration & Diagnostic Tool](#alpha-n-calibration--diagnostic-tool)
-6. [Displacement](#displacement)
+7. [Displacement](#displacement)
 
 **Torque & Timing**
 
-7. [KFMIOP (Load/Fill to Torque)](#kfmiop-loadfill-to-torque)
-8. [KFMIRL (Torque Request to Load/Fill Request)](#kfmirl-torque-request-to-loadfill-request)
-9. [KFZWOP (Optimal Ignition Timing)](#kfzwop-optimal-ignition-timing)
-10. [KFZW/2 (Ignition Timing)](#kfzw2-ignition-timing)
+8. [KFMIOP (Load/Fill to Torque)](#kfmiop-loadfill-to-torque)
+9. [KFMIRL (Torque Request to Load/Fill Request)](#kfmirl-torque-request-to-loadfill-request)
+10. [KFZWOP (Optimal Ignition Timing)](#kfzwop-optimal-ignition-timing)
+11. [KFZW/2 (Ignition Timing)](#kfzw2-ignition-timing)
 
 **Boost**
 
-11. [Signal Chain](#optimizer)
-12. Boost Request: [PLSOL - Pressure to Load Conversion](#plsol---pressure-to-load-conversion)
-13. Throttle Handoff: [KFVPDKSD (Throttle Transition)](#kfvpdksd-throttle-transition)
-14. Boost Control: [LDRPID (Feed-Forward PID)](#ldrpid-feed-forward-pid)
-15. [Intake Temp](#intake-temp)
+12. [Signal Chain](#optimizer)
+13. Boost Request: [PLSOL - Pressure to Load Conversion](#plsol---pressure-to-load-conversion)
+14. Throttle Handoff: [KFVPDKSD (Throttle Transition)](#kfvpdksd-throttle-transition)
+15. Boost Control: [LDRPID (Feed-Forward PID)](#ldrpid-feed-forward-pid)
+16. [Intake Temp](#intake-temp)
 
 **Engine Speed**
 
-16. [Rev Limit](#rev-limit)
-17. [Idle](#idle)
+17. [Rev Limit](#rev-limit)
+18. [Idle](#idle)
 
 **Drivetrain**
 
-18. [Speed Limit](#speed-limit)
-19. [Wheels & Gears](#wheels--gears)
-20. [Traction](#traction)
+19. [Speed Limit](#speed-limit)
+20. [Wheels & Gears](#wheels--gears)
+21. [Traction](#traction)
 
 ---
 
@@ -375,7 +376,7 @@ Open **Fueling → MAF**. Its views are **MLHFM** (default), **Correction**, and
 
 The header holds both log bars (ME7 and Zeitronix; pick or import with **Import logs into Rev. 0…** or **Change logs**) and the two filters: **Closed loop filter** (minimum throttle angle, minimum RPM, maximum derivative — start with 1) and **Open loop filter** (minimum throttle angle, minimum RPM, minimum points per pull for ME7Logger and Zeitronix, and maximum AFR). Zeitronix logs at 40Hz while ME7Logger typically runs at 20Hz, so adjust your point thresholds accordingly.
 
-The **MLHFM** view shows the chart (`In Rev. <n>`, corrected and fitted curves), the original table beside the editable, paste-able calculated table, the **Correction** card with what each loop asked for, the polynomial degree stepper, **Monotone** and **Fit MLHFM**, the **MAF limits** card and `KFKHFM`. The pinned write band holds the write, which names the maps that change.
+The **MLHFM** view shows the chart (`In Rev. <n>`, corrected and fitted curves), the original table beside the editable, paste-able calculated table, the **Correction** card with what each loop asked for, the polynomial degree stepper, **Monotone** and **Fit MLHFM**, the **MAF limits** card and `KFKHFM`. **Reset** beside the calculated table drops typed points and the fit, also one already written, and goes back to the corrected curve. The pinned write band holds the write, which names the maps that change.
 
 <img src="/documentation/images/maf.png" alt="MAF: the current MLHFM and the corrected one, the two loops' corrections, the airflow limits and KFKHFM" width="800">
 

@@ -7,7 +7,7 @@ package data.parser.kp
  * reliably read without the private format spec: the map name and, where present,
  * the raw ECU binary address embedded in the name string as "(AR HEXADDR)".
  *
- * See documentation/me7-kp-format.md for the full format analysis.
+ * See technical/me7/me7-kp-format.md for the full format analysis.
  */
 data class KpMapHint(
     /** Map identifier, e.g. "KFPBRK", "MLHFM", "KRKTE" */

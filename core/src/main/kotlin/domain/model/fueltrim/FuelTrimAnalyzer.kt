@@ -1,6 +1,7 @@
 package domain.model.fueltrim
 
 import data.contract.Med17LogFileContract
+import domain.model.med17.rows.Med17RowChannels
 import data.contract.Med17LogFileContract.Header as H
 import kotlin.math.abs
 import kotlin.math.max
@@ -191,7 +192,9 @@ object FuelTrimAnalyzer {
         logData: Map<Med17LogFileContract.Header, List<Double>>,
         rpmBins: DoubleArray = DEFAULT_RPM_BINS,
         loadBins: DoubleArray = DEFAULT_LOAD_BINS,
-        settings: FuelTrimSettings
+        settings: FuelTrimSettings,
+        rowWeight: (Int) -> Double = { 1.0 },
+        acceptedRow: ((FuelTrimAcceptedRow) -> Unit)? = null,
     ): FuelTrimDiagnosticResult {
         val warnings = mutableListOf<String>()
 
@@ -285,9 +288,6 @@ object FuelTrimAnalyzer {
                 warnings.add("WOT wideband mode active (lamsoni_w or lamsbg_w missing — using trim channels only)")
             }
         }
-        if (settings.targetMapSwitch != null && mapSwitch != null) {
-            warnings.add("DS1 map-switch filter active: keeping switch ${settings.targetMapSwitch} only")
-        }
         if (tmot != null) warnings.add("Warm engine filter active (tmot > $ADAPTATION_MIN_COOLANT_C °C)")
 
         val warmEngineStat = FilterCounter(
@@ -349,11 +349,6 @@ object FuelTrimAnalyzer {
             "RPM transient", Med17LogFileContract.RPM_COLUMN_LABEL, true
         )
         val missingTrimStat = FilterCounter("Missing trim value", null, true)
-        val mapSwitchStat = FilterCounter(
-            "Map switch (≠ ${settings.targetMapSwitch})",
-            Med17LogFileContract.MAP_SWITCH_LABEL.takeIf { mapSwitch != null },
-            mapSwitch != null
-        )
 
         // Optional channels must not shorten the usable RPM/load rows.
         val sampleCount = minOf(rpm.size, load.size)
@@ -434,15 +429,8 @@ object FuelTrimAnalyzer {
             .mapTo(mutableSetOf()) { fileOf(it) }
 
         for (i in 0 until sampleCount) {
-            // Optional DS1 map-switch filter: rows from other switches do not belong to this switch's run.
-            if (settings.targetMapSwitch != null && mapSwitch != null) {
-                val sw = mapSwitch.getOrNull(i)?.takeIf { it.isFinite() }?.let { Math.round(it).toInt() }
-                if (sw != null && sw != settings.targetMapSwitch) {
-                    mapSwitchStat.removed++
-                    filtered++
-                    continue
-                }
-            }
+            val rowShare = rowWeight(i)
+            if (rowShare <= 0.0) continue
 
             // Pre-filter cell visit accounting (#252): compute bilinear bin weights once when
             // (rpm, load) are finite so cells that were visited but 100% filtered can report why.
@@ -671,10 +659,11 @@ object FuelTrimAnalyzer {
             }
 
             val pfiVal = pfiSplit?.getOrNull(i)?.takeIf { it.isFinite() && it in 0.0..1.0 }
+            acceptedRow?.invoke(FuelTrimAcceptedRow(i, rpm[i], load[i], factor))
 
             for ((rpmIdx, rpmW) in rpmWeights) {
                 for ((loadIdx, loadW) in loadWeights) {
-                    val w = rpmW * loadW
+                    val w = rowShare * rpmW * loadW
                     sums[rpmIdx][loadIdx] += trimPct * w
                     sumSq[rpmIdx][loadIdx] += trimPct * trimPct * w
                     weights[rpmIdx][loadIdx] += w
@@ -838,17 +827,12 @@ java.util.Locale.ROOT,                     sampleCount,
                 )
         )
 
-        val filterStats = buildList {
-            if (settings.targetMapSwitch != null) add(mapSwitchStat.toStat())
-            addAll(
-                listOf(
-                    warmEngineStat, closedLoopStat, lambdaSettleStat, lambdaRequestStat, lambdaDelayStat,
-                    fuelCutStat, fuelCutSettleStat, purgeStat, fullLoadStat,
-                    catHeatStat, transientCompStat, controllerHeldStat,
-                    rpmTransientStat, missingTrimStat
-                ).map { it.toStat() }
-            )
-        }
+        val filterStats = listOf(
+            warmEngineStat, closedLoopStat, lambdaSettleStat, lambdaRequestStat, lambdaDelayStat,
+            fuelCutStat, fuelCutSettleStat, purgeStat, fullLoadStat,
+            catHeatStat, transientCompStat, controllerHeldStat,
+            rpmTransientStat, missingTrimStat
+        ).map { it.toStat() }
 
         return FuelTrimDiagnosticResult(
             corrections = corrections,
@@ -1146,7 +1130,7 @@ java.util.Locale.ROOT,                     sampleCount,
         H.PFI_SPLIT_FACTOR_HEADER,
         H.FUEL_PRESSURE_DIRECT_HEADER,
         H.FUEL_PRESSURE_PORT_HEADER
-    )
+    ) + Med17RowChannels.HELD.map { it.first }.filterNot { it == H.MAP_SWITCH_HEADER }
 
     /**
      * Merge separately parsed fuel-trim files without losing row identity when
@@ -1172,6 +1156,7 @@ java.util.Locale.ROOT,                     sampleCount,
             H.LTFT_COLUMN_HEADER to mutableListOf()
         )
         for (header in MERGE_CARRIED_CHANNELS) output[header] = mutableListOf()
+        for ((_, held) in Med17RowChannels.HELD) output[held] = mutableListOf()
         output[H.SOURCE_FILE_INDEX_HEADER] = mutableListOf()
         output[H.LTFT_FROM_LONGFT_HEADER] = mutableListOf()
         output[H.RKA_LOGGED_HEADER] = mutableListOf()
@@ -1189,6 +1174,9 @@ java.util.Locale.ROOT,                     sampleCount,
                 log[H.LTFT_COLUMN_HEADER].isNullOrEmpty()
             val rkaLogged =
                 log[H.ADDITIVE_ADAPTATION_HEADER]?.any { it.isFinite() } == true
+            val heldColumns = Med17RowChannels.HELD.associate { (raw, held) ->
+                held to (log[held] ?: sampleAndHold(log[raw].orEmpty(), log[H.SOURCE_FILE_INDEX_HEADER]))
+            }
 
             for (index in 0 until rowCount) {
                 output.getValue(H.TIME_STAMP_COLUMN_HEADER)
@@ -1202,6 +1190,9 @@ java.util.Locale.ROOT,                     sampleCount,
                 for (header in MERGE_CARRIED_CHANNELS) {
                     output.getValue(header)
                         .add(log[header]?.getOrNull(index) ?: Double.NaN)
+                }
+                for ((header, held) in heldColumns) {
+                    output.getValue(header).add(held.getOrNull(index) ?: Double.NaN)
                 }
                 output.getValue(H.SOURCE_FILE_INDEX_HEADER).add(fileIndex.toDouble())
                 output.getValue(H.LTFT_FROM_LONGFT_HEADER)

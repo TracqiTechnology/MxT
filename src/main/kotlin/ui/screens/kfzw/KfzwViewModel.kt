@@ -35,6 +35,16 @@ import java.io.File
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
 
+/** Returns a copy of this map with each Z cell snapped to what the BIN will store, keeping X/Y axes intact (#442). */
+internal fun Map3d.withStoredZ(
+    axis: data.parser.xdf.AxisDefinition,
+    storedValue: (data.parser.xdf.AxisDefinition, Double) -> Double,
+): Map3d = Map3d(
+    xAxis.copyOf(),
+    yAxis.copyOf(),
+    Array(zAxis.size) { r -> Array(zAxis[r].size) { c -> storedValue(axis, zAxis[r][c]) } }
+)
+
 /** KFZW2 or KFZWOP2, the map the ECU reads with the intake cam switched ([CamTiming]), beside its page's own map. */
 data class SwitchedTiming(
     val definition: TableDefinition,
@@ -44,12 +54,18 @@ data class SwitchedTiming(
     /** [source] on the page's axes, and what was typed into it or pulled for knock. */
     val calculated: Map3d? = null,
     val edits: CellEdits? = null,
-    val knock: KfzwKnockOverlayResult? = null
-) {
+    val knock: KfzwKnockOverlayResult? = null,
     val output: Map3d? = calculated?.with(edits)
+) {
     val changed: Boolean get() = edits != null || source != original
 
-    fun withCells(typed: Map3d): SwitchedTiming = copy(edits = calculated?.let { CellEdits.between(it, typed) })
+    fun withCells(typed: Map3d): SwitchedTiming = copy(
+        edits = calculated?.let { calc ->
+            val current = calc.with(edits)
+            val shown = output ?: current
+            CellEdits.betweenDisplayed(calc, current, shown, typed)
+        }
+    )
 }
 
 /** Which maps a write of this page changes: [name], its second map, or both. */
@@ -338,6 +354,8 @@ class KfzwViewModel(
     private var switchEdits: Map<Int, CellEdits> = emptyMap()
     private var switchDefs: Map<Int, TableDefinition> = emptyMap()
     private var switchFile: File? = null
+    private var lastBin: File? = session.calibration.state.value.binFile?.canonicalFile
+    private var lastCalculatedSwitchMaps: Map<Int, Map3d?> = emptyMap()
     private var lastComputedOutputs: Map<Int, Map3d?> = emptyMap()
 
     // Knock overlay state
@@ -449,7 +467,11 @@ class KfzwViewModel(
     fun updateSingleCalculated(typed: Map3d) {
         val state = _uiState.value
         if (showSwitched) switchedEdits = state.switched?.withCells(typed)?.edits
-        else edits = state.calculated?.let { CellEdits.between(it, typed) }
+        else edits = state.calculated?.let { calc ->
+            val current = calc.with(state.edits)
+            val shown = state.outputKfzw ?: current
+            CellEdits.betweenDisplayed(calc, current, shown, typed)
+        }
         rebuildState()
     }
 
@@ -623,7 +645,12 @@ class KfzwViewModel(
     }
 
     private fun typeIntoSwitch(state: KfzwUiState, typed: Map3d) {
-        val typedEdits = state.activeSwitchCalculated?.let { CellEdits.between(it, typed) }
+        val calc = state.activeSwitchCalculated
+        val current = calc?.with(switchEdits[state.activeSwitchIndex])
+        val shown = state.activeSwitchOutput ?: current
+        val typedEdits = if (calc != null && current != null && shown != null) {
+            CellEdits.betweenDisplayed(calc, current, shown, typed)
+        } else null
         switchEdits = if (typedEdits == null) switchEdits - state.activeSwitchIndex else switchEdits + (state.activeSwitchIndex to typedEdits)
     }
 
@@ -1028,16 +1055,22 @@ class KfzwViewModel(
                 for ((idx, pair) in state.switchOutputs) {
                     val slotOv = state.ds1KnockOverlays[pair.first.zAxis.address] ?: continue
                     if (slotOv.affectedCellCount == 0) continue
-                    val calc = lastComputedOutputs[idx] ?: continue
-                    val slotPulled = KfzwKnockOverlay.applySafeKnockRetard(calc, slotOv)
-                    val slotEdits = CellEdits.between(calc, slotPulled)
+                    val calc = lastCalculatedSwitchMaps[idx] ?: continue
+                    val current = calc.with(switchEdits[idx])
+                    val shown = lastComputedOutputs[idx] ?: current
+                    val slotPulled = KfzwKnockOverlay.applySafeKnockRetard(shown, slotOv)
+                    val slotEdits = CellEdits.betweenDisplayed(calc, current, shown, slotPulled)
                     switchEdits = if (slotEdits == null) switchEdits - idx else switchEdits + (idx to slotEdits)
                 }
             } else {
                 typeIntoSwitch(state, pulled)
             }
         } else {
-            edits = state.calculated?.let { CellEdits.between(it, pulled) }
+            edits = state.calculated?.let { calc ->
+                val current = calc.with(state.edits)
+                val shown = state.outputKfzw ?: current
+                CellEdits.betweenDisplayed(calc, current, shown, pulled)
+            }
             val switchedOutput = state.switched?.output
             if (switchedOv != null && switchedOutput != null) {
                 switchedEdits = state.switched.withCells(KfzwKnockOverlay.applySafeKnockRetard(switchedOutput, switchedOv)).edits
@@ -1075,6 +1108,13 @@ class KfzwViewModel(
 
     private fun rebuildStateLocked() {
         val cal = session.calibration.state.value
+        // The open BIN changes before its tables arrive: when revisions switch quickly, StateFlow can conflate the
+        // intermediate mapSource change away. Comparing binFile (excepting FirstDraftWrite) catches it (#471).
+        val openedBin = cal.binFile?.canonicalFile
+        val otherBin = openedBin != null && lastBin != null && openedBin != lastBin &&
+            cal.firstDraftWrite?.moves(lastBin, openedBin) != true
+        if (openedBin != null) lastBin = openedBin
+
         val kfzwPair = session.calibration.findMap(CalibrationMapSlot.KFZW)
         val kfmiopPair = session.calibration.findMap(CalibrationMapSlot.KFMIOP)
         val inputKfzw = kfzwPair?.second
@@ -1172,9 +1212,16 @@ class KfzwViewModel(
         val singleHeld = held(kfzwPair?.first, kfzwPair?.first)
         val switchedHeld = held(switchedPair?.first, kfzwPair?.first)
         val calculated = rescaled(source, singleHeld)
-        val outputKfzw = calculated?.with(edits)
+        val rawOutputKfzw = calculated?.with(edits)
+        val outputKfzw = rawOutputKfzw?.let { raw ->
+            kfzwPair?.first?.let { raw.withStoredZ(it.zAxis, session.binWriter::storedValue) } ?: raw
+        }
         val switched = switchedPair?.let { (definition, original) ->
-            switchedSource?.let { SwitchedTiming(definition, original, it, rescaled(it, switchedHeld), switchedEdits) }
+            switchedSource?.let { src ->
+                val switchedCalc = rescaled(src, switchedHeld)
+                val switchedOut = switchedCalc?.with(switchedEdits)?.withStoredZ(definition.zAxis, session.binWriter::storedValue)
+                SwitchedTiming(definition, original, src, switchedCalc, switchedEdits, output = switchedOut)
+            }
         }
         val pastAxisNotice = source?.let { src -> outputKfzw?.let { out -> KfzwUiMapper.pastAxisNotice(src, out, singleHeld) } }
         // Only an extrapolated map can have gained timing past the old axis.
@@ -1235,8 +1282,9 @@ class KfzwViewModel(
             typedSwitchLoad = false
         }
 
-        // #199: sync edited switch copies against current BIN mapSource
-        val sourceChanged = cal.mapSource != switchFile && cal.firstDraftWrite?.moves(switchFile, cal.mapSource) != true
+        // #199 / #471: sync edited switch copies against current BIN and mapSource
+        val sourceChanged = otherBin ||
+            (cal.mapSource != switchFile && cal.firstDraftWrite?.moves(switchFile, cal.mapSource) != true)
         if (sourceChanged) switchAxisAsked = false
         switchFile = cal.mapSource
         val shownDefs = switchMaps.mapNotNull { (idx, pair) -> pair?.let { idx to it.first } }.toMap()
@@ -1274,7 +1322,12 @@ class KfzwViewModel(
                 } else base
             }
         }
-        val computedOutputs = calculatedSwitchMaps.mapValues { (idx, map) -> map?.with(switchEdits[idx]) }
+        lastCalculatedSwitchMaps = calculatedSwitchMaps
+        val computedOutputs = calculatedSwitchMaps.mapValues { (idx, map) ->
+            map?.with(switchEdits[idx])?.let { raw ->
+                switchDefs[idx]?.let { raw.withStoredZ(it.zAxis, session.binWriter::storedValue) } ?: raw
+            }
+        }
         lastComputedOutputs = computedOutputs
         val switchOutputsByIndex: Map<Int, Pair<TableDefinition, Map3d>> = switchMaps.mapNotNull { (idx, pair) ->
             val def = pair?.first ?: return@mapNotNull null

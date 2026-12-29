@@ -71,6 +71,9 @@ class StoreCarLogLibraryRepository(
 
     /** The waiting for another try at a file that could not be read, one per file, for the car that is open. */
     private val retries = ConcurrentHashMap<File, Pair<String, Job>>()
+    /** The waiting for another try at a log or BIN whose analysis could not read it, while its car stays open (#549). */
+    private val analysisRetries = ConcurrentHashMap<File, Pair<String, Job>>()
+    private val lastAnalysisRequests = ConcurrentHashMap<String, RevisionLogAnalyzer.AnalysisRequest>()
     private val resolvingPlatforms = ConcurrentHashMap.newKeySet<String>()
 
     override val changes: StateFlow<Long> = _changes.asStateFlow()
@@ -92,6 +95,7 @@ class StoreCarLogLibraryRepository(
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             controller.openCar.map { it?.id }.distinctUntilChanged().collect { open ->
                 retries.values.removeIf { (carId, job) -> (carId != open).also { left -> if (left) job.cancel() } }
+                analysisRetries.values.removeIf { (carId, job) -> (carId != open).also { left -> if (left) job.cancel() } }
             }
         }
     }
@@ -233,10 +237,12 @@ class StoreCarLogLibraryRepository(
             scheduleAnalysis(req)
             return CarLogAnalysisSnapshot.EMPTY
         }
+        lastAnalysisRequests[car.id] = req
         val snapshot = analyzer.peekSnapshot(req)
         if (!snapshot.ready) {
             scheduleAnalysis(req)
         }
+        analyzer.failedFiles(req).forEach { retryAnalysisWhileOpen(car.id, it) }
         val reading = calibration?.value?.let { it.isReading && it.binParseError == null } == true
         // A log still to be read may change what agrees.
         return snapshot.copy(ready = snapshot.ready && listing.unread.isEmpty(), definitionsPending = reading)
@@ -318,7 +324,10 @@ class StoreCarLogLibraryRepository(
                 while (true) {
                     val next = pendingRequests.remove(carId) ?: break
                     val scales = resolveHack5120(next.car, next.revisionHack5120)
-                    val updated = analyzer.computeMissing(next.copy(revisionHack5120 = scales))
+                    val resolved = next.copy(revisionHack5120 = scales)
+                    lastAnalysisRequests[carId] = resolved
+                    val updated = analyzer.computeMissing(resolved)
+                    analyzer.failedFiles(resolved).forEach { retryAnalysisWhileOpen(carId, it) }
                     if (updated || scales != next.revisionHack5120) bump()
                 }
             } finally {
@@ -330,6 +339,32 @@ class StoreCarLogLibraryRepository(
             }
         }
         activeJobs[carId] = job
+    }
+
+    private fun retryAnalysisWhileOpen(carId: String, file: File) {
+        if (controller.openCar.value?.id != carId) return
+        analysisRetries.compute(file) { _, running ->
+            running?.takeIf { it.first == carId && it.second.isActive }
+                ?: (carId to analysisScope.launch { retryAnalysis(carId, file) })
+        }
+    }
+
+    /** Retries analysis of [file] with exponential backoff while [carId] remains open (#549). */
+    private suspend fun retryAnalysis(carId: String, file: File) {
+        var pause = FIRST_RETRY_MILLIS
+        while (true) {
+            delay(pause)
+            if (controller.openCar.value?.id != carId) return
+            pause = (pause * 2).coerceAtMost(LONGEST_RETRY_MILLIS)
+            if (!file.isFile) {
+                if (analyzer.forgetFailures(file)) bump()
+                return
+            }
+            val req = lastAnalysisRequests[carId] ?: return
+            val updated = analyzer.computeMissing(req, retryFiles = setOf(file))
+            if (updated) bump()
+            if (file !in analyzer.failedFiles(req)) return
+        }
     }
 
     override fun onTheCar(car: Car): Revision? =

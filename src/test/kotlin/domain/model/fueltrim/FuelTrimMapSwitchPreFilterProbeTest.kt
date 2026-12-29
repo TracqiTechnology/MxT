@@ -5,7 +5,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 /**
- * Regression probe for Issue #252 combined with single-switch log filtering (`targetMapSwitch`):
+ * Regression probe for Issue #252 combined with excluding the switches not selected:
  * rows recorded on another DS1 map switch must be excluded before pre-filter `rawSampleCount`
  * and `filteredBy` accounting so cells unvisited on the target switch report `"The log never got here"`.
  */
@@ -16,7 +16,7 @@ class FuelTrimMapSwitchPreFilterProbeTest {
 
     @Test
     fun `rows from excluded map switches do not pollute pre-filter cell visit reasons`() {
-        // First 10 rows: map switch 0 at (3000 rpm, 40 % load), cold (45 C) -> excluded by targetMapSwitch = 1.
+        // First 10 rows: map switch 0 at (3000 rpm, 40 % load), cold (45 C) -> outside the selected set.
         // Next 6 rows:   map switch 1 at (2000 rpm, 30 % load), cold (52 C) -> visited on switch 1, filtered by < 65 C.
         val logData = mapOf(
             H.TIME_STAMP_COLUMN_HEADER to List(16) { it * 0.1 },
@@ -28,12 +28,14 @@ class FuelTrimMapSwitchPreFilterProbeTest {
             H.ENGINE_TEMPERATURE_HEADER to List(10) { 45.0 } + List(6) { 52.0 },
         )
 
-        val settings = FuelTrimSettings(targetMapSwitch = 1)
+        val settings = FuelTrimSettings()
+        val weights = FuelTrimRowWeights.from(logData, null)
         val result = FuelTrimAnalyzer.analyzeMed17TrimsWithDiagnostics(
             logData = logData,
             rpmBins = rpmBins,
             loadBins = loadBins,
             settings = settings,
+            rowWeight = { if (weights[it].onSwitches(setOf(1))) 1.0 else 0.0 },
         )
 
         val onlyVisitedOnSwitch0 = result.diagnostics[2][2] // (3000 rpm, 40 % load)

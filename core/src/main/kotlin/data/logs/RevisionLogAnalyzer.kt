@@ -4,6 +4,7 @@ import data.contract.LogHeaderConfig
 import data.model.EcuPlatform
 import data.parser.ecu.EcuFileParser
 import domain.model.platform.CalibrationPlatform
+import domain.session.holdingOpen
 import data.parser.xdf.TableDefinition
 import data.project.Car
 import domain.math.map.Map3d
@@ -77,6 +78,9 @@ class RevisionLogAnalyzer(
 
     private val logCache = ConcurrentHashMap<LogFileKey, LogAnalysis>()
     private val binCache = ConcurrentHashMap<BinSliceKey, String>()
+    /** Keys whose last read could not open or read a required file; retried while the car is open (#549). */
+    private val failedLogs = ConcurrentHashMap.newKeySet<LogFileKey>()
+    private val failedBins = ConcurrentHashMap.newKeySet<BinSliceKey>()
     private val inFlightLogLocks = ConcurrentHashMap<LogFileKey, Any>()
     private val inFlightBinLocks = ConcurrentHashMap<BinSliceKey, Any>()
 
@@ -139,13 +143,16 @@ class RevisionLogAnalyzer(
                     cells[log.id] = emptyMap()
                     continue
                 }
-                val cached = logCache[logKey(log, req)]
+                val key = logKey(log, req)
+                val cached = logCache[key]
                 if (cached != null) {
                     cells[log.id] = cached.boost.cells
                     cached.boost.halfScale?.let { halfScale[log.id] = it }
                     cached.trim?.let { trims[log.id] = it }
                     cached.boost.pressureScale?.let { pressureScales[log.id] = it }
                     cached.ecuPlatform?.let { ecuPlatforms[log.id] = it }
+                } else if (key in failedLogs) {
+                    cells[log.id] = emptyMap()
                 } else {
                     allLogsCached = false
                 }
@@ -159,9 +166,13 @@ class RevisionLogAnalyzer(
             buildMap {
                 for ((revNum, binFile) in req.revisionBins) {
                     if (!binFile.isFile) continue
-                    val cached = binCache[binKey(binFile, signature)]
-                    if (cached == null) allBinsCached = false
-                    else if (cached.isNotEmpty()) put(revNum, cached)
+                    val key = binKey(binFile, signature)
+                    val cached = binCache[key]
+                    if (cached != null) {
+                        if (cached.isNotEmpty()) put(revNum, cached)
+                    } else if (key !in failedBins) {
+                        allBinsCached = false
+                    }
                 }
             }
         }
@@ -202,30 +213,73 @@ class RevisionLogAnalyzer(
         )
     }
 
+    /** Files referenced by [req] whose last analysis attempt could not open or read them. */
+    internal fun failedFiles(req: AnalysisRequest): Set<File> = buildSet {
+        for ((_, logs) in req.logsByRevision) {
+            for (log in logs) {
+                if (log.facts.kind == LogKind.WIDEBAND_CSV || log.facts.kind == LogKind.UNKNOWN) continue
+                val key = logKey(log, req)
+                if (key in failedLogs) {
+                    add(log.file)
+                    key.companionEcu?.takeIf { it.isFile }?.let(::add)
+                }
+            }
+        }
+        for (signature in req.binDefinitions.keys) {
+            for (binFile in req.revisionBins.values) {
+                if (!binFile.isFile) continue
+                if (binKey(binFile, signature) in failedBins) add(binFile)
+            }
+        }
+    }
+
+    /** Drops any recorded read failure for [file] (for example after it is removed). */
+    internal fun forgetFailures(file: File): Boolean {
+        val path = file.absolutePath
+        var removed = failedLogs.removeIf { it.path == path || it.companionEcu?.absolutePath == path }
+        if (failedBins.removeIf { it.path == path }) removed = true
+        return removed
+    }
+
     /**
      * Computes any uncached log analyses and BIN fingerprints for [req]. Safe to call on a background
-     * dispatcher; deduplicates concurrent work per file key. Returns `true` if any new cache entry was added.
+     * dispatcher; deduplicates concurrent work per file key. Returns `true` if any cache or failure
+     * state changed (a repeated failure for the same locked file returns `false` to prevent retry loops).
+     *
+     * Files that could not be opened or read are not cached as empty; pass them in [retryFiles] to
+     * try them again once unlocked (#549).
      */
-    fun computeMissing(req: AnalysisRequest): Boolean {
+    fun computeMissing(req: AnalysisRequest, retryFiles: Set<File> = emptySet()): Boolean {
+        val retryPaths = retryFiles.mapTo(HashSet()) { it.absolutePath }
         var updated = false
         for ((_, logs) in req.logsByRevision) {
             for (log in logs) {
                 if (log.facts.kind == LogKind.WIDEBAND_CSV || log.facts.kind == LogKind.UNKNOWN) continue
                 val key = logKey(log, req)
                 if (logCache.containsKey(key)) continue
+                val isRetry = key.path in retryPaths || key.companionEcu?.absolutePath in retryPaths
+                if (!isRetry && key in failedLogs) continue
                 val guard = inFlightLogLocks.computeIfAbsent(key) { Any() }
                 try {
                     synchronized(guard) {
-                        if (!logCache.containsKey(key)) {
-                            val result = runCatching {
-                                fileAnalyzer(log.file, log.facts.kind, req.headerConfig, key.hack5120Fallback)
-                            }.getOrDefault(BoostAgreement.LogBoost.EMPTY)
-                            val trim = runCatching { LearnedTrimSettle.read(log, req.car.family, req.headerConfig) }.getOrNull()
-                            val ecu = key.companionEcu?.takeIf { it.isFile }?.let {
-                                runCatching { EcuFileParser.parse(it) }.getOrNull()
+                        if (!logCache.containsKey(key) && (isRetry || key !in failedLogs)) {
+                            val neededFiles = listOfNotNull(log.file, key.companionEcu?.takeIf { it.isFile })
+                            val analysis = holdingOpen(neededFiles) { allOpened ->
+                                if (!allOpened) return@holdingOpen null
+                                runCatching {
+                                    val result = fileAnalyzer(log.file, log.facts.kind, req.headerConfig, key.hack5120Fallback)
+                                    val trim = LearnedTrimSettle.read(log, req.car.family, req.headerConfig)
+                                    val ecu = key.companionEcu?.takeIf { it.isFile }?.let { EcuFileParser.parse(it) }
+                                    LogAnalysis(result, trim, LogPlatformWarning.ecuPlatform(req.car.family, ecu))
+                                }.getOrNull()
                             }
-                            logCache[key] = LogAnalysis(result, trim, LogPlatformWarning.ecuPlatform(req.car.family, ecu))
-                            updated = true
+                            if (analysis != null) {
+                                logCache[key] = analysis
+                                failedLogs.remove(key)
+                                updated = true
+                            } else if (failedLogs.add(key)) {
+                                updated = true
+                            }
                         }
                     }
                 } finally {
@@ -239,13 +293,23 @@ class RevisionLogAnalyzer(
                 if (!binFile.isFile) continue
                 val key = binKey(binFile, signature)
                 if (binCache.containsKey(key)) continue
+                val isRetry = key.path in retryPaths
+                if (!isRetry && key in failedBins) continue
                 val guard = inFlightBinLocks.computeIfAbsent(key) { Any() }
                 try {
                     synchronized(guard) {
-                        if (!binCache.containsKey(key)) {
-                            val fp = runCatching { binFingerprinter(binFile, definitions) }.getOrNull().orEmpty()
-                            binCache[key] = fp
-                            updated = true
+                        if (!binCache.containsKey(key) && (isRetry || key !in failedBins)) {
+                            val fp = holdingOpen(listOf(binFile)) { allOpened ->
+                                if (!allOpened) return@holdingOpen null
+                                runCatching { binFingerprinter(binFile, definitions).orEmpty() }.getOrNull()
+                            }
+                            if (fp != null) {
+                                binCache[key] = fp
+                                failedBins.remove(key)
+                                updated = true
+                            } else if (failedBins.add(key)) {
+                                updated = true
+                            }
                         }
                     }
                 } finally {

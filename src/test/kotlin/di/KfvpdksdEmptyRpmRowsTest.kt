@@ -11,8 +11,10 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onNodeWithTag
 import data.contract.Me7LogFileContract.Header
 import data.model.EcuPlatform
+import data.parser.bin.BinParser
 import data.parser.xdf.AxisDefinition
 import data.parser.xdf.TableDefinition
+import data.parser.xdf.XdfParser
 import data.project.CarContext
 import domain.math.map.Map3d
 import domain.port.CalibrationMapSlot
@@ -135,6 +137,77 @@ class KfvpdksdEmptyRpmRowsTest {
                 assertTrue(point.last - point.first < 12, "5000 rpm is a point of its own: $point")
                 // The rpm axis still reaches 6000, so that row's gap shows too: 5000 rpm is 3/4 of the way along it.
                 assertTrue(image.width - point.last > image.width / 6, "room for 6000 rpm right of $point in ${image.width}")
+            }
+            vm.close()
+        } finally {
+            scope.close()
+            koinApp.close()
+        }
+    }
+
+    @Test
+    fun `MED9 KFVPDKLD boost chart bins full-throttle samples along the X-axis RPM breakpoints`(@TempDir tempDir: Path) {
+        val srcBin = File("example/med9/MED9_STOCK.bin")
+        val srcXdf = File("example/med9/1K090711S.xdf")
+        assertTrue(srcBin.exists(), "MED9 BIN missing: ${srcBin.path}")
+        assertTrue(srcXdf.exists(), "MED9 XDF missing: ${srcXdf.path}")
+        val bin = srcBin.copyTo(tempDir.resolve("med9.bin").toFile(), overwrite = true)
+        val xdf = srcXdf.copyTo(tempDir.resolve("med9.xdf").toFile(), overwrite = true)
+
+        val defs = xdf.inputStream().use { XdfParser.parseToList(it) }.second
+        val tables = bin.inputStream().use { BinParser.parseToList(it, defs) }
+        val kfvpdkld = tables.first { it.first.tableName.contains("KFVPDKLD", ignoreCase = true) }
+
+        val med9Log = mapOf(
+            Header.TIME_STAMP_COLUMN_HEADER to listOf(0.1, 0.2, 0.3),
+            Header.RPM_COLUMN_HEADER to listOf(2000.0, 3000.0, 6000.0),
+            Header.THROTTLE_PLATE_ANGLE_HEADER to listOf(99.0, 99.0, 99.0),
+            Header.BAROMETRIC_PRESSURE_HEADER to listOf(1000.0, 1000.0, 1000.0),
+            Header.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER to listOf(1500.0, 2000.0, 2400.0),
+        )
+        val calibration = FakeCalibrationRepository(
+            CalibrationState(
+                tables = tables, tableDefinitions = defs, binFile = bin, mapSource = bin, xdfSource = xdf
+            )
+        ).apply { assignSlot(CalibrationMapSlot.KFVPDKSD, kfvpdkld) }
+        val logs = FakeLogSessionRepository().apply { nextKfvpdksdOutcome = KfvpdksdLogOutcome.Loaded(med9Log) }
+        val koinApp = MxTKoin.createApplication(
+            listOf(
+                fakeMxTModule(
+                    dispatchers = TestDispatcherProvider(Dispatchers.Unconfined),
+                    calibration = calibration,
+                    logsFactory = { logs },
+                )
+            )
+        )
+        val context = CarContext.forPlatform(EcuPlatform.MED9)
+        val (scope, _) = MxTKoin.openCarScope(koinApp.koin, context, "med9-kfvpdkld")
+        try {
+            val vm = scope.get<KfvpdksdViewModel> { parametersOf(context) }
+            vm.loadLogFiles(listOf(File("med9_wot.csv")), "R1")
+
+            // Hand-verified X-axis RPM breakpoints from MED9_STOCK.bin @ 0x1CE696 (* 40):
+            val expectedRpms = listOf(720, 760, 800, 920, 1000, 1320, 1520, 2000, 3000, 6000)
+            val points = vm.uiState.value.boostChartPoints
+            assertEquals(expectedRpms, points.map { it.first.toInt() }, "MED9 KFVPDKLD must plot against X-axis RPMs")
+            // 500, 1000, and 1400 mbar above baro -> 7.25, 14.50, 20.31 psi at indices 7, 8, 9
+            assertEquals("7.25", "%.2f".format(java.util.Locale.ROOT, points[7].second))
+            assertEquals("14.50", "%.2f".format(java.util.Locale.ROOT, points[8].second))
+            assertEquals("20.31", "%.2f".format(java.util.Locale.ROOT, points[9].second))
+            assertTrue(points[0].second.isNaN(), "Unsampled 720 rpm bin must remain NaN")
+
+            // Verify KfvpdksdScreen renders the 10-column boost table under the chart without throwing
+            runSkikoComposeUiTest(size = Size(1200f, 1000f)) {
+                setContent {
+                    MxTTheme(darkTheme = true) {
+                        CompositionLocalProvider(LocalMxTKoin provides koinApp.koin) { KfvpdksdScreen(vm) }
+                    }
+                }
+                waitForIdle()
+                val cell9 = onNodeWithTag("map-cell-0-9", useUnmergedTree = true).fetchSemanticsNode()
+                    .children.flatMap { it.config.getOrElse(SemanticsProperties.Text) { emptyList() } }
+                    .joinToString("") { it.text }
+                assertEquals("20.31", cell9)
             }
             vm.close()
         } finally {

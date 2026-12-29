@@ -11,7 +11,6 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import org.junit.jupiter.api.Tag
 import support.RequiresPrivateTestData
-import ui.screens.fueltrim.FuelTrimScreen
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -56,12 +55,12 @@ class FuelTrimBinSwitchReplayTest {
             assertEquals(FuelTrimW3.INPUT_Z, input.zAxis.address)
             other.writeBytes(FuelTrimW3.file(BIN).readBytes())
             val before = open.bytes()
-            CarLogs.open(listOf(FuelTrimW3.file(FuelTrimW3.REGRESSION_LOG)))
+            CarLogs.open(listOf(FuelTrimW3.fixedGridLog(FuelTrimW3.REGRESSION_LOG)))
 
             runReplayUiTest(testTimeout = 5.minutes) {
-                setContent { open.fixture.ProvideKoin { FuelTrimScreen() } }
+                setContent { open.fixture.ProvideKoin { FuelTrimOnFileAxesScreen() } }
                 awaitTag("fuel-trim-status", 120_000) { it.startsWith("✓ Loaded 1 file(s)") }
-                pickMapSwitch(0) // the offsets below are map switch 0's; the log ran on switch 2
+                pickMapSwitch(0) // the offsets below are map switch 0's
                 waitUntil(timeoutMillis = 120_000) { writeButtonCount() != null && isFuelTrimWriteEnabled() }
                 val cells = writeButtonCount()!!
                 val write = onNode(fuelTrimWriteButton("Write 6 tables to Rev. 1")).assertExists()
