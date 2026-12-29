@@ -3,6 +3,8 @@ package domain.model.pfi
 import data.contract.Med17LogFileContract.Header
 import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
+import domain.model.med17.rows.BlendCurve
+import domain.model.med17.switches.Med17FuelBank
 import kotlin.math.min
 import kotlin.math.sqrt
 
@@ -156,7 +158,9 @@ object PfiShareCalculator {
         val context = pressureContext ?: InjectionPressureContext(
             referencePfiDifferentialBar = portFuelPressureBar,
             operatingPfiRailGaugeBar = portFuelPressureBar,
-            operatingManifoldGaugeBar = boostPressureBar
+            operatingManifoldGaugeBar = boostPressureBar,
+            referenceGdiRailBarAbsolute = 240.0,
+            operatingGdiRailBarAbsolute = 240.0
         )
         val effectivePortKrkte = context.effectivePortKrkte(portKrkte)
         val effectiveDirectKrkte = context.effectiveDirectKrkte(directKrkte)
@@ -269,7 +273,9 @@ object PfiShareCalculator {
         val context = pressureContext ?: InjectionPressureContext(
             referencePfiDifferentialBar = portFuelPressureBar,
             operatingPfiRailGaugeBar = portFuelPressureBar,
-            operatingManifoldGaugeBar = boostPressureBar
+            operatingManifoldGaugeBar = boostPressureBar,
+            referenceGdiRailBarAbsolute = 240.0,
+            operatingGdiRailBarAbsolute = 240.0
         )
         val effectivePortKrkte = context.effectivePortKrkte(portKrkte)
         val effectiveDirectKrkte = context.effectiveDirectKrkte(directKrkte)
@@ -404,11 +410,13 @@ object PfiShareCalculator {
         val warmGasoline: List<Ds1PfiShareSlot>,
         val warmEthanol: List<Ds1PfiShareSlot>,
         val avgTempGasoline: List<Ds1PfiShareSlot>,
-        val avgTempEthanol: List<Ds1PfiShareSlot>
+        val avgTempEthanol: List<Ds1PfiShareSlot>,
+        val nativeAvgTemp: Pair<TableDefinition, Map3d>? = null
     ) {
         val warmSwitchCount: Int get() = warmGasoline.size + warmEthanol.size
         val avgTempSwitchCount: Int get() = avgTempGasoline.size + avgTempEthanol.size
         val hasDs1Slots: Boolean get() = warmSwitchCount > 0
+        val hasAvgTempTables: Boolean get() = avgTempSwitchCount > 0 || nativeAvgTemp != null
     }
 
     /** Which PFI share tables to write when committing a calculated Reverse/Auto-Tune PFI grid. */
@@ -505,8 +513,12 @@ object PfiShareCalculator {
         portDeadTimeMs: Double = 0.0,
         diWindowCrankDeg: Double? = null,
         minThrottlePercent: Double = 80.0,
-        preserveSafeLoggedShare: Boolean = true,
-        targetMapSwitch: Int? = null
+        preserveSafeLoggedShare: Boolean = false,
+        targetMapSwitch: Int? = null,
+        targetFuelBank: Med17FuelBank? = null,
+        fuelBlendCurve: BlendCurve? = null,
+        gdiGasKrkate: Double? = null,
+        gdiEthKrkate: Double? = null
     ): LogDrivenPfiTuneResult = PfiLogRefiner.autoTunePfiFromLog(
         logData = logData,
         targetDiOnTimeMs = targetDiOnTimeMs,
@@ -521,7 +533,11 @@ object PfiShareCalculator {
         diWindowCrankDeg = diWindowCrankDeg,
         minThrottlePercent = minThrottlePercent,
         preserveSafeLoggedShare = preserveSafeLoggedShare,
-        targetMapSwitch = targetMapSwitch
+        targetMapSwitch = targetMapSwitch,
+        targetFuelBank = targetFuelBank,
+        fuelBlendCurve = fuelBlendCurve,
+        gdiGasKrkate = gdiGasKrkate,
+        gdiEthKrkate = gdiEthKrkate
     )
 
     // ── DS1 PFI write target planning (delegated to PfiDs1TargetPlanner) ─
@@ -550,6 +566,18 @@ object PfiShareCalculator {
         targetMap: Map3d,
         zOnly: Boolean = false
     ): Map3d = PfiDs1TargetPlanner.resampleForPfiSplitMap(reverseResult, targetMap, zOnly)
+
+    fun resampleForAvgTempPfiSplitMap(
+        reverseResult: ReversePfiResult,
+        targetMap: Map3d,
+        zOnly: Boolean = false
+    ): Map3d = PfiDs1TargetPlanner.resampleForAvgTempPfiSplitMap(reverseResult, targetMap, zOnly)
+
+    fun raiseOnlyAgainst(
+        proposed: Map3d,
+        currentBinMap: Map3d,
+        zOnly: Boolean = true
+    ): Map3d = PfiDs1TargetPlanner.raiseOnlyAgainst(proposed, currentBinMap, zOnly)
 
     // ── 2D RPM × Load binning (delegated to PfiLogRefiner) ──────────────
 

@@ -145,7 +145,8 @@
         "displacement": 2.48,
         "numCylinders": 5,
         "stoichiometricAfr": 14.7,
-        "gasolineGramsPerCcm": 0.755,
+        "gasolineGramsPerCcm": 0.7135,
+        "e0Density": 0.7135,
         "fuelInjectorSize": 145.0
     },
     "plsol": {
@@ -177,7 +178,7 @@
         "minAfrPoints": 150,
         "maxAfr": 16.0,
         "fuelInjectorSize": 145.0,
-        "gasolineGramsPerCcm": 0.755,
+        "gasolineGramsPerCcm": 0.7135,
         "numFuelInjectors": 5.0
     },
     "dualInjection": {

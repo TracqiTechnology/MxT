@@ -157,9 +157,11 @@ here while its logs run past the fuel mass load axis.
 ### Fueling (KRKATE & Injector Scaling)
 
 The **Injectors** step calculates the injector constants from the engine, the fuel and the injector's size. It has
-a view for the port injectors (`KRKATE_PFI`), one for the direct injectors (`KRKATE_GDI`) and one for the port
-injectors' dead time (`TVUB_PFI`). A file without port injection shows the direct view only. To change the
-injectors, enter the new size; the old constant is not needed.
+a view for the direct injectors (`KRKATE`), one for the port injectors (`KRKATE_PFI`) and one for the port
+injectors' dead time (`TVUB_PFI`), in that order. A file without port injection shows the direct view only.
+Sizes, rated pressures, fuel values, displacement and cylinder count are typed directly, starting from the
+engine's own values (gasoline density starts at 0.7135 g/cc; existing cars keep what they stored). To change
+the injectors, enter the new size; the old constant is not needed.
 
 ```
 KRKATE = (air density × cylinder volume) / (100 × (1/60000) × AFR × injector flow × fuel density)
@@ -185,17 +187,17 @@ Setup's *On the car* holds the same two sizes: **Port injectors** at 3 bar (file
 **Direct injectors**. A size changed in Setup or on the Injectors page is the same value, stored at 3 and 100 bar.
 *New car* asks for the port injectors. Changing a size never writes to the BIN.
 
-The DNWA port constant in the stock file is about 4 % above what 145 cc/min gives, so a port injector swap calculated from the injector size starts about 4 % leaner than scaling the stock value would, and Fuel Trim or the offset corrects it.
+The DNWA port constant in the stock file is about 4 % above what 145 cc/min gives, so a port injector swap calculated from the injector size starts about 4 % leaner than scaling the stock value would, and Fuel Trim corrects it.
 
 #### Two fuels
 
-The band holds two values, for E0 and for E100. On a DS1 file **Map switch** picks the gasoline and ethanol slot
-pair the write fills; **All map switches** fills every slot and the native constant in one write. A file without
-map-switch slots has one constant, for the fuel entered on the page.
+The band holds two values, for E0 and for E100. On a DS1 file, a write fills all ten map switches for both
+fuels (20 constants in one batch) and never writes the native Bosch scalar DS1 does not read. On a stock
+definition, a write fills the single native constant for the fuel entered on the page.
 
-**Blend & offset...** holds an offset of up to ±25 % on every constant and, on a file without map-switch slots,
-an ethanol blend that sets the fuel's density and AFR. The button shows whatever is not neutral. The offset is
-not saved; the fuel is.
+When Fuel Trim on DNWA scales the non-reference fuel's `KRKATE` and `KRKATE_PFI`, that multiplicative trim
+factor is kept with the car and shown on the Fuel card. Subsequent injector writes apply the active trim factor
+to the size-derived constant so an injector change does not undo Fuel Trim.
 
 #### Dead time
 
@@ -204,7 +206,7 @@ the data sheet, or the value at 14 V alone and MxT estimates the curve with 1/V 
 `TVUB_PFI` stands beside the file's and can be edited or pasted over before writing. Direct injector dead time is
 handled by the MED17 firmware and has no table to tune.
 
-<img src="/documentation/images/med17/fueling_med17.png" alt="MED17 Injectors: the port injector view with the E0 and E100 constants in the write band" width="800">
+<img src="/documentation/images/med17/fueling_med17.png" alt="MED17 Injectors: the direct injector view with the E0 and E100 constants in the write band" width="800">
 
 <a id="fueling-dual-injection--krkte_pfi--krkte_gdi"></a>
 
@@ -227,14 +229,15 @@ pump and 5 ms for a DNWA.
 #### PFI Share
 
 1. Open **PFI Share** from the revision you want to tune
-2. Choose the logs; the measured DI on-time and port share are read from them
+2. Choose the logs; the measured DI on-time and port share are read from them, weighted per map switch and fuel blend
 3. Enter **Target DI on-time**
 4. Compare **Suggested** with **In Rev. n** and **Change**, and edit or paste over the suggested cells if needed
-5. Pick the map switch (or all of them) and write
+5. Pick the map switches (all 10 by default, or any non-empty subset — shared with Fuel Trim and kept with the car) and write
 
-A write fills the warm gasoline and ethanol table of each picked switch. With all switches picked, tick
-**Average-temperature tables too** to fill the average-temperature tables with the same share; the band says how many
-tables are written.
+On DAZA, a write updates both the warm and average-temperature sets (40 tables across all 10 switches on DS1,
+or 2 tables on a stock definition). On DNWA, a write updates the warm set (20 tables on DS1, or 1 on stock).
+Warm tables are solved to the DI on-time limit both ways; average-temperature tables are raised only, keeping
+any higher existing cell untouched. The band names how many tables change, and only changed tables are written.
 
 The chart shows the logged and the suggested DI on-time at full load against the target.
 
@@ -242,8 +245,8 @@ The chart shows the logged and the suggested DI on-time at full load against the
 
 The **On-time...** button holds what the suggestion is calculated with, and the calculators:
 
-- the two constants, the rail and manifold pressures, gauge or absolute, or a tick when the constants already
-  include the pressure correction
+- the two constants, the rail and manifold pressures (default ECU reference pressures: 100 bar GDI and 3 bar PFI),
+  gauge or absolute, or a tick when the constants already include the pressure correction
 - target lambda, port dead time, the DI crank-angle window and the extended load range
 - **Calculate at RPM**: port and direct on-time, duty and injection window at one operating point
 - **RPM sweep**: the same over the rev range
@@ -252,7 +255,7 @@ The **On-time...** button holds what the suggestion is calculated with, and the 
 The settings in the dialog drive the suggested table. The pressure correction applied to a constant entered at
 another pressure is `× sqrt(reference / operating)`.
 
-<img src="/documentation/images/med17/dual_injection_port.png" alt="MED17 Injectors: the direct injector view with the stock injector picked" width="800">
+<img src="/documentation/images/med17/dual_injection_port.png" alt="MED17 Injectors: the port injector view with the E0 and E100 constants in the write band" width="800">
 
 <img src="/documentation/images/med17/dual_injection.png" alt="MED17 PFI Share: suggested share and DI on-time at full load" width="800">
 

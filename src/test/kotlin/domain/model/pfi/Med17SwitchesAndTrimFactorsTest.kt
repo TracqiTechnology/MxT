@@ -1,0 +1,246 @@
+package domain.model.pfi
+
+import data.contract.Med17LogFileContract.Header
+import data.model.EcuPlatform
+import data.parser.xdf.AxisDefinition
+import data.parser.xdf.TableDefinition
+import data.project.Car
+import data.project.CarDefinitions
+import data.project.CarHardware
+import data.project.ProjectStore
+import di.FakeBinWriteGateway
+import di.FakeCarSettingsRepository
+import domain.math.map.Map3d
+import domain.model.med17.rows.BlendCurve
+import domain.model.med17.switches.Med17FuelBank
+import domain.model.med17.switches.Med17FuelBankTrimFactor
+import domain.model.med17.switches.Med17FuelSwitchSelection
+import domain.model.med17.switches.Med17FuelTrimFactors
+import domain.model.med17.switches.fuelSwitchSelection
+import domain.model.med17.switches.saveFuelSwitchSelection
+import domain.session.mergeMed17PfiLogs
+import domain.session.normalizeReferenceGdiPressureBar
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.io.File
+
+/**
+ * Unit tests for shared MED17 map-switch selection, DNWA Fuel Trim KRKATE factors,
+ * raised-only average-temperature PFI share, multi-switch/blend row weighting,
+ * legacy 240 bar GDI reference normalization, and new-car density / unset-engine rules.
+ */
+class Med17SwitchesAndTrimFactorsTest {
+
+    private fun scalarDef(name: String, addr: Int) = TableDefinition(
+        tableName = name,
+        tableDescription = name,
+        xAxis = AxisDefinition("x", 0, 0, 1, 16, 1, 1, "", "X", "X", emptyList()),
+        yAxis = AxisDefinition("y", 0, 0, 1, 16, 1, 1, "", "X", "X", emptyList()),
+        zAxis = AxisDefinition("z", 0, addr, 1, 16, 1, 1, "ms/%", "X / 96000", "X", emptyList()),
+    )
+
+    private fun scalarMap(v: Double) = Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(v)))
+
+    @Test
+    fun `shared fuel switch selection defaults to all switches and persists subset on CarHardware`() {
+        val available = (0..9).toList()
+        val defaultSel = Med17FuelSwitchSelection()
+        assertTrue(defaultSel.all)
+        assertEquals(available, defaultSel.targetSwitches(available))
+
+        val subset = Med17FuelSwitchSelection(all = false, selected = setOf(2, 5))
+        assertEquals(listOf(2, 5), subset.targetSwitches(available))
+        assertEquals(setOf(2, 5), subset.pickerSwitches(available))
+
+        // Empty intersection falls back to logged switch, then first available
+        val stale = Med17FuelSwitchSelection(all = false, selected = setOf(99))
+        assertEquals(setOf(3), stale.pickerSwitches(available, loggedFallback = setOf(3)))
+        assertEquals(setOf(0), stale.pickerSwitches(available))
+
+        val repo = FakeCarSettingsRepository()
+        assertEquals(Med17FuelSwitchSelection(all = true), repo.fuelSwitchSelection())
+        repo.saveFuelSwitchSelection(subset)
+        assertEquals(subset, repo.fuelSwitchSelection())
+    }
+
+    @Test
+    fun `DNWA fuel trim factor compounds across passes and deactivates when BIN reverts`() {
+        val settings = FakeCarSettingsRepository()
+        val binWriter = FakeBinWriteGateway()
+        val eth0 = scalarDef("KRKATE Ethanol 0", 0x70FFA)
+        val stockValue = 0.040648
+        val pass1Value = stockValue * 1.031
+        val pass2Value = pass1Value * 1.020
+
+        Med17FuelTrimFactors.recordTrimWrite(
+            settings = settings,
+            binWriter = binWriter,
+            tables = listOf(eth0 to scalarMap(stockValue)),
+            bank = Med17FuelBank.ETHANOL,
+            appliedMultiplier = 1.031,
+            writtenScalars = listOf(eth0 to pass1Value),
+        )
+        val afterPass1 = settings.hardware.value.dnwaFuelTrimFactors
+        assertEquals(1.031, afterPass1.activeFactor(Med17FuelBank.ETHANOL, listOf(eth0 to scalarMap(pass1Value))), 1e-6)
+        assertEquals(1.0, afterPass1.activeFactor(Med17FuelBank.GASOLINE, listOf(eth0 to scalarMap(pass1Value))), 1e-6)
+
+        // Discarding draft back to stock BIN value deactivates the factor automatically
+        assertEquals(1.0, afterPass1.activeFactor(Med17FuelBank.ETHANOL, listOf(eth0 to scalarMap(stockValue))), 1e-6)
+
+        // Second pass on top of pass 1 compounds (1.031 * 1.020)
+        Med17FuelTrimFactors.recordTrimWrite(
+            settings = settings,
+            binWriter = binWriter,
+            tables = listOf(eth0 to scalarMap(pass1Value)),
+            bank = Med17FuelBank.ETHANOL,
+            appliedMultiplier = 1.020,
+            writtenScalars = listOf(eth0 to pass2Value),
+        )
+        val afterPass2 = settings.hardware.value.dnwaFuelTrimFactors
+        assertEquals(1.031 * 1.020, afterPass2.activeFactor(Med17FuelBank.ETHANOL, listOf(eth0 to scalarMap(pass2Value))), 1e-6)
+
+        // Invalid non-positive factor is rejected by CarHardware.validated()
+        assertThrows(IllegalArgumentException::class.java) {
+            CarHardware(
+                dnwaFuelTrimFactors = Med17FuelTrimFactors(e100 = Med17FuelBankTrimFactor(factor = 0.0)),
+            ).validated()
+        }
+    }
+
+    @Test
+    fun `average-temperature PFI share resampling raises only and preserves higher existing cells`() {
+        val currentMap = Map3d(
+            arrayOf(100.0, 200.0, 300.0),
+            arrayOf(3000.0, 6000.0),
+            arrayOf(
+                arrayOf(0.40, 0.30, 0.10),
+                arrayOf(0.35, 0.25, 0.15),
+            ),
+        )
+        val reverse = ReversePfiResult(
+            rpmAxis = doubleArrayOf(3000.0, 6000.0),
+            loadAxis = doubleArrayOf(100.0, 200.0, 300.0),
+            suggestedPfiShare = arrayOf(
+                doubleArrayOf(0.0, 20.0, 50.0),
+                doubleArrayOf(10.0, 40.0, 60.0),
+            ),
+            constraintFlags = arrayOf(
+                arrayOf(InjectorStatus.OK, InjectorStatus.OK, InjectorStatus.OK),
+                arrayOf(InjectorStatus.OK, InjectorStatus.OK, InjectorStatus.OK),
+            ),
+        )
+        val avgOut = PfiShareCalculator.resampleForAvgTempPfiSplitMap(reverse, currentMap, zOnly = true)
+        assertEquals(0.40, avgOut.zAxis[0][0], 1e-9, "higher existing cell 0.40 preserved")
+        assertEquals(0.30, avgOut.zAxis[0][1], 1e-9, "higher existing cell 0.30 preserved")
+        assertEquals(0.50, avgOut.zAxis[0][2], 1e-9, "cell 0.10 raised to 0.50")
+        assertEquals(0.35, avgOut.zAxis[1][0], 1e-9, "higher existing cell 0.35 preserved")
+        assertEquals(0.40, avgOut.zAxis[1][1], 1e-9, "cell 0.25 raised to 0.40")
+        assertEquals(0.60, avgOut.zAxis[1][2], 1e-9, "cell 0.15 raised to 0.60")
+    }
+
+    @Test
+    fun `autoTunePfiFromLog weights rows by map switch and fuel blend and scales totalDiEquiv`() {
+        val logFile0 = mapOf(
+            Header.RPM_COLUMN_HEADER to listOf(6000.0, 6000.0),
+            Header.ENGINE_LOAD_HEADER to listOf(300.0, 300.0),
+            Header.PFI_SPLIT_FACTOR_HEADER to listOf(0.0, 0.0),
+            Header.FUEL_INJECTOR_ON_TIME_HEADER to listOf(8.0, 8.0),
+            Header.THROTTLE_PLATE_ANGLE_HEADER to listOf(99.0, 99.0),
+            Header.MAP_SWITCH_HEADER to listOf(0.0, Double.NaN),
+            Header.ETHANOL_CONTENT_HEADER to listOf(50.0, 50.0),
+        )
+        val logFile1 = mapOf(
+            Header.RPM_COLUMN_HEADER to listOf(6000.0),
+            Header.ENGINE_LOAD_HEADER to listOf(300.0),
+            Header.PFI_SPLIT_FACTOR_HEADER to listOf(0.0),
+            Header.FUEL_INJECTOR_ON_TIME_HEADER to listOf(12.0),
+            Header.THROTTLE_PLATE_ANGLE_HEADER to listOf(99.0),
+            Header.MAP_SWITCH_HEADER to listOf(1.0),
+            Header.ETHANOL_CONTENT_HEADER to listOf(100.0),
+        )
+        val merged = mergeMed17PfiLogs(listOf(logFile0, logFile1))
+        val curve = BlendCurve(listOf(0.0, 100.0), listOf(0.0, 100.0))
+        val gdiGas = 0.032
+        val gdiEth = 0.048
+        // For E50 (50% gas, 50% eth), blended GDI = 0.040.
+        // Gasoline target scales 8.0 ms * (0.032 / 0.040) = 6.4 ms -> PFI share for 6.0 ms target = 1 - 6.0 / 6.4 = 6.25 %.
+        // Switch 1 row (12.0 ms) must not pollute switch 0.
+        val gasSw0 = PfiShareCalculator.autoTunePfiFromLog(
+            logData = merged,
+            targetDiOnTimeMs = 6.0,
+            rpmBins = doubleArrayOf(6000.0),
+            loadBins = doubleArrayOf(300.0),
+            portKrkte = 0.24,
+            directKrkte = gdiGas,
+            targetMapSwitch = 0,
+            targetFuelBank = Med17FuelBank.GASOLINE,
+            fuelBlendCurve = curve,
+            gdiGasKrkate = gdiGas,
+            gdiEthKrkate = gdiEth,
+        )
+        assertEquals(6.25, gasSw0.reverseResult.suggestedPfiShare[0][0], 0.05)
+
+        // Ethanol target on switch 0 scales 8.0 ms * (0.048 / 0.040) = 9.6 ms -> PFI share = 1 - 6.0 / 9.6 = 37.5 %.
+        val ethSw0 = PfiShareCalculator.autoTunePfiFromLog(
+            logData = merged,
+            targetDiOnTimeMs = 6.0,
+            rpmBins = doubleArrayOf(6000.0),
+            loadBins = doubleArrayOf(300.0),
+            portKrkte = 0.36,
+            directKrkte = gdiEth,
+            targetMapSwitch = 0,
+            targetFuelBank = Med17FuelBank.ETHANOL,
+            fuelBlendCurve = curve,
+            gdiGasKrkate = gdiGas,
+            gdiEthKrkate = gdiEth,
+        )
+        assertEquals(37.5, ethSw0.reverseResult.suggestedPfiShare[0][0], 0.05)
+    }
+
+    @Test
+    fun `normalizeReferenceGdiPressureBar migrates legacy 240 bar default to 100 bar`() {
+        assertEquals(100.0, normalizeReferenceGdiPressureBar(240.0), 1e-9)
+        assertEquals(100.0, normalizeReferenceGdiPressureBar(0.0), 1e-9)
+        assertEquals(100.0, normalizeReferenceGdiPressureBar(100.0), 1e-9)
+        assertEquals(150.0, normalizeReferenceGdiPressureBar(150.0), 1e-9)
+    }
+
+    @Test
+    fun `new MED17 car uses 0_7135 gasoline density and leaves non-EA855 unprofiled engine unset`(@TempDir tmp: File) {
+        val store = ProjectStore(tmp)
+        val customer = store.addCustomer("Tuner")
+        val dummyBin = File(tmp, "4_0t.bin").apply { writeBytes(ByteArray(4096)) }
+
+        val unprofiledNonEa855 = store.createCar(
+            customerId = customer.id,
+            name = "RS6 4.0T",
+            family = EcuPlatform.MED17,
+            stockBin = dummyBin,
+            definitions = CarDefinitions(),
+            profileName = Car.NO_PROFILE,
+            partNumber = null,
+        )
+        assertEquals(0.7135, unprofiledNonEa855.setup.settings?.primaryFueling?.gasolineGramsPerCcm)
+        assertEquals(0.7135, unprofiledNonEa855.setup.settings?.primaryFueling?.e0Density)
+        assertTrue(unprofiledNonEa855.setup.hardware.displacementUnset)
+        assertTrue(unprofiledNonEa855.setup.hardware.cylindersUnset)
+
+        val bundledDaza = store.createCar(
+            customerId = customer.id,
+            name = "RS3 DAZA",
+            family = EcuPlatform.MED17,
+            stockBin = dummyBin,
+            definitions = CarDefinitions(),
+            profileName = "Audi RS3 / TTRS 2.5T DAZA — MED17.1.62 (DS1)",
+            partNumber = null,
+        )
+        assertEquals(0.7135, bundledDaza.setup.settings?.primaryFueling?.gasolineGramsPerCcm)
+        assertEquals(0.7135, bundledDaza.setup.settings?.primaryFueling?.e0Density)
+        assertFalse(bundledDaza.setup.hardware.displacementUnset)
+        assertFalse(bundledDaza.setup.hardware.cylindersUnset)
+    }
+}
