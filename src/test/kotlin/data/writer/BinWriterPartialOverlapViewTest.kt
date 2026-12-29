@@ -162,6 +162,35 @@ class BinWriterPartialOverlapViewTest {
         assertContentEquals(before, file.readBytes(), "a refused z-data write leaves the BIN byte-identical")
     }
 
+    /** Some MED9 definitions list a second map over half of KFMIRL, so a tuner writes the one that is right for the file. */
+    @Test
+    fun `either of two maps listed over the same bytes is written alone, and both only where they agree`() {
+        val half = TableDefinition("Upper half", "", null, null, axis("z", 0xA0, 0, 16, rows = 1, cols = 8))
+        val defs = listOf(kfldimx, half)
+        for (written in defs.indices) {
+            val file = bin()
+            val before = file.readBytes()
+            val edited = Map3d(parsed(file, defs)[written].second).also { it.zAxis.last()[1] = 77.0 }
+
+            BinWriter.write(file, defs[written], edited, knownDefinitions = defs)
+
+            // KFLDIMX's second row starts where the other map does, so both edits are the word at 0xA2.
+            assertContentEquals(before.copyOf().also { it[0xA2] = 77 }, file.readBytes(), defs[written].tableName)
+        }
+
+        val file = bin()
+        val before = file.readBytes()
+        val maps = parsed(file, defs)
+        fun batch(vararg values: Double) =
+            defs.indices.map { i -> defs[i] to Map3d(maps[i].second).also { it.zAxis.last()[1] = values[i] } }
+        val e = assertFailsWith<IllegalArgumentException> { BinWriter.writeBatch(file, batch(70.0, 71.0), knownDefinitions = defs) }
+        assertTrue("conflicting bytes" in e.message!!, "got: ${e.message}")
+        assertContentEquals(before, file.readBytes(), "a refused write leaves the BIN byte-identical")
+
+        BinWriter.writeBatch(file, batch(70.0, 70.0), knownDefinitions = defs)
+        assertContentEquals(before.copyOf().also { it[0xA2] = 70 }, file.readBytes(), "both maps ask for the same byte")
+    }
+
     @Test
     fun `z-data write to an exact alias with same address and size stays allowed`() {
         val file = bin()
@@ -199,6 +228,25 @@ class BinWriterPartialOverlapViewTest {
 
         assertFirstRowEditWritten(bin(), listOf(ldeView, q2, kfldimx, oneByN) + twins)
     }
+
+    /** A 404H definition lists a 12 x 8 map that ends on the fourth breakpoint of an axis; an N x N view runs on past it. */
+    @Test
+    fun `an axis view is written where another map is listed over its cells, before or after the axis ends`() {
+        val before = TableDefinition("Delay time", "", null, null, axis("z", 0x38, 0, 16, rows = 1, cols = 5))
+        val after = TableDefinition("Delay time", "", null, null, axis("z", 0x50, 0, 16, rows = 1, cols = 8))
+        for ((neighbour, row, column, address) in listOf(Edit(before, 0, 1, 0x41), Edit(after, 2, 4, 0x50))) {
+            val file = bin()
+            val defs = listOf(ldeView, q2, neighbour)
+            val original = file.readBytes()
+            val edited = Map3d(parsed(file, defs)[0].second).also { it.zAxis[row][column] = 35.0 }
+
+            BinWriter.write(file, ldeView, edited, knownDefinitions = defs)
+
+            assertContentEquals(original.copyOf().also { it[address] = 35 }, file.readBytes())
+        }
+    }
+
+    private data class Edit(val neighbour: TableDefinition, val row: Int, val column: Int, val address: Int)
 
     private fun assertFirstCellRefused(written: TableDefinition, other: TableDefinition) {
         val file = bin()

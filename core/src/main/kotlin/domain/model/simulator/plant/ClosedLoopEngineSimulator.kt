@@ -17,6 +17,8 @@ import domain.model.simulator.coverage.SimulatedEcu
 import domain.model.simulator.coverage.SimulatorCoverage
 import domain.model.simulator.coverage.SimulatorDefaults
 import domain.model.simulator.coverage.SimulatorInput
+import domain.model.simulator.replay.SimulatedLog
+import domain.model.simulator.replay.SimulatedLogs
 import domain.model.simulator.fuel.InjectionReplayError
 import domain.model.simulator.fuel.Injection
 import domain.model.simulator.fuel.MafSensor
@@ -102,7 +104,19 @@ data class SimulatedStep(
     val mafAtCeiling: Boolean = false,
     /** The intake temperature (°C) at this step. */
     val iatC: Double = 25.0,
-    val outsideLogs: Set<OutsideLogs> = emptySet()
+    val outsideLogs: Set<OutsideLogs> = emptySet(),
+    /** The boost controller's P and D parts (%); NaN where the ECU does not drive the wastegate. */
+    val ldptvPct: Double = Double.NaN,
+    val ldrdtvPct: Double = Double.NaN,
+    /** The throttle plate: 100 while it is open, NaN while it holds boost back, as its angle then is not worked out. */
+    val throttlePct: Double = 100.0,
+    /** The intake cam angle the logs show at this speed (°KW). */
+    val camAngleDeg: Double = Double.NaN,
+    val exhaustTempC: Double = Double.NaN,
+    /** Fuel the engine burns (g/s), from its air and the lambda it runs at. */
+    val fuelFlowGs: Double = Double.NaN,
+    /** False where no lambda controller acts, so that a log shows a trim of 1 and the wideband shows the whole error. */
+    val trimApplied: Boolean = true
 ) {
     val actualTimingDeg: Double get() = timingDeg - expectedKnockRetardDeg
 }
@@ -149,68 +163,15 @@ data class PullSimulationResult(
     val injectionError: InjectionReplayError? = null
 ) {
     /**
-     * Exports this simulated pull in [Me7LogFileContract.Header] format so it can be fed directly
-     * back into MxT's Closed Loop, Open Loop, LDRPID, and Optimizer pipelines.
+     * This pull as an ME7 log, so it can be fed back into MxT's Closed Loop, Open Loop, LDRPID and Optimizer pipelines
+     * and opened in the Plotter. [headers] are the column names set in Setup → Log Headers.
      */
-    fun toMe7LogMap(): Map<Me7LogFileContract.Header, List<Double>> {
-        val baro = conditions.baroMbar
-        // Only a channel the run modelled on every step: the pipelines that read these maps take no blanks.
-        val modelled = listOf(
-            Me7LogFileContract.Header.FUEL_INJECTOR_ON_TIME_HEADER to steps.map { it.injectionTimeMs },
-            Me7LogFileContract.Header.MAF_VOLTAGE_HEADER to steps.map { it.mafVoltage }
-        ).filter { (_, values) -> values.all { it.isFinite() } }
-        return mapOf(
-            Me7LogFileContract.Header.TIME_STAMP_COLUMN_HEADER to steps.map { it.timeSec },
-            Me7LogFileContract.Header.RPM_COLUMN_HEADER to steps.map { it.rpm },
-            Me7LogFileContract.Header.THROTTLE_PLATE_ANGLE_HEADER to steps.map { 100.0 },
-            Me7LogFileContract.Header.BAROMETRIC_PRESSURE_HEADER to steps.map { baro },
-            Me7LogFileContract.Header.INTAKE_TEMPERATURE_HEADER to steps.map { it.iatC },
-            Me7LogFileContract.Header.REQUESTED_LOAD_HEADER to steps.map { it.rlsolPct },
-            Me7LogFileContract.Header.ENGINE_LOAD_HEADER to steps.map { it.rlTruePct },
-            Me7LogFileContract.Header.ACTUAL_LOAD_HEADER to steps.map { it.rlTruePct },
-            Me7LogFileContract.Header.REQUESTED_PRESSURE_HEADER to steps.map { it.pssolMbar },
-            Me7LogFileContract.Header.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER to steps.map { it.pvdksMbar },
-            Me7LogFileContract.Header.WASTEGATE_DUTY_CYCLE_HEADER to steps.map { it.wgdcPct },
-            Me7LogFileContract.Header.SELECTED_GEAR_HEADER to steps.map { conditions.gear.toDouble() },
-            Me7LogFileContract.Header.STFT_COLUMN_HEADER to steps.map { 1.0 + it.predictedStftPct / 100.0 },
-            Me7LogFileContract.Header.LTFT_COLUMN_HEADER to steps.map { 1.0 },
-            Me7LogFileContract.Header.LAMBDA_CONTROL_ACTIVE_HEADER to steps.map { 0.0 },
-            Me7LogFileContract.Header.REQUESTED_LAMBDA_HEADER to steps.map { it.targetLambda },
-            Me7LogFileContract.Header.WIDE_BAND_O2_HEADER to steps.map { it.predictedLambda },
-            Me7LogFileContract.Header.MAF_GRAMS_PER_SECOND_HEADER to steps.map { it.airflowKgH / 3.6 }
-        ) + modelled
-    }
+    fun toMe7LogMap(headers: Map<Me7LogFileContract.Header, String> = emptyMap()): SimulatedLog<Me7LogFileContract.Header> =
+        SimulatedLogs.me7(this, headers)
 
-    /**
-     * Exports this simulated pull in [Med17LogFileContract.Header] format for MED17 E2E tests.
-     */
-    fun toMed17LogMap(): Map<Med17LogFileContract.Header, List<Double>> {
-        val baro = conditions.baroMbar
-        val port = steps.map { it.injectionTimeMs }
-        val modelled = if (port.all { it.isFinite() }) mapOf(Med17LogFileContract.Header.FUEL_INJECTOR_ON_TIME_PORT_HEADER to port)
-        else emptyMap()
-        return mapOf(
-            Med17LogFileContract.Header.TIME_STAMP_COLUMN_HEADER to steps.map { it.timeSec },
-            Med17LogFileContract.Header.RPM_COLUMN_HEADER to steps.map { it.rpm },
-            Med17LogFileContract.Header.THROTTLE_PLATE_ANGLE_HEADER to steps.map { 100.0 },
-            Med17LogFileContract.Header.BAROMETRIC_PRESSURE_HEADER to steps.map { baro },
-            Med17LogFileContract.Header.INTAKE_TEMPERATURE_HEADER to steps.map { it.iatC },
-            Med17LogFileContract.Header.REQUESTED_LOAD_HEADER to steps.map { it.rlsolPct },
-            Med17LogFileContract.Header.ENGINE_LOAD_HEADER to steps.map { it.rlTruePct },
-            Med17LogFileContract.Header.REQUESTED_PRESSURE_HEADER to steps.map { it.pssolMbar },
-            Med17LogFileContract.Header.PRE_THROTTLE_PRESSURE_HEADER to steps.map { it.pvdksMbar },
-            Med17LogFileContract.Header.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER to steps.map { it.pvdksMbar },
-            Med17LogFileContract.Header.WASTEGATE_DUTY_CYCLE_HEADER to steps.map { it.wgdcPct },
-            Med17LogFileContract.Header.LDR_DUTY_CYCLE_HEADER to steps.map { it.wgdcPct },
-            Med17LogFileContract.Header.SELECTED_GEAR_HEADER to steps.map { conditions.gear.toDouble() },
-            Med17LogFileContract.Header.STFT_COLUMN_HEADER to steps.map { 1.0 + it.predictedStftPct / 100.0 },
-            Med17LogFileContract.Header.STFT_MIXED_COLUMN_HEADER to steps.map { 1.0 + it.predictedStftPct / 100.0 },
-            Med17LogFileContract.Header.LTFT_COLUMN_HEADER to steps.map { 1.0 },
-            Med17LogFileContract.Header.LAMBDA_CONTROL_ACTIVE_HEADER to steps.map { 1.0 },
-            Med17LogFileContract.Header.REQUESTED_LAMBDA_HEADER to steps.map { it.targetLambda },
-            Med17LogFileContract.Header.WIDE_BAND_O2_HEADER to steps.map { it.predictedLambda }
-        ) + modelled
-    }
+    /** The same as a MED17 log. */
+    fun toMed17LogMap(headers: Map<Med17LogFileContract.Header, String> = emptyMap()): SimulatedLog<Med17LogFileContract.Header> =
+        SimulatedLogs.med17(this, headers)
 }
 
 /** Side-by-side comparison of Base vs Candidate/Draft BIN simulated on the same physical engine plant. */
@@ -509,51 +470,13 @@ object ClosedLoopEngineSimulator {
         // ── Link 3: Closed-Loop Bosch LDRPID <-> TurboPlantModel ───────
         val lde = plsol - pvdksIn
         val relSetpointMbar = (plsol - baro).coerceAtLeast(0.0)
-        val defaultThreshold = max(SimulatorDefaults.UMDYLDR_MIN_MBAR, relSetpointMbar * SimulatorDefaults.UMDYLDR_SHARE)
-        val dynamicThreshold = calibration.umdyldr ?: defaultThreshold
-
-        val maxWgdcPct = calibration.tvldmx ?: simAdapter.maxWgdcPct
-        val nextLditv: Double
-        val wgdc: Double
-        val imxLimit: Double
-        if (plant.turbo.isExternalBoostControl) {
-            val rawImx = calibration.kfldimxAt(rpm, relSetpointMbar, plsol)
-            val imxAmb = calibration.imxAmbOffsetAt(rpm, iat)
-            imxLimit = rawImx?.takeIf { it.isFinite() && it > 0.0 }
-                ?.let { (it + imxAmb).coerceIn(0.0, maxWgdcPct) } ?: 0.0
-            nextLditv = 0.0
-            wgdc = 0.0
-        } else {
-            // The I-term may go LDDIMXN above and LDDIMNN below its steady-state need: KFLDIMX plus the altitude
-            // (KFLDIOPU) and intake temperature (LDIATA) offsets, never past TVLDMX (LDRPID, me7-raw.txt:143580-143635
-            // and 144378-144380).
-            val rawImx = calibration.kfldimxAt(rpm, relSetpointMbar, plsol)?.takeIf { it.isFinite() && it >= 0.0 }
-            val need = (rawImx ?: maxWgdcPct) + calibration.imxAmbOffsetAt(rpm, iat) + calibration.imxAltitudeOffsetAt(rpm, baro)
-            imxLimit = (need + calibration.imxUpperMarginAt(rpm)).coerceIn(0.0, maxWgdcPct)
-            val lowerMargin = calibration.imxLowerMarginAt(rpm)
-            val lowerLimit = if (rawImx != null && lowerMargin != null) (need - lowerMargin).coerceIn(0.0, imxLimit)
-            else SimulatorDefaults.LOWER_LIMIT_PCT
-
-            control.boost.step(controlDt, lde, dynamicThreshold, lowerLimit, imxLimit) { mode, time, cycle, deviation, previous ->
-                simAdapter.computeClosedLoopPidStep(
-                    pidMode = mode,
-                    timeSec = time,
-                    dtSec = cycle,
-                    rpm = rpm,
-                    lde = deviation,
-                    prevLde = previous,
-                    // Only the floor under the I gain on overshoot uses it there. UMDYLDR switches on boost under the
-                    // request alone (me7-raw.txt:144361-144380), so it says nothing about boost over it.
-                    dynamicThreshold = defaultThreshold,
-                    calibration = calibration,
-                    physics = physics
-                )
-            }
-            nextLditv = control.boost.lditvPct
-
-            val ldtv = (control.boost.ldptvPct + nextLditv + control.boost.ldrdtvPct).coerceIn(0.0, maxWgdcPct)
-            wgdc = (calibration.kfldrlAt(rpm, ldtv) ?: ldtv).coerceIn(0.0, maxWgdcPct)
-        }
+        val boost = boostDuty(
+            control.boost, simAdapter, physics, calibration, rpm, plsol, pvdksIn, baro, iat, controlDt,
+            plant.turbo.isExternalBoostControl
+        )
+        val wgdc = boost.wgdcPct
+        val nextLditv = boost.lditvPct
+        val imxLimit = boost.limitPct
 
         // ── Link 4: Physical airflow & ECU measured load ───────────────
         // Past the request the ECU closes the throttle, and the engine gets the pressure and load asked for whatever the turbo makes.
@@ -708,6 +631,14 @@ object ClosedLoopEngineSimulator {
             mafVoltage = MafSensor.voltage(referenceBase, rpm, rlTrue, airflowKgH),
             mafAtCeiling = MafSensor.atCeiling(referenceBase, rpm, rlTrue, airflowKgH),
             iatC = iat,
+            ldptvPct = if (plant.turbo.isExternalBoostControl) Double.NaN else control.boost.ldptvPct,
+            ldrdtvPct = if (plant.turbo.isExternalBoostControl) Double.NaN else control.boost.ldrdtvPct,
+            throttlePct = if (breathed < pvdksIn) Double.NaN else 100.0,
+            camAngleDeg = plant.airflow.camAngleAt(rpm) ?: Double.NaN,
+            exhaustTempC = exhaustTempC,
+            trimApplied = closedLoopWideband,
+            fuelFlowGs = airflowKgH / 3.6 / (predictedLambda *
+                FuelingPlantModel.ethanolStoichAfr(conditions.ethanolPctOverride ?: plant.fueling.refEthanolPct)),
             outsideLogs = buildSet {
                 if (!plant.turbo.dynamics.wasLoggedAt(rpm, wgdc, relSetpointMbar)) add(OutsideLogs.TURBO)
                 if (!plant.airflow.wasAirflowLoggedAt(rpm)) add(OutsideLogs.AIRFLOW)
@@ -742,6 +673,66 @@ object ClosedLoopEngineSimulator {
             // The dual-injection port has its own FKKVSPFI, which is not read.
             useFkkvs = !dual
         )
+    }
+
+    /** The duty the ECU's boost controller puts out, its I-part and its I-limit (%). */
+    internal data class BoostDuty(val wgdcPct: Double, val lditvPct: Double, val limitPct: Double)
+
+    /** Link 3 on the ECU's side: [controller] moves [controlDt] on with the pressure it reads. */
+    internal fun boostDuty(
+        controller: BoostController,
+        simAdapter: ecu.api.EcuSimulatorAdapter,
+        physics: ecu.api.EcuPhysicsModel,
+        calibration: EcuCalibrationSnapshot,
+        rpm: Double,
+        plsol: Double,
+        pressureMbar: Double,
+        baro: Double,
+        iat: Double,
+        controlDt: Double,
+        externalBoostControl: Boolean
+    ): BoostDuty {
+        val lde = plsol - pressureMbar
+        val relSetpointMbar = (plsol - baro).coerceAtLeast(0.0)
+        val defaultThreshold = max(SimulatorDefaults.UMDYLDR_MIN_MBAR, relSetpointMbar * SimulatorDefaults.UMDYLDR_SHARE)
+        val dynamicThreshold = calibration.umdyldr ?: defaultThreshold
+
+        val maxWgdcPct = calibration.tvldmx ?: simAdapter.maxWgdcPct
+        if (externalBoostControl) {
+            val rawImx = calibration.kfldimxAt(rpm, relSetpointMbar, plsol)
+            val imxAmb = calibration.imxAmbOffsetAt(rpm, iat)
+            val imxLimit = rawImx?.takeIf { it.isFinite() && it > 0.0 }
+                ?.let { (it + imxAmb).coerceIn(0.0, maxWgdcPct) } ?: 0.0
+            return BoostDuty(0.0, 0.0, imxLimit)
+        }
+        // The I-term may go LDDIMXN above and LDDIMNN below its steady-state need: KFLDIMX plus the altitude
+        // (KFLDIOPU) and intake temperature (LDIATA) offsets, never past TVLDMX (LDRPID, me7-raw.txt:143580-143635
+        // and 144378-144380).
+        val rawImx = calibration.kfldimxAt(rpm, relSetpointMbar, plsol)?.takeIf { it.isFinite() && it >= 0.0 }
+        val need = (rawImx ?: maxWgdcPct) + calibration.imxAmbOffsetAt(rpm, iat) + calibration.imxAltitudeOffsetAt(rpm, baro)
+        val imxLimit = (need + calibration.imxUpperMarginAt(rpm)).coerceIn(0.0, maxWgdcPct)
+        val lowerMargin = calibration.imxLowerMarginAt(rpm)
+        val lowerLimit = if (rawImx != null && lowerMargin != null) (need - lowerMargin).coerceIn(0.0, imxLimit)
+        else SimulatorDefaults.LOWER_LIMIT_PCT
+
+        controller.step(controlDt, lde, dynamicThreshold, lowerLimit, imxLimit) { mode, time, cycle, deviation, previous ->
+            simAdapter.computeClosedLoopPidStep(
+                pidMode = mode,
+                timeSec = time,
+                dtSec = cycle,
+                rpm = rpm,
+                lde = deviation,
+                prevLde = previous,
+                // Only the floor under the I gain on overshoot uses it there. UMDYLDR switches on boost under the
+                // request alone (me7-raw.txt:144361-144380), so it says nothing about boost over it.
+                dynamicThreshold = defaultThreshold,
+                calibration = calibration,
+                physics = physics
+            )
+        }
+        val lditv = controller.lditvPct
+        val ldtv = (controller.ldptvPct + lditv + controller.ldrdtvPct).coerceIn(0.0, maxWgdcPct)
+        return BoostDuty((calibration.kfldrlAt(rpm, ldtv) ?: ldtv).coerceIn(0.0, maxWgdcPct), lditv, imxLimit)
     }
 
     // ── Metrics & Takeaways ──────────────────────────────────────────────
