@@ -59,14 +59,13 @@ class HowToUseTest {
                 }
             }
         }
-        assertEquals(42, listedSteps, "17 steps on ME7, 9 on MED17, 10 on MED9 and 6 on Motronic")
+        assertEquals(38, listedSteps, "16 steps on ME7, 9 on MED17, 8 on MED9 and 5 on Motronic")
 
         val expectedAnchors = setOf(
             // ME7 (11 baseline tab anchors + VE Model + Signal Chain)
             "documentation/me7-calibration-guide.md#ve-model",
             "documentation/me7-calibration-guide.md#fueling-krkte--injector-scaling",
-            "documentation/me7-calibration-guide.md#closed-loop-mlhfm",
-            "documentation/me7-calibration-guide.md#open-loop-mlhfm",
+            "documentation/me7-calibration-guide.md#maf-mlhfm",
             "documentation/me7-calibration-guide.md#plsol---pressure-to-load-conversion",
             "documentation/me7-calibration-guide.md#kfmiop-loadfill-to-torque",
             "documentation/me7-calibration-guide.md#kfzwop-optimal-ignition-timing",
@@ -92,9 +91,8 @@ class HowToUseTest {
             "documentation/med17-calibration-guide.md#kfzwop-optimal-ignition-timing",
             "documentation/med17-calibration-guide.md#ldrpid-feed-forward-pid",
             "documentation/med17-calibration-guide.md#optimizer-med17",
-            // MED9 (8 unique baseline tab anchors covering 9 tabs + Optimizer)
+            // MED9 (7 baseline tab anchors + Optimizer; it has no MAF step)
             "technical/med9/med9-tuning-workflow.md#fueling-krkate-and-injector-scaling",
-            "technical/med9/med9-tuning-workflow.md#closed-loop-and-open-loop-not-available",
             "technical/med9/med9-tuning-workflow.md#plsol-pressure-to-load",
             "technical/med9/med9-tuning-workflow.md#kfmiop-optimal-torque",
             "technical/med9/med9-tuning-workflow.md#kfzwop-and-kfzw-ignition",
@@ -104,7 +102,7 @@ class HowToUseTest {
             "technical/med9/med9-tuning-workflow.md#optimizer",
             // Motronic (6 unique baseline tab anchors covering 7 tabs; no Optimizer)
             "technical/motronic/motronic-tuning-workflow.md#fueling",
-            "technical/motronic/motronic-tuning-workflow.md#closed-loop-and-open-loop-mlhfm-correction",
+            "technical/motronic/motronic-tuning-workflow.md#maf-mlhfm-correction",
             "technical/motronic/motronic-tuning-workflow.md#kfmdopt-kfmiop",
             "technical/motronic/motronic-tuning-workflow.md#kfzwopt-and-kfzw-ignition",
             "technical/motronic/motronic-tuning-workflow.md#kftlws-wdkugdn",

@@ -1,5 +1,7 @@
 package replay
 
+import replay.AxisRescalerKfzwSession.tagText
+import replay.ClosedOpenLoopW8.hasMafCorrection
 import domain.model.optimizer.OptimizerCalculator
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.semantics.SemanticsActions
@@ -973,15 +975,15 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             waitForTag("cl-filter-tps")
             typeInto("cl-filter-tps", "2.0"); typeInto("cl-filter-rpm", "1000"); typeInto("cl-filter-maxdt", "40")
             click("cl-filter-apply")
-            waitUntil("$name: a corrected curve", timeoutMillis = LOGS_MS) { onAllNodes(hasTestTag("cl-tab-1") and isEnabled()).fetchSemanticsNodes().isNotEmpty() && idle() }
-            click("cl-tab-0")
+            click("maf-tab-0")
+            waitUntil("$name: a corrected curve", timeoutMillis = LOGS_MS) { hasMafCorrection() && idle() }
+            click("maf-tab-0")
             waitForTag("mlhfm-calculated-cell-0-0")
             val table = table(slot)
             val before = bin()
             val shown = cells("mlhfm-calculated")
-            clickFuelingBandWrite("cl-write-band")
-            click("cl-write-confirm-yes")
-            waitUntil("$name: MLHFM written", timeoutMillis = WAIT_MS) { bandHasText("cl-write-band", "Written successfully") }
+            clickFuelingBandWrite("maf-write-band")
+            waitUntil("$name: MLHFM written", timeoutMillis = WAIT_MS) { bandHasText("maf-write-band", "Written successfully") }
             val after = bin()
             proof.wrote("Air mass meter from ${logs.size} logs", "MLHFM", table, before, after, shown, direction = 0)
             oracle.airMass(table, before, after, throttle = 2.0, rpm = 1000.0, steepest = 40.0)
@@ -1193,15 +1195,15 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             }
             importOnTool(chooser, listOf(pull, wideband))
             with(RevisionLogsInteractions) { keepOnly(pull.name) }
-            waitUntil("$name: Open Loop calculates a correction", timeoutMillis = LOGS_MS) { onAllNodes(hasTestTag("ol-tab-1") and isEnabled()).fetchSemanticsNodes().isNotEmpty() && idle() }
-            click("ol-tab-0")
+            click("maf-tab-0")
+            waitUntil("$name: open loop calculates a correction", timeoutMillis = LOGS_MS) { hasMafCorrection() && tagText("maf-open-percent").endsWith("%") && idle() }
+            click("maf-tab-0")
             waitForTag("mlhfm-calculated-cell-0-0")
             val table = table(slot)
             val before = bin()
             val shown = cells("mlhfm-calculated")
-            clickFuelingBandWrite("ol-write-band")
-            if (onAllNodes(hasTestTag("write-confirm-yes") or hasTestTag("ol-write-confirm-yes")).fetchSemanticsNodes().isNotEmpty()) confirmWrite()
-            waitUntil("$name: Open Loop MLHFM written", timeoutMillis = WAIT_MS) { bandHasText("ol-write-band", "Written successfully") }
+            clickFuelingBandWrite("maf-write-band")
+            waitUntil("$name: Open Loop MLHFM written", timeoutMillis = WAIT_MS) { bandHasText("maf-write-band", "Written successfully") }
             val after = bin()
             proof.wrote("Open loop from a wideband log", "MLHFM (open loop)", table, before, after, shown, direction = 0)
             val ratio = table.z.values(before).flatten().zip(table.z.values(after).flatten()).filter { (a, b) -> a != b && abs(a) > 20 }.map { (a, b) -> b / a }.average()
@@ -1543,8 +1545,8 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             when (id) {
                 "FUELING" -> openStep(CalibrationStepId.INJECTORS)
                 "FUEL_TRIM" -> openStep(CalibrationStepId.FUEL_TRIM)
-                "CLOSED_LOOP" -> openStep(CalibrationStepId.CLOSED_LOOP)
-                "OPEN_LOOP" -> openStep(CalibrationStepId.OPEN_LOOP)
+                "CLOSED_LOOP" -> openStep(CalibrationStepId.MAF)
+                "OPEN_LOOP" -> openStep(CalibrationStepId.MAF)
                 "PLSOL" -> openStep(CalibrationStepId.BOOST_REQUEST)
                 "KFMIOP" -> openStep(CalibrationStepId.TORQUE_TIMING, names.kfmiopLabel)
                 "KFMIRL" -> openStep(CalibrationStepId.TORQUE_TIMING, names.kfmirlLabel)

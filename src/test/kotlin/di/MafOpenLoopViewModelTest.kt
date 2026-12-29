@@ -27,8 +27,9 @@ import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.koin.core.parameter.parametersOf
-import ui.screens.openloop.OpenLoopUiMapper
-import ui.screens.openloop.OpenLoopViewModel
+import ui.screens.maf.MafAirflowPlot
+import ui.screens.maf.MafPlots
+import ui.screens.maf.MafViewModel
 import java.io.File
 import java.time.Instant
 import kotlin.test.assertEquals
@@ -38,11 +39,11 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * Pure fake-backed ViewModel tests for [OpenLoopViewModel]: zero disk parsing, zero `BinWriter`,
+ * Open-loop and wideband logs on the MAF page's [MafViewModel], pure fake-backed: zero disk parsing, zero `BinWriter`,
  * zero `OpenLoopLogParser`/`AfrLogParser`, zero `java.util.prefs`.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
-class OpenLoopViewModelTest {
+class MafMafViewModelTest {
 
     private fun syntheticMlhfm(): Pair<TableDefinition, Map3d> {
         val voltages = Array(16) { i -> 0.5 + i * 0.3 }
@@ -97,6 +98,9 @@ class OpenLoopViewModelTest {
         )
     }
 
+    private fun MafViewModel.pickMe7(signature: String, file: File = File("me7.csv")) =
+        onLogsChanged(signature, listOf(pickedLog(file)), "Rev. 0")
+
     private fun me7(includeWideband: Boolean = false) =
         OpenLoopLogsOutcome(listOf(OpenLoopMe7Log("me7", "me7.csv", syntheticMe7Log(includeWideband))))
 
@@ -104,7 +108,7 @@ class OpenLoopViewModelTest {
         WidebandLogsOutcome(listOf(OpenLoopWidebandLog("afr", "afr.csv", log)))
 
     @Test
-    fun `loads ME7 and AFR logs, computes correction and airflow, fits polynomial, and writes via BinWriteGateway`(
+    fun `loads ME7 and AFR logs, computes correction and airflow, fits polynomial, and writes once via BinWriteGateway`(
         @TempDir tmp: File
     ) = runTest {
         val bin = File(tmp, "r1.bin").apply { writeBytes(ByteArray(16)) }
@@ -128,39 +132,38 @@ class OpenLoopViewModelTest {
         try {
             val ctx = CarContext.forPlatform(EcuPlatform.ME7)
             val (scope, _) = MxTKoin.openCarScope(koinApp.koin, ctx, "ol-happy")
-            val vm = scope.get<OpenLoopViewModel> { parametersOf(ctx) }
+            val vm = scope.get<MafViewModel> { parametersOf(ctx) }
 
             assertTrue(vm.uiState.value.hasMap)
-            assertFalse(vm.uiState.value.isTabEnabled(1))
+            assertNull(vm.uiState.value.correction)
 
-            vm.onMe7ToolLogsChanged("rev0:me7", listOf(File(tmp, "me7.csv")))
-            vm.onAfrToolLogsChanged("rev0:afr", listOf(File(tmp, "afr.csv")))
+            vm.pickMe7("rev0:me7", File(tmp, "me7.csv"))
+            vm.onAfrLogsChanged("rev0:afr", listOf(File(tmp, "afr.csv")))
             advanceUntilIdle()
 
             val state = vm.uiState.value
-            assertTrue(state.hasMe7Logs)
-            assertTrue(state.hasAfrLogs)
-            assertNotNull(state.correction, "Expected open-loop MLHFM correction")
-            assertNotNull(state.airflowEstimation, "Expected airflow estimation")
-            assertTrue(state.isTabEnabled(1))
-            assertTrue(state.isTabEnabled(2))
+            assertTrue(state.me7Logs.isNotEmpty())
+            assertTrue(state.widebandLogs.isNotEmpty())
+            assertNotNull(assertNotNull(state.correction, "Expected open-loop MLHFM correction").open)
+            assertTrue(state.airflowPlot.estimatedSeries.isNotEmpty(), "Expected airflow estimation")
             assertTrue(state.fuelingPlot.desiredAfrSeries.isNotEmpty())
             assertTrue(state.fuelingPlot.actualAfrSeries.isNotEmpty())
 
             // Invalid degree surfaces fitError
-            vm.fitPolynomial("abc", enforceMonotone = false)
+            vm.updatePolynomialDegreeText("abc")
+            vm.fitPolynomial()
             assertNotNull(vm.uiState.value.fitError)
 
             // Valid degree fits polynomial and clears fitError
-            vm.fitPolynomial("5", enforceMonotone = true)
+            vm.updatePolynomialDegreeText("5")
+            vm.setEnforceMonotone(true)
+            vm.fitPolynomial()
             assertNull(vm.uiState.value.fitError)
             assertTrue(vm.uiState.value.correction!!.fitMlhfm.yAxis.isNotEmpty())
 
-            // Both write actions route through FakeBinWriteGateway
-            assertEquals(BinWriteOutcome.Success, vm.writeFromMlhfmTab())
-            assertEquals(BinWriteOutcome.Success, vm.writeFromCorrectionTab())
-            assertEquals(2, writer.writtenSingles.size)
-            assertEquals("MLHFM", writer.writtenSingles.first().first.tableName)
+            // The one write of the page routes through FakeBinWriteGateway
+            assertEquals(BinWriteOutcome.Success, vm.write())
+            assertEquals(listOf("MLHFM"), writer.writtenBatches.single().second.map { it.first.tableName })
 
             vm.close()
             scope.close()
@@ -187,9 +190,9 @@ class OpenLoopViewModelTest {
         try {
             val ctx = CarContext.forPlatform(EcuPlatform.ME7)
             val (scope, _) = MxTKoin.openCarScope(koinApp.koin, ctx, "ol-wb")
-            val vm = scope.get<OpenLoopViewModel> { parametersOf(ctx) }
+            val vm = scope.get<MafViewModel> { parametersOf(ctx) }
 
-            vm.onMe7ToolLogsChanged("rev0:wb", listOf(File("wb.csv")))
+            vm.pickMe7("rev0:wb", File("wb.csv"))
             advanceUntilIdle()
 
             val afrBefore = vm.uiState.value.fuelingPlot.actualAfrSeries.single().second.first().second
@@ -197,7 +200,7 @@ class OpenLoopViewModelTest {
             assertNotNull(vm.uiState.value.correction)
 
             // Switch to E85 stoich AFR via settings repository -> embedded AFR recomputes
-            vm.saveFilterSettings(vm.uiState.value.filterSettings.copy(stoichAfr = 9.765))
+            assertNull(vm.saveOpenLoopSettings(vm.uiState.value.openSettings.copy(stoichAfr = 9.765)))
             advanceUntilIdle()
 
             val afrAfter = vm.uiState.value.fuelingPlot.actualAfrSeries.single().second.first().second
@@ -216,8 +219,8 @@ class OpenLoopViewModelTest {
         afr: Map<String, List<Double>>,
         me7: OpenLoopLogsOutcome = me7(),
         filter: OpenLoopFilterSettings = OpenLoopFilterSettings(minMe7Points = 10, minAfrPoints = 10),
-        reopened: (TestScope.(OpenLoopViewModel) -> Unit)? = null,
-        check: TestScope.(OpenLoopViewModel) -> Unit
+        reopened: (TestScope.(MafViewModel) -> Unit)? = null,
+        check: TestScope.(MafViewModel) -> Unit
     ) = runTest {
         val mlhfm = syntheticMlhfm()
         val cal = FakeCalibrationRepository(CalibrationState(tables = listOf(mlhfm)))
@@ -235,9 +238,9 @@ class OpenLoopViewModelTest {
             val (scope, _) = MxTKoin.openCarScope(koinApp.koin, ctx, name)
             // The screen makes a view model when it is shown and closes it when the user leaves.
             for (visit in listOfNotNull(check, reopened)) {
-                val vm = scope.get<OpenLoopViewModel> { parametersOf(ctx) }
-                vm.onMe7ToolLogsChanged("rev0:me7", listOf(File("me7.csv")))
-                vm.onAfrToolLogsChanged("rev0:afr", listOf(File("afr.csv")))
+                val vm = scope.get<MafViewModel> { parametersOf(ctx) }
+                vm.pickMe7("rev0:me7")
+                vm.onAfrLogsChanged("rev0:afr", listOf(File("afr.csv")))
                 advanceUntilIdle()
                 visit(vm)
                 vm.close()
@@ -248,7 +251,7 @@ class OpenLoopViewModelTest {
         }
     }
 
-    private fun OpenLoopViewModel.alignment(): LogAlignment =
+    private fun MafViewModel.alignment(): LogAlignment =
         uiState.value.matches.logs.single().widebands.single().alignment
 
     @Test
@@ -261,9 +264,7 @@ class OpenLoopViewModelTest {
             assertEquals(1, state.matches.logs.single().openLoopPulls)
             assertEquals(0, state.matches.measuredPulls)
             assertNull(state.correction)
-            assertNull(state.airflowEstimation)
-            assertFalse(state.isTabEnabled(1))
-            assertTrue(state.isTabEnabled(2))
+            assertEquals(MafAirflowPlot(), state.airflowPlot)
             assertNull(state.effectiveMlhfm)
             assertEquals(1, state.fuelingPlot.desiredAfrSeries.size)
             assertTrue(state.fuelingPlot.actualAfrSeries.isEmpty(), "AFR of another drive must not be drawn as this one's")
@@ -277,7 +278,7 @@ class OpenLoopViewModelTest {
             assertNull(vm.uiState.value.correction)
 
             val key = LogPairKey("me7", "afr")
-            val before = assertNotNull(OpenLoopUiMapper.mapAlignment(vm.uiState.value, key))
+            val before = assertNotNull(MafPlots.alignment(vm.uiState.value, key))
             assertEquals(0.0, before.shiftSeconds, 1e-9)
 
             vm.setManualOffset(key, 100.0)
@@ -287,8 +288,7 @@ class OpenLoopViewModelTest {
             assertEquals(100.0, aligned.offsetSeconds, 1e-9)
             assertEquals(0.0, aligned.rpmDifference, 1e-6)
             assertNotNull(vm.uiState.value.correction)
-            assertTrue(vm.uiState.value.isTabEnabled(1))
-            val view = assertNotNull(OpenLoopUiMapper.mapAlignment(vm.uiState.value, key))
+            val view = assertNotNull(MafPlots.alignment(vm.uiState.value, key))
             assertEquals(0.0, view.shiftSeconds, 1e-9, "the clocks put the logs apart, so the shift counts from where both start")
             assertEquals(0.0, view.widebandRpm.first().first, 1e-9, "the wideband trace is drawn on the ME7 log's time")
 
@@ -297,7 +297,7 @@ class OpenLoopViewModelTest {
             advanceUntilIdle()
             assertEquals(LogAlignment.Reason.RPM_DIFFERS, (vm.alignment() as LogAlignment.Refused).reason)
             assertNull(vm.uiState.value.correction)
-            assertEquals(2.0, assertNotNull(OpenLoopUiMapper.mapAlignment(vm.uiState.value, key)).shiftSeconds, 1e-9, "the shift stays to go on from")
+            assertEquals(2.0, assertNotNull(MafPlots.alignment(vm.uiState.value, key)).shiftSeconds, 1e-9, "the shift stays to go on from")
 
             vm.setManualOffset(key, null)
             advanceUntilIdle()
@@ -327,7 +327,7 @@ class OpenLoopViewModelTest {
     fun `a shift of several minutes is shown as it was set`() =
         withLogs("ol-far-shift", syntheticExternalAfrLog(clock = 100.0)) { vm ->
             val key = LogPairKey("me7", "afr")
-            fun shift() = assertNotNull(OpenLoopUiMapper.mapAlignment(vm.uiState.value, key)).shiftSeconds
+            fun shift() = assertNotNull(MafPlots.alignment(vm.uiState.value, key)).shiftSeconds
             assertEquals(0.0, shift(), 1e-9)
             vm.setManualOffset(key, 800.0)
             advanceUntilIdle()
@@ -355,16 +355,14 @@ class OpenLoopViewModelTest {
             assertEquals(14.7 * lambda(time(rpm)), actual, 1e-6)
 
             // Fuel per second = share of the 2-revolution cycle the injectors are open x their flow; air = fuel x AFR.
-            val s = state.filterSettings
-            val airflow = assertNotNull(state.airflowEstimation)
-            airflow.measuredRpmLogs.single().forEachIndexed { i, r ->
+            val s = state.openSettings
+            val estimated = state.airflowPlot.estimatedSeries.single().second
+            estimated.forEachIndexed { i, (r, grams) ->
                 val t = time(r)
                 if (t > 10.9) return@forEachIndexed // the export ends at 11.95 s
                 val open = (8.0 + t / 0.05 * 0.0375 - s.tvubDeadTimeMs) / (120_000.0 / r)
                 val fuel = open * s.fuelInjectorSize * s.numFuelInjectors * s.gasolineGramsPerCubicCentimeter / 60.0
-                assertEquals(
-                    fuel * 14.7 * lambda(t), airflow.estimatedAirflowGramsPerSecondLogs.single()[i], fuel * 1e-4, "at $t s"
-                )
+                assertEquals(fuel * 14.7 * lambda(t), grams, fuel * 1e-4, "at $t s")
             }
         }
     }
@@ -373,7 +371,7 @@ class OpenLoopViewModelTest {
     fun `taking the wideband log away takes its AFR out of the correction`() =
         withLogs("ol-none", syntheticExternalAfrLog()) { vm ->
             assertNotNull(vm.uiState.value.correction)
-            vm.onAfrToolLogsChanged("rev0:none", emptyList())
+            vm.onAfrLogsChanged("rev0:none", emptyList())
             advanceUntilIdle()
             val state = vm.uiState.value
             assertEquals(0, state.matches.measuredPulls)
@@ -404,7 +402,7 @@ class OpenLoopViewModelTest {
         }
 
     @Test
-    fun `closing CarScope mid-parse cancels in-flight open-loop load cleanly`() = runTest {
+    fun `closing CarScope mid-parse cancels in-flight open-loop and wideband loads cleanly`() = runTest {
         val mlhfm = syntheticMlhfm()
         val cal = FakeCalibrationRepository(CalibrationState(tables = listOf(mlhfm)))
         cal.assignSlot(CalibrationMapSlot.MLHFM, mlhfm)
@@ -412,6 +410,7 @@ class OpenLoopViewModelTest {
         val logsRepo = FakeLogSessionRepository().apply {
             suspendGate = gate
             nextOpenLoopOutcome = me7(includeWideband = true)
+            nextWidebandOutcome = wideband()
         }
 
         val koinApp = MxTKoin.createApplication(
@@ -420,16 +419,20 @@ class OpenLoopViewModelTest {
         try {
             val ctx = CarContext.forPlatform(EcuPlatform.ME7)
             val (scope, _) = MxTKoin.openCarScope(koinApp.koin, ctx, "ol-cancel")
-            val vm = scope.get<OpenLoopViewModel> { parametersOf(ctx) }
+            val vm = scope.get<MafViewModel> { parametersOf(ctx) }
 
-            vm.onMe7ToolLogsChanged("rev0:slow", listOf(File("slow.csv")))
+            vm.pickMe7("rev0:slow", File("slow.csv"))
+            vm.onAfrLogsChanged("rev0:afr", listOf(File("afr.csv")))
             testScheduler.runCurrent()
-            assertEquals(1, logsRepo.openLoopLoadCalls)
+            assertEquals(1, logsRepo.closedLoopLoadCalls)
+            assertEquals(1, logsRepo.afrLoadCalls)
 
             scope.close()
             gate.complete(Unit)
             advanceUntilIdle()
 
+            assertEquals(0, logsRepo.openLoopLoadCalls, "The load stops where it was cancelled")
+            assertTrue(logsRepo.widebandLogs.value.isEmpty())
             assertNull(vm.uiState.value.correction, "Cancelled open-loop load must never populate correction after CarScope close")
         } finally {
             koinApp.close()

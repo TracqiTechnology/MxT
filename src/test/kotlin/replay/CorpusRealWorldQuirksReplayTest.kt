@@ -1,5 +1,8 @@
 package replay
 
+import replay.FuelingBandTestHelpers.writeButtonMatcher
+import androidx.compose.ui.test.isEnabled
+import androidx.compose.ui.test.hasTestTag
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 
 import androidx.compose.ui.geometry.Size
@@ -116,38 +119,26 @@ class CorpusRealWorldQuirksReplayTest : ReplayTestBase() {
                     assertNotNull(stored.facts.startedAt, "Excel comma padding must not wipe startedAt")
                     assertFalse(LogVerdicts.otherEcu(car.car, stored.facts), "own Excel-saved log must never be flagged as another ECU")
 
-                    onUi { nav.openStep(CalibrationStepId.CLOSED_LOOP) }
+                    onUi { nav.openStep(CalibrationStepId.MAF) }
                     waitUntil(timeoutMillis = 30_000) { car.fixture.findMap(CalibrationMapSlot.MLHFM) != null }
                     awaitTag("draft-create")
                     onNodeWithTag("draft-create").performClick()
                     awaitTag("draft-banner")
 
                     waitUntil(timeoutMillis = 30_000) { toolLogsLabel("tool-logs") == "1 log from Rev. 0" }
-                    assertFalse("another ECU" in screenText(), "Closed Loop must not complain about another ECU")
+                    assertFalse("another ECU" in screenText(), "The MAF page must not complain about another ECU")
 
-                    val correctionTab = hasText("Correction") and hasClickAction()
                     waitUntil(timeoutMillis = 60_000) {
-                        runCatching { onNode(correctionTab).assertIsEnabled(); true }.getOrDefault(false)
-                    }
-                    onNode(correctionTab).performClick()
-                    waitForIdle()
-
-                    val mlhfmTab = hasText("MLHFM") and hasClickAction()
-                    val tabs = onAllNodes(mlhfmTab).fetchSemanticsNodes()
-                    if (tabs.isNotEmpty()) {
-                        onAllNodes(mlhfmTab)[tabs.lastIndex].performClick()
-                        waitForIdle()
+                        onAllNodes(hasTestTag("maf-fit-mlhfm") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
                     }
 
                     val draftFile = car.fixture.controller.openBinFlow.value
                     val bytesBefore = draftFile.readBytes()
-                    val writeBtn = hasText("Write MLHFM to Rev. 1") and hasClickAction()
+                    val writeBtn = writeButtonMatcher("maf-write-band")
                     waitUntil(timeoutMillis = 30_000) {
                         runCatching { onNode(writeBtn).assertIsEnabled(); true }.getOrDefault(false)
                     }
                     onNode(writeBtn).performClick()
-                    waitForIdle()
-                    onNodeWithText("Yes").performClick()
                     waitForIdle()
 
                     waitUntil(timeoutMillis = 30_000) { !draftFile.readBytes().contentEquals(bytesBefore) }

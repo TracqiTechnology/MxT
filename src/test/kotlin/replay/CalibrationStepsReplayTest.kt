@@ -72,8 +72,9 @@ class CalibrationStepsReplayTest : ReplayTestBase() {
                 )
                 CalibrationStepId.PFI_SHARE -> inStepContent(hasTestTag("med17-pfi-share-page"))
                 CalibrationStepId.FUEL_TRIM -> inStepContent(hasTestTag("fuel-trim-page"))
-                CalibrationStepId.CLOSED_LOOP -> inStepContent(hasTestTag("cl-tab-0"))
-                CalibrationStepId.OPEN_LOOP -> inStepContent(hasTestTag("ol-tab-0"))
+                CalibrationStepId.MAF -> inStepContent(hasTestTag("maf-tab-0"))
+                // No workflow lists them since they became the MAF page.
+                CalibrationStepId.CLOSED_LOOP, CalibrationStepId.OPEN_LOOP -> false
                 CalibrationStepId.MAP_SENSOR -> inStepContent(hasTestTag("map-wizard-v1"))
                 CalibrationStepId.VE_MODEL -> inStepContent(hasTestTag("vemodel-write-band"))
                 CalibrationStepId.ALPHA_N -> inStepContent(hasTestTag("alphan-write-band"))

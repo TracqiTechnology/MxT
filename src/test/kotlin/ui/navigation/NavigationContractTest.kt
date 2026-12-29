@@ -230,8 +230,8 @@ class NavigationContractTest {
             "FUELING" to CalibrationStepId.INJECTORS,
             "DUAL_INJECTION" to CalibrationStepId.INJECTORS,
             "FUEL_TRIM" to CalibrationStepId.FUEL_TRIM,
-            "CLOSED_LOOP" to CalibrationStepId.CLOSED_LOOP,
-            "OPEN_LOOP" to CalibrationStepId.OPEN_LOOP,
+            "CLOSED_LOOP" to CalibrationStepId.MAF,
+            "OPEN_LOOP" to CalibrationStepId.MAF,
             "PLSOL" to CalibrationStepId.BOOST_REQUEST,
             "TORQUE" to CalibrationStepId.TORQUE_TIMING,
             "TIMING" to CalibrationStepId.TORQUE_TIMING,
@@ -250,8 +250,9 @@ class NavigationContractTest {
             EcuPlatform.MED17 to listOf(
                 "FUELING", "DUAL_INJECTION", "FUEL_TRIM", "PLSOL", "TORQUE", "TIMING", "LDRPID", "OPTIMIZER",
             ),
+            // MED9's two MAF loop pages were removed: it has no MLHFM to correct.
             EcuPlatform.MED9 to listOf(
-                "FUELING", "CLOSED_LOOP", "OPEN_LOOP", "PLSOL", "TORQUE", "TIMING",
+                "FUELING", "PLSOL", "TORQUE", "TIMING",
                 "KFVPDKSD", "WDKUGDN", "LDRPID", "OPTIMIZER",
             ),
             EcuPlatform.MOTRONIC to listOf(
@@ -278,9 +279,8 @@ class NavigationContractTest {
             LogTool.VE_MODEL to CalibrationStepId.VE_MODEL,
             LogTool.FUEL_TRIM to CalibrationStepId.FUEL_TRIM,
             LogTool.PLSOL to CalibrationStepId.BOOST_REQUEST,
-            LogTool.CLOSED_LOOP to CalibrationStepId.CLOSED_LOOP,
-            LogTool.OPEN_LOOP to CalibrationStepId.OPEN_LOOP,
-            LogTool.OPEN_LOOP_AFR to CalibrationStepId.OPEN_LOOP,
+            LogTool.MAF to CalibrationStepId.MAF,
+            LogTool.OPEN_LOOP_AFR to CalibrationStepId.MAF,
             LogTool.KFVPDKSD to CalibrationStepId.THROTTLE_HANDOFF,
             LogTool.WDKUGDN to CalibrationStepId.ALPHA_N,
             LogTool.DUAL_INJECTION to CalibrationStepId.PFI_SHARE,
@@ -293,15 +293,17 @@ class NavigationContractTest {
             LogTool.PID_GAINS to CalibrationStepId.BOOST_CONTROL,
         )
         assertEquals(
-            listOf("ldrpid", "optimizer", "ve-model", "fuel-trim", "plsol", "closed-loop", "open-loop",
+            listOf("ldrpid", "optimizer", "ve-model", "fuel-trim", "plsol", "closed-loop",
                 "open-loop-afr", "kfvpdksd", "wdkugdn", "dual-injection", "fkkvs", "kfzw", "intake-temp", "gears", "range", "simulator", "pid-gains"),
             LogTool.entries.map { it.key },
         )
-        assertEquals(18, LogTool.entries.size)
+        assertEquals(17, LogTool.entries.size)
+        // The ticks stored under Open Loop's name are read and written with the MAF page's own.
+        assertEquals(listOf("open-loop"), LogTool.MAF.mirrorKeys)
         for (tool in LogTool.entries) {
             assertEquals(expected[tool], tool.step(), "LogTool.${tool.name}.step()")
             val label = when (tool) {
-                LogTool.OPEN_LOOP_AFR -> "Open Loop (Zeitronix)"
+                LogTool.OPEN_LOOP_AFR -> "MAF (Zeitronix)"
                 LogTool.SIMULATOR -> "Simulate"
                 LogTool.PID_GAINS -> "PID gains"
                 else -> expected.getValue(tool)!!.label
@@ -320,7 +322,7 @@ class NavigationContractTest {
             .filterValues { it.size > 1 }
         assertEquals(
             mapOf<CalibrationStepId?, List<LogTool>>(
-                CalibrationStepId.OPEN_LOOP to listOf(LogTool.OPEN_LOOP, LogTool.OPEN_LOOP_AFR),
+                CalibrationStepId.MAF to listOf(LogTool.MAF, LogTool.OPEN_LOOP_AFR),
                 CalibrationStepId.BOOST_CONTROL to listOf(LogTool.LDRPID, LogTool.PID_GAINS),
             ),
             sharedSteps,

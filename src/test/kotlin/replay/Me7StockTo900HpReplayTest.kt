@@ -30,6 +30,7 @@ import replay.AxisRescalerKfzwSession.axisTexts
 import replay.AxisRescalerKfzwSession.grid
 import replay.AxisRescalerKfzwSession.tagText
 import replay.ClosedOpenLoopW8.openMlhfmTab
+import replay.ClosedOpenLoopW8.hasMafCorrection
 import replay.ComposeInteractions.clickWriteAndConfirm
 import replay.ComposeInteractions.editCell
 import replay.LdrpidW4Interactions.awaitCleared
@@ -186,7 +187,7 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
                     createCar(chooser, stockBin, "Race S4")
                     openSection("Setup")
                     awaitMapParsed { projectFixture!!.findMap(CalibrationMapSlot.MLHFM) != null && projectFixture!!.findMap(CalibrationMapSlot.KFZW) != null }
-                    openStep(CalibrationStepId.CLOSED_LOOP)
+                    openStep(CalibrationStepId.MAF)
 
                     // The four logs are imported for real; the parse the import starts is held until the click.
                     gate.hold()
@@ -217,7 +218,7 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
                     click("cl-filter-apply")
                     waitUntil(timeoutMillis = WAIT_MS) { !exists("cl-filter-tps") }
                     waitUntil(timeoutMillis = 60_000L) {
-                        onAllNodes(hasTestTag("cl-tab-1") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+                        hasMafCorrection()
                     }
                 }
             }
@@ -334,7 +335,7 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
                 openView("KRKTE")
 
                 // ── R1 Step 2: Closed Loop MLHFM across 4 real ME7 logs + filter + poly fit ─
-                openStep(CalibrationStepId.CLOSED_LOOP)
+                openStep(CalibrationStepId.MAF)
                 importOnTool(chooser, listOf(logMe7, logWot1, logWot2, logWot3))
                 waitUntil(timeoutMillis = 60_000L) { toolLogsLabel() == "4 logs from Rev. 0" }
 
@@ -346,16 +347,15 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
 
                 // Wait for 4-log background parse to finish, fit degree 6 from WriteBand, and write!
                 waitUntil(timeoutMillis = 60_000L) {
-                    onAllNodes(hasTestTag("cl-tab-1") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+                    hasMafCorrection()
                 }
-                waitForTag("cl-poly-degree")
-                typeInto("cl-poly-degree", "6")
-                click("cl-fit-mlhfm")
+                waitForTag("maf-poly-degree")
+                typeInto("maf-poly-degree", "6")
+                click("maf-fit-mlhfm")
                 val mlhfmBeforeCl = findDiskMap(parseFromDisk(r1, defs), CalibrationMapSlot.MLHFM, "MLHFM before CL")
-                clickFuelingBandWrite("cl-write-band")
-                click("cl-write-confirm-yes")
+                clickFuelingBandWrite("maf-write-band")
                 waitUntil(timeoutMillis = WAIT_MS) {
-                    bandHasText("cl-write-band", "Written successfully")
+                    bandHasText("maf-write-band", "Written successfully")
                 }
                 val mlhfmAfterCl = findDiskMap(parseFromDisk(r1, defs), CalibrationMapSlot.MLHFM, "MLHFM after CL")
                 assertTrue(
@@ -367,8 +367,8 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
                     "Closed Loop MLHFM on disk must remain finite & non-negative"
                 )
 
-                // ── R1 Step 3: Open Loop MLHFM + Zeitronix wideband chained ON TOP of Closed Loop ─
-                openStep(CalibrationStepId.OPEN_LOOP)
+                // ── R1 Step 3: the open-loop logs and their Zeitronix wideband join the closed-loop ones in one MLHFM ─
+                openStep(CalibrationStepId.MAF)
                 // The pair arrives next to the four Closed Loop logs, none of which was recorded with the Zeitronix export.
                 importOnTool(chooser, listOf(logOl, logAfr), prefix = "tool-logs-afr")
                 waitUntil(timeoutMillis = WAIT_MS) { toolLogsLabel() == "5 logs from Rev. 0" }
@@ -380,15 +380,15 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
                 typeInto("ol-filter-rpm", "2000")
                 click("ol-filter-apply")
 
-                openMlhfmTab("ol-tab-0")
-                clickFuelingBandWrite("ol-write-band")
+                openMlhfmTab("open")
+                clickFuelingBandWrite("maf-write-band")
                 waitUntil(timeoutMillis = WAIT_MS) {
-                    bandHasText("ol-write-band", "Written successfully")
+                    bandHasText("maf-write-band", "Written successfully")
                 }
                 val mlhfmAfterOl = findDiskMap(parseFromDisk(r1, defs), CalibrationMapSlot.MLHFM, "MLHFM after OL")
                 assertTrue(
                     mlhfmAfterOl.zAxis.indices.any { abs(mlhfmAfterOl.zAxis[it][0] - mlhfmAfterCl.zAxis[it][0]) > 0.1 },
-                    "Open Loop + Zeitronix MLHFM write must update high-voltage MAF curve on top of Closed Loop"
+                    "The open-loop logs must move the high-voltage MAF curve beyond the closed-loop-only write"
                 )
                 r2MlhfmWritten = mlhfmAfterOl
 

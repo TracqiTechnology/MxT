@@ -147,7 +147,7 @@ class CarHardwareReplayTest : ProjectReplayTest() {
             waitUntil("Setup shows 720", timeoutMillis = WAIT_MS) { fieldShows("720") }
             openStep(CalibrationStepId.INJECTORS, "KRKTE")
             waitUntil("KRKTE shows 720", timeoutMillis = WAIT_MS) { fieldShows("720.0") }
-            openStep(CalibrationStepId.OPEN_LOOP)
+            openStep(CalibrationStepId.MAF)
             click("ol-configure-filter")
             waitUntil("the Open Loop filter holds 720", timeoutMillis = WAIT_MS) { fieldShows("720.0") }
         }

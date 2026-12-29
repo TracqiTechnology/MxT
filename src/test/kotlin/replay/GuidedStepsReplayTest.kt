@@ -36,7 +36,7 @@ import domain.session.StepStatus
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.ALPHA_N
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.THROTTLE_HANDOFF
-import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.CLOSED_LOOP
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.MAF
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.FUEL_TRIM
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.INJECTORS
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.MAP_SENSOR
@@ -76,7 +76,7 @@ class GuidedStepsReplayTest {
     @Tag("replay")
     inner class Me7 : GuidedCar(EcuPlatform.ME7, ME7_XDF, ME7_BIN, ME7_PROFILE, "KRKTE") {
         @Test
-        fun `follow injector, Closed Loop and MAP Sensor dots through Finish and Import`() {
+        fun `follow injector, MAF and MAP Sensor dots through Finish and Import`() {
             fixture.settings.updateHardware {
                 it.copy(injectorCcMin = 550.0, mapSensor = MapSensorPoints(0.40, 200.0, 4.65, 3000.0))
             }
@@ -84,7 +84,7 @@ class GuidedStepsReplayTest {
             val (maf, curve) = requireNotNull(selectedMap(CalibrationMapSlot.MLHFM))
             val stock = stockBinCopy.readBytes()
             val closed = addLog(File(ClosedOpenLoopW8.ME7_LOG))
-            selectTools(mapOf(LogTool.CLOSED_LOOP to setOf(closed)))
+            selectTools(mapOf(LogTool.MAF to setOf(closed)))
             val log = File("example/me7/logs/me7/me7logger.csv")
             guided(dark = true, logToImport = log) {
                 val band = "krkte-write-band"
@@ -95,13 +95,13 @@ class GuidedStepsReplayTest {
                     assertEquals(555, u16(it, address))
                 }
                 dot("fueling-tab-krkte", written)
-                follow(CLOSED_LOOP, "MLHFM")
-                write("cl-write-band", hasTestTag("cl-write-confirm-yes")) { bytes ->
+                follow(MAF, "MLHFM")
+                write("maf-write-band") { bytes ->
                     val start = maf.zAxis.address
                     val end = start + curve.zAxis.sumOf { it.size } * (maf.zAxis.sizeBits / 8)
-                    assertTrue((start until end).any { stock[it] != bytes[it] }, "Closed Loop must change the MLHFM bytes")
+                    assertTrue((start until end).any { stock[it] != bytes[it] }, "MAF must change the MLHFM bytes")
                 }
-                dot("step-CLOSED_LOOP", written)
+                dot("step-MAF", written)
                 writeManualTorqueTarget()
                 follow(MAP_SENSOR)
                 write("map-sensor-write-band", hasTestTag("write-confirm-yes")) { bytes ->
@@ -137,7 +137,8 @@ class GuidedStepsReplayTest {
                     }
                 }
                 dot("step-THROTTLE_HANDOFF", written)
-                assertEquals(CarFlowClosing.Finish(1), awaitScan().closing)
+                val scanned = awaitScan()
+                assertEquals(CarFlowClosing.Finish(1), scanned.closing, scanned.stops.toString())
                 onNode(writeButtonMatcher(band)).assertDoesNotExist()
                 finishAndImport(band, "Throttle handoff", log, "repair-throttle-dark")
                 assertContentEquals(bytes, fixture.store.revisionBin(carId, 1).readBytes())

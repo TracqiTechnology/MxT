@@ -22,7 +22,6 @@ import replay.VeModelReplayTest
 import support.PrivateTestData
 import support.RequiresPrivateTestData
 import support.TestCarFixture
-import ui.screens.closedloop.ClosedLoopViewModel
 import ui.screens.dualinjection.DualInjectionViewModel
 import ui.screens.fueltrim.FuelTrimViewModel
 import ui.screens.fueling.FuelingViewModel
@@ -35,7 +34,7 @@ import ui.screens.krkte.KrkteViewModel
 import ui.screens.ldrpid.LdrpidViewModel
 import ui.screens.ldrpid.PidGainsViewModel
 import ui.screens.me7maps.Me7ProtectionViewModel
-import ui.screens.openloop.OpenLoopViewModel
+import ui.screens.maf.MafViewModel
 import ui.components.MapCellCommit
 import ui.screens.plsol.PlsolViewModel
 import ui.screens.pressuresensors.PressureSensorsViewModel
@@ -202,20 +201,22 @@ class FirstDraftEditorContinuityTest {
     }
 
     @Test
-    fun `Open Loop has the same MLHFM edit after KRKTE writes`() = compare {
-        val vm = viewModel<OpenLoopViewModel>()
-        vm.onMe7ToolLogsChanged("me7", listOf(File(ClosedOpenLoopW8.OPEN_LOG)))
-        vm.onAfrToolLogsChanged("afr", listOf(File(ClosedOpenLoopW8.AFR_LOG)))
-        val edit = changed(assertNotNull(vm.uiState.await { it.effectiveMlhfm != null }.effectiveMlhfm))
+    fun `MAF has the same open-loop MLHFM edit after KRKTE writes`() = compare {
+        val vm = viewModel<MafViewModel>()
+        vm.onLogsChanged("me7", listOf(pickedLog(File(ClosedOpenLoopW8.OPEN_LOG))), "Open loop")
+        vm.onAfrLogsChanged("afr", listOf(File(ClosedOpenLoopW8.AFR_LOG)))
+        val state = vm.uiState.await { !it.readingLogs && !it.calculating && it.correction?.open != null }
+        val edit = changed(assertNotNull(state.effectiveMlhfm))
         vm.editMlhfm(edit)
         observe(edit) { vm.uiState.value.editedMlhfm }
     }
 
     @Test
-    fun `Closed Loop has the same MLHFM edit after KRKTE writes`() = compare {
-        val vm = viewModel<ClosedLoopViewModel>()
-        vm.onToolLogsChanged("me7", listOf(File(ClosedOpenLoopW8.ME7_LOG)), "Fuel trims", hasLogs = true)
-        val edit = changed(assertNotNull(vm.uiState.await { it.effectiveMlhfm != null }.effectiveMlhfm))
+    fun `MAF has the same closed-loop MLHFM edit after KRKTE writes`() = compare {
+        val vm = viewModel<MafViewModel>()
+        vm.onLogsChanged("me7", listOf(pickedLog(File(ClosedOpenLoopW8.ME7_LOG))), "Fuel trims")
+        val state = vm.uiState.await { !it.readingLogs && !it.calculating && it.correction?.closed != null }
+        val edit = changed(assertNotNull(state.effectiveMlhfm))
         vm.editMlhfm(edit)
         observe(edit) { vm.uiState.value.editedMlhfm }
     }

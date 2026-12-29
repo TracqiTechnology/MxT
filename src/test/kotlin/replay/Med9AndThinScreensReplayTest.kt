@@ -104,11 +104,6 @@ class Med9AndThinScreensReplayTest : ProjectReplayTest() {
                     projectFixture!!.findMap(CalibrationMapSlot.KRKTE) != null
             }
 
-            // MED9 has no MLHFM — Closed Loop & Open Loop must show explicit platform-unavailable guards
-            openStep(CalibrationStepId.CLOSED_LOOP)
-            waitForTag("cl-platform-unavailable")
-            openStep(CalibrationStepId.OPEN_LOOP)
-            waitForTag("ol-platform-unavailable")
 
             click("draft-create")
             waitForTag("draft-banner")

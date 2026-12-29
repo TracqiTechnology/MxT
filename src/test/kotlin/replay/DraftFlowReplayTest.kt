@@ -435,7 +435,7 @@ class DraftFlowReplayTest : ProjectReplayTest() {
             active.applyBundledProfile(ClosedOpenLoopW8.MOTRONIC_PROFILE)
             openSection("Setup")
             waitUntil(timeoutMillis = WAIT_MS) { active.findMap(CalibrationMapSlot.MLHFM) != null }
-            openStep(CalibrationStepId.CLOSED_LOOP)
+            openStep(CalibrationStepId.MAF)
         }
 
         app(chooser) {
@@ -465,11 +465,10 @@ class DraftFlowReplayTest : ProjectReplayTest() {
 
             // Closed Loop reads its revision's logs: they are imported into R0, the draft's revision
             with(RevisionLogsInteractions) { provideLogs(chooser, logDir.listFiles()!!.filter { it.isFile }) }
-            openMlhfmTab("cl-tab-0")
-            waitUntil(timeoutMillis = WAIT_MS) { isBandWriteEnabled("cl-write-band") }
-            clickFuelingBandWrite("cl-write-band")
+            openMlhfmTab("closed")
+            waitUntil(timeoutMillis = WAIT_MS) { isBandWriteEnabled("maf-write-band") }
+            clickFuelingBandWrite("maf-write-band")
             mainClock.autoAdvance = false
-            onNodeWithTag("cl-write-confirm-yes").performClick()
             // Fast re-parse can briefly drop correction to null while rememberFuelingCalculation
             // recomputes on Dispatchers.Default; step frames until the tab settles back with status.
             val deadline = System.currentTimeMillis() + WAIT_MS
@@ -491,38 +490,12 @@ class DraftFlowReplayTest : ProjectReplayTest() {
             waitForMap("MLHFM") { _, m -> m.zAxis[46][0] == kgh(expected[46]) }
             assertEquals(draft.canonicalFile, ReplayHarness.mapSource()?.value?.canonicalFile, "(c) the re-parse read the draft")
 
-            // The same draft takes the Open Loop correction of the curve Closed Loop just wrote: rows 74..255 of
-            // ClosedOpenLoopW8.OPEN_WRITE (derived there from the logs and the BIN's words, no MxT code), every other word kept
-            val afterClosed = written
-            openSection("Setup")   // the logs' injector column is ti_b1, not the profile's ti_w
-            onNode(hasText("customized", substring = true) and hasClickAction()).performScrollTo().performClick()
+            // The correction is of the draft parent's curve, so the same logs add nothing to the curve just written:
+            // there is no second write to make
+            waitForMap("MLHFM") { _, m -> m.zAxis[46][0] == kgh(expected[46]) }
             waitForIdle()
-            onNode(hasSetTextAction() and hasText("ti_w")).performScrollTo().performTextReplacement("ti_b1")
-            waitForIdle()
-            openStep(CalibrationStepId.OPEN_LOOP)
-            // Open Loop reads R0's ME7 log that Closed Loop imported; the AFR log and the ME7 log of its drive are imported on its own bar
-            with(RevisionLogsInteractions) {
-                waitUntil(timeoutMillis = WAIT_MS) { toolLogsLabel() == "1 log from Rev. 0" }
-                importOnTool(
-                    chooser, listOf(ClosedOpenLoopW8.OPEN_LOG, ClosedOpenLoopW8.AFR_LOG).map(ClosedOpenLoopW8::logCopy), prefix = "tool-logs-afr"
-                )
-                waitUntil(timeoutMillis = WAIT_MS) { toolLogsLabel() == "2 logs from Rev. 0" }
-                waitUntil(timeoutMillis = WAIT_MS) { toolLogsLabel("tool-logs-afr") == "1 log from Rev. 0" }
-            }
-            openMlhfmTab("ol-tab-0")
-            waitUntil(timeoutMillis = WAIT_MS) { isBandWriteEnabled("ol-write-band") }
-            onNode(writeButtonMatcher("ol-write-band")).assertTextEquals("Write MLHFM to Rev. 1")
-            clickFuelingBandWrite("ol-write-band")
-            waitUntil(timeoutMillis = WAIT_MS) { !draft.readBytes().contentEquals(afterClosed) }
-            waitForIdle()
-            val afterOpen = draft.readBytes()
-            val open = ClosedOpenLoopW8.OPEN_WRITE
-            val expectedOpen = List(ClosedOpenLoopW8.ROWS) { row -> open.words.getOrNull(row - open.firstRow) ?: word(afterClosed, row) }
-            assertEquals(expectedOpen, List(ClosedOpenLoopW8.ROWS) { word(afterOpen, it) }, "(b) the 256 MLHFM words after the Open Loop write")
-            val outsideOpen = SweepOracles.nonChecksumChangedOffsets(afterClosed, afterOpen)
-                .filter { it !in ClosedOpenLoopW8.MLHFM until ClosedOpenLoopW8.MLHFM + 2 * ClosedOpenLoopW8.ROWS }
-            assertTrue(outsideOpen.isEmpty(), "the Open Loop write changed ${outsideOpen.size} bytes outside MLHFM")
-            assertContentEquals(fixtureBytes, r0.readBytes(), "(e) R0 after the Open Loop write")
+            assertTrue(!isBandWriteEnabled("maf-write-band"), "a second write would add the correction again")
+            assertContentEquals(written, draft.readBytes(), "the draft holds the one write")
         }
 
         reopenFinishFlash(
@@ -534,7 +507,7 @@ class DraftFlowReplayTest : ProjectReplayTest() {
             assertViewOnly = {
                 waitUntil(timeoutMillis = WAIT_MS) { hasTextOnScreen("Create draft from Rev. 1") }
                 // No logs are loaded after restart, so there is no write proposal.
-                onNode(writeButtonMatcher("cl-write-band")).assertDoesNotExist()
+                onNode(writeButtonMatcher("maf-write-band")).assertDoesNotExist()
             },
         )
     }

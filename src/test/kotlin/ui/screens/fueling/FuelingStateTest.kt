@@ -1,6 +1,9 @@
 package ui.screens.fueling
 
 import androidx.compose.runtime.*
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.*
 import data.model.EcuPlatform
 import data.parser.xdf.TableDefinition
@@ -63,26 +66,32 @@ class FuelingStateTest : Me7TestBase() {
             extraModules = listOf(module { single<CalibrationRepository> { fakeCal } }),
         ).use { customFixture ->
             customFixture.openCar(family = EcuPlatform.ME7, bin = binFile, openDraft = false)
-            setContent { customFixture.ProvideKoin { ui.screens.closedloop.ClosedLoopScreen() } }
-            onNodeWithText("MLHFM voltage breakpoints must be finite and strictly increasing. Check for missing XDF labels.").assertExists()
+            setContent { customFixture.ProvideKoin { ui.screens.maf.MafScreen() } }
+            onNodeWithTag("maf-map-error")
+                .assertTextEquals("MLHFM voltage breakpoints must be finite and strictly increasing. Check for missing XDF labels.")
             assertEquals("No logs yet", with(replay.RevisionLogsInteractions) { toolLogsLabel() })
-            onNodeWithText("Correction").assertIsNotEnabled()
+            onNodeWithTag("maf-tab-1").assertIsNotEnabled()
         }
     }
 
     @Test
-    fun `closed loop opens with a configured map before logs are loaded`() = runComposeUiTest {
-        setFixtureContent { ui.screens.closedloop.ClosedLoopScreen() }
+    fun `the MAF page opens with a configured map before logs are loaded`() = runComposeUiTest {
+        setFixtureContent { ui.screens.maf.MafScreen() }
         assertEquals("No logs yet", with(replay.RevisionLogsInteractions) { toolLogsLabel() })
         onNodeWithTag("tool-logs-import").assertExists()
-        onNodeWithText("Correction").assertIsNotEnabled()
+        onNodeWithTag("maf-tab-1").performClick()
+        waitForIdle()
+        onNodeWithText("No correction data available.").assertExists()
     }
 
     @Test
-    fun `open loop explains missing map and keeps logs accessible`() = runComposeUiTest {
+    fun `the MAF page explains a missing map and keeps logs accessible`() = runComposeUiTest {
         clearMap(CalibrationMapSlot.MLHFM)
-        setFixtureContent { ui.screens.openloop.OpenLoopScreen() }
-        onNodeWithText("Logs").assertIsEnabled()
+        setFixtureContent { ui.screens.maf.MafScreen() }
+        // The bars above the views take logs without a map; the views on them wait for one.
+        onNodeWithTag("tool-logs-import").assertIsEnabled()
+        onNodeWithTag("tool-logs-afr-import").assertIsEnabled()
+        onNodeWithTag("maf-tab-2").assertIsNotEnabled()
         assertEquals(2, onAllNodesWithText("MLHFM is not in this definition").fetchSemanticsNodes().size)
         onNodeWithText("Open Setup").assertExists()
     }

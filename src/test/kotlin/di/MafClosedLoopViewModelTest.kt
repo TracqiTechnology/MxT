@@ -21,7 +21,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.koin.core.parameter.parametersOf
-import ui.screens.closedloop.ClosedLoopViewModel
+import ui.screens.maf.MafViewModel
 import java.io.File
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -30,11 +30,11 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * Pure fake-backed unit tests for [ClosedLoopViewModel] — zero disk I/O, zero `java.util.prefs`,
+ * Closed-loop logs on the MAF page's [MafViewModel], pure fake-backed — zero disk I/O, zero `java.util.prefs`,
  * zero `BinParser`/`ClosedLoopLogParser` singletons, deterministic virtual time.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
-class ClosedLoopViewModelTest {
+class MafClosedLoopViewModelTest {
 
     private fun syntheticMlhfm(): Pair<data.parser.xdf.TableDefinition, Map3d> {
         val voltages = Array(16) { i -> 0.5 + i * 0.25 }
@@ -82,36 +82,37 @@ class ClosedLoopViewModelTest {
         try {
             val ctx = CarContext.forPlatform(EcuPlatform.ME7)
             val (scope, _) = MxTKoin.openCarScope(koinApp.koin, ctx, "cl-happy")
-            val vm = scope.get<ClosedLoopViewModel> { parametersOf(ctx) }
+            val vm = scope.get<MafViewModel> { parametersOf(ctx) }
 
             assertTrue(vm.uiState.value.hasMap)
-            assertTrue(vm.uiState.value.canWrite)
-            assertFalse(vm.uiState.value.isTabEnabled(1))
+            assertNull(vm.uiState.value.correction)
 
-            vm.onToolLogsChanged(signature = "rev0:log1", files = listOf(File(tmp, "log.csv")), label = "Rev. 0", hasLogs = true)
+            vm.onLogsChanged("rev0:log1", listOf(pickedLog(File(tmp, "log.csv"))), "Rev. 0")
             advanceUntilIdle()
 
             val state = vm.uiState.value
-            assertTrue(state.hasLogs)
-            assertNotNull(state.correction, "Expected computed closed-loop correction")
-            assertTrue(state.isTabEnabled(1))
-            assertTrue(state.isTabEnabled(2))
+            val correction = assertNotNull(state.correction, "Expected computed closed-loop correction")
+            assertNotNull(correction.closed)
+            assertNull(correction.open)
             assertTrue(state.derivativePlot.includedPoints.isNotEmpty())
 
             // Invalid degree surfaces fitError without throwing
-            vm.fitPolynomial("not-a-number", enforceMonotone = false)
+            vm.updatePolynomialDegreeText("not-a-number")
+            vm.fitPolynomial()
             assertNotNull(vm.uiState.value.fitError)
 
             // Valid degree clears fitError and computes polynomial fit
-            vm.fitPolynomial("5", enforceMonotone = true)
+            vm.updatePolynomialDegreeText("5")
+            vm.setEnforceMonotone(true)
+            vm.fitPolynomial()
             assertNull(vm.uiState.value.fitError)
             assertTrue(vm.uiState.value.correction!!.fitMlhfm.yAxis.isNotEmpty())
 
             // Write routes strictly through FakeBinWriteGateway
-            val outcome = vm.writeMlhfmToDraft()
+            val outcome = vm.write()
             assertEquals(BinWriteOutcome.Success, outcome)
-            assertEquals(1, writer.writtenSingles.size)
-            assertEquals("MLHFM", writer.writtenSingles.single().first.tableName)
+            assertEquals(listOf("MLHFM"), writer.writtenBatches.single().second.map { it.first.tableName })
+            assertEquals(emptyList(), writer.writtenSingles)
 
             vm.close()
             scope.close()
@@ -133,12 +134,12 @@ class ClosedLoopViewModelTest {
         try {
             val ctx = CarContext.forPlatform(EcuPlatform.MED9)
             val (scope, _) = MxTKoin.openCarScope(koinApp.koin, ctx, "cl-med9")
-            val vm = scope.get<ClosedLoopViewModel> { parametersOf(ctx) }
+            val vm = scope.get<MafViewModel> { parametersOf(ctx) }
 
             assertFalse(vm.uiState.value.hasMlhfmCapability)
             assertFalse(vm.uiState.value.hasMap)
 
-            vm.onToolLogsChanged("rev0:log1", listOf(File("a.csv")), "Rev. 0", hasLogs = true)
+            vm.onLogsChanged("rev0:log1", listOf(pickedLog(File("a.csv"))), "Rev. 0")
             advanceUntilIdle()
             assertEquals(0, logsRepo.closedLoopLoadCalls)
             assertEquals(1, logsRepo.closedLoopClearCalls)
@@ -167,9 +168,9 @@ class ClosedLoopViewModelTest {
         try {
             val ctx = CarContext.forPlatform(EcuPlatform.ME7)
             val (scope, _) = MxTKoin.openCarScope(koinApp.koin, ctx, "cl-cancel")
-            val vm = scope.get<ClosedLoopViewModel> { parametersOf(ctx) }
+            val vm = scope.get<MafViewModel> { parametersOf(ctx) }
 
-            vm.onToolLogsChanged("rev0:log1", listOf(File("slow.csv")), "Rev. 0", hasLogs = true)
+            vm.onLogsChanged("rev0:log1", listOf(pickedLog(File("slow.csv"))), "Rev. 0")
             testScheduler.runCurrent()
             assertEquals(1, logsRepo.closedLoopLoadCalls)
 
@@ -185,7 +186,7 @@ class ClosedLoopViewModelTest {
     }
 
     @Test
-    fun `post-write BIN re-read of MLHFM keeps Correction tab mounted without transient null flicker`(@TempDir tmp: File) = runTest {
+    fun `post-write BIN re-read of MLHFM keeps the correction without transient null flicker`(@TempDir tmp: File) = runTest {
         val bin = File(tmp, "r1.bin").apply { writeBytes(ByteArray(16)) }
         val (def, map1) = syntheticMlhfm()
         val cal = FakeCalibrationRepository(CalibrationState(tables = listOf(def to map1), binFile = bin, mapSource = bin))
@@ -201,9 +202,9 @@ class ClosedLoopViewModelTest {
         try {
             val ctx = CarContext.forPlatform(EcuPlatform.ME7)
             val (scope, _) = MxTKoin.openCarScope(koinApp.koin, ctx, "cl-reread")
-            val vm = scope.get<ClosedLoopViewModel> { parametersOf(ctx) }
+            val vm = scope.get<MafViewModel> { parametersOf(ctx) }
 
-            vm.onToolLogsChanged(signature = "rev0:log1", files = listOf(File(tmp, "log.csv")), label = "Rev. 0", hasLogs = true)
+            vm.onLogsChanged("rev0:log1", listOf(pickedLog(File(tmp, "log.csv"))), "Rev. 0")
             advanceUntilIdle()
             val beforeReread = assertNotNull(vm.uiState.value.correction)
 
