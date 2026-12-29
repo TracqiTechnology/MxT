@@ -1,5 +1,6 @@
 package domain.model.simulator.plant
 
+import domain.model.logplotter.VehicleDynoProfile
 import domain.model.simulator.coverage.SimulatorDefaults
 import data.model.EcuPlatform
 import domain.model.mlhfm.MlhfmCurve
@@ -29,7 +30,9 @@ data class EnginePlantModel(
     val fueling: FuelingPlantModel,
     val dyno: DynoPlantModel,
     val knock: KnockEnvelopeModel,
-    val summary: PlantCalibrationSummary
+    val summary: PlantCalibrationSummary,
+    /** How the intake temperature climbs through a pull; null with too few logged pulls, and it then stays put. */
+    val intakeRise: IntakeTemperatureRise? = null
 )
 
 /** Summary of calibration data coverage and model fit residuals. */
@@ -67,6 +70,9 @@ data class TurboPlantModel(
     /** True when logged WGDC stays ~0%/constant under boost (external/manual boost controller or spring-only). */
     val isExternalBoostControl: Boolean = false
 ) {
+    /** The duty-to-boost curve measured on the car, by engine speed, with the duties and rows it rests on. */
+    val wastegate: List<WastegateRow> get() = dynamics.wastegate
+
     /** Absolute pressure before the throttle [dtSec] after [absMbar]; [flowShare] as in [TurboDynamics.next]. */
     fun nextAbsPressure(absMbar: Double, rpm: Double, wgdcPct: Double, baroMbar: Double, iatC: Double, dtSec: Double, flowShare: Double = 1.0): Double =
         baroMbar + dynamics.next(absMbar - baroMbar, rpm, wgdcPct, baroMbar, iatC, dtSec, flowShare)
@@ -115,6 +121,9 @@ data class AirflowPlantModel(
         // The speed's own share, not one interpolated from a neighbour's: the bit is on or off.
         return gridIndexOf(rpmGrid, rpm)?.let { shares[it] >= 0.5 } == true
     }
+
+    /** True where some speed shows it, so that a run can apply LDRXNZK and KFTARXZK at all. */
+    val appliesKnockFallback: Boolean get() = rpmGrid.any(::knockFallbackAt)
 
     /**
      * The pressure before the throttle at which the engine would draw what it draws now: [absPressureMbar], until that
@@ -219,8 +228,15 @@ data class FuelingPlantModel(
     /** Median logged battery voltage (V) for TVUB dead-time evaluation. */
     val refBatteryVolts: Double = 14.0,
     /** Baseline logged ethanol content (%) used for What-If flex-fuel stoichiometry scaling. */
-    val refEthanolPct: Double = 10.0
+    val refEthanolPct: Double = 10.0,
+    /** The logged exhaust temperature (°C) over the two grids; null when no log has one. */
+    val exhaustTempGrid: Array<DoubleArray>? = null
 ) {
+    /** The exhaust temperature (°C) at `(rpm, loadPct)`: the car's logged one, or the estimate where no log has it. */
+    fun exhaustTemperatureAt(rpm: Double, loadPct: Double): Double =
+        exhaustTempGrid?.let { lookup2d(rpmGrid, loadGrid, it, rpm, loadPct) }
+            ?: SimulatorDefaults.estimatedExhaustTempC(rpm, loadPct)
+
     /** Baseline fuel trim factor (`> 1.0` means base tune ran lean and needed ECU to add fuel). */
     fun baseTrimFactorAt(rpm: Double, loadPct: Double): Double =
         lookup2d(rpmGrid, loadGrid, baseTrimFactorGrid, rpm, loadPct).coerceIn(0.65, 1.45)
@@ -238,6 +254,13 @@ data class FuelingPlantModel(
             PfiShareCalculator.DEFAULT_RPM_AXIS,
             PfiShareCalculator.DEFAULT_PFI_SHARE
         ) / 100.0).coerceIn(0.0, 1.0)
+    }
+
+    /** How much more air [candidate]'s KFKHFM makes of the MAF's reading than [base]'s; 1 where either has none. */
+    fun kfkhfmRatio(base: EcuCalibrationSnapshot, candidate: EcuCalibrationSnapshot, rpm: Double, loadPct: Double): Double {
+        val before = base.kfkhfmAt(rpm, loadPct)
+        val after = candidate.kfkhfmAt(rpm, loadPct)
+        return if (before != null && after != null && before > 0.1 && after > 0.1) after / before else 1.0
     }
 
     /**
@@ -333,11 +356,7 @@ data class FuelingPlantModel(
                 ratio *= (fkkvsCand / fkkvsBase)
             }
         }
-        val kfkhfmBase = base.kfkhfmAt(rpm, loadPct)
-        val kfkhfmCand = candidate.kfkhfmAt(rpm, loadPct)
-        if (kfkhfmBase != null && kfkhfmCand != null && kfkhfmBase > 0.1 && kfkhfmCand > 0.1) {
-            ratio *= (kfkhfmCand / kfkhfmBase)
-        }
+        ratio *= kfkhfmRatio(base, candidate, rpm, loadPct)
 
         // 4) MED17 RKW multiplicative trim map ratio
         val rkwBase = base.rkwAt(rpm, loadPct)
@@ -388,7 +407,9 @@ data class DynoPlantModel(
     val calibratedGear: Int,
     val calibratedFromLoggedTorque: Boolean,
     val calibratedFromLoggedPulls: Boolean,
-    val platform: EcuPlatform = EcuPlatform.ME7
+    val platform: EcuPlatform = EcuPlatform.ME7,
+    /** The car's own dyno setup, whose gearbox the other gears run on; null is the platform's. */
+    val vehicle: VehicleDynoProfile? = null
 ) {
     /**
      * Predicts brake torque (Nm) from cylinder load and ignition timing relative to MBT (`KFZWOP`).
@@ -419,7 +440,7 @@ data class DynoPlantModel(
     /** Predicts `d(RPM)/dt` (RPM/s) during a WOT pull in [gear]. */
     fun predictRpmAccel(rpm: Double, torqueNm: Double, gear: Int = calibratedGear): Double {
         val rpmK = rpm / 1000.0
-        val ratioScale = gearRatioScale(platform, calibratedGear, gear)
+        val ratioScale = gearRatioScale(platform, calibratedGear, gear, vehicle)
         // Reflected aero drag torque at crank scales as (r_ref / r_gear)^3 (v^2 * 1/r), rolling as (r_ref / r_gear)
         val dragNm = dragBaseNm * ratioScale + dragQuadCoeff * rpmK * rpmK * ratioScale.pow(3)
         val netTorque = (torqueNm - dragNm).coerceAtLeast(15.0)
@@ -444,9 +465,11 @@ data class DynoPlantModel(
             return kotlin.math.exp(-0.00044 * delta * delta).coerceIn(0.25, 1.0)
         }
 
-        /** Returns `r_ref / r_target` using the platform module's default drivetrain gear ratios. */
-        fun gearRatioScale(platform: EcuPlatform, refGear: Int, targetGear: Int): Double {
+        /** `r_ref / r_target` of [vehicle]'s gearbox, or of the platform module's default ratios without one. */
+        fun gearRatioScale(platform: EcuPlatform, refGear: Int, targetGear: Int, vehicle: VehicleDynoProfile? = null): Double {
             if (refGear <= 0 || targetGear <= 0 || refGear == targetGear) return 1.0
+            val own = vehicle?.totalRatioForGear(refGear)?.let { ref -> vehicle.totalRatioForGear(targetGear)?.let { ref / it } }
+            if (own != null) return own.coerceIn(0.35, 2.8)
             val ratios = ecu.registry.EcuModules.forPlatform(platform).simulator.defaultGearRatios()
             val rRef = ratios.getOrElse(refGear) { ratios[0] }
             val rTgt = ratios.getOrElse(targetGear) { ratios[0] }
