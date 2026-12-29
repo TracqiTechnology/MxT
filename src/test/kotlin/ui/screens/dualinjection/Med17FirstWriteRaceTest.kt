@@ -80,7 +80,7 @@ class Med17FirstWriteRaceTest {
 
                 showInjectorsView("port")
                 typeInjectorField("med17-injector-flow", "440")
-                val write = hasText("Write KRKATE_PFI to Rev. 1") and hasClickAction()
+                val write = hasText("Write KRKATE_PFI × 20 to Rev. 1") and hasClickAction()
                 waitUntil(timeoutMillis = 10_000) { onAllNodes(write and isEnabled()).fetchSemanticsNodes().size == 1 }
                 val commits = session.binWriter.commitCount.value
                 onNode(write).performClick()
@@ -150,7 +150,7 @@ class Med17FirstWriteRaceTest {
                             }
                         }
                     }
-                    val write = hasText("Write KRKATE_GDI to Rev. 1") and hasClickAction()
+                    val write = hasText("Write KRKATE × 20 to Rev. 1") and hasClickAction()
                     waitUntil(timeoutMillis = 10_000) {
                         onAllNodes(write and isEnabled()).fetchSemanticsNodes().size == 1
                     }

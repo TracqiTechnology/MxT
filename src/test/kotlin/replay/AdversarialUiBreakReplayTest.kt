@@ -294,6 +294,7 @@ class AdversarialUiBreakReplayTest : ProjectReplayTest() {
             openStep(CalibrationStepId.INJECTORS)
             awaitMapParsed { projectFixture!!.findMap(CalibrationMapSlot.KRKTE_PFI) != null }
             waitUntil(timeoutMillis = WAIT_MS) { exists("med17-injector-flow") }
+            showInjectorsView("port")
 
             // An injector of 1000 cc/min rated at 0 bar (divide by zero!)
             typeInjector("1000", "0")

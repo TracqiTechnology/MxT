@@ -1226,7 +1226,7 @@ private fun captureMed17Documentation(med17Bin: File, med17Xdf: File) {
     captureScreen("workflow/med17-calibration.png") { AppBehindDialog(CalibrationStepId.TORQUE_TIMING, "KFLMIOP") }
     captureScreen("med17/fueling_med17.png") { AppBehindDialog(CalibrationStepId.INJECTORS) }
 
-    // Injectors: the direct injector view with the stock injector picked
+    // Injectors: the port injector view (tab 1; tab 0 is Direct Injector)
     captureScreen("med17/dual_injection_port.png") {
         val navState = carNavState()
         navState.dualInjectionTab = 1

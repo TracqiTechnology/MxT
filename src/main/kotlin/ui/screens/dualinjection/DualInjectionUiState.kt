@@ -1,30 +1,28 @@
 package ui.screens.dualinjection
 
 import data.parser.xdf.TableDefinition
+import domain.math.CellEdits
 import domain.math.map.Map3d
 import domain.model.injector.KrkteScalingResult
 import domain.model.krkte.KrkteCalculator
-import domain.model.presets.FuelPreset
-import domain.model.presets.FuelPresets
-import domain.model.pfi.GridValueProvenance
-import domain.model.pfi.PfiShare2dResult
-import domain.model.pfi.RpmSweepRow
 import domain.model.pfi.BinKrkateContext
 import domain.model.pfi.FuelRailDiagnosticResult
+import domain.model.pfi.GridValueProvenance
 import domain.model.pfi.LogDrivenPfiTuneResult
 import domain.model.pfi.Med17InjectorResult
+import domain.model.pfi.PfiShare2dResult
 import domain.model.pfi.PfiShareCalculator
 import domain.model.pfi.PfiShareResult
 import domain.model.pfi.ReversePfiResult
+import domain.model.pfi.RpmSweepRow
 import domain.port.BinWriteOutcome
 import ecu.api.MapWriteTargetPolicy
 import ui.components.parseDecimalOrNull
-import kotlin.math.abs
 
-/** Sub-views inside MED17 `CalibrationStepId.INJECTORS`. */
+/** Sub-views inside MED17 `CalibrationStepId.INJECTORS`. Direct comes first (every MED17 engine has GDI). */
 enum class Med17InjectorsView(val label: String, val tag: String) {
-    PORT_INJECTOR("Port Injector", "port"),
     DIRECT_INJECTOR("Direct Injector", "direct"),
+    PORT_INJECTOR("Port Injector", "port"),
     DEAD_TIME("Dead Time", "dead-time"),
 }
 
@@ -56,34 +54,19 @@ sealed interface DualInjectionPendingWrite {
     ) : DualInjectionPendingWrite
 }
 
-/** Shared engine and flex-fuel endpoint inputs used by both Port and Direct Injector calculators. */
+/** Shared engine and flex-fuel endpoint inputs used by both Direct and Port Injector calculators. */
 data class Med17EngineFuelInputs(
     val airDensity: String = "1.2929",
     val displacement: String = "2.48",
     val cylinders: String = "5",
-    val e0Density: String = "0.755",
+    val e0Density: String = "0.7135",
     val e0Afr: String = "14.7",
     val e100Density: String = "0.789",
     val e100Afr: String = "9.0",
-    /** The fuel of a file with the native KRKATE only; the blend slider sets it. */
-    val nativeDensity: String = "0.755",
+    /** The fuel of a stock definition with one native KRKATE constant. */
+    val nativeDensity: String = "0.7135",
     val nativeAfr: String = "14.7",
-    /** Injector offset on every KRKATE, percent; not saved. */
-    val offsetPercent: Float = 0f,
-) {
-    /** Ethanol percent the native fuel is a blend of; 0 for the E0 end or a fuel typed by hand. */
-    val blendPercent: Int
-        get() {
-            val density = nativeDensity.parseDecimalOrNull() ?: return 0
-            val afr = nativeAfr.parseDecimalOrNull() ?: return 0
-            val e0 = FuelPreset("E0", e0Density.parseDecimalOrNull() ?: return 0, e0Afr.parseDecimalOrNull() ?: return 0)
-            val e100 = FuelPreset("E100", e100Density.parseDecimalOrNull() ?: return 0, e100Afr.parseDecimalOrNull() ?: return 0)
-            return (1..20).map { it * 5 }.firstOrNull { percent ->
-                val blend = FuelPresets.blend(percent.toDouble(), e0, e100)
-                abs(blend.densityGPerCc - density) < 5e-5 && abs(blend.stoichAfr - afr) < 5e-4
-            } ?: 0
-        }
-}
+)
 
 private val EMPTY_PFI_CATALOG = MapWriteTargetPolicy.SwitchCatalog(
     family = MapWriteTargetPolicy.CalibrationMapFamily.KRKATE_PFI,
@@ -104,17 +87,19 @@ data class PortInjectorTabState(
     val ratedPressure: String = "3.0",
     val result: Med17InjectorResult? = null,
     val errorMessage: String? = null,
+    val missingMapReason: String? = null,
     val pfiMap: Pair<TableDefinition, Map3d>? = null,
     val catalog: MapWriteTargetPolicy.SwitchCatalog = EMPTY_PFI_CATALOG,
     val switches: List<Int> = emptyList(),
     val selectedSwitch: Int = 0,
-    val userPickedSwitch: Boolean = false,
-    val allSwitches: Boolean = false,
+    val activeE0TrimFactor: Double = 1.0,
+    val activeE100TrimFactor: Double = 1.0,
     val beforeE0: Double? = null,
     val beforeE100: Double? = null,
     val writeOutcome: BinWriteOutcome? = null,
     // Dead Time (TVUB_PFI) state
     val tvubPfiMap: Pair<TableDefinition, Map3d>? = null,
+    val tvubMissingReason: String? = null,
     val tvubDeadTime14v: String = "",
     val tvubPairs: String = "",
     val tvubCalculatedMap: Map3d? = null,
@@ -131,7 +116,7 @@ data class PortInjectorTabState(
     val ds1Scope: Ds1KrkateSlotScope = Ds1KrkateSlotScope.ALL_SWITCH_AND_NATIVE,
 ) {
     val hasDefinition: Boolean get() = catalog.hasSwitchSlots || pfiMap != null
-    /** A file with the native KRKATE only: it gets one value, for the blend it runs on. */
+    /** A stock definition with the native KRKATE only: one constant, one fuel. */
     val isNativeOnly: Boolean get() = !catalog.hasSwitchSlots && pfiMap != null
     val hasDualFuelSlots: Boolean get() = catalog.ethanolSlots.isNotEmpty()
     val hasTvubDefinition: Boolean get() = tvubPfiMap != null
@@ -142,18 +127,19 @@ data class DirectInjectorTabState(
     val ratedPressure: String = "100.0",
     val result: Med17InjectorResult? = null,
     val errorMessage: String? = null,
+    val missingMapReason: String? = null,
     val gdiMap: Pair<TableDefinition, Map3d>? = null,
     val catalog: MapWriteTargetPolicy.SwitchCatalog = EMPTY_GDI_CATALOG,
     val switches: List<Int> = emptyList(),
     val selectedSwitch: Int = 0,
-    val userPickedSwitch: Boolean = false,
-    val allSwitches: Boolean = false,
+    val activeE0TrimFactor: Double = 1.0,
+    val activeE100TrimFactor: Double = 1.0,
     val beforeE0: Double? = null,
     val beforeE100: Double? = null,
     val writeOutcome: BinWriteOutcome? = null,
 ) {
     val hasDefinition: Boolean get() = catalog.hasSwitchSlots || gdiMap != null
-    /** A file with the native KRKATE only: it gets one value, for the blend it runs on. */
+    /** A stock definition with the native KRKATE only: one constant, one fuel. */
     val isNativeOnly: Boolean get() = !catalog.hasSwitchSlots && gdiMap != null
     val hasDualFuelSlots: Boolean get() = catalog.ethanolSlots.isNotEmpty()
 }
@@ -170,7 +156,7 @@ data class SplitCalculatorTabState(
     val referencePfiPressure: String = "3.0",
     val operatingPfiRailPressure: String = "4.0",
     val operatingManifoldPressure: String = "0.0",
-    val referenceGdiPressure: String = "240.0",
+    val referenceGdiPressure: String = "100.0",
     val operatingGdiPressure: String = "240.0",
     val pfiSplitCatalog: PfiShareCalculator.Ds1PfiShareCatalog = PfiShareCalculator.Ds1PfiShareCatalog(
         nativeWarm = null,
@@ -178,15 +164,15 @@ data class SplitCalculatorTabState(
         warmEthanol = emptyList(),
         avgTempGasoline = emptyList(),
         avgTempEthanol = emptyList(),
+        nativeAvgTemp = null,
     ),
     val pfiSplitWarmMap: Pair<TableDefinition, Map3d>? = null,
+    val missingMapReason: String? = null,
     val switches: List<Int> = emptyList(),
     val selectedSwitch: Int = 0,
-    val allSwitches: Boolean = false,
-    /** Ticked beside "All map switches": the average-temperature tables get the share too. */
-    val averageTables: Boolean = false,
+    val selectedSwitches: Set<Int> = emptySet(),
+    val allSwitches: Boolean = true,
     val loggedSwitch: Int? = null,
-    val userOverrodeSwitch: Boolean = false,
     val binKrkateContext: BinKrkateContext? = null,
     val hasLogDiTime: Boolean = false,
     val loggedFileCount: Int = 0,
@@ -194,9 +180,10 @@ data class SplitCalculatorTabState(
     val reverseResult: ReversePfiResult? = null,
     val logDrivenResult: LogDrivenPfiTuneResult? = null,
     val currentTableMap: Map3d? = null,
+    val calculatedSuggestedMap: Map3d? = null,
     val suggestedTableMap: Map3d? = null,
     val changeTableMap: Map3d? = null,
-    val suggestedEdited: Boolean = false,
+    val suggestedEdits: CellEdits? = null,
     val loggedDiPoints: List<Pair<Double, Double>> = emptyList(),
     val suggestedDiPoints: List<Pair<Double, Double>> = emptyList(),
     val errorMessage: String? = null,
@@ -226,7 +213,7 @@ data class SplitCalculatorTabState(
     val calculatorError: String? = null,
 ) {
     val hasDefinition: Boolean get() = pfiSplitCatalog.hasDs1Slots || pfiSplitCatalog.nativeWarm != null || pfiSplitWarmMap != null
-    val offersAverageTables: Boolean get() = allSwitches && pfiSplitCatalog.avgTempSwitchCount > 0
+    val suggestedEdited: Boolean get() = suggestedEdits != null
     val hasLogError: Boolean get() = logError != null
     val logHasNoSplit: Boolean get() = logStatus?.startsWith("⚠ No PFI split data") == true
     val hasMeasured2dSurface: Boolean
