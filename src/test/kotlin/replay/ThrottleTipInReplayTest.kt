@@ -26,7 +26,7 @@ class ThrottleTipInReplayTest {
     fun `the public logs hold 24 tip-ins in four of the seven files that log pssol_w`() {
         val files = File("example/me7/logs/me7").listFiles()!!.filter { it.extension == "csv" }.sortedBy { it.name }
         assertEquals(12, files.size)
-        val asked = files.filter { file -> parse(listOf(file))[Header.REQUESTED_PRESSURE_HEADER].orEmpty().any { !it.isNaN() } }
+        val asked = files.filter { file -> parse(listOf(file))[Header.REQUESTED_PRESSURE_HEADER].orEmpty().any { it >= 0 } }
         assertEquals(7, asked.size)
         assertEquals(4, files.count { tipIns(listOf(it)).isNotEmpty() })
 

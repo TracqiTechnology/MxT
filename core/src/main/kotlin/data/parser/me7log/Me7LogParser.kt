@@ -66,6 +66,9 @@ class Me7LogParser(
             return "No usable log data in $source. $detail Column names are set in Setup → Log Headers."
         }
 
+        /** pssol_w of a KFVPDKSD row that has none: an absolute pressure is never negative, and parsed values are finite. */
+        const val NO_REQUEST = -1.0
+
         /**
          * Short note for a load that other files fed (#307): names each skipped file and the configured
          * columns it lacks, or null when every file had all required columns.
@@ -344,12 +347,13 @@ class Me7LogParser(
                                     val wgdc = if (wastegateDutyCycleIndex != -1 && wastegateDutyCycleIndex < record.size()) {
                                         parseLogDouble(record.get(wastegateDutyCycleIndex), currentDelimiter) ?: Double.NaN
                                     } else Double.NaN
-                                    // Optional, row-aligned pssol_w for the tip-ins: NaN where the log has none, and on a
-                                    // file's first row, so the joined columns show where the next log begins.
+                                    // Optional, row-aligned pssol_w for the tip-ins: [NO_REQUEST] where the log has none, and
+                                    // on a file's first row, so the joined columns show where the next log begins.
                                     val rows = map[Me7LogFileContract.Header.TIME_STAMP_COLUMN_HEADER]!!.size
                                     val request = if (rows != firstRow && requestedPressureIndex != -1 && requestedPressureIndex < record.size()) {
-                                        parseLogDouble(record.get(requestedPressureIndex), currentDelimiter) ?: Double.NaN
-                                    } else Double.NaN
+                                        parseLogDouble(record.get(requestedPressureIndex), currentDelimiter)
+                                            ?.takeIf { it.isFinite() && it >= 0 } ?: NO_REQUEST
+                                    } else NO_REQUEST
 
                                     map[Me7LogFileContract.Header.TIME_STAMP_COLUMN_HEADER]!!.add(time)
                                     map[Me7LogFileContract.Header.RPM_COLUMN_HEADER]!!.add(rpm)

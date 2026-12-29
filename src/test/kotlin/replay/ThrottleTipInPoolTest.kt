@@ -28,7 +28,7 @@ class ThrottleTipInPoolTest {
         var tipIns = 0
         for (file in files) {
             val log = Me7LogParser().parseLogFiles(Me7LogParser.LogType.KFVPDKSD, listOf(file)) { _, _ -> }
-            if (log[Header.REQUESTED_PRESSURE_HEADER].orEmpty().any { !it.isNaN() }) asked++
+            if (log[Header.REQUESTED_PRESSURE_HEADER].orEmpty().any { it >= 0 }) asked++
             val found = TipIns.find(log, CalibrationDefaults.THROTTLE_HANDOFF_WINDOW_SECONDS).size
             if (found > 0) withTipIn++
             tipIns += found

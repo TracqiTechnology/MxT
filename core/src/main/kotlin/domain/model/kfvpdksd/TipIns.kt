@@ -1,6 +1,7 @@
 package domain.model.kfvpdksd
 
 import data.contract.Me7LogFileContract.Header
+import data.parser.me7log.Me7LogParser
 import domain.model.CalibrationDefaults
 import domain.model.me7.Hack5120Mode
 
@@ -19,7 +20,7 @@ data class TipIn(
 
 /**
  * Finds tip-ins: pssol_w passing pvdks_w from below. Rows are read in file order and never across files: the
- * parser gives the first row of each file no pssol_w (NaN), and a gap or a time that runs backwards ends the
+ * parser gives the first row of each file no pssol_w ([Me7LogParser.NO_REQUEST]), and a gap or a time that runs backwards ends the
  * search's window too.
  */
 object TipIns {
@@ -44,7 +45,7 @@ object TipIns {
             var i = from
             while (i < n && time[i] - time[from] <= CalibrationDefaults.TIP_IN_GIVE_UP_SECONDS) {
                 if (i > from && !continuous(i)) return null
-                if (request[i].isNaN()) return null
+                if (request[i] < 0) return null
                 if (boost[i] >= request[i]) return time[i] - time[from]
                 i++
             }
@@ -54,7 +55,7 @@ object TipIns {
         val tipIns = mutableListOf<TipIn>()
         var i = 1
         while (i < n) {
-            val starts = continuous(i) && request[i - 1] <= boost[i - 1] && request[i] > boost[i]
+            val starts = continuous(i) && request[i - 1] >= 0 && request[i - 1] <= boost[i - 1] && request[i] > boost[i]
             if (!starts) {
                 i++
                 continue
@@ -66,7 +67,7 @@ object TipIns {
             // Walk to the first sample at or after the window's end.
             while (time[j] < end - TIME_EPSILON) {
                 j++
-                if (j >= n || !continuous(j) || request[j].isNaN()) {
+                if (j >= n || !continuous(j) || request[j] < 0) {
                     j-- // The stretch ends here: the hold-back below never walks on into the next one.
                     thrownOut = true
                     break
@@ -81,7 +82,7 @@ object TipIns {
             }
             if (thrownOut) {
                 // A start that is thrown out holds the search back for its window all the same.
-                while (j < n - 1 && time[j] < end - TIME_EPSILON && continuous(j + 1) && !request[j + 1].isNaN()) j++
+                while (j < n - 1 && time[j] < end - TIME_EPSILON && continuous(j + 1) && request[j + 1] >= 0) j++
                 i = maxOf(j, i + 1)
                 continue
             }
