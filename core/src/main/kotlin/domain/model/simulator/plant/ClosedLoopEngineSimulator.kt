@@ -459,8 +459,8 @@ object ClosedLoopEngineSimulator {
         // ── Link 3: Closed-Loop Bosch LDRPID <-> TurboPlantModel ───────
         val lde = plsol - pvdksIn
         val relSetpointMbar = (plsol - baro).coerceAtLeast(0.0)
-        val dynamicThreshold = calibration.umdyldr
-            ?: max(SimulatorDefaults.UMDYLDR_MIN_MBAR, relSetpointMbar * SimulatorDefaults.UMDYLDR_SHARE)
+        val defaultThreshold = max(SimulatorDefaults.UMDYLDR_MIN_MBAR, relSetpointMbar * SimulatorDefaults.UMDYLDR_SHARE)
+        val dynamicThreshold = calibration.umdyldr ?: defaultThreshold
 
         val maxWgdcPct = calibration.tvldmx ?: simAdapter.maxWgdcPct
         val nextLditv: Double
@@ -492,7 +492,9 @@ object ClosedLoopEngineSimulator {
                     rpm = rpm,
                     lde = deviation,
                     prevLde = previous,
-                    dynamicThreshold = dynamicThreshold,
+                    // Only the floor under the I gain on overshoot uses it there. UMDYLDR switches on boost under the
+                    // request alone (me7-raw.txt:144361-144380), so it says nothing about boost over it.
+                    dynamicThreshold = defaultThreshold,
                     calibration = calibration,
                     physics = physics
                 )
