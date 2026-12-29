@@ -23,10 +23,11 @@ sealed interface FuelTrimBase {
     companion object {
         /**
          * @param logRevisions the revisions the logs being read belong to
-         * @param draftNumber the open draft's number, or null when there is none
-         * @param draftParent the open draft's parent revision, or null when there is no draft
+         * @param draftNumber the open draft's number (or the next draft's number when [draftIsOpen] is false), or null when there is none
+         * @param draftParent the draft's parent revision, or null when there is no draft target
          * @param sameFuelRevisions revisions whose fueling maps are the same
          * @param referenceRevision the revision to correct when there is no draft
+         * @param draftIsOpen true when [draftNumber] already exists as an open draft; false when the first write would open it
          */
         fun resolve(
             logRevisions: Set<Int>,
@@ -34,6 +35,7 @@ sealed interface FuelTrimBase {
             draftParent: Int?,
             sameFuelRevisions: Set<Int> = emptySet(),
             referenceRevision: Int? = null,
+            draftIsOpen: Boolean = true,
         ): FuelTrimBase {
             val base = draftParent ?: referenceRevision
             if (base != null && base in sameFuelRevisions &&
@@ -53,8 +55,13 @@ sealed interface FuelTrimBase {
                 return draftParent?.let { OfRevision(it) } ?: Unknown
             }
             if (draftNumber != null && draftParent != null && draftParent != logRevision) {
+                val targetPhrase = if (draftIsOpen) {
+                    "the draft ${revLabel(draftNumber)} starts from ${revLabel(draftParent)}"
+                } else {
+                    "the next draft would start from ${revLabel(draftParent)}"
+                }
                 return Refused(
-                    "These logs were taken on ${revLabel(logRevision)}, but the draft ${revLabel(draftNumber)} starts from ${revLabel(draftParent)}. " +
+                    "These logs were taken on ${revLabel(logRevision)}, but $targetPhrase. " +
                         "A correction fits only the map the car ran when the logs were taken: Change logs and pick " +
                         "${revLabel(draftParent)}'s logs, or start a draft from ${revLabel(logRevision)}."
                 )

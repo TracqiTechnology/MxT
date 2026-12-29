@@ -529,4 +529,68 @@ class FuelTrimViewModelTest {
             koinApp.close()
         }
     }
+
+    @Test
+    fun `refusal without an open draft does not name a nonexistent draft`(@TempDir tmp: File) = runTest {
+        val r1Bin = File(tmp, "r1.bin").apply { writeBytes(ByteArray(32)) }
+        val rkw0 = syntheticRkwTable(
+            name = "Rel fuel mass fac inj type corr HO1 Gasoline 0",
+            description = "InjSys_RelMCorHom1_MAP Gasoline 0 rl_w(%) vs nmot_w(1/min) = --"
+        )
+        val cal = FakeCalibrationRepository(
+            CalibrationState(tables = listOf(rkw0), binFile = r1Bin, mapSource = r1Bin)
+        ).apply { assignSlot(CalibrationMapSlot.RKW, rkw0) }
+        val newDraftTarget = WriteTarget.ToNewDraft(carId = "car-1", number = 2, parent = 1)
+        val writer = FakeBinWriteGateway(newDraftTarget)
+        val logsRepo = FakeLogSessionRepository().apply {
+            nextFuelTrimOutcome = FuelTrimLogOutcome.Loaded(syntheticMed17Logs(), loadedCount = 1, skipped = emptyList())
+        }
+        val koinApp = MxTKoin.createApplication(
+            listOf(fakeMxTModule(TestDispatcherProvider(StandardTestDispatcher(testScheduler)), cal, writer) { logsRepo })
+        )
+        try {
+            val ctx = CarContext.forPlatform(EcuPlatform.MED17)
+            val (scope, _) = MxTKoin.openCarScope(koinApp.koin, ctx, "ft-no-draft-refusal")
+            val vm = scope.get<FuelTrimViewModel> { parametersOf(ctx) }
+
+            // No draft open yet: viewing Rev. 1 (next write would create Rev. 2 from Rev. 1), logs taken on Rev. 0
+            vm.syncToolContext(
+                carId = "car-1",
+                logSignature = "rev0:ds1",
+                logFiles = listOf(File(tmp, "ds1.csv")),
+                logRevisions = setOf(0),
+                hasLogs = true,
+                writeTarget = newDraftTarget
+            )
+            advanceUntilIdle()
+
+            val problem = assertNotNull(vm.uiState.value.baseProblem)
+            assertTrue("Rev. 0" in problem, problem)
+            assertTrue("next draft would start from Rev. 1" in problem, problem)
+            assertFalse("Rev. 2" in problem, "Must not name nonexistent draft Rev. 2: $problem")
+            assertFalse(vm.uiState.value.canWrite)
+
+            // Contrast: when draft Rev. 2 IS actually open, the refusal still names the open draft Rev. 2
+            val openDraftTarget = WriteTarget.ToDraft(
+                Draft(carId = "car-1", number = 2, parent = 1, binFile = r1Bin, createdAt = java.time.Instant.EPOCH)
+            )
+            vm.syncToolContext(
+                carId = "car-1",
+                logSignature = "rev0:ds1",
+                logFiles = listOf(File(tmp, "ds1.csv")),
+                logRevisions = setOf(0),
+                hasLogs = true,
+                writeTarget = openDraftTarget
+            )
+            advanceUntilIdle()
+
+            val openProblem = assertNotNull(vm.uiState.value.baseProblem)
+            assertTrue("the draft Rev. 2 starts from Rev. 1" in openProblem, openProblem)
+
+            vm.close()
+            scope.close()
+        } finally {
+            koinApp.close()
+        }
+    }
 }

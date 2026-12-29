@@ -282,7 +282,7 @@ class FuelTrimViewModel(
         currentSameFuelRevisions = sameFuelRevisions
         currentReferenceRevision = referenceRevision
         val draftNumber = writeTarget.draftNumber
-        val base = resolveBase(draftNumber, writeTarget.draftParent)
+        val base = resolveBase(writeTarget)
         val baseRevision = (base as? FuelTrimBase.OfRevision)?.number
         val baseDraftKey = baseRevision to draftNumber
         val resetSelection = lastBaseDraftKey != null && lastBaseDraftKey != baseDraftKey
@@ -748,8 +748,13 @@ class FuelTrimViewModel(
         )
     }
 
-    private fun resolveBase(draftNumber: Int?, draftParent: Int?): FuelTrimBase = FuelTrimBase.resolve(
-        currentLogRevisions, draftNumber, draftParent, currentSameFuelRevisions, currentReferenceRevision
+    private fun resolveBase(writeTarget: WriteTarget): FuelTrimBase = FuelTrimBase.resolve(
+        currentLogRevisions,
+        writeTarget.draftNumber,
+        writeTarget.draftParent,
+        currentSameFuelRevisions,
+        currentReferenceRevision,
+        draftIsOpen = writeTarget is WriteTarget.ToDraft,
     )
 
     /** [definitions] as [baseBin] holds them, read once for each BIN and set of definitions. */
@@ -842,7 +847,7 @@ class FuelTrimViewModel(
                 )
             )
 
-            val base = resolveBase(state.writeTarget.draftNumber, state.writeTarget.draftParent)
+            val base = resolveBase(state.writeTarget)
             val baseRevision = (base as? FuelTrimBase.OfRevision)?.number
             val baseLabel = (base as? FuelTrimBase.OfRevision)?.label
             val baseBin = baseRevision?.let { rev -> currentCarId?.let { cid -> session.calibration.findRevisionBin(cid, rev) } }
