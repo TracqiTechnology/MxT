@@ -114,7 +114,7 @@ class MafDraftRulesReplayTest : ReplayTestBase() {
             if (mapName == "KRKTE") fixture.selectMap(CalibrationMapSlot.KRKTE, definition)
             val changed = Map3d(map).also { it.zAxis[0][0] = it.zAxis[0][0] * 1.05 }
             assertEquals(BinWriteOutcome.Success, fixture.binWriter.writeToDraft(definition, changed))
-            val draft = checkNotNull(fixture.drafts.current.value).binFile
+            val draft = checkNotNull(MafPublicCar.draft(car))
             awaitFlow(fixture.calibration.state, "the draft's calibration") { !it.isReading && it.mapSource == draft }
             check(car)
         }

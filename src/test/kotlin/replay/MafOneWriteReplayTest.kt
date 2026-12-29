@@ -5,6 +5,7 @@ import domain.port.BinWriteOutcome
 import domain.port.CarLogLibraryRepository.ToolLogChoice
 import domain.port.ClosedLoopFilterSettings
 import domain.port.OpenLoopFilterSettings
+import domain.session.StepStatus
 import replay.MafPublicCar.KFKHFM
 import replay.MafPublicCar.KFMLDMX
 import replay.MafPublicCar.MLHFM
@@ -20,6 +21,7 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -58,6 +60,7 @@ class MafOneWriteReplayTest : ReplayTestBase() {
                 setOf("MLHFM", "KFKHFM", "KFMLDMX", "MLMAX"),
                 page.vm.changedMaps(state).map { it.first.tableName }.toSet(),
             )
+            assertEquals(StepStatus.READY, page.dot())
             assertEquals(BinWriteOutcome.Success, page.vm.write())
         }
 
@@ -224,6 +227,7 @@ class MafOneWriteReplayTest : ReplayTestBase() {
                 assertNull(state.correction)
                 assertNull(page.vm.write())
                 assertContentEquals(written, draft.readBytes())
+                assertNotEquals(StepStatus.READY, page.dot())
             }
         }
 

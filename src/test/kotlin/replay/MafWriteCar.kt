@@ -5,10 +5,17 @@ import data.logs.StoredLog
 import data.model.EcuPlatform
 import data.project.CarContext
 import data.project.CarHardware
+import data.project.draft.DraftCar
 import di.MxTKoin
 import domain.model.mlhfm.HousingScaling
 import domain.model.mlhfm.MlhfmCurve
 import domain.port.CalibrationMapSlot
+import domain.session.CarFlowService
+import domain.session.StepStatus
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.koin.core.parameter.parametersOf
 import org.koin.core.scope.Scope
 import ui.screens.logs.LogTool
@@ -95,7 +102,8 @@ object MafPublicCar {
     }
 
     /** The BIN of the open draft, which the writes go into; null without a draft. */
-    fun draft(car: LogsCar): File? = car.fixture.drafts.current.value?.binFile
+    fun draft(car: LogsCar): File? =
+        car.fixture.drafts.draftOf(DraftCar(car.id, car.fixture.store.carDir(car.id)))?.binFile
 
     fun setHousingOnCar(car: LogsCar, mm: Double) {
         car.fixture.controller.updateCarSetup(car.id) { it.copy(hardware = CarHardware(mafHousingMm = mm)) }
@@ -106,6 +114,20 @@ object MafPublicCar {
         private val context = CarContext.forCar(checkNotNull(car.fixture.openCar))
         private val scope: Scope = MxTKoin.openCarScope(car.fixture.koin, context, "maf-test").first
         val vm: MafViewModel = scope.get { parametersOf(context) }
+
+        /** What the Guided steps dot of MAF says, from a fresh scan of the car. */
+        fun dot(): StepStatus {
+            val (fresh, _) = MxTKoin.openCarScope(car.fixture.koin, context, "maf-dot-${dots++}")
+            return try {
+                val service = fresh.get<CarFlowService>()
+                service.start()
+                runBlocking { withTimeout(60_000) { service.state.first { it.settled } } }.status(CalibrationStepId.MAF)
+            } finally {
+                fresh.close()
+            }
+        }
+
+        private var dots = 0
 
         /** Hands the page the logs picked for the MAF step, as the screen does. */
         fun readPickedLogs() {

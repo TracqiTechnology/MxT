@@ -271,6 +271,9 @@ private fun prepareMaf(inputs: StepInputs): StepProposal? {
         val read = inputs.readMaps(checkNotNull(base), wanted)?.filter { it.second.zAxis.isNotEmpty() }?.toMap()
             ?: return@StepProposal null
         val baseCurve = read[definition]?.let(MlhfmCurve::toColumn) ?: return@StepProposal null
+        // As on the page: no log corrects a parent curve made for another housing than the car's.
+        val made = recordedHousings[HousingScaling.curveKey(definition, baseCurve)]
+        if (diameter != null && made != null && made != diameter) return@StepProposal null
         val reader = inputs.logReader
         val files = counted.map { it.file }
         try {
