@@ -499,11 +499,13 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             // tune asks for up to 400 % load, far over what its turbo gives: less boost there starts at 200 %.
             val ceiling = table.otherAxis(before).values(before).flatten().last()
             val factor = if (tune == Tune.MORE) 1.10 else if (ceiling > 300) 200 / ceiling else 0.85
-            val sensor = factor + 0.05
             val fileSensorPressure = if (pair.platform == "ME7") {
                 val fullTorqueLoad = ceiling * 100 / table.z.values(before).flatten().max()
                 (fullTorqueLoad / 0.096925 + 71.175) / 1.016
             } else number(analyzed[0])
+            // ME7 takes a range that the file's own sensor can read for that sensor's: a larger one reads past its 5 V.
+            val fileReach = sensorConstants()?.let { (slope, offset) -> (slope.ecu(before) * 5 + offset.ecu(before)) / (if (halved) 0.5 else 1.0) }
+            val sensor = maxOf(factor + 0.05, fileReach?.takeIf { tune == Tune.MORE }?.let { (it + 20) / fileSensorPressure } ?: 0.0)
             val newSensor = "%.0f".format(Locale.ROOT, fileSensorPressure * sensor)
             if (pair.platform == "ME7") setMe7MapRange(newSensor)
             else onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement(newSensor)
@@ -1117,14 +1119,23 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
                 shares = written - changed)
         }
 
+        private inner class SensorConstant(val table: RawXdf.Table, val count: Double) {
+            fun ecu(b: ByteArray): Double = table.z.raw(b, 0, 0) * count
+        }
+
+        /** DSLGRAD and DSLOFS in the ECU's own units, whichever of its two scales the definition lists: 1/64 hPa per volt, and 10/256 hPa. */
+        private fun sensorConstants(): List<SensorConstant>? =
+            if (pair.platform != "ME7" || !proof.defines("DSLGRAD") || !proof.defines("DSLOFS")) null
+            else listOf("DSLGRAD" to 1 / 64.0, "DSLOFS" to 10 / 256.0).map { (n, count) ->
+                SensorConstant(proof.xdf.tables.filter { it.name == n }.let { all -> all.firstOrNull { abs(it.z.oneCount(stock) / count - 1) < 0.01 } ?: all.first() }, count)
+            }
+
         /** The boost sensor (DSLGRAD, DSLOFS): two points of the data sheet of one with 5 % more or less range. A 5120 BIN stores half. */
         private fun SkikoComposeUiTest.boostSensor() {
-            if (pair.platform != "ME7" || !proof.defines("DSLGRAD") || !proof.defines("DSLOFS")) return
+            val tables = sensorConstants() ?: return
             tab("MAP_SENSOR")
             val unit = if (halved) 0.5 else 1.0
-            // The ECU's own units, whichever of its two scales the definition lists: 1/64 hPa per volt, and 10/256 hPa.
-            val tables = listOf("DSLGRAD" to 1 / 64.0, "DSLOFS" to 10 / 256.0).map { (n, count) -> proof.xdf.tables.filter { it.name == n }.let { all -> all.firstOrNull { abs(it.z.oneCount(stock) / count - 1) < 0.01 } ?: all.first() } to count }
-            fun ecu(b: ByteArray) = tables.map { (t, count) -> t.z.raw(b, 0, 0) * count }
+            fun ecu(b: ByteArray) = tables.map { it.ecu(b) }
             val before = bin()
             val (slope, offset) = ecu(before)
             val newSlope = slope * (1 + tune.by(0.05)); val newOffset = offset * (1 + tune.by(0.05))
@@ -1143,14 +1154,14 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             val offered = banded() ?: fail("$name: the sensor page offers no values: ${textUnder("map-sensor-write-band")}")
             // The band shows what the file will hold: a stored count, at most one from the two points.
             val shownRounding = 0.006
-            assertEquals(newSlope, offered[1].toDouble(), tables[0].second + shownRounding, "$name: DSLGRAD through the two points")
-            assertEquals(newOffset, offered[3].toDouble(), tables[1].second + shownRounding, "$name: DSLOFS through the two points")
+            assertEquals(newSlope, offered[1].toDouble(), tables[0].count + shownRounding, "$name: DSLGRAD through the two points")
+            assertEquals(newOffset, offered[3].toDouble(), tables[1].count + shownRounding, "$name: DSLOFS through the two points")
             writeBand("map-sensor-write-band", "map-wizard-status")
             val after = bin()
             assertEquals(ecu(after)[0], offered[1].toDouble(), shownRounding, "$name: DSLGRAD in the file is the band's")
             assertEquals(ecu(after)[1], offered[3].toDouble(), shownRounding, "$name: DSLOFS in the file is the band's")
-            proof.wrote("Boost sensor ${"%+.0f".format(Locale.ROOT, tune.by(5.0))} %", "DSLGRAD", tables[0].first, before, after, direction = tune.sign, shares = listOf(tables[1].first))
-            for ((i, want) in listOf(newSlope, newOffset).withIndex()) assertEquals(want, ecu(after)[i], tables[i].second * 0.51 + 0.02, "$name: ${tables[i].first.name} in the ECU's units")
+            proof.wrote("Boost sensor ${"%+.0f".format(Locale.ROOT, tune.by(5.0))} %", "DSLGRAD", tables[0].table, before, after, direction = tune.sign, shares = listOf(tables[1].table))
+            for ((i, want) in listOf(newSlope, newOffset).withIndex()) assertEquals(want, ecu(after)[i], tables[i].count * 0.51 + 0.02, "$name: ${tables[i].table.name} in the ECU's units")
         }
 
         /** Every ignition map of the map switch at once, for a higher or lower load: each keeps its angles, on the new load axis. */
