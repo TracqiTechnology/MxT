@@ -38,6 +38,7 @@ import ui.screens.kfmiop.KfmiopUiState
 import ui.screens.kfmiop.KfmiopViewModel
 import ui.screens.kfzw.KfzwUiState
 import ui.screens.kfzw.KfzwViewModel
+import ui.screens.kfzw.withStoredZ
 import ui.screens.kfzw.kfzwUpwardExtrapolationWarning
 import ui.screens.kfzw.otherAxisReaders
 import ui.screens.kfzw.otherAxisWarning
@@ -1089,7 +1090,7 @@ class TorqueTimingViewModel(
             val y = written(def.yAxis)
             if (x == null && y == null) return false
             val planned = runCatching { SharedAxisBatch.fill(current, x, y) }.getOrNull() ?: return false
-            return sameMap(planned, out)
+            return sameMap(planned.withStoredZ(def.zAxis, session.binWriter::storedValue), out)
         }
 
         // 2. KFZWOP / KFZWOP2 / MED17 4 modes
