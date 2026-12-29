@@ -282,6 +282,7 @@ class StoreProjectWorkspaceRepository(
             openCarVin = car?.vin,
             openCarHack5120 = car?.family == EcuPlatform.ME7 && (platform?.hack5120 ?: car.hack5120),
             openCarProfileName = car?.profileName,
+            openCarProfile = car?.let { controller.profileCatalog.profileFor(it) },
             xdfFile = car?.definitions?.xdf?.let(::File) ?: File(""),
             binFile = workingBin ?: File(""),
             a2lFile = car?.definitions?.a2l?.let(::File) ?: File(""),

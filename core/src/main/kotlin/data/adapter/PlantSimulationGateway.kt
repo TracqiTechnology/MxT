@@ -107,9 +107,10 @@ class PlantSimulationGateway : SimulationGateway {
         fallbackLabel: String,
         ds1Label: String
     ): EcuCalibrationSnapshot {
-        val activeProfile = request.openCarProfileName?.takeIf { it.isNotBlank() }?.let { name ->
-            request.allProfiles.firstOrNull { it.name == name }
-        } ?: EcuCalibrationSnapshot.defaultProfileFor(request.platform)
+        val activeProfile = request.openCarProfile
+            ?: request.openCarProfileName?.takeIf { it.isNotBlank() }?.let { name ->
+                request.allProfiles.firstOrNull { it.name == name }
+            } ?: EcuCalibrationSnapshot.defaultProfileFor(request.platform)
 
         // Prefer the open car's profile displacement/cylinders so an ME7 global preference (2.7L/6-cyl)
         // never leaks into a MED17 RS3 (2.48L/5-cyl) or vice versa.
@@ -162,7 +163,7 @@ class PlantSimulationGateway : SimulationGateway {
             bins.map { Triple(it.file.absolutePath, it.file.lastModified(), it.hack5120) },
             request.activeDefinitions, request.selectedMaps,
             listOf(
-                request.platform, request.openCarProfileName, request.allProfiles, request.primaryDisplacementLiters, request.primaryNumCylinders,
+                request.platform, request.openCarProfileName, request.openCarProfile, request.allProfiles, request.primaryDisplacementLiters, request.primaryNumCylinders,
                 request.hasOpenCar, request.ds1MapSwitchLabel
             )
         )

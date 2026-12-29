@@ -48,6 +48,8 @@ data class ProjectWorkspaceState(
     /** 5120-hack mode of the BIN that is open; [hack5120For] has another revision's. */
     val openCarHack5120: Boolean = false,
     val openCarProfileName: String? = null,
+    /** Resolved profile for the open car via `ProfileCatalog.profileFor` (respects bundled vs user source). */
+    val openCarProfile: ConfigurationProfile? = null,
     val xdfFile: File = File(""),
     val binFile: File = File(""),
     val a2lFile: File = File(""),

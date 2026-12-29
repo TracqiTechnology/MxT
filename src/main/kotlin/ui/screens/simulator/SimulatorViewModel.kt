@@ -111,7 +111,8 @@ private data class SimulationRunKey(
     val targetLoadText: String,
     val selectedGear: Int,
     val ds1MapSwitchLabel: String,
-    val feedForward: Boolean
+    val feedForward: Boolean,
+    val openCarProfile: data.profile.ConfigurationProfile?
 )
 
 /**
@@ -346,7 +347,8 @@ class SimulatorViewModel(
                 targetLoadText = nextTargetLoadText,
                 selectedGear = requestGear,
                 ds1MapSwitchLabel = requestDs1Key,
-                feedForward = feedForward
+                feedForward = feedForward,
+                openCarProfile = ws.openCarProfile
             )
 
             val shouldLaunch = toolLogsReady && runKey != lastRunKey
@@ -380,7 +382,8 @@ class SimulatorViewModel(
                     selectedMaps = session.calibration.selectedMapAssignments(),
                     revisionBins = ws.revisions.filter { it.hasOpenDefinition }
                         .mapNotNull { rev -> binChoices.firstOrNull { it.id == "rev-${rev.number}" }?.let { rev.number to it } }.toMap(),
-                    feedForward = feedForward
+                    feedForward = feedForward,
+                    openCarProfile = ws.openCarProfile
                 )
                 val isDraftAgainstParent = ws.openDraft?.let {
                     candChoice?.id == "draft-${it.number}" && baseChoice?.id == "rev-${it.parent}"

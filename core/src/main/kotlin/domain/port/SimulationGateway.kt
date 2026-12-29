@@ -62,7 +62,9 @@ data class SimulationRunRequest(
     /** The BIN of each revision of the car, for the check against logs the simulator has not seen. */
     val revisionBins: Map<Int, SimulationBinChoice> = emptyMap(),
     /** The car's saved boost-control strategy choice; false is Bosch PID. */
-    val feedForward: Boolean = false
+    val feedForward: Boolean = false,
+    /** Resolved profile for the open car via `ProfileCatalog.profileFor`, distinguishing user vs bundled profiles of the same name. */
+    val openCarProfile: ConfigurationProfile? = null
 )
 
 /**
