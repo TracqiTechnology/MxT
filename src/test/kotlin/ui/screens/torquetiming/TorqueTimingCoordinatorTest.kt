@@ -231,6 +231,29 @@ class TorqueTimingCoordinatorTest {
         }
 
     @Test
+    fun `a typed rpm breakpoint reads as stored when the file is reread before the write is recorded`(@TempDir tmp: File) =
+        me7Setup(tmp = tmp) { ttVm, writer, cal, _ ->
+            // Rpm is stored in steps of 0.25: 2533.3 is 10133.2 steps, and 10133 steps are 2533.25.
+            writer.storedValueResolver = { axis, value -> if (axis.unit == "rpm") Math.rint(value * 4) / 4 else value }
+            val (definition, original) = assertNotNull(cal.findMap(CalibrationMapSlot.KFMIOP))
+            val stored = arrayOf(1000.0, 2533.25, 4500.0, 6500.0)
+            ttVm.selectPill(TorqueTimingPill.KFMIOP)
+            ttVm.updateActiveRpmAxis(arrayOf(arrayOf(1000.0, 2533.3, 4500.0, 6500.0)))
+            writer.beforeWriteBatchToDraft = {
+                val reread = definition to Map3d(original.xAxis, stored, original.zAxis)
+                cal.updateState { it.copy(tables = it.tables.map { pair -> if (pair.first == definition) reread else pair }) }
+                cal.assignSlot(CalibrationMapSlot.KFMIOP, reread)
+                testScheduler.advanceUntilIdle()
+            }
+
+            ttVm.requestWrite()
+            assertEquals(BinWriteOutcome.Success, ttVm.confirmWrite(), ttVm.uiState.value.batchSummary.refusal)
+            advanceUntilIdle()
+
+            assertContentEquals(stored, ttVm.uiState.value.kfmiopState.editedYAxis[0])
+        }
+
+    @Test
     fun `each torque grid follows only edited RPM rows and retains its own hand cells`(@TempDir tmp: File) =
         me7Setup(tmp = tmp) { ttVm, _, _, _ ->
             val vm = assertNotNull(ttVm.kfmiop)
