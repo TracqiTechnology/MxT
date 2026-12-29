@@ -525,6 +525,7 @@ class LdrpidW4ReplayTest {
         val ldiata = findBySymbol("LDIATA")
         val kfldiwl = findBySymbol("KFLDIWL")
         val kfldibs = findBySymbol("KFLDIBS")
+        val cwldimxAboveZero = (findBySymbol("CWLDIMX")?.z?.values(stock)?.singleOrNull()?.singleOrNull() ?: 0.0) > 0.0
         val stockImxTable = rawXdf.tables.firstOrNull { it.z.address == pair.platform.imxZ }
 
         fun lookup1d(table: RawXdf.Table, x: Double): Double {
@@ -573,6 +574,8 @@ class LdrpidW4ReplayTest {
             val cPvd = if (isMed17) col("pvdg1_w", "pvd_w") else col("pvdks_w")
             val cPus = if (isMed17) col("pu_w", "pus_w") else col("pus_w")
             val cReq = if (isMed17) col("pvds_w") else col("plsol_w", "plsol")
+            val cPlsolr = col("plsolr_w", "plsolr")
+            val cPlgru = col("plgru_w", "plgru")
             val cTans = col("tans")
             val cTmot = col("tmot")
             val cUb = col("ubsq", "wub", "ub")
@@ -585,18 +588,23 @@ class LdrpidW4ReplayTest {
                 val ambient = cells.getOrNull(cPus)?.toDoubleOrNull() ?: continue
                 if (throttle < 80.0 || actual <= ambient) continue
                 val req = cells.getOrNull(cReq)?.toDoubleOrNull() ?: Double.NaN
+                val plsolr = cells.getOrNull(cPlsolr)?.toDoubleOrNull() ?: Double.NaN
+                val plgru = cells.getOrNull(cPlgru)?.toDoubleOrNull() ?: Double.NaN
                 val tans = cells.getOrNull(cTans)?.toDoubleOrNull() ?: Double.NaN
                 val tmot = cells.getOrNull(cTmot)?.toDoubleOrNull() ?: Double.NaN
                 val ub = cells.getOrNull(cUb)?.toDoubleOrNull() ?: Double.NaN
                 val ldimxr = cells.getOrNull(cRef)?.toDoubleOrNull() ?: Double.NaN
                 val ldimxrk = cells.getOrNull(cCorr)?.toDoubleOrNull() ?: Double.NaN
 
-                val relReq = if (req.isFinite()) req - ambient else Double.NaN
-                val offset = if (ldimxr.isFinite() && stockImxTable != null && relReq.isFinite()) {
+                val relReq = when {
+                    plsolr.isFinite() -> plsolr
+                    cwldimxAboveZero -> if (req.isFinite() && plgru.isFinite()) req - plgru else Double.NaN
+                    else -> if (req.isFinite()) req - ambient else Double.NaN
+                }
+                val adapt = if (ldimxr.isFinite() && ldimxrk.isFinite()) ldimxrk - ldimxr else 0.0
+                val stat = if (ldimxr.isFinite() && stockImxTable != null && relReq.isFinite()) {
                     val mapRel = if (pair.expected.label.contains("5120")) relReq * 0.5 else relReq
-                    val stat = ldimxr - stockImxTable.at(stock, mapRel, rpm)
-                    val adapt = if (ldimxrk.isFinite()) ldimxrk - ldimxr else 0.0
-                    stat + adapt
+                    ldimxr - stockImxTable.at(stock, mapRel, rpm)
                 } else {
                     val puTerm = when {
                         kfldiopu == null -> 0.0
@@ -613,6 +621,7 @@ class LdrpidW4ReplayTest {
                     } else 0.0
                     puTerm + iatTerm + battTerm
                 }
+                val offset = stat + adapt
                 val idx = nearestRpm(rpm)
                 sums[idx] += offset
                 counts[idx]++
