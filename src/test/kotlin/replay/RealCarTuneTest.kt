@@ -1088,15 +1088,12 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
         private fun SkikoComposeUiTest.med17PressureSensors() {
             if (!med17 || pair.label !in setOf("404E stock", "404H stock")) return
             val analog = pair.label == "404H stock"
-            val words = expectedSensorWords(proof.xdf, analog)
             val before = bin()
+            val edits = sensorEdits(proof.xdf, before, analog)
+            val words = edits.flatMap { it.words }
             openStep(CalibrationStepId.PRESSURE_SENSORS)
-            waitForTag("pressure-sensors-3-bar")
-            val threeBar = onNodeWithTag("pressure-sensors-3-bar").fetchSemanticsNode()
-            assertEquals(!analog, threeBar.config.getOrNull(SemanticsProperties.Selected))
-            val range = if (analog) 5 else 4
-            press("pressure-sensors-$range-bar")
-            waitForIdle()
+            waitForTag("pressure-sensors-card-manifold")
+            typeSensors(edits)
             writeBand("pressure-sensors-write-band", "pressure-sensors-write-band")
             val after = bin()
             assertSensorWords(words, before, after)
@@ -1130,10 +1127,14 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             }
             waitForIdle()
             val offered = banded() ?: fail("$name: the sensor page offers no values: ${textUnder("map-sensor-write-band")}")
-            assertEquals(newSlope, offered[1].toDouble(), 0.01, "$name: DSLGRAD through the two points")
-            assertEquals(newOffset, offered[3].toDouble(), 0.02, "$name: DSLOFS through the two points")
+            // The band shows what the file will hold: a stored count, at most one from the two points.
+            val shownRounding = 0.006
+            assertEquals(newSlope, offered[1].toDouble(), tables[0].second + shownRounding, "$name: DSLGRAD through the two points")
+            assertEquals(newOffset, offered[3].toDouble(), tables[1].second + shownRounding, "$name: DSLOFS through the two points")
             writeBand("map-sensor-write-band", "map-wizard-status")
             val after = bin()
+            assertEquals(ecu(after)[0], offered[1].toDouble(), shownRounding, "$name: DSLGRAD in the file is the band's")
+            assertEquals(ecu(after)[1], offered[3].toDouble(), shownRounding, "$name: DSLOFS in the file is the band's")
             proof.wrote("Boost sensor ${"%+.0f".format(Locale.ROOT, tune.by(5.0))} %", "DSLGRAD", tables[0].first, before, after, direction = tune.sign, shares = listOf(tables[1].first))
             for ((i, want) in listOf(newSlope, newOffset).withIndex()) assertEquals(want, ecu(after)[i], tables[i].second * 0.51 + 0.02, "$name: ${tables[i].first.name} in the ECU's units")
         }

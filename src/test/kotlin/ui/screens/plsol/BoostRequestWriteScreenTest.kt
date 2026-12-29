@@ -534,8 +534,11 @@ class BoostRequestWriteScreenTest {
     fun `a file that does not say what its sensors read gives no sensor warning`() {
         val xdf = PrivateTestData.file("example/med17/404E/404E_normal.xdf")
         val stock = PrivateTestData.file("example/med17/404E/MED17_1_62_STOCK.bin")
-        val without = File.createTempFile("mxt-no-pvdmx-", ".xdf").apply { deleteOnExit() }
-        without.writeText(xdf.readText(Charsets.ISO_8859_1).replace("PVDMX", "GONE1"), Charsets.ISO_8859_1)
+        // Without its factor the sensor before the throttle says no top; the limit alone is not one.
+        val without = File.createTempFile("mxt-no-factor-", ".xdf").apply { deleteOnExit() }
+        without.writeText(
+            xdf.readText(Charsets.ISO_8859_1).replace("PThrVlvUs_facCnvnSlopSentB1_C", "GONE1"), Charsets.ISO_8859_1,
+        )
         TestCarFixture.unconfined().use { car ->
             car.openCar(family = EcuPlatform.MED17, bin = stock, xdf = without, openDraft = true)
             runSkikoComposeUiTest(size = Size(1100f, 800f)) {
