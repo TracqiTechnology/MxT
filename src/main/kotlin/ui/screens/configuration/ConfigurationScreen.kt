@@ -120,7 +120,7 @@ fun ConfigurationScreen(
         runCatching(change).onFailure { setupError = "Could not $what: ${it.message}" }
     }
 
-    // The picked file becomes a definition of its own; only "Attach KP / A2L" merges it with the one in use.
+    // The picked file becomes a definition of its own; only "Attach KP / A2L / CSV" merges it with the one in use.
     fun openDefinitionFile() {
         val car = openCar ?: return
         val lastDir = vm.lastXdfDirectory().takeIf { it.isNotEmpty() }?.let(::File)
@@ -674,7 +674,7 @@ private fun DefinitionsPlate(
             horizontalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             TqQuietLink(
-                text = "Attach KP / A2L\u2026",
+                text = "Attach KP / A2L / CSV\u2026",
                 onClick = onAttachOverlay,
                 modifier = Modifier.testTag("setup-attach-overlay"),
             )
