@@ -113,7 +113,8 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
         const val MLHFM_BYTES = 1024
         const val CL_MLHFM_SHA256 = "b3c8bcf4e012c1d5786dc722ff0ed8ef6bb0c882afa55a53e3b02e5f6327ce0b"
         val CL_SPOTS = mapOf(100 to 358, 110 to 421, 120 to 491)
-        val OL_SPOTS = mapOf(100 to 358, 250 to 2009, 300 to 3147, 350 to 4604, 400 to 6485, 450 to 8793)
+        const val OL_MLHFM_SHA256 = "45b3c71773eeea45ec85f142320082045888efcaa32ac27d416b59b6493f0821"
+        val OL_SPOTS = mapOf(100 to 325, 250 to 2009, 300 to 3147, 350 to 4604, 400 to 6485, 450 to 8793)
 
         // Step 4: PLSOL FR curve
         // (a) auto-filled from R0's me7logger.csv (172 WOT rows: mean pus_w=839.9 hPa, solved kfurl=0.1010, tans=20.0):
@@ -218,7 +219,6 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
         lateinit var finalR1Bytes: ByteArray
         lateinit var kfmirlWrittenBytes: ByteArray
         lateinit var kfldrlWrittenBytes: ByteArray
-        lateinit var openLoopMlhfm: ByteArray
         lateinit var kfldimxAfterOptBytes: ByteArray
 
         OptimizerW9Interactions.withDefaultParameters {
@@ -308,12 +308,6 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
                 val kfkhfm = 0x10CA1 until 0x10CA1 + 14 * 14
                 val kfmldmx = 0x1BA86 until 0x1BA86 + 2 * 8 * 8
                 assertChangedOnly("Step 2 CL MLHFM", beforeCl, afterCl, MLHFM_ADDR until MLHFM_ADDR + MLHFM_BYTES, kfkhfm, kfmldmx)
-                // Premise of Step 3: closed loop left the high-voltage rows alone, so the open-loop words there are
-                // the same on the stock curve as on the closed-loop one.
-                val openRows = OL_SPOTS.filterKeys { it >= 250 }
-                for (row in openRows.keys) {
-                    assertEquals(u16(beforeCl, MLHFM_ADDR + 2 * row), u16(afterCl, MLHFM_ADDR + 2 * row), "stock MLHFM[$row]")
-                }
                 awaitMapParsed {
                     val mlhfm = projectFixture!!.findMap(CalibrationMapSlot.MLHFM)?.second
                     mlhfm != null && abs(mlhfm.zAxis[120][0] - 49.1) < 1e-6
@@ -338,11 +332,15 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
                 clickFuelingBandWrite("maf-write-band")
                 waitUntil(timeoutMillis = WAIT_MS) { !r1.readBytes().contentEquals(beforeOl) }
                 val afterOl = r1.readBytes()
-                for ((binIdx, expectedWord) in openRows) {
+                assertEquals(
+                    OL_MLHFM_SHA256,
+                    sha256(afterOl.copyOfRange(MLHFM_ADDR, MLHFM_ADDR + MLHFM_BYTES)),
+                    "Step 3 Open Loop MLHFM SHA-256 from the parent's curve"
+                )
+                for ((binIdx, expectedWord) in OL_SPOTS) {
                     assertEquals(expectedWord, u16(afterOl, MLHFM_ADDR + 2 * binIdx), "OL MLHFM[$binIdx]")
                 }
                 assertChangedOnly("Step 3 OL MLHFM", beforeOl, afterOl, MLHFM_ADDR until MLHFM_ADDR + MLHFM_BYTES, kfkhfm, kfmldmx)
-                openLoopMlhfm = afterOl.copyOfRange(MLHFM_ADDR, MLHFM_ADDR + MLHFM_BYTES)
                 awaitMapParsed {
                     val mlhfm = projectFixture!!.findMap(CalibrationMapSlot.MLHFM)?.second
                     mlhfm != null && abs(mlhfm.zAxis[450][0] - 879.3) < 1e-6
@@ -588,7 +586,7 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
                 assertContentEquals(stockBytes, r0.readBytes(), "R0.bin must remain 100% byte-identical to stock")
 
                 // Global cross-step integrity: ALL 12 steps' bytes coexist simultaneously in finished R1.bin!
-                assertAll12Me7StepsIntact(finalR1Bytes, openLoopMlhfm, kfmirlWrittenBytes, kfldrlWrittenBytes, kfldimxAfterOptBytes)
+                assertAll12Me7StepsIntact(finalR1Bytes, kfmirlWrittenBytes, kfldrlWrittenBytes, kfldimxAfterOptBytes)
             }
         }
 
@@ -599,7 +597,6 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
         assertContentEquals(stockBytes, restartedStore.revisionBin(carId, 0).readBytes(), "R0 untouched after restart")
         assertAll12Me7StepsIntact(
             restartedStore.revisionBin(carId, 1).readBytes(),
-            openLoopMlhfm,
             kfmirlWrittenBytes,
             kfldrlWrittenBytes,
             kfldimxAfterOptBytes
@@ -632,13 +629,12 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
 
     private fun assertAll12Me7StepsIntact(
         r1: ByteArray,
-        expectedMlhfm: ByteArray,
         expectedKfmirlZ: ByteArray,
         expectedKfldrlZ: ByteArray,
         expectedKfldimxZ: ByteArray,
     ) {
         assertEquals(KRKTE_550_RAW, u16(r1, KRKTE_ADDR), "Global check: Step 1 KRKTE intact")
-        assertContentEquals(expectedMlhfm, r1.copyOfRange(MLHFM_ADDR, MLHFM_ADDR + MLHFM_BYTES), "Global check: Step 2+3 MLHFM intact")
+        assertEquals(OL_MLHFM_SHA256, sha256(r1.copyOfRange(MLHFM_ADDR, MLHFM_ADDR + MLHFM_BYTES)), "Global check: Step 2+3 MLHFM intact")
         assertEquals(28000, u16(r1, Me7SessionW5.IOP.y.at + 30), "Global check: Step 5 KFMIOP rpm[15]=7000 intact")
         assertEquals(10209, u16(r1, Me7SessionW5.IOP.x.at + 20), "Global check: Step 5 KFMIOP load[10]=239.3% intact")
         assertContentEquals(expectedKfmirlZ, r1.copyOfRange(Me7SessionW5.IRL.z.at, Me7SessionW5.IRL.z.bytes.last + 1), "Global check: Step 6 KFMIRL intact")

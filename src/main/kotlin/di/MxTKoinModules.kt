@@ -47,6 +47,7 @@ import domain.session.FlowLogSelection
 import domain.session.FlowLogs
 import domain.session.RememberingLogReader
 import domain.session.CarSession
+import domain.session.MafTypedCells
 import domain.session.draftChangesFkkvs
 import data.project.draft.DraftCar
 import org.koin.core.module.Module
@@ -101,7 +102,7 @@ private fun ScopeDSL.registerCarViewModels() {
     // A written MLHFM waits for its reread with the open car, not with the page that wrote it.
     scoped { (_: CarContext) -> MlhfmWrites() }
     factory { (carContext: CarContext) ->
-        MafViewModel(session = get { parametersOf(carContext) }, writes = get { parametersOf(carContext) })
+        MafViewModel(session = get { parametersOf(carContext) }, writes = get { parametersOf(carContext) }, typed = get())
     }
     factory { (carContext: CarContext) ->
         FuelTrimViewModel(session = get { parametersOf(carContext) })
@@ -394,6 +395,8 @@ fun mxTStoreAppModule(
                 dispatchers = get()
             )
         }
+        // What was typed on the MAF page and written, for its page and its status dot.
+        scoped { MafTypedCells() }
         scoped {
             val session = get<CarSession>()
             val library = get<CarLogLibraryRepository>()
@@ -405,6 +408,7 @@ fun mxTStoreAppModule(
                 projects = projects,
                 drafts = drafts,
                 logLibrary = library,
+                mafTyped = get(),
                 logSelection = FlowLogSelection { car, key ->
                     val tool = LogTool.entries.firstOrNull { it.key == key }
                     val selection = tool?.let {

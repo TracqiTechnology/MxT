@@ -281,9 +281,10 @@ internal fun usedByEntries(
     logLibrary: CarLogLibraryRepository,
     tables: List<Pair<TableDefinition, Map3d>>,
     wotRows: Map<LogTool, Int> = emptyMap(),
-    draftFuelDiffers: Boolean = false,
+    /** Each tool's page has its own answer on which draft leaves its automatic logs out. */
+    draftFuelDiffers: (LogTool) -> Boolean = { false },
 ): List<UsedByEntry> = LogTool.entries.filter { it.appliesTo(car.family) }.mapNotNull { tool ->
-    val resolved = resolveToolLogs(car, tool, logLibrary, draftFuelDiffers = draftFuelDiffers)
+    val resolved = resolveToolLogs(car, tool, logLibrary, draftFuelDiffers = draftFuelDiffers(tool))
     if (resolved.logs.none { it.id == log.id }) return@mapNotNull null
     val missing = resolved.missingChannelsByLogId[log.id].orEmpty()
     UsedByEntry(
@@ -488,9 +489,9 @@ fun LogDetailScreen(car: Car, logId: String, nav: NavigationState) {
                         .toMap()
                 }
             }
-            val draftFuelDiffers = rememberMafDraftFuelDiffers(car.id)
-            val used = remember(car, log, changes, counts, calibration.tables, draftFuelDiffers) {
-                usedByEntries(car, log, logLibrary, calibration.tables, counts, draftFuelDiffers)
+            val mafDraftDiffers = rememberMafDraftFuelDiffers(car.id)
+            val used = remember(car, log, changes, counts, calibration.tables, mafDraftDiffers) {
+                usedByEntries(car, log, logLibrary, calibration.tables, counts) { it == LogTool.MAF && mafDraftDiffers }
             }
             Plate(Modifier.fillMaxWidth(), contentPadding = PaddingValues(0.dp)) {
                 Column(Modifier.padding(horizontal = 24.dp, vertical = 20.dp)) {

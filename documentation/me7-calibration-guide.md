@@ -313,7 +313,7 @@ The corrected kg/hr transformation for MLHFM is calculated as current_kg/hr * ((
 
 #### KFKHFM
 
-`KFKHFM` is a factor on the MAF reading after MLHFM, by load and RPM, so the trims are learned with both. Once the new curve is known, the page takes what each closed-loop row still asks for, averages it in the map's own cells and multiplies the cell the log was recorded with by it. A cell with fewer than 5 rows keeps the value in the file. Moved cells are ringed and any cell can be typed over.
+`KFKHFM` is a factor on the MAF reading after MLHFM, by load and RPM, so the trims are learned with both. Once the new curve is known, the page takes what each closed-loop row still asks for, averages it in the map's own cells and multiplies the cell the log was recorded with by it. A cell with fewer than 5 rows keeps the value in the file. Moved cells are ringed and any cell can be typed over. A typed cell, in `MLHFM` or `KFKHFM`, stays once it is written: the page does not offer the calculation over it until the logs, the filters or the draft change. MxT remembers this while the car is open; after a restart the calculated value is offered again, and nothing changes until you write it.
 
 #### KFMLDMX and MLMAX
 
@@ -404,7 +404,7 @@ Open **Fueling → MAF**. Its views are **MLHFM** (default), **Correction**, and
 
 The header holds both log bars (ME7 and Zeitronix; pick or import with **Import logs into Rev. 0…** or **Change logs**) and the two filters: **Closed loop filter** (minimum throttle angle, minimum RPM, maximum derivative — start with 1) and **Open loop filter** (minimum throttle angle, minimum RPM, minimum points per pull for ME7Logger and Zeitronix, and maximum AFR). Zeitronix logs at 40Hz while ME7Logger typically runs at 20Hz, so adjust your point thresholds accordingly.
 
-The **MLHFM** view shows the chart (`In Rev. <n>`, corrected and fitted curves), the original table beside the editable, paste-able calculated table, the **Correction** card with what each loop asked for, the **MAF limits** card and `KFKHFM`. The pinned write band holds the polynomial degree stepper, **Monotone**, **Fit MLHFM**, and the write, which names the maps that change.
+The **MLHFM** view shows the chart (`In Rev. <n>`, corrected and fitted curves), the original table beside the editable, paste-able calculated table, the **Correction** card with what each loop asked for, the polynomial degree stepper, **Monotone** and **Fit MLHFM**, the **MAF limits** card and `KFKHFM`. The pinned write band holds the write, which names the maps that change.
 
 <img src="/documentation/images/maf.png" alt="MAF: the current MLHFM and the corrected one, the two loops' corrections, the airflow limits and KFKHFM" width="800">
 

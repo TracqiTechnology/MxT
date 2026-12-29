@@ -113,21 +113,28 @@ object MafPublicCar {
     class Page(val car: LogsCar) : AutoCloseable {
         private val context = CarContext.forCar(checkNotNull(car.fixture.openCar))
         private val scope: Scope = MxTKoin.openCarScope(car.fixture.koin, context, "maf-test").first
-        val vm: MafViewModel = scope.get { parametersOf(context) }
+        var vm: MafViewModel = scope.get { parametersOf(context) }
+            private set
 
-        /** What the Guided steps dot of MAF says, from a fresh scan of the car. */
-        fun dot(): StepStatus {
-            val (fresh, _) = MxTKoin.openCarScope(car.fixture.koin, context, "maf-dot-${dots++}")
-            return try {
-                val service = fresh.get<CarFlowService>()
-                service.start()
-                runBlocking { withTimeout(60_000) { service.state.first { it.settled } } }.status(CalibrationStepId.MAF)
-            } finally {
-                fresh.close()
-            }
+        /** The page left and opened again: a new view model while the car stays open. */
+        fun openAgain() {
+            vm.close()
+            vm = scope.get { parametersOf(context) }
         }
 
-        private var dots = 0
+        /** What the Guided steps dot of MAF says, from the open car's own scan. */
+        fun dot(): StepStatus {
+            val service = scope.get<CarFlowService>()
+            service.start()
+            return runBlocking { withTimeout(60_000) { service.state.first { it.settled } } }.status(CalibrationStepId.MAF)
+        }
+
+        /** Waits for the scan that follows a change of the car to say [expected] for MAF. */
+        fun awaitDot(expected: StepStatus) {
+            val service = scope.get<CarFlowService>()
+            service.start()
+            runBlocking { withTimeout(60_000) { service.state.first { it.settled && it.status(CalibrationStepId.MAF) == expected } } }
+        }
 
         /** Hands the page the logs picked for the MAF step, as the screen does. */
         fun readPickedLogs() {
@@ -135,6 +142,8 @@ object MafPublicCar {
             await("the logs were analysed") { library.analysisSnapshot(car.car).ready }
             val picked = resolveToolLogs(car.car, LogTool.MAF, library)
             vm.onLogsChanged(picked.logs.joinToString { it.id }, picked.logs, picked.label)
+            val wideband = resolveToolLogs(car.car, LogTool.OPEN_LOOP_AFR, library)
+            vm.onAfrLogsChanged(wideband.signature, wideband.files)
         }
 
         fun await(what: String, condition: (MafUiState) -> Boolean): MafUiState {

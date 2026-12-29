@@ -659,7 +659,9 @@ fun resolveToolLogs(
         definitionPlatforms = definitionPlatforms,
         choiceKey = tool.choiceKey,
         choiceRevision = choiceRevision,
-        autoImportedIds = choice?.autoImportedIds.orEmpty(),
+        // Automatic only where no name's pick ticked it by hand.
+        autoImportedIds = choices.filterNotNull().flatMapTo(HashSet()) { it.autoImportedIds } -
+            choices.filterNotNull().flatMapTo(HashSet()) { it.ids - it.autoImportedIds },
         correctionExcluded = correctionExcluded,
         matchingCorrectionParent = matchingCorrectionParent,
         tickedInOne = tickedInOne,
@@ -871,28 +873,18 @@ internal fun importInto(
     logLibrary: CarLogLibraryRepository,
 ): List<ImportResult> {
     val results = logLibrary.import(logs.car, revision, files)
-    // Either name may hold the pick; a name without one reads the default logs, which the import joins by itself.
-    val choice = (listOf(logs.choiceKey) + logs.mirrorKeys).firstNotNullOfOrNull { key ->
-        logLibrary.getChoice(logs.car.id, key)?.takeIf { it.defaultRevision == logs.choiceRevision }
-    }
-    if (choice != null && !logs.single) {
-        val added = results.importedFor(logs.car)
-        if (added.isNotEmpty()) {
-            logLibrary.setChoice(
-                logs.car.id,
-                logs.choiceKey,
-                choice.copy(ids = choice.ids + added, autoImportedIds = choice.autoImportedIds + added),
-            )
-            for (key in logs.mirrorKeys) {
-                val other = logLibrary.getChoice(logs.car.id, key)?.takeIf { it.defaultRevision == logs.choiceRevision }
-                    ?: continue
-                logLibrary.setChoice(
-                    logs.car.id,
-                    key,
-                    other.copy(ids = other.ids + added, autoImportedIds = other.autoImportedIds + added),
-                )
-            }
-        }
+    val added = results.importedFor(logs.car)
+    if (logs.single || added.isEmpty()) return results
+    // Each name's pick takes the import on its own: a name without one reads the default logs, which the import
+    // joins by itself, and another name's narrower pick must not take its place.
+    for (key in listOf(logs.choiceKey) + logs.mirrorKeys) {
+        val choice = logLibrary.getChoice(logs.car.id, key)?.takeIf { it.defaultRevision == logs.choiceRevision }
+            ?: continue
+        logLibrary.setChoice(
+            logs.car.id,
+            key,
+            choice.copy(ids = choice.ids + added, autoImportedIds = choice.autoImportedIds + added),
+        )
     }
     return results
 }

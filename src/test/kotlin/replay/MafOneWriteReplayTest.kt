@@ -55,7 +55,7 @@ class MafOneWriteReplayTest : ReplayTestBase() {
 
         MafPublicCar.Page(car).use { page ->
             page.readPickedLogs()
-            val state = page.await("the proposal is made") { it.proposal.mlmax != null && !it.calculating }
+            val state = page.await("the proposal is made") { it.proposal.mlmax != null && !it.calculating && !it.readingLogs }
             assertEquals(
                 setOf("MLHFM", "KFKHFM", "KFMLDMX", "MLMAX"),
                 page.vm.changedMaps(state).map { it.first.tableName }.toSet(),
@@ -103,7 +103,7 @@ class MafOneWriteReplayTest : ReplayTestBase() {
 
         MafPublicCar.Page(car).use { page ->
             page.readPickedLogs()
-            page.await("the proposal is made") { it.proposal.mlmax != null && !it.calculating }
+            page.await("the proposal is made") { it.proposal.mlmax != null && !it.calculating && !it.readingLogs }
             assertEquals(BinWriteOutcome.Success, page.vm.write())
             val draft = checkNotNull(MafPublicCar.draft(car))
             val first = draft.readBytes()
@@ -120,13 +120,32 @@ class MafOneWriteReplayTest : ReplayTestBase() {
     }
 
     @Test
+    fun `the dot works KFKHFM out with the offset the page does when only the open loop filter names one`() =
+        MafPublicCar.install().use { car ->
+            MafPublicCar.import(car, MafPublicCar.log(File(car.root, "pull.csv"), curveRuns(1.1)))
+            MafPublicCar.import(car, File(ClosedOpenLoopW8.OPEN_LOG))
+            MafPublicCar.import(car, File(ClosedOpenLoopW8.AFR_LOG))
+            car.fixture.settings.saveOpenLoopSettings(OpenLoopFilterSettings(mlofsKgH = 40.0))
+
+            MafPublicCar.Page(car).use { page ->
+                page.readPickedLogs()
+                page.await("both loops are corrected from") {
+                    it.correction?.open != null && it.correction?.closed != null && !it.calculating && !it.readingLogs
+                }
+                assertEquals(BinWriteOutcome.Success, page.vm.write())
+
+                page.awaitDot(StepStatus.DONE)
+            }
+        }
+
+    @Test
     fun `a typed value KFKHFM cannot store refuses the whole write`() = MafPublicCar.install().use { car ->
         val stock = MafPublicCar.bin.readBytes()
         MafPublicCar.import(car, MafPublicCar.log(File(car.root, "pull.csv"), curveRuns(1.1)))
 
         MafPublicCar.Page(car).use { page ->
             page.readPickedLogs()
-            val state = page.await("the proposal is made") { it.proposal.kfkhfm != null && !it.calculating }
+            val state = page.await("the proposal is made") { it.proposal.kfkhfm != null && !it.calculating && !it.readingLogs }
             val shown = checkNotNull(state.shownKfkhfm)
             val typed = domain.math.map.Map3d(shown).also { it.zAxis[0][0] = 2.5 }
             page.vm.editKfkhfm(typed)
@@ -146,7 +165,7 @@ class MafOneWriteReplayTest : ReplayTestBase() {
 
         MafPublicCar.Page(car).use { page ->
             page.readPickedLogs()
-            val state = page.await("the proposal is made") { it.proposal.mlmax != null && !it.calculating }
+            val state = page.await("the proposal is made") { it.proposal.mlmax != null && !it.calculating && !it.readingLogs }
 
             assertEquals(emptyList(), page.vm.changedMaps(state).map { it.first.tableName })
             assertNull(page.vm.write())
@@ -240,7 +259,7 @@ class MafOneWriteReplayTest : ReplayTestBase() {
             MafPublicCar.Page(car).use { page ->
                 page.await("the car's housing is read") { it.housing.onCarMm == 73.0 }
                 page.readPickedLogs()
-                val state = page.await("the logs are corrected from") { it.correction != null && !it.calculating }
+                val state = page.await("the logs are corrected from") { it.correction != null && !it.calculating && !it.readingLogs }
 
                 assertEquals(0, state.logsOfAnotherHousing)
                 assertIs<BinWriteOutcome.Error>(page.vm.write())

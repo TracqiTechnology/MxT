@@ -5,8 +5,6 @@ import data.project.draft.DraftCar
 import data.project.draft.DraftState
 import data.project.draft.WriteTarget
 import domain.math.map.Map3d
-import domain.math.CellEdits
-import domain.math.with
 import domain.model.CalibrationDefaults
 import domain.model.closedloopfueling.ClosedLoopFuelingCorrection
 import domain.model.closedloopfueling.ClosedLoopFuelingCorrectionManager
@@ -147,7 +145,8 @@ data class MafMapProposal(
 /**
  * KFKHFM, KFMLDMX and MLMAX for [curve], the MLHFM to be written. [tables] are the maps of the file written into;
  * [recordedCurve] and [recordedKfkhfm] are those of the revision the logs ran with. The limits compare with the file
- * written into, so that neither is ever lowered. [logs] are all rows of every log, whatever loop they ran in.
+ * written into, so that neither is ever lowered. [logs] are all rows of every log, whatever loop they ran in. KFKHFM
+ * cells [typed] and written from [source] stay as the file has them.
  */
 fun proposeMafMaps(
     writer: BinWriteGateway,
@@ -159,14 +158,16 @@ fun proposeMafMaps(
     closed: ClosedLoopFuelingCorrection?,
     logs: List<Map<Me7LogFileContract.Header, List<Double>>>,
     mlofsKgH: Double,
-    kfkhfmEdits: CellEdits? = null,
+    typed: MafTypedCells,
+    source: MafProposalSource?,
 ): MafMapProposal {
     val rows = mafLoggedRows(writer, tables, mlhfm, curve, logs)
     val kfkhfm = tables.kfkhfm?.let { (definition, map) ->
-        KfkhfmResidual.propose(
+        val proposed = KfkhfmResidual.propose(
             map, recordedKfkhfm ?: map, closed?.samples.orEmpty(), recordedCurve, curve, mlofsKgH,
             CalibrationDefaults.MAF_KFKHFM_MIN_ROWS,
-        ) { writer.storedNearest(definition.zAxis, it) }.with(kfkhfmEdits)
+        ) { writer.storedNearest(definition.zAxis, it) }
+        typed.keep(source, definition, map, proposed)
     }
     val kfmldmx = tables.kfmldmx?.let { (definition, map) ->
         MafLimits.kfmldmx(map, rows, CalibrationDefaults.MAF_LIMIT_MARGIN) { writer.storedUp(definition.zAxis, it) }
@@ -218,16 +219,16 @@ fun mafWrites(
         }
 }
 
-internal fun mafProbe() = StepProbe(
+internal fun mafProbe(typed: MafTypedCells) = StepProbe(
     stop = FlowStop(MAF, "MLHFM"),
     maps = { inputs ->
         val tables = mafTables(inputs.tables)
         listOfNotNull(inputs.map(MLHFM), tables.kfkhfm, tables.kfmldmx, tables.mlmax).map { it.first }
     },
-    prepare = ::prepareMaf,
+    prepare = { prepareMaf(it, typed) },
 )
 
-private fun prepareMaf(inputs: StepInputs): StepProposal? {
+private fun prepareMaf(inputs: StepInputs, typed: MafTypedCells): StepProposal? {
     val mlhfm = inputs.map(MLHFM) ?: return null
     val (definition, native) = mlhfm
     val settings = inputs.session.settings
@@ -249,8 +250,16 @@ private fun prepareMaf(inputs: StepInputs): StepProposal? {
     // cannot apply the same multiplier again.
     if (logs.isNotEmpty() && base == null) return null
     val tables = mafTables(inputs.tables)
+    // The same record the page asks, under what this proposal is worked out from.
+    val source = (inputs.target as? WriteTarget.ToDraft)?.let { target ->
+        MafProposalSource(
+            target.draft, logs.mapTo(HashSet()) { MafProposalSource.file(it.file) },
+            wideband.logs.mapTo(HashSet()) { MafProposalSource.file(it.file) },
+            closedSettings, openSettings, manualOffsets, diameter,
+        )
+    }
     return StepProposal(listOf(
-        closedSettings, openSettings, manualOffsets, logs.map(FlowLog::cacheKey),
+        closedSettings, openSettings, manualOffsets, logs.map(FlowLog::cacheKey), typed.record.value,
         wideband.logs.map(FlowLog::cacheKey), diameter, recordedHousings,
         base, base?.lastModified(), base?.length(), inputs.workspace.logHeaders,
     )) {
@@ -287,10 +296,10 @@ private fun prepareMaf(inputs: StepInputs): StepProposal? {
             )
             val correction = calculateMaf(baseCurve, closedData, matched.aligned, closedSettings, openSettings)
                 ?: return@StepProposal null
-            val curve = correction.fitMlhfm
+            val curve = typed.keep(source, definition, column, correction.fitMlhfm)
             val proposal = proposeMafMaps(
                 writer, tables, definition, baseCurve, tables.kfkhfm?.let { read[it.first] }, curve, correction.closed,
-                listOf(closedData) + me7.map { it.data }, closedSettings.mlofsKgH,
+                listOf(closedData) + me7.map { it.data }, correction.mlofsKgH, typed, source,
             )
             mafWrites(writer, tables, mlhfm, curve, proposal)
         } finally {

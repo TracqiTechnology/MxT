@@ -91,7 +91,7 @@ Motronic's fuel constant is **FGAT0**, a dimensionless factor, not KRKTE in ms/%
 - ME7Logger columns: `TIME`, RPM, `fr_w`, `fra_w`, `uhfm_w`, `mshfm_w`, `wdkba`, `B_lr`, `lamsbg_w`, `ti_w`, `rl_w`.
 - The two logs have to come from the same drive: a pair whose clocks and engine speeds don't agree is refused. **Alignment** under **Logs** shifts a pair by hand.
 
-Views are **MLHFM** (chart, original beside editable calculated table, the correction and limit cards, and the write band with **Fit MLHFM**), **Correction** (**Closed loop**, **dMAFv/dt**, **Open loop**) and **Logs** (**Fueling**, **Airflow**, **Alignment**, **Derivative**). Both log bars and both filters stay in the header.
+Views are **MLHFM** (chart, original beside editable calculated table, the correction card with **Fit MLHFM**, the limit card, and the write band), **Correction** (**Closed loop**, **dMAFv/dt**, **Open loop**) and **Logs** (**Fueling**, **Airflow**, **Alignment**, **Derivative**). Both log bars and both filters stay in the header.
 
 What the writer guarantees: the voltage breakpoints cannot change during a correction, a curve with non-increasing breakpoints is refused, and corrected airflow is clamped at zero. It does not check that the airflow values are monotonic. A test (`MotronicDefinitionsReplayTest`) shows that editing MLHFM row 0 changes only that row's bytes.
 

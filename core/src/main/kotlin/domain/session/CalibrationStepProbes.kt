@@ -12,7 +12,10 @@ import ecu.api.MapWriteTargetPolicy.CalibrationMapFamily
 import java.util.Locale
 
 /** The descriptor controls the existence and order of steps. This catalogue tracks map ownership per write. */
-internal fun calibrationStepProbes(workflow: EcuWorkflowDescriptor): List<StepProbe> = buildList {
+internal fun calibrationStepProbes(
+    workflow: EcuWorkflowDescriptor,
+    mafTyped: MafTypedCells = MafTypedCells(),
+): List<StepProbe> = buildList {
     if (workflow.capabilities.hasDualInjection) {
         add(injectorProbe("Port Injector", KRKTE_PFI, CalibrationMapFamily.KRKATE_PFI))
         add(injectorProbe("Direct Injector", KRKTE_GDI, CalibrationMapFamily.KRKATE_GDI))
@@ -28,7 +31,7 @@ internal fun calibrationStepProbes(workflow: EcuWorkflowDescriptor): List<StepPr
         if (workflow.capabilities.hasFkkvsTab) add(ownership(INJECTORS, "FKKVS", emptyList(), "FKKVS"))
     }
     if (workflow.capabilities.hasMlhfmTable) {
-        add(mafProbe())
+        add(mafProbe(mafTyped))
     }
     add(ownership(OPEN_LOOP, "Lambda Target", emptyList(), "LAMFA", "KFLBTS", "TABGBTS"))
     add(fuelTrimProbe())

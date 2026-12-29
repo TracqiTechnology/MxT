@@ -29,7 +29,10 @@ import domain.port.OpenLoopFilterSettings
 import domain.session.CarSession
 import domain.session.FlowTable
 import domain.session.MafMapProposal
+import domain.session.MafProposalSource
 import domain.session.MafTables
+import domain.session.MafTypedCell
+import domain.session.MafTypedCells
 import domain.session.calculateMaf
 import domain.session.mafPullFilter
 import domain.session.mafTables
@@ -112,8 +115,13 @@ data class MafUiState(
     val calculation: MafCalculation? = null,
     /** KFKHFM, KFMLDMX and MLMAX for the curve shown, before anything typed. */
     val proposal: MafMapProposal = MafMapProposal(),
+    /** The logs' curve, with the points typed and written before left as the draft has them. */
+    val correctedMlhfm: Map3d? = null,
     val editedMlhfm: Map3d? = null,
     val kfkhfmEdits: CellEdits? = null,
+    /** The picked ME7 and wideband logs, as [MafProposalSource] names them. */
+    internal val logFiles: Set<List<Any>> = emptySet(),
+    internal val widebandFiles: Set<List<Any>> = emptySet(),
     val polynomialDegreeText: String = "6",
     val enforceMonotone: Boolean = false,
     val fitError: String? = null,
@@ -132,8 +140,7 @@ data class MafUiState(
 
     /** The curve the logs or the new housing propose, with anything typed; null where there is neither. */
     val effectiveMlhfm: Map3d?
-        get() = editedMlhfm ?: startingMlhfm
-            ?: correction?.let { c -> c.fitMlhfm.takeIf { it.yAxis.isNotEmpty() } ?: c.correctedMlhfm }
+        get() = editedMlhfm ?: startingMlhfm ?: correctedMlhfm
 
     /** The curve the page shows as the one to write. */
     val shownMlhfm: Map3d? get() = effectiveMlhfm ?: mlhfmPair?.second
@@ -158,6 +165,7 @@ data class MafUiState(
 class MafViewModel(
     private val session: CarSession,
     writes: MlhfmWrites = MlhfmWrites(),
+    private val typed: MafTypedCells = MafTypedCells(),
 ) : Closeable {
     private val viewModelScope = CoroutineScope(
         SupervisorJob(session.scope.coroutineContext[Job]) + session.dispatchers.default
@@ -182,6 +190,10 @@ class MafViewModel(
     private var afrLoadJob: Job? = null
     private var lastLogSignature: String? = null
     private var lastAfrSignature: String? = null
+    private var submitted: SubmittedEdits? = null
+
+    /** The hand edits a write took into the draft; they are no longer pending once it is read back. */
+    private class SubmittedEdits(val commit: Long, val mlhfm: Map3d?, val kfkhfm: CellEdits?)
 
     init {
         applyInputs()
@@ -219,6 +231,10 @@ class MafViewModel(
         val closedSettings = session.settings.loadClosedLoopSettings()
         val offset = mafHousing.offset(mlhfm, housing, closedSettings.mlofsKgH)
         val starting = mafHousing.starting(mlhfm, housing, offset)
+        val readBack = submitted?.takeIf {
+            !calibration.isRereadPending && !calibration.isReading && calibration.readCommit >= it.commit
+        }
+        if (readBack != null) submitted = null
         _uiState.update { state ->
             state.copy(
                 hasMlhfmCapability = hasCapability,
@@ -233,7 +249,8 @@ class MafViewModel(
                 housing = housing,
                 startingMlhfm = starting,
                 // What was typed over a starting curve belongs to the housings it was made for.
-                editedMlhfm = state.editedMlhfm.takeIf { state.startingMlhfm == starting },
+                editedMlhfm = state.editedMlhfm.takeIf { state.startingMlhfm == starting && it !== readBack?.mlhfm },
+                kfkhfmEdits = state.kfkhfmEdits.takeIf { it !== readBack?.kfkhfm },
                 rereadPending = mafHousing.rereadPending(calibration, housing),
                 closedSettings = closedSettings,
                 openSettings = session.settings.loadOpenLoopSettings(),
@@ -362,19 +379,31 @@ class MafViewModel(
     }
 
     private fun MafUiState.withProposal(): MafUiState {
-        val curve = effectiveMlhfm
         val made = calculation
         val definition = mlhfmPair?.first
         val base = made?.inputs?.baseCurve
         val correction = made?.correction
-        if (curve == null || definition == null || base == null || correction == null || startingMlhfm != null) {
-            return copy(proposal = MafMapProposal())
+        if (definition == null || base == null || correction == null || startingMlhfm != null) {
+            return copy(correctedMlhfm = null, proposal = MafMapProposal())
         }
+        val source = source()
+        val fit = correction.fitMlhfm.takeIf { it.yAxis.isNotEmpty() } ?: correction.correctedMlhfm
+        val corrected = typed.keep(source, definition, mlhfmPair.second, fit)
+        val curve = editedMlhfm ?: corrected
         return copy(
+            correctedMlhfm = corrected,
             proposal = proposeMafMaps(
                 session.binWriter, tables, definition, base, made.inputs.baseKfkhfm, curve, correction.closed,
-                listOf(closedData) + me7Logs.map { it.data }, correction.mlofsKgH,
-            )
+                listOf(closedData) + me7Logs.map { it.data }, correction.mlofsKgH, typed, source,
+            ),
+        )
+    }
+
+    /** What the proposal shown is worked out from; null without a draft, which holds nothing written yet. */
+    private fun MafUiState.source(): MafProposalSource? {
+        val draft = (session.binWriter.resolveWriteTarget() as? WriteTarget.ToDraft)?.draft ?: return null
+        return MafProposalSource(
+            draft, logFiles, widebandFiles, closedSettings, openSettings, manualOffsets, housing.onCarMm,
         )
     }
 
@@ -393,6 +422,7 @@ class MafViewModel(
             session.settings.mlhfmHousingByCurve.value.hashCode()
         if (key == lastLogSignature) return
         lastLogSignature = key
+        change { it.copy(logFiles = logs.mapTo(HashSet()) { log -> MafProposalSource.file(log.file) }) }
 
         logLoadJob?.cancel()
         val definition = state.mlhfmPair?.first
@@ -458,7 +488,7 @@ class MafViewModel(
         if (signature == lastAfrSignature) return
         lastAfrSignature = signature
         afrLoadJob?.cancel()
-        change { it.copy(afrProblem = null) }
+        change { it.copy(afrProblem = null, widebandFiles = files.mapTo(HashSet(), MafProposalSource::file)) }
         if (files.isEmpty()) {
             session.logs.clearWidebandLogs()
             return
@@ -620,8 +650,44 @@ class MafViewModel(
             edit = null,
             succeeded = { it == BinWriteOutcome.Success },
         ) { session.binWriter.writeBatchToDraft(batch, asked = asked) }
+        if (outcome == BinWriteOutcome.Success) remember(state)
         change { it.copy(writeOutcome = outcome, rereadPending = mafHousing.rereadPending(it.calibration, it.housing)) }
+        // The BIN may have been read back while the edits were being remembered.
+        if (outcome == BinWriteOutcome.Success) applyInputs()
         return outcome
+    }
+
+    /** Keeps what was typed into the maps just written from [state], by the value each cell took. */
+    private fun remember(state: MafUiState) = synchronized(lock) {
+        submitted = SubmittedEdits(session.binWriter.commitCount.value, state.editedMlhfm, state.kfkhfmEdits)
+        val source = state.source() ?: return@synchronized
+        val cells = buildList {
+            val curve = state.editedMlhfm
+            val mlhfm = state.mlhfmPair
+            val before = state.correctedMlhfm ?: state.startingMlhfm ?: mlhfm?.second
+            if (curve != null && mlhfm != null && before != null) {
+                val axis = mlhfm.first.zAxis
+                curve.zAxis.indices.forEach { row ->
+                    val stored = session.binWriter.storedValue(axis, curve.zAxis[row][0])
+                    if (stored != session.binWriter.storedValue(axis, before.zAxis[row][0])) {
+                        add(MafTypedCell(axis.address, row, 0, stored))
+                    }
+                }
+            }
+            val edits = state.kfkhfmEdits
+            val shown = state.shownKfkhfm
+            val axis = state.tables.kfkhfm?.first?.zAxis
+            if (edits != null && shown != null && axis != null) {
+                shown.zAxis.forEachIndexed { row, values ->
+                    values.forEachIndexed { column, value ->
+                        if (edits.isTyped(row, column)) {
+                            add(MafTypedCell(axis.address, row, column, session.binWriter.storedValue(axis, value)))
+                        }
+                    }
+                }
+            }
+        }
+        typed.written(source, cells)
     }
 
     override fun close() {
