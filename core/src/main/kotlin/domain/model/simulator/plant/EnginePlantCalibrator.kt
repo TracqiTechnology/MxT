@@ -87,6 +87,8 @@ object EnginePlantCalibrator {
             }
         }
 
+        fun loggedRange(values: List<Double>): ClosedFloatingPointRange<Double>? =
+            values.minOrNull()?.let { it..values.max() }
         val summary = PlantCalibrationSummary(
             totalSamples = samples.size,
             wotSamples = wotSamples.size,
@@ -104,7 +106,10 @@ object EnginePlantCalibrator {
             warnings = warnings,
             notes = notes,
             refEthanolPct = refEthanolPct,
-            measuredLambdaSamples = measuredWot
+            measuredLambdaSamples = measuredWot,
+            loggedIatRangeC = loggedRange(wotSamples.filter { it.iatLogged }.map { it.iatC }.filter { it.isFinite() && it in -20.0..110.0 }),
+            loggedBaroRangeMbar = loggedRange(wotSamples.map { it.baroMbar }.filter { it.isFinite() && it in 600.0..1150.0 }),
+            loggedGears = pulls.map { it.gear }.filter { it in 1..7 }.toSet()
         )
 
         return EnginePlantModel(
@@ -357,7 +362,8 @@ object EnginePlantCalibrator {
             openThrottlePressureRatio = openThrottlePressureRatio(wotSamples),
             camAngleByRpm = camAngleByRpm,
             camFactorByRpm = byRpm(wotSamples) { it.camFactor },
-            knockFallbackByRpm = knockFallbackShares(wotSamples)
+            knockFallbackByRpm = knockFallbackShares(wotSamples),
+            observedVeByRpm = veObserved
         )
         var sqErr = 0.0
         var n = 0
@@ -467,6 +473,7 @@ object EnginePlantCalibrator {
             (wotWithClFlagCount >= 10 && wotClosedLoopCount.toDouble() / wotWithClFlagCount > 0.5)
 
         val globalMedian = medianOrNull(obs.map { it.trimFactor }) ?: 1.0
+        val observedCells = Array(FUEL_RPM_GRID.size) { BooleanArray(FUEL_LOAD_GRID.size) }
         val trimGrid = Array(FUEL_RPM_GRID.size) { r ->
             DoubleArray(FUEL_LOAD_GRID.size) { l ->
                 val rpmBin = FUEL_RPM_GRID[r]
@@ -481,7 +488,8 @@ object EnginePlantCalibrator {
                     sw += w
                     st += w * o.trimFactor
                 }
-                if (sw > 0.25) (st / sw).coerceIn(0.70, 1.40) else globalMedian
+                observedCells[r][l] = sw > 0.25
+                if (observedCells[r][l]) (st / sw).coerceIn(0.70, 1.40) else globalMedian
             }
         }
 
@@ -519,7 +527,8 @@ object EnginePlantCalibrator {
             pfiShareByRpm = pfiShareByRpm,
             refBatteryVolts = refVBat,
             refEthanolPct = refEth,
-            exhaustTempGrid = fitExhaustTemperature(samples)
+            exhaustTempGrid = fitExhaustTemperature(samples),
+            observedFuelCells = observedCells
         )
     }
 

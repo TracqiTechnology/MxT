@@ -55,7 +55,10 @@ data class PlantCalibrationSummary(
     /** Median logged ethanol content (%) when present in logs (e.g. DS1 `ethanolpercent`). */
     val refEthanolPct: Double? = null,
     /** Full-throttle rows with a measured lambda. */
-    val measuredLambdaSamples: Int = 0
+    val measuredLambdaSamples: Int = 0,
+    val loggedIatRangeC: ClosedFloatingPointRange<Double>? = null,
+    val loggedBaroRangeMbar: ClosedFloatingPointRange<Double>? = null,
+    val loggedGears: Set<Int> = emptySet()
 )
 
 /** The car's turbo: [dynamics] fitted on its full-pedal pulls. */
@@ -107,8 +110,12 @@ data class AirflowPlantModel(
     val camAngleByRpm: DoubleArray? = null,
     val camFactorByRpm: DoubleArray? = null,
     /** Share of the rows near each grid speed under the knock fallback; null where no row is. */
-    val knockFallbackByRpm: DoubleArray? = null
+    val knockFallbackByRpm: DoubleArray? = null,
+    val observedVeByRpm: BooleanArray? = null
 ) {
+    fun wasAirflowLoggedAt(rpm: Double): Boolean =
+        gridIndexOf(rpmGrid, rpm)?.let { observedVeByRpm?.getOrNull(it) } == true
+
     /** The intake cam angle (°KW) the logs show at [rpm], or null. */
     fun camAngleAt(rpm: Double): Double? = camAngleByRpm?.let { interpolateGrid(rpmGrid, it, rpm) }
 
@@ -230,8 +237,16 @@ data class FuelingPlantModel(
     /** Baseline logged ethanol content (%) used for What-If flex-fuel stoichiometry scaling. */
     val refEthanolPct: Double = 10.0,
     /** The logged exhaust temperature (°C) over the two grids; null when no log has one. */
-    val exhaustTempGrid: Array<DoubleArray>? = null
+    val exhaustTempGrid: Array<DoubleArray>? = null,
+    val observedFuelCells: Array<BooleanArray>? = null
 ) {
+    fun wasFuelingLoggedAt(rpm: Double, loadPct: Double): Boolean {
+        val row = gridIndexOf(rpmGrid, rpm) ?: return false
+        val col = loadGrid.indices.minByOrNull { abs(loadGrid[it] - loadPct) } ?: return false
+        if (loadPct < loadGrid.first() || loadPct > loadGrid.last()) return false
+        return observedFuelCells?.getOrNull(row)?.getOrNull(col) == true
+    }
+
     /** The exhaust temperature (°C) at `(rpm, loadPct)`: the car's logged one, or the estimate where no log has it. */
     fun exhaustTemperatureAt(rpm: Double, loadPct: Double): Double =
         exhaustTempGrid?.let { lookup2d(rpmGrid, loadGrid, it, rpm, loadPct) }
@@ -503,7 +518,8 @@ data class KnockRiskAssessment(
     val level: KnockRiskLevel,
     val reason: String,
     /** Largest retard to expect there, from the car's pulls; null when too few went near. */
-    val expectedRetardDeg: Double? = null
+    val expectedRetardDeg: Double? = null,
+    val beyondLogs: Boolean = false
 )
 
 /**
@@ -576,7 +592,8 @@ data class KnockEnvelopeModel(
             loggedSampleCount = cell.sampleCount,
             level = level,
             reason = reason,
-            expectedRetardDeg = expected?.retardDeg
+            expectedRetardDeg = expected?.retardDeg,
+            beyondLogs = expected == null || expected.untried
         )
     }
 

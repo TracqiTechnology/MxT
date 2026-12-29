@@ -814,6 +814,16 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                 // ── R2 Step 16: Simulate (Digital Twin: Stock R0 vs 900 HP R2 calibrated on DS1 logs!) ─
                 openSection("Simulate")
                 waitUntil(timeoutMillis = 60_000L) { exists("sim-kpi-boost") }
+                // The list names each map by its title in the definition, the value of its change in brackets after it.
+                // Injectors writes a constant per map switch and fuel, so those are found by their address in the file.
+                val builtMaps = listOf(
+                    CalibrationMapSlot.KFMIOP, CalibrationMapSlot.KFMIRL, CalibrationMapSlot.KFZW,
+                    CalibrationMapSlot.KFLDRL, CalibrationMapSlot.KFLDIMX
+                )
+                val builtConstants = listOf(Med17Injectors.PORT, Med17Injectors.DIRECT)
+                    .flatMap { slots -> (0..9).flatMap { listOf(slots.gasoline(it), slots.ethanol(it)) } }
+                fun listed(slot: CalibrationMapSlot) =
+                    "${assertNotNull(projectFixture!!.findMap(slot), "$slot is not in the definition").first.tableName} ("
                 // Switch Base BIN picker to Stock R0 so we compare full Stock R0 -> 900 HP R2!
                 click("sim-base-picker")
                 // The logs line under the bar also opens a dialog and names a revision: pick the menu item, not it.
@@ -821,15 +831,21 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                 waitForIdle()
                 waitUntil(timeoutMillis = 60_000L) {
                     exists("sim-plant-status") && textUnder("sim-plant-status").contains("Boost RMSE") &&
-                        exists("sim-changed-maps") && textUnder("sim-changed-maps").contains("KFMIOP")
+                        exists("sim-changed-maps") && listed(CalibrationMapSlot.KFMIOP) in textUnder("sim-changed-maps")
                 }
                 val plantBadge = textUnder("sim-plant-status")
                 assertTrue(plantBadge.contains("Boost RMSE"), "Simulate must calibrate from R0 DS1 logs, got: $plantBadge")
                 val changedMapsText = textUnder("sim-changed-maps")
-                for (expectedMap in listOf("KRKTE_PFI", "KRKTE_GDI", "KFMIOP", "KFMIRL", "KFZW", "KFLDRL", "KFLDIMX")) {
+                // The definition is private: a message names the map by its slot or address, never by its title.
+                for (slot in builtMaps) {
+                    assertTrue(listed(slot) in changedMapsText, "Simulate diff must detect the $slot change in 900 HP R2 build")
+                }
+                for (address in builtConstants) {
+                    val titles = projectFixture!!.defs.filter { it.zAxis.address == address }.map { it.tableName }
+                    assertTrue(titles.isNotEmpty(), "no definition at 0x${address.toString(16)}")
                     assertTrue(
-                        changedMapsText.contains(expectedMap),
-                        "Simulate diff must detect $expectedMap change in 900 HP R2 build, got: $changedMapsText"
+                        titles.all { "$it (" in changedMapsText },
+                        "Simulate diff must detect the injector constant at 0x${address.toString(16)} in 900 HP R2 build"
                     )
                 }
                 assertChartHasData("sim-chart-boost")
