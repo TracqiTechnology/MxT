@@ -57,6 +57,7 @@ internal object AgentSimulationAndExportService {
                 require(engine.tableDefs.isNotEmpty() && engine.activeBinFile != null) {
                     "Load an ECU BIN + definition before running the 50 Hz plant simulator."
                 }
+                engine.rereadCar()
                 val cmp = engine.simulationGateway.runComparison(plantRequest(engine, args))
                 val reasons = engine.withheldMaps.associate { it.name to it.reason }
                 val baseCoverage = cmp.baseCoverage.withReasons(reasons)
@@ -75,7 +76,7 @@ internal object AgentSimulationAndExportService {
                         put("pull_time_delta_sec", num(cmp.candidateResult.metrics.pullTimeSec - cmp.baseResult.metrics.pullTimeSec, 3))
                         put("mean_boost_err_delta_mbar", num(cmp.candidateResult.metrics.meanAbsBoostErrorMbar - cmp.baseResult.metrics.meanAbsBoostErrorMbar, 1))
                         put("high_knock_steps_delta", cmp.candidateResult.metrics.highKnockRiskSteps - cmp.baseResult.metrics.highKnockRiskSteps)
-                        put("worst_lean_lambda_error", num(cmp.candidateResult.metrics.worstLeanLambdaError - cmp.baseResult.metrics.worstLeanLambdaError, 3))
+                        put("worst_lean_lambda_error_delta", num(cmp.candidateResult.metrics.worstLeanLambdaError - cmp.baseResult.metrics.worstLeanLambdaError, 3))
                     }
                     put("highlights", JsonArray(cmp.highlights.map { JsonPrimitive(it) }))
                     put("calibration_warnings", JsonArray(cmp.plant.summary.warnings.map { JsonPrimitive(it) }))
@@ -96,6 +97,7 @@ internal object AgentSimulationAndExportService {
                 val baro = args.dbl("baro_mbar") ?: 1013.0
                 val iat = args.dbl("iat_c") ?: 25.0
                 val gear = args.int("gear") ?: 3
+                engine.rereadCar()
                 val ecuModule = engine.ecuModule
                 val bin = engine.activeBinFile
                 val snap = engine.simulationGateway.calibrationOf(
@@ -232,6 +234,7 @@ internal object AgentSimulationAndExportService {
             }
 
             "dyno_csv" -> {
+                engine.rereadCar()
                 val pulls = engine.loadedLogTables.flatMap { t ->
                     VirtualDynoCalculator.segmentAndAnalyzePulls(t, engine.dynoProfile, engine.pullFilter, engine.etRanges)
                 }

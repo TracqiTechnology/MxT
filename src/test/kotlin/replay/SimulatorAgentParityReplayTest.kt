@@ -8,6 +8,7 @@ import data.project.CarContext
 import data.project.CarDefinitions
 import data.project.ProjectStore
 import di.MxTKoin
+import domain.model.logplotter.VehicleDynoProfile
 import domain.model.simulator.plant.BinComparisonResult
 import domain.port.CarLogLibraryRepository
 import domain.port.SimulationLogRef
@@ -42,10 +43,11 @@ class SimulatorAgentParityReplayTest : ReplayTestBase() {
 
     private class Car3(val root: File, val id: String)
 
-    private fun car(dir: File, displacement: Double): Car3 {
-        val root = File(dir, "store-$displacement")
+    private fun car(dir: File, displacement: Double, savedDyno: Boolean = true): Car3 {
+        val id = "$displacement-$savedDyno"
+        val root = File(dir, "store-$id")
         val store = ProjectStore(root)
-        fun copy(path: String, name: String = File(path).name) = ReplayFixtures.file(path).copyTo(File(dir, "$displacement-$name"))
+        fun copy(path: String, name: String = File(path).name) = ReplayFixtures.file(path).copyTo(File(dir, "$id-$name"))
 
         val bundled = ProfileCatalog.loadBundledProfiles().single { it.name == "Audi B5 S4 2.7T — MBox" }
         val profile = bundled.copy(primaryFueling = bundled.primaryFueling.copy(displacement = displacement))
@@ -57,7 +59,7 @@ class SimulatorAgentParityReplayTest : ReplayTestBase() {
             profileSource = Car.USER_PROFILE,
         )
         // Rev. 1: LDRXN at 120 % at every rpm (raw 5120), and the desired idle speed, which the simulator does not read.
-        val low = File(dir, "$displacement-low.bin").apply {
+        val low = File(dir, "$id-low.bin").apply {
             writeBytes(stock.readBytes().also { bytes ->
                 for (cell in 0 until 16) {
                     bytes[0x1DCF4 + 2 * cell] = 0x00
@@ -72,7 +74,13 @@ class SimulatorAgentParityReplayTest : ReplayTestBase() {
                 workingBin = store.revisionBin(car.id, 1).absolutePath,
                 activeRevision = 1,
                 revisions = saved.revisions.map { it.copy(onTheCar = it.number == 0) },
-                setup = saved.setup.copy(feedForward = true),
+                // Heavier and longer geared than the S4's preset, which a side that leaves the saved settings out takes.
+                setup = saved.setup.copy(
+                    feedForward = true,
+                    dynoProfile = VehicleDynoProfile.B5_S4
+                        .copy(curbWeightKg = 2400.0, finalDriveRatio = 3.2)
+                        .takeIf { savedDyno },
+                ),
             )
         }
         ReplayFixtures.file("example/me7/logs/me7/log_typical_20181230_101420.csv")
@@ -136,6 +144,8 @@ class SimulatorAgentParityReplayTest : ReplayTestBase() {
             same("mean_stft_pct", result.metrics.meanStftPct, 2)
             same("predicted_lambda_at_peak_hp", result.steps.maxBy { it.powerHp }.predictedLambda, 3)
         }
+        val lean = page.candidateResult.metrics.worstLeanLambdaError - page.baseResult.metrics.worstLeanLambdaError
+        assertEquals(lean, answer.figure("delta", "worst_lean_lambda_error_delta"), 0.0005 + 1e-9)
         assertEquals(page.plant.summary.totalSamples, answer.getValue("calibrated_from_samples").jsonPrimitive.double.toInt())
         val changed = page.mapChanges.map { it.mapName }
         assertEquals(changed.toSet(), answer.getValue("map_changes").jsonArray.map { it.jsonObject.getValue("map").jsonPrimitive.content }.toSet())
@@ -161,5 +171,8 @@ class SimulatorAgentParityReplayTest : ReplayTestBase() {
         assertSameFigures(page, answer)
         // The same car at the bundled profile's 2.7 L gives other figures, so the two cannot agree on the default.
         assertNotEquals(agent(car(dir, 2.7), logs = false).figure("base", "peak_hp"), answer.figure("base", "peak_hp"))
+        // Nor can they agree on the preset: the same car with no settings saved pulls in another time.
+        val preset = agent(car(dir, 3.1, savedDyno = false), logs = false)
+        assertNotEquals(preset.figure("base", "pull_time_sec"), answer.figure("base", "pull_time_sec"))
     }
 }

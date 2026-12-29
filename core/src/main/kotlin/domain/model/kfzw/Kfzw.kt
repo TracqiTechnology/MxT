@@ -115,15 +115,15 @@ object Kfzw {
 
             val oldTop = xAxisOld[oldLen - 1]
             // Pass 1: Clamp breakpoints at or above minLoadPct to flat-top base curve and floor
-            // to the quantization grid so signed truncation toward zero in BinWriter never advances
-            // timing upward on writeback. Also floor a negative boundary column straddling minLoadPct.
+            // to the quantization grid so quantization in BinWriter never advances
+            // timing upward on writeback. Also floor any boundary column straddling minLoadPct.
             for (c in 0 until newLen) {
                 val xq = xAxisNew[c]
                 if (!xq.isFinite() || !outRow[c].isFinite()) continue
                 if (xq >= minLoadPct) {
                     val baseVal = evalPiecewiseFlatTop(xAxisOld, oldRow, oldLen, xq)
                     outRow[c] = floorToGrid(minOf(outRow[c], baseVal))
-                } else if (c + 1 < newLen && xAxisNew[c + 1].isFinite() && xAxisNew[c + 1] >= minLoadPct && outRow[c] < 0.0) {
+                } else if (c + 1 < newLen && xAxisNew[c + 1].isFinite() && xAxisNew[c + 1] >= minLoadPct) {
                     outRow[c] = floorToGrid(outRow[c])
                 }
             }

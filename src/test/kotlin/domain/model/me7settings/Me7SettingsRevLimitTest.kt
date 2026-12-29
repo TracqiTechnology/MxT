@@ -287,10 +287,10 @@ class Me7SettingsRevLimitTest {
         assertTrue(assertNotNull(refusal(RevLimitEdits(rev = 17000.0))).startsWith("NMAX"))
         assertTrue(assertNotNull(refusal(RevLimitEdits(fuelCutAbove = Double.NaN))).startsWith("DNMAXH"))
         assertEquals("Launch at must be below the rev limit", refusal(RevLimitEdits(launch = true, launchAt = 6800.0)))
-        // Below the limit as typed, at it once stored in 0.25 rpm steps.
+        // Below the limit as typed, at it once stored in 0.25 rpm steps (both round to 6800.0).
         assertEquals(
             "Launch at must be below the rev limit",
-            refusal(RevLimitEdits(rev = 6800.2, launch = true, launchAt = 6800.1)),
+            refusal(RevLimitEdits(rev = 6800.1, launch = true, launchAt = 6800.05)),
         )
         assertNotNull(refusal(RevLimitEdits(cutBy = CutBy.IGNITION, rev = 3000.0)))
         assertTrue(Me7SettingsFixture.STOCK.readBytes().contentEquals(bin.readBytes()))

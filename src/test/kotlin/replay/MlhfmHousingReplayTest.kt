@@ -25,7 +25,7 @@ import support.WorkGate
  * band, on the public 06A906018CG file.
  *
  * MLHFM is 256 little-endian 16-bit values at 0x7554, 0.125 X - 200 kg/h. Row 128 holds 92 0a: 2706, 138.25 kg/h.
- * For 70 mm that is 138.25 × (70/62)² = 176.229 kg/h, stored truncated as 3009 (c1 0b): 176.125 kg/h.
+ * For 70 mm that is 138.25 × (70/62)² = 176.229 kg/h, stored rounded to nearest as 3010 (c2 0b): 176.25 kg/h.
  */
 @OptIn(ExperimentalTestApi::class)
 class MlhfmHousingReplayTest : ProjectReplayTest() {
@@ -110,7 +110,7 @@ class MlhfmHousingReplayTest : ProjectReplayTest() {
 
         val draftBin = fixture.workspace.state.value.openDraft!!.binFile
         val written = draftBin.readBytes()
-        assertContentEquals(byteArrayOf(0xc1.toByte(), 0x0b), written.copyOfRange(row128, row128 + 2))
+        assertContentEquals(byteArrayOf(0xc2.toByte(), 0x0b), written.copyOfRange(row128, row128 + 2))
         assertContentEquals(stock.copyOfRange(0, curve.first), written.copyOfRange(0, curve.first))
         assertContentEquals(stock.copyOfRange(curve.last + 1, stock.size), written.copyOfRange(curve.last + 1, written.size))
         assertContentEquals(stock, opened.r0Bin!!.readBytes(), "R0 is never written")
@@ -177,7 +177,7 @@ class MlhfmHousingReplayTest : ProjectReplayTest() {
                     waitForIdle()
                 }
                 written = draftBin.readBytes()
-                assertContentEquals(byteArrayOf(0xc1.toByte(), 0x0b), written.copyOfRange(row128, row128 + 2))
+                assertContentEquals(byteArrayOf(0xc2.toByte(), 0x0b), written.copyOfRange(row128, row128 + 2))
                 awaitRefusal("maf-write-band", "Reading the BIN…")
 
                 openSection("Setup")
@@ -197,9 +197,9 @@ class MlhfmHousingReplayTest : ProjectReplayTest() {
 
                 gate.release()
                 gate.awaitQuiescent()
-                // The curve read is the 70 mm one, 176.125 at row 128; for 82 mm it is that × (82/70)².
-                awaitCell("original", 176.125)
-                awaitCell("calculated", 176.125 * 6724.0 / 4900.0)
+                // The curve read is the 70 mm one, 176.25 at row 128; for 82 mm it is that × (82/70)².
+                awaitCell("original", 176.25)
+                awaitCell("calculated", 176.25 * 6724.0 / 4900.0)
                 assertTrue(isBandWriteEnabled("maf-write-band"))
             } finally {
                 gate.release()
@@ -325,7 +325,7 @@ class MlhfmHousingReplayTest : ProjectReplayTest() {
         }
 
         val draftBin = fixture.workspace.state.value.openDraft!!.binFile
-        assertContentEquals(byteArrayOf(0xc1.toByte(), 0x0b), draftBin.readBytes().copyOfRange(row128, row128 + 2))
+        assertContentEquals(byteArrayOf(0xc2.toByte(), 0x0b), draftBin.readBytes().copyOfRange(row128, row128 + 2))
         assertContentEquals(stock, bin.readBytes())
         assertContentEquals(stock, opened.r0Bin!!.readBytes())
 
@@ -334,6 +334,6 @@ class MlhfmHousingReplayTest : ProjectReplayTest() {
             mafPage()
             awaitWritten()
         }
-        assertContentEquals(byteArrayOf(0xc1.toByte(), 0x0b), draftBin.readBytes().copyOfRange(row128, row128 + 2))
+        assertContentEquals(byteArrayOf(0xc2.toByte(), 0x0b), draftBin.readBytes().copyOfRange(row128, row128 + 2))
     }
 }

@@ -77,6 +77,7 @@ import domain.port.CalibrationMapSlot
 import domain.port.CalibrationRepository
 import domain.port.CalibrationState
 import domain.port.CarLogLibraryRepository
+import domain.model.logplotter.VehicleDynoProfile
 import domain.port.CarSettingsRepository
 import domain.port.ClosedLoopFilterSettings
 import domain.port.ClosedLoopLogOutcome
@@ -405,6 +406,12 @@ class FakeCarSettingsRepository(
     initialFeedForward: Boolean = false,
     initialHardware: CarHardware = CarHardware(),
 ) : CarSettingsRepository {
+
+    private val _dynoProfile = MutableStateFlow<VehicleDynoProfile?>(null)
+    override val dynoProfile: StateFlow<VehicleDynoProfile?> = _dynoProfile.asStateFlow()
+    override fun saveDynoProfile(profile: VehicleDynoProfile) {
+        _dynoProfile.value = profile
+    }
 
     private val _hardware = MutableStateFlow(initialHardware)
     override val hardware: StateFlow<CarHardware> = _hardware.asStateFlow()

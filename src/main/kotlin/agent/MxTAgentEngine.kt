@@ -3,6 +3,7 @@ package agent
 import agent.AgentJson.errorObj
 import agent.AgentJson.num
 import agent.AgentJson.okObj
+import data.project.dynoProfileInForce
 import data.adapter.FileBinWriteGateway
 import data.adapter.PlantSimulationGateway
 import data.contract.LogHeaderConfig
@@ -149,8 +150,25 @@ class MxTAgentEngine(
     internal var cachedMe7LogMap: Map<Me7LogFileContract.Header, List<Double>>? = null
     internal var cachedMed17LogMap: Map<data.contract.Med17LogFileContract.Header, List<Double>>? = null
 
-    /** Virtual Dyno profile & custom ET specs (persisted across turns in the session). */
-    internal var dynoProfile: VehicleDynoProfile = VehicleDynoProfile.B5_S4
+    /**
+     * The Virtual Dyno profile: with a car open, the one saved with it, else its preset, and setting it saves it
+     * to the car. Without a car it lasts for the session.
+     */
+    internal var dynoProfile: VehicleDynoProfile
+        get() = activeCar()?.dynoProfileInForce ?: sessionDynoProfile
+        set(value) {
+            val car = activeCar()
+            if (car == null) sessionDynoProfile = value
+            else store.updateCar(car.id) { it.copy(setup = it.setup.copy(dynoProfile = value)) }
+        }
+    private var sessionDynoProfile: VehicleDynoProfile = VehicleDynoProfile.B5_S4
+
+    /** Reads the store again, for what the app or another session saved since the car was opened. */
+    internal fun rereadCar() {
+        if (activeCarId != null) store.reload()
+    }
+
+    /** Custom ET specs and pull filter (persisted across turns in the session). */
     internal var pullFilter: PullFilterConfig = PullFilterConfig()
     internal var etRanges: MutableList<EtRangeSpec> = EtRangeSpec.DEFAULTS.toMutableList()
 
@@ -204,6 +222,7 @@ class MxTAgentEngine(
     }
 
     fun status(): JsonObject = okObj {
+        rereadCar()
         val car = activeCarId?.let { id -> store.cars.value.firstOrNull { it.id == id } }
         put("platform", platform.name)
         put("hack_5120", hack5120)

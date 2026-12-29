@@ -53,16 +53,16 @@ class LoadRequestCalculatorTest {
         val proposal = propose(boost(3000.0, 987.0))
 
         assertEquals(166.745, ldrxn(proposal, 3000.0), 0.02)
-        // 15 % below what LDRXN will hold, raw 7114 x 0.023438 = 166.738 %: 141.727 %, stored as raw 6046.
-        assertEquals(141.706, knock(proposal, 3000.0), 0.001)
+        // 15 % below what LDRXN will hold, raw 7114 x 0.023438 = 166.738 %: 141.727 %, stored as raw 6047.
+        assertEquals(141.730, knock(proposal, 3000.0), 0.001)
 
         val written = File.createTempFile("mxt-boost-", ".bin").apply { deleteOnExit() }
         bin.copyTo(written, overwrite = true)
         BinWriter.writeBatch(written, proposal.writes)
         val bytes = written.readBytes()
-        // Raw 7114 and 6046, least significant byte first, at the eighth cell of each curve.
+        // Raw 7114 and 6047, least significant byte first, at the eighth cell of each curve.
         assertContentEquals(byteArrayOf(0xCA.toByte(), 0x1B), bytes.copyOfRange(0x1DD02, 0x1DD04))
-        assertContentEquals(byteArrayOf(0x9E.toByte(), 0x17), bytes.copyOfRange(0x1DD44, 0x1DD46))
+        assertContentEquals(byteArrayOf(0x9F.toByte(), 0x17), bytes.copyOfRange(0x1DD44, 0x1DD46))
         val before = bin.readBytes()
         assertContentEquals(before.copyOfRange(0x1DCF4, 0x1DD02), bytes.copyOfRange(0x1DCF4, 0x1DD02))
         assertContentEquals(before.copyOfRange(0x1DD04, 0x1DD14), bytes.copyOfRange(0x1DD04, 0x1DD14))

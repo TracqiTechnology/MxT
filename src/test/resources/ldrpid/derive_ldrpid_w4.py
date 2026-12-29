@@ -16,8 +16,8 @@ Rules, from the Funktionsrahmen (LDRPID, APP 1. and APP 5.; MED17.1.62 EA855 EVO
   * A row can be linearized only where boost rises with duty: two or more measured duty cells, each
     mean above the one before. Every other row keeps the BIN's.
   * KFLDIMX's load axis spans the linearized boost of the computed rows, rounded out to 100 hPa and
-    kept inside the BIN's own axis, in equal steps; a stored word drops the fraction the scale cannot
-    hold. A kept row is the BIN's row read at the new breakpoints the way the ECU looks it up
+    kept inside the BIN's own axis, in equal steps; a stored word rounds to the nearest count (#452).
+    A kept row is the BIN's row read at the new breakpoints the way the ECU looks it up
     (linear between breakpoints, held at the ends).
   * A computed KFLDIMX cell at x within the row's line is TV_last * (x - L0) / (L_last - L0).
 """
@@ -123,11 +123,8 @@ def shown(value):
 
 
 def word_of(value_in_words):
-    """The stored word of an exact value counted in words: the fraction is dropped."""
-    nearest_word = round(value_in_words)
-    if abs(value_in_words - nearest_word) < Fraction(1, 10 ** 6):
-        return int(nearest_word)
-    return math.floor(value_in_words)
+    """The stored word of an exact value counted in words: rounded to nearest (#452)."""
+    return int(round(value_in_words))
 
 
 def lookup(xs, row, x):
@@ -225,7 +222,25 @@ def derive(pair, files):
     # The ECU sees the breakpoints as stored: a map value belongs to the stored word.
     axis = [w * factor for w in axis_words]
     stored_x = [w * factor for w in imx_x_words]
-    kept_imx = {r: [word_of(lookup(stored_x, imx_words[r], x)) for x in axis] for r in range(16) if r not in after}
+    zf = imx["z"].factor
+
+    def lookup_ieee(row, x):
+        # Interpolate decoded IEEE-754 engineering values (matching BinParser/BinWriter), so exact
+        # half-count ties (e.g. 404E stock row 6 col 7: (50.83 + 56.585)/2 = 53.707499999999996
+        # -> 10741.499999999998 -> 10741) resolve identically to double arithmetic.
+        fx = float(x)
+        xs = [float(v) for v in stored_x]
+        if fx <= xs[0]:
+            return row[0]
+        if fx >= xs[-1]:
+            return row[-1]
+        upper = next(i for i, b in enumerate(xs) if b > fx)
+        lower = upper - 1
+        z0, z1 = row[lower] * zf, row[upper] * zf
+        z = z0 + (fx - xs[lower]) / (xs[upper] - xs[lower]) * (z1 - z0)
+        return int(round(z / zf))
+
+    kept_imx = {r: [lookup_ieee(imx_words[r], x) for x in axis] for r in range(16) if r not in after}
 
     # KFLDIMX cells of the computed rows whose line starts and ends on measured cells.
     literal_imx = []
@@ -235,7 +250,7 @@ def derive(pair, files):
             for c, x in enumerate(axis):
                 if low < float(x) < high:
                     duty = tv[-1] * (float(x) - low) / (high - low)
-                    literal_imx.append((r, c, int(math.floor(duty / 0.005))))
+                    literal_imx.append((r, c, int(round(duty / 0.005))))
 
     measured = []
     for r in data_rows:

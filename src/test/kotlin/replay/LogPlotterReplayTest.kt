@@ -50,6 +50,8 @@ import javax.imageio.ImageIO
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
 import support.runReplayUiTest
@@ -265,6 +267,41 @@ class LogPlotterReplayTest : ProjectReplayTest() {
             waitForIdle()
             awaitText("whp", timeoutMs = 10_000)
             click("plotter-setup-done")
+        }
+    }
+
+    @Test
+    fun `Dyno setup saves a field when it is left, keeps what is being typed, and reverts a refused value`() {
+        val root = tempDir("mxt-plotter-dyno-fields")
+        val car = openBlankS4Car(root, "Dyno Field Tester")
+        val fx = projectFixture!!
+        fun saved() = fx.store.cars.value.first { it.id == car.id }.setup.dynoProfile
+
+        runReplayUiTest(size = Size(1440f, 900f), testTimeout = 5.minutes) {
+            mountApp(NavigationState(), FakeFileChooser())
+            click("rail-sub-Plotter")
+            click("plotter-setup-toggle")
+            waitForTag("plotter-setup-drawer", timeoutMs = 10_000)
+            fun text(tag: String) =
+                onNodeWithTag(tag).fetchSemanticsNode().config[SemanticsProperties.EditableText].text
+            click("plotter-gears-edit")
+
+            // "1" is a ratio a car can have, so the field must not rewrite it as 1.000 while it is being typed.
+            onNodeWithTag("plotter-gear-ratio-3").performScrollTo().performTextReplacement("1")
+            waitForIdle()
+            assertEquals("1", text("plotter-gear-ratio-3"))
+            assertNull(saved(), "a half-typed number was saved")
+
+            onNodeWithTag("plotter-gear-ratio-3").performTextReplacement("12")
+            onNodeWithTag("plotter-curb-weight").performScrollTo().performTextReplacement("4300")
+            waitForIdle()
+            assertEquals("1.231", text("plotter-gear-ratio-3"))
+
+            // Closing the drawer finishes the field still being typed in.
+            click("plotter-setup-done")
+            waitForIdle()
+            assertEquals(4300.0, saved()!!.curbWeightLb, 0.5)
+            assertEquals(1.231, saved()!!.gearRatios[3])
         }
     }
 

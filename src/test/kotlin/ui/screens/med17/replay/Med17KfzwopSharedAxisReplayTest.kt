@@ -82,10 +82,10 @@ class Med17KfzwopSharedAxisReplayTest : ReplayTestBase() {
 
         // Hand derivation (stock bytes, linear interpolation in the last interval,
         // t = (210 − 190.0078125)/(220.0078125 − 190.0078125) = 19.9921875/30):
-        //  row 0:  12.75 + t × (12.0 − 12.75) = 12.2501953125 → /0.75 = 16.33… → truncate 16 → 12
-        //  row 15: 33.75 + t × (32.25 − 33.75) = 32.750390625 → 43.66… → 43 → 32.25
+        //  row 0:  12.75 + t × (12.0 − 12.75) = 12.2501953125 → /0.75 = 16.33… → round 16 → 12
+        //  row 15: 33.75 + t × (32.25 − 33.75) = 32.750390625 → 43.66… → round 44 → 33
         private const val ROW0_LAST_DISPLAY = "12"
-        private const val ROW15_LAST_DISPLAY = "32.25"
+        private const val ROW15_LAST_DISPLAY = "33"
     }
 
     private lateinit var stock: ByteArray

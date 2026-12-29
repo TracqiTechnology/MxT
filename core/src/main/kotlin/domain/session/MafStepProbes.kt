@@ -108,13 +108,6 @@ fun calculateMaf(
     return MafCorrection.combine(column, closed, open, closedSettings.mlofsKgH, openSettings.mlofsKgH)
 }
 
-/** The value [axis] holds nearest to [value]; [value] itself where it cannot hold it, so the write refuses it. */
-private fun BinWriteGateway.storedNearest(axis: AxisDefinition, value: Double): Double {
-    val half = storageStep(axis) / 2
-    val up = storedValue(axis, value + half)
-    return if (up == value + half) storedValue(axis, value) else up
-}
-
 /** The first value [axis] holds that is not below [value]; [value] itself where it cannot hold it. */
 private fun BinWriteGateway.storedUp(axis: AxisDefinition, value: Double): Double {
     val stored = storedValue(axis, value)
@@ -166,7 +159,7 @@ fun proposeMafMaps(
         val proposed = KfkhfmResidual.propose(
             map, recordedKfkhfm ?: map, closed?.samples.orEmpty(), recordedCurve, curve, mlofsKgH,
             CalibrationDefaults.MAF_KFKHFM_MIN_ROWS,
-        ) { writer.storedNearest(definition.zAxis, it) }
+        ) { writer.storedValue(definition.zAxis, it) }
         typed.keep(source, definition, map, proposed)
     }
     val kfmldmx = tables.kfmldmx?.let { (definition, map) ->

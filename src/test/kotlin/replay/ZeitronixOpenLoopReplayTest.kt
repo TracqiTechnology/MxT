@@ -198,7 +198,7 @@ class ZeitronixOpenLoopReplayTest : ReplayTestBase() {
                     val changedBins = mlhfmBefore.indices.count { kotlin.math.abs(mlhfmBefore[it] - afterWrite[it]) > 0.1 }
                     assertTrue(changedBins > 20, "Open Loop MLHFM write must update high-voltage MAF bins (changed=$changedBins)")
                     // derive_closedloop_expected.py, "as recorded": the re-clocked export measures the same pulls.
-                    for ((row, word) in mapOf(180 to 994, 200 to 1088, 300 to 3147, 375 to 5512, 400 to 6485)) {
+                    for ((row, word) in mapOf(180 to 994, 200 to 1088, 300 to 3147, 375 to 5512, 400 to 6486)) {
                         assertEquals(word * 0.1, afterWrite[row], 1e-6, "MLHFM kg/h of row $row")
                     }
                     // Independently re-parse from disk with BinParser.parseToList and verify exact match with live map.

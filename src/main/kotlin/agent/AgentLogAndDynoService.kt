@@ -248,7 +248,9 @@ internal object AgentLogAndDynoService {
     }
 
     fun dyno(engine: MxTAgentEngine, args: JsonObject): JsonObject {
-        applyDynoProfileArgs(engine, args)
+        engine.rereadCar()
+        val before = engine.dynoProfile
+        val profile = withDynoProfileArgs(before, args)
         applyCustomEtArgs(engine, args)
         applyPullFilterArgs(engine, args)
 
@@ -264,24 +266,38 @@ internal object AgentLogAndDynoService {
         } else {
             engine.loadedLogTables
         }
-        require(tables.isNotEmpty()) { "No logs loaded for Virtual Dyno. Load logs via mxt_logs or pass log_paths." }
-
-        val pulls = tables.flatMap { t ->
-            VirtualDynoCalculator.segmentAndAnalyzePulls(t, engine.dynoProfile, engine.pullFilter, engine.etRanges)
-        }
         val includeCurves = args.bool("include_curves", default = false)
         val units = if (args.str("units")?.equals("metric", ignoreCase = true) == true) PlotterUnits.METRIC else PlotterUnits.IMPERIAL
 
+        // Saved only now that every argument has been read, so that a refused call changes nothing. Without a car
+        // there is nothing on disk to protect, and the session keeps what was given.
+        val hasCar = engine.activeCar() != null
+        val keep = !hasCar || (inlinePaths.isEmpty() && args.bool("persist", default = true))
+        // Naming a preset is a choice to save even when the car already reads the same.
+        val kept = keep && (profile != before || presetNamed(args) != null)
+        if (kept) engine.dynoProfile = profile
+        require(tables.isNotEmpty()) {
+            "No logs loaded for Virtual Dyno. Load logs via mxt_logs or pass log_paths." + when {
+                !kept -> ""
+                hasCar -> " The dyno settings were saved with the car."
+                else -> " The dyno settings are kept for this session."
+            }
+        }
+
+        val pulls = tables.flatMap { t ->
+            VirtualDynoCalculator.segmentAndAnalyzePulls(t, profile, engine.pullFilter, engine.etRanges)
+        }
+
         return okObj {
             put("units", units.name)
-            put("correction_standard", engine.dynoProfile.correctionStandard.name)
-            put("require_logged_data_for_sae", engine.dynoProfile.requireLoggedDataForSae)
-            put("drivetrain_loss_pct", num(engine.dynoProfile.drivetrainLossPct, 1))
-            put("tire_size", engine.dynoProfile.tireSizeSpec)
-            put("tire_diameter_mm", num(engine.dynoProfile.tireDiameterMm, 1))
-            put("curb_weight_lb", num(engine.dynoProfile.curbWeightLb, 1))
-            put("drag_cd", num(engine.dynoProfile.dragCoefficientCd, 3))
-            put("final_drive_ratio", num(engine.dynoProfile.finalDriveRatio, 3))
+            put("correction_standard", profile.correctionStandard.name)
+            put("require_logged_data_for_sae", profile.requireLoggedDataForSae)
+            put("drivetrain_loss_pct", num(profile.drivetrainLossPct, 1))
+            put("tire_size", profile.tireSizeSpec)
+            put("tire_diameter_mm", num(profile.tireDiameterMm, 1))
+            put("curb_weight_lb", num(profile.curbWeightLb, 1))
+            put("drag_cd", num(profile.dragCoefficientCd, 3))
+            put("final_drive_ratio", num(profile.finalDriveRatio, 3))
             put("pulls_count", pulls.size)
             putJsonArray("pulls") {
                 for (p in pulls) {
@@ -350,7 +366,8 @@ internal object AgentLogAndDynoService {
     }
 
     fun aggregateSets(engine: MxTAgentEngine, args: JsonObject): JsonObject {
-        applyDynoProfileArgs(engine, args)
+        engine.rereadCar()
+        val profile = withDynoProfileArgs(engine.dynoProfile, args)
         applyCustomEtArgs(engine, args)
         applyPullFilterArgs(engine, args)
 
@@ -405,7 +422,7 @@ internal object AgentLogAndDynoService {
                 name = name,
                 colorIndex = idx,
                 tables = tables,
-                profile = engine.dynoProfile,
+                profile = profile,
                 filter = engine.pullFilter,
                 etRanges = engine.etRanges,
             )
@@ -418,9 +435,9 @@ internal object AgentLogAndDynoService {
         } else emptyList()
 
         return okObj {
-            put("correction_standard", engine.dynoProfile.correctionStandard.name)
-            put("require_logged_data_for_sae", engine.dynoProfile.requireLoggedDataForSae)
-            put("drivetrain_loss_pct", num(engine.dynoProfile.drivetrainLossPct, 1))
+            put("correction_standard", profile.correctionStandard.name)
+            put("require_logged_data_for_sae", profile.requireLoggedDataForSae)
+            put("drivetrain_loss_pct", num(profile.drivetrainLossPct, 1))
             putJsonArray("cohorts") {
                 for (c in results) {
                     addJsonObject {
@@ -488,16 +505,14 @@ internal object AgentLogAndDynoService {
         }
     }
 
-    private fun applyDynoProfileArgs(engine: MxTAgentEngine, args: JsonObject) {
-        args.str("vehicle_preset")?.let { pName ->
-            val found = VehicleDynoProfile.ALL_PRESETS.firstOrNull { it.name.contains(pName, ignoreCase = true) }
-            if (found != null) engine.dynoProfile = found.copy(
-                correctionStandard = engine.dynoProfile.correctionStandard,
-                requireLoggedDataForSae = engine.dynoProfile.requireLoggedDataForSae,
-                drivetrainLossPct = engine.dynoProfile.drivetrainLossPct,
-            )
-        }
-        var p = engine.dynoProfile
+    private fun presetNamed(args: JsonObject): VehicleDynoProfile? = args.str("vehicle_preset")?.let { name ->
+        VehicleDynoProfile.ALL_PRESETS.firstOrNull { it.name.contains(name, ignoreCase = true) }
+    }
+
+    /** [before] with the profile arguments of one call; throws, giving the reason, when no car has the result. */
+    private fun withDynoProfileArgs(before: VehicleDynoProfile, args: JsonObject): VehicleDynoProfile {
+        var p = before
+        presetNamed(args)?.let { p = before.withPreset(it) }
         args.dbl("curb_weight_lb")?.let { p = p.copy(curbWeightKg = it * VehicleDynoProfile.LB_TO_KG) }
         args.dbl("curb_weight_kg")?.let { p = p.copy(curbWeightKg = it) }
         args.dbl("occupant_lb")?.let { p = p.copy(occupantCargoKg = it * VehicleDynoProfile.LB_TO_KG) }
@@ -519,13 +534,13 @@ internal object AgentLogAndDynoService {
             for ((k, v) in gObj) {
                 val gearNum = k.removePrefix("G").removePrefix("g").toIntOrNull() ?: continue
                 val ratio = v.jsonPrimitive.doubleOrNull ?: continue
-                if (ratio > 0.2) merged[gearNum] = ratio
+                merged[gearNum] = ratio
             }
             p = p.copy(gearRatios = merged)
         }
-        args.int("default_gear")?.let { p = p.copy(defaultGear = it.coerceIn(1, 7)) }
-        args.dbl("drivetrain_loss_pct")?.let { p = p.copy(drivetrainLossPct = it.coerceIn(0.0, 35.0)) }
-        args.int("smoothing_level")?.let { p = p.copy(smoothingLevel = it.coerceIn(0, 7)) }
+        args.int("default_gear")?.let { p = p.copy(defaultGear = it) }
+        args.dbl("drivetrain_loss_pct")?.let { p = p.copy(drivetrainLossPct = it) }
+        args.int("smoothing_level")?.let { p = p.copy(smoothingLevel = it) }
         args.dbl("baro_mbar")?.let { p = p.copy(baroMbar = it) }
         args.dbl("ambient_temp_c")?.let { p = p.copy(ambientTempC = it) }
         if ("require_logged_data_for_sae" in args) {
@@ -551,7 +566,8 @@ internal object AgentLogAndDynoService {
                 }
             )
         }
-        engine.dynoProfile = p
+        p.unusableReason()?.let { throw IllegalArgumentException(it) }
+        return p
     }
 
     private fun applyCustomEtArgs(engine: MxTAgentEngine, args: JsonObject) {

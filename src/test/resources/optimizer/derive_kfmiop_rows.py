@@ -16,7 +16,7 @@ Rules, from the Funktionsrahmen (ME7 FB MDMAX 1.40, me7-raw.txt :107264-107267; 
   * The row's factor is min(191 / mean(capped rlsol_w), 1.30); the row is scaled when it is above 1.005.
   * KFMIOP z holds u16 words (0.001526 * X), so a scaled row fits only when its largest word times the
     factor is at most 65535 (100.00641 %). A row that does not fit is left as the BIN has it (#145:
-    refuse, never clamp), and a stored word drops the fraction the scale cannot hold.
+    refuse, never clamp), and a stored word rounds to the nearest count (#452).
   * KFMIRL is the inverse of KFMIOP ("KFMIRL ist invers zum Kennfeld KFMIOP", me7-raw.txt :128517);
     the stock BIN's KFMIRL is that inverse at its own rpm rows, so a KFMIRL row whose two bracketing
     KFMIOP rows are not scaled keeps the BIN's values.
@@ -109,7 +109,7 @@ def derive():
             entry["scaled"] = False
             entry["fits"] = True
         entry["written"] = (
-            [int(w * entry["factor"]) for w in z[r]] if entry["scaled"] and entry["fits"] else list(z[r])
+            [round(w * entry["factor"]) for w in z[r]] if entry["scaled"] and entry["fits"] else list(z[r])
         )
         kfmiop_rows.append(entry)
 

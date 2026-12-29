@@ -18,6 +18,7 @@ import domain.model.simulator.plant.PullSimulationResult
 import domain.model.logplotter.LogTable
 import domain.model.simulator.replay.ReplayReport
 import domain.model.logplotter.PlotterRun
+import domain.model.logplotter.VehicleDynoProfile
 import java.util.UUID
 import domain.port.CalibrationState
 import domain.port.ProjectWorkspaceState
@@ -143,7 +144,8 @@ private data class SimulationRunKey(
     val selectedGear: Int,
     val ds1MapSwitchLabel: String,
     val feedForward: Boolean,
-    val camAngleColumn: String
+    val camAngleColumn: String,
+    val dynoProfile: VehicleDynoProfile?
 )
 
 private data class ChecksKey(val run: SimulationRunKey, val request: SimulationRunRequest, val gears: List<Int>)
@@ -212,6 +214,9 @@ class SimulatorViewModel(
         }
         viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
             session.settings.feedForward.collect { recomputeAndMaybeSimulate() }
+        }
+        viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
+            session.settings.dynoProfile.collect { recomputeAndMaybeSimulate() }
         }
         if (cars != null) {
             viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
@@ -335,6 +340,7 @@ class SimulatorViewModel(
         val profileVersion = session.settings.profileVersion.value
         val primaryFueling = session.settings.primaryFuelingSettings.value
         val feedForward = session.settings.feedForward.value
+        val dynoProfile = session.settings.dynoProfile.value
         val platform = ws.openCarFamily ?: session.context.family
         val hack5120 = if (ws.hasOpenCar) ws.openCarHack5120 else session.settings.hack5120.value
         // Setup → Log Headers' intake cam angle column, as the WDKUGDN calculation reads it.
@@ -449,7 +455,8 @@ class SimulatorViewModel(
                 selectedGear = requestGear,
                 ds1MapSwitchLabel = requestDs1Key,
                 feedForward = feedForward,
-                camAngleColumn = camAngleColumn
+                camAngleColumn = camAngleColumn,
+                dynoProfile = dynoProfile
             )
 
             val shouldLaunch = toolLogsReady && runKey != lastRunKey
@@ -485,7 +492,8 @@ class SimulatorViewModel(
                     revisionBins = ws.revisions.filter { it.hasOpenDefinition }
                         .mapNotNull { rev -> binChoices.firstOrNull { it.id == "rev-${rev.number}" }?.let { rev.number to it } }.toMap(),
                     feedForward = feedForward,
-                    camAngleColumn = camAngleColumn
+                    camAngleColumn = camAngleColumn,
+                    dynoProfile = dynoProfile
                 )
                 val nextChecksKey = ChecksKey(
                     runKey.copy(baroText = "", iatText = "", selectedGear = 0),
