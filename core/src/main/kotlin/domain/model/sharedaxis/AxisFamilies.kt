@@ -104,6 +104,37 @@ class AxisFamilies(
         return families.getOrPut(key) { build(key, axis) }
     }
 
+    /**
+     * An anchor known only to another definition. The caller identifies a common reference map by symbol;
+     * matching its cell and axis storage ties the alternate definition to the software in use.
+     */
+    fun libraryAnchor(
+        matches: (TableDefinition) -> Boolean,
+        reference: (TableDefinition) -> Boolean,
+    ): Pair<TableDefinition, Map3d>? {
+        val references = inUse.map { it.first }.filter(reference)
+        return others.firstNotNullOfOrNull { other ->
+            val sameSoftware = other.tables.any { (def, _) ->
+                reference(def) && references.any { own ->
+                    CellStorage(own.zAxis) == CellStorage(def.zAxis) &&
+                        def.xAxis?.let { SharedAxisQuery.sameStorage(own.xAxis, it) } == true &&
+                        def.yAxis?.let { SharedAxisQuery.sameStorage(own.yAxis, it) } == true
+                }
+            }
+            if (sameSoftware) other.tables.firstOrNull { matches(it.first) && refusal(it.first) == null } else null
+        }
+    }
+
+    /** An already matched alternate anchor seeds its family when the active definition lacks it. */
+    fun withLibraryAnchor(anchor: Pair<TableDefinition, Map3d>): AxisFamilies {
+        if (inUse.any { it.first == anchor.first }) return this
+        return AxisFamilies(
+            inUse = inUse + anchor, others = others, unreadable = unreadable, joined = joined + anchor.first,
+            bytes = bytes, hasUnlistedCopies = hasUnlistedCopies, isIgnition = isIgnition, refusal = refusal,
+            unjudged = unjudged,
+        )
+    }
+
     private fun build(key: RangeStorageKey, axis: AxisDefinition): AxisFamily {
         fun onAxis(definition: TableDefinition) =
             SharedAxisQuery.sameStorage(definition.xAxis, axis) || SharedAxisQuery.sameStorage(definition.yAxis, axis)

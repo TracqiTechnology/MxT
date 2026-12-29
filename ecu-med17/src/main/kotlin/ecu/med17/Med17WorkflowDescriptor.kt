@@ -24,8 +24,8 @@ object Med17WorkflowDescriptor : EcuWorkflowDescriptor {
 
     override val nomenclature = EcuWorkflowDescriptor.Nomenclature(
         krkteLabel = "KRKATE",
-        kfmiopLabel = "KFLMIOP",
-        kfmirlLabel = "KFLMIRL",
+        kfmiopLabel = "KFMIOP",
+        kfmirlLabel = "KFMIRL",
         kfzwopLabel = "KFZWOP",
         kfvpdksdLabel = "KFVPDKSD/E",
         wdkugdnLabel = "WDKUGDN",
@@ -66,10 +66,6 @@ object Med17WorkflowDescriptor : EcuWorkflowDescriptor {
     )
 
     override val calibrationGroups: List<CalibrationGroup> = listOf(
-        CalibrationGroup(
-            CalibrationGroupId.RANGE,
-            listOf(CalibrationStepId.RANGE)
-        ),
         CalibrationGroup(
             CalibrationGroupId.FUELING,
             listOf(
@@ -135,7 +131,6 @@ object Med17WorkflowDescriptor : EcuWorkflowDescriptor {
     )
 
     override fun stepGuide(step: CalibrationStepId, view: String?): String = "documentation/med17-calibration-guide.md" + when (step) {
-        CalibrationStepId.RANGE -> "#range-stretch-the-axes-the-logs-run-past"
         CalibrationStepId.INJECTORS ->
             if (view.equals("Dual Injection", ignoreCase = true)) "#dual-injection-krkate_pfi--krkate_gdi"
             else "#fueling-krkate--injector-scaling"
@@ -144,7 +139,7 @@ object Med17WorkflowDescriptor : EcuWorkflowDescriptor {
         CalibrationStepId.LAMBDA_TARGET -> "#lambda-target"
         CalibrationStepId.PRESSURE_SENSORS -> "#pressure-sensors"
         CalibrationStepId.TORQUE_TIMING ->
-            if (isTimingView(view)) "#kfzwop-optimal-ignition-timing" else "#kflmiop-loadfill-to-torque"
+            if (isTimingView(view)) "#kfzw-ignition" else "#torque--timing"
         CalibrationStepId.SIGNAL_CHAIN -> "#optimizer-med17"
         CalibrationStepId.BOOST_REQUEST -> "#plsol-pressure-to-load-conversion"
         CalibrationStepId.BOOST_CONTROL -> "#ldrpid-feed-forward-pid"

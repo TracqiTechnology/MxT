@@ -7,6 +7,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.filter
 import androidx.compose.ui.test.onAncestors
@@ -39,7 +40,6 @@ import replay.TunerSession404e.Expected
 import replay.TunerSession404e.Variant
 import replay.TunerSession404e.Window
 import replay.TunerSession404e.allTexts
-import replay.TunerSession404e.analyzedPressures
 import replay.TunerSession404e.assertClose
 import replay.TunerSession404e.assertImage
 import replay.TunerSession404e.awaitTag
@@ -64,7 +64,7 @@ import support.runReplayUiTest
 
 /**
  * The tuner's MED17 404E session in the real app: rescale
- * KFLMIOP for a 5200 mbar MAP sensor and 5200 mbar boost and write it with the KFLMIRL that follows it, extend KFZW's load axis to 475 % and its rpm axis to 9000 and write it, then reopen the
+ * KFMIOP with Max Load and the KFMIRL that follows it, edit the KFZW load and RPM axes, then reopen the
  * BIN. Everything goes through the app shell and its real wiring; the XDF and BIN are loaded through
  * the file preferences and every write is followed by the app's own re-parse.
  *
@@ -88,29 +88,10 @@ class TunerSession404eTest {
         val sessionPairs: List<BinPair>
             get() = if (BinSweepPairs.full) med17.also { assertEquals(22, it.size, "MED17 404x pairs") } else quickPairs
 
-        const val LOAD_ONLY =
-            "20 of 320 cells are past the original axis range. Past the load axis: extrapolated linearly, floored at −13.5°."
-        const val BOTH =
-            "35 of 320 cells are past the original axis range. Past the load axis: extrapolated linearly, floored at −13.5°. " +
-                "Past the RPM axis: edge values held constant."
-        const val RPM_ONLY = "16 of 320 cells are past the original axis range. Past the RPM axis: edge values held constant."
-
-        /**
-         * Analyzed MAP sensor max and boost max of the BIN as the 5200/5200 write leaves it: load axis top
-         * raw 21554 = 505.1719 %, torque maximum raw 0xFFFF = 99.998474 %, so 100 % torque is reached at
-         * 505.1719 / 99.998474 * 100 = 505.1796 % load, which rlsol gives at 5200.043 mbar
-         * (derive_tuner_session.py --kotlin): 5200 to the nearest mbar.
-         */
-        val ANALYZED_AFTER_WRITE = listOf("5200", "5200")
-
-        /** One count of KFLMIOP torque and load, plus what rounding to the shown decimals can add. */
+        /** One count of KFMIOP torque and load, plus what rounding to the shown decimals can add. */
         const val SHOWN_TORQUE = 0.00152587890625 + 0.005
         const val SHOWN_LOAD = 0.0234375 + 0.005
     }
-
-    /** The write section's line for [count] cells written at the maximum (D1). */
-    private fun maximumNotice(count: Int) =
-        "$count ${if (count == 1) "cell" else "cells"} at 100.000 % written as 99.998 %, the 16-bit maximum"
 
     private fun eachPair(pairs: List<BinPair>, session: (BinPair) -> Unit) {
         assertTrue(pairs.isNotEmpty(), "no BIN pair in scope")
@@ -141,7 +122,7 @@ class TunerSession404eTest {
     // ── the session ───────────────────────────────────────────────────────
 
     @Test
-    fun `KFLMIOP, KFLMIRL and KFZW are rescaled, written and read back after reopening`() =
+    fun `KFMIOP, KFMIRL and KFZW are rescaled, written and read back after reopening`() =
         eachPair(sessionPairs) { session(it) }
 
     private fun session(pair: BinPair) {
@@ -152,9 +133,9 @@ class TunerSession404eTest {
             assertPremise(pair, variant, expected, stock)
             app { window ->
                 openStep(CalibrationStepId.INJECTORS)
-                // KFZW's own edit goes first, on the maps as stock: the target below moves its load axis with KFLMIOP's.
+                // Write KFZW first and then verify the separate torque write preserves its axes.
                 kfzwStep(pair, variant, expected, s, stock)
-                val afterIop = kflmiopStep(pair, variant, expected, window, s)
+                val afterIop = kfmiopStep(pair, variant, window, s)
                 kflmirlStep(pair, variant, afterIop)
             }
             val written = s.bytes()
@@ -167,44 +148,27 @@ class TunerSession404eTest {
     }
 
     private fun assertPremise(pair: BinPair, variant: Variant, expected: Expected, bin: ByteArray) {
-        assertEquals(expected.iopBefore, sha256(TunerSession404e.iopBytes(variant, bin)), "$pair: KFLMIOP bytes before")
+        assertEquals(expected.iopBefore, sha256(TunerSession404e.iopBytes(variant, bin)), "$pair: KFMIOP bytes before")
         TunerSession404e.LITERALS[pair.label]?.let {
-            assertContentEquals(it.xBefore, variant.iop.x.raws(bin), "$pair: KFLMIOP load axis before")
-            assertContentEquals(it.yBefore, variant.iop.y.raws(bin), "$pair: KFLMIOP rpm axis before")
-            assertContentEquals(it.zBefore, variant.iop.z.raws(bin), "$pair: KFLMIOP torque before")
+            assertContentEquals(it.xBefore, variant.iop.x.raws(bin), "$pair: KFMIOP load axis before")
+            assertContentEquals(it.yBefore, variant.iop.y.raws(bin), "$pair: KFMIOP rpm axis before")
+            assertContentEquals(it.zBefore, variant.iop.z.raws(bin), "$pair: KFMIOP torque before")
         }
         assertEquals(11093, variant.zw.x.raw(bin, 15), "$pair: KFZW load[15] (259.99 %)")
         assertEquals(28000, variant.zw.y.raw(bin, 19), "$pair: KFZW rpm[19] (7000)")
-        assertContentEquals(variant.iop.y.raws(bin), variant.irl.y.raws(bin), "$pair: KFLMIRL rpm axis equals KFLMIOP's")
+        assertContentEquals(variant.iop.y.raws(bin), variant.irl.y.raws(bin), "$pair: KFMIRL rpm axis equals KFMIOP's")
     }
 
-    // ── KFLMIOP ───────────────────────────────────────────────────────────
+    // ── KFMIOP ───────────────────────────────────────────────────────────
 
-    private fun ComposeUiTest.openKflmiopWithTargets(variant: Variant, bin: ByteArray, boost: String = "5200") {
-        openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIOP")
-        assertEquals(variant.iop.z.bytes.first, ReplayHarness.currentFixture().findMap(CalibrationMapSlot.KFMIOP)?.first?.zAxis?.address, "KFLMIOP selected")
-        assertGrid("KFLMIOP input", variant.iop.table(bin), grid("kfmiop-output", 16, 14))
-        onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("5200")
-        onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement(boost)
-        waitForIdle()
-    }
-
-    private fun ComposeUiTest.assertMaximumNotice(count: Int) {
-        val shown = allTexts().filter { it.contains("16-bit maximum") }
-        assertEquals(
-            listOf(maximumNotice(count)), shown,
-            "the write section must say what it writes at the maximum; status: '${pageStatus()}'"
-        )
-    }
-
-    /** A new target takes KFZWOP and KFZW with KFLMIOP and KFLMIRL, and resamples the maps on their breakpoints. */
-    private fun ComposeUiTest.confirmKflmiopWrite(pair: BinPair, s: ReplaySession): TimingTaken {
-        clickPageWrite()
-        assertTrue(
-            "Are you sure you want to write KFLMIOP, KFLMIRL, KFZWOP and KFZW to the binary?" in allTexts(),
-            "$pair: KFLMIOP confirmation text: ${allTexts().filter { "to the binary" in it }}"
-        )
-        return confirmTorqueWrite(File(pair.xdfPath)) { s.bytes() }
+    private fun ComposeUiTest.openKfmiopWithTarget(pair: BinPair, variant: Variant, bin: ByteArray): Double {
+        openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
+        assertEquals(variant.iop.z.bytes.first, ReplayHarness.currentFixture().findMap(CalibrationMapSlot.KFMIOP)?.first?.zAxis?.address, "KFMIOP selected")
+        assertGrid("KFMIOP input", variant.iop.table(bin), grid("kfmiop-output", 16, 14))
+        val raw = RawXdf(File(pair.xdfPath))
+        val target = med17MaxLoadTarget(raw, raw.med17TorqueTable("KFMIOP"), bin, 1.10)
+        typeMed17MaxLoad(target)
+        return target
     }
 
     private fun ComposeUiTest.assertWritten(pair: BinPair) {
@@ -212,99 +176,60 @@ class TunerSession404eTest {
         assertTrue(status.contains("Written successfully"), "$pair: '$status'")
     }
 
-    /**
-     * The BIN the torque page's one write must leave: KFLMIOP as [expectedKflmiop] has it, and KFLMIRL's loads and rpm
-     * axis, which takes KFLMIOP's 9000 rpm. The loads are read from [actual], whose KFLMIRL must be the inverse of its KFLMIOP.
-     */
-    private fun expectedTorque(pair: BinPair, variant: Variant, expected: Expected, pre: ByteArray, actual: ByteArray): ByteArray {
-        val rpm = variant.irl.y.raws(pre).also { it[15] = 36000 }
-        assertContentEquals(rpm, variant.irl.y.raws(actual), "$pair: KFLMIRL rpm[15] synced to KFLMIOP's 9000 RPM, the others kept")
-        TunerSession404e.inverseViolation(variant, actual)?.let { fail("$pair: $it") }
-        assertUnreachableKflmirlCells(pair, variant, pre, actual)
-        return TunerSession404e.withRegions(expectedKflmiop(pair, variant, expected, pre, actual), actual, variant.irl.y, variant.irl.z)
-    }
-
-    /**
-     * What KFLMIOP must hold after the write: [pre] with the derived load axis and torque (and rpm axis when
-     * it was edited). For the pairs with literals they are applied by hand; for the others the SHA-256 of
-     * the three regions as derived must match, and nothing else may differ from [pre].
-     */
-    private fun expectedKflmiop(pair: BinPair, variant: Variant, expected: Expected, pre: ByteArray, actual: ByteArray): ByteArray {
-        val literals = TunerSession404e.LITERALS[pair.label]
-        if (literals != null) {
-            return pre.copyOf().also {
-                variant.iop.x.put(it, literals.xAfter)
-                variant.iop.y.put(it, literals.yAfter)
-                variant.iop.z.put(it, literals.zAfter)
-            }
-        }
-        for (r in expected.oneOverRows) assertEquals(0xFFFF, variant.iop.z.raw(actual, r * 14 + 13), "$pair: KFLMIOP[$r][13]")
-        assertEquals(36000, variant.iop.y.raw(actual, 15), "$pair: KFLMIOP rpm[15] (9000)")
-        assertEquals(expected.iopAfter, sha256(TunerSession404e.iopBytes(variant, actual)), "$pair: KFLMIOP bytes after")
-        return TunerSession404e.withRegions(pre, actual, variant.iop.x, variant.iop.y, variant.iop.z)
-    }
-
-    private fun ComposeUiTest.kflmiopStep(
-        pair: BinPair, variant: Variant, expected: Expected, window: Window, s: ReplaySession
-    ): ByteArray {
-        val pre = s.bytes()
-        openKflmiopWithTargets(variant, pre)
-        assertEquals(505.18, axisTexts("kfmiop-shared-x", 14).last().toDouble(), 0.04, "$pair: 5200 mbar load target")
-        val oneOver = expected.oneOverRows.count()
-        assertMaximumNotice(oneOver)
-        assertTrue(
-            onAllNodes(pageWriteMatcher and isEnabled()).fetchSemanticsNodes().isNotEmpty(),
-            "$pair: Write KFLMIOP must be enabled; status: '${pageStatus()}'"
-        )
+    private fun ComposeUiTest.kfmiopStep(pair: BinPair, variant: Variant, window: Window, session: ReplaySession): ByteArray {
+        val raw = RawXdf(File(pair.xdfPath))
+        val iop = raw.med17TorqueTable("KFMIOP")
+        val pre = session.bytes()
+        val target = openKfmiopWithTarget(pair, variant, pre)
+        assertEquals(target, axisTexts("kfmiop-shared-x", 14).last().toDouble(), SHOWN_LOAD)
+        assertTrue(onAllNodes(pageWriteMatcher and isEnabled()).fetchSemanticsNodes().isNotEmpty(), pageStatus())
 
         editCell("kfmiop-output-y_cell_0_15", "9000")
-        val extrapolation = "14 of 224 cells were extrapolated beyond the original axis range — edge values were held constant"
-        assertTrue(allTexts().contains(extrapolation), "$pair: rpm extrapolation notice")
-        assertMaximumNotice(oneOver)
         val shownZ = grid("kfmiop-output", 16, 14)
         val shownX = axisTexts("kfmiop-shared-x", 14)
+        val extendedColumns = shownX.count { it.toDouble() > variant.iop.x.decode(pre).last() }
+        assertEquals(14 + 15 * extendedColumns, dashedCells("kfmiop-output"), "$pair: cells beyond the original load or RPM edge")
 
-        val kfmiop = s.fixture.findMap(CalibrationMapSlot.KFMIOP)!!.first
-        val kfmirl = s.fixture.findMap(CalibrationMapSlot.KFMIRL)!!.first
-        assertEquals(variant.irl.z.bytes.first, kfmirl.zAxis.address, "$pair: KFLMIRL selected")
+        val kfmiop = session.fixture.findMap(CalibrationMapSlot.KFMIOP)!!.first
+        val kfmirl = session.fixture.findMap(CalibrationMapSlot.KFMIRL)!!.first
+        assertEquals(variant.irl.z.bytes.first, kfmirl.zAxis.address, "$pair: KFMIRL selected")
         openSmallKflmirl(window)
         assertWriteButtonOnScreen()
-        val taken = confirmKflmiopWrite(pair, s)
+        clickPageWrite()
+        confirmMed17TorqueWrite(raw, target) { session.bytes() }
         window.large()
         waitForIdle()
-        openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIOP")
-        val after = s.bytes()
-        assertImage("$pair after the write", taken.into(expectedTorque(pair, variant, expected, pre, after)), after)
+        openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
+        val after = session.bytes()
+        val rpm = variant.irl.y.raws(pre).also { it[15] = 36000 }
+        assertContentEquals(rpm, variant.irl.y.raws(after), "$pair: KFMIRL RPM follows KFMIOP")
+        TunerSession404e.inverseViolation(variant, after)?.let { fail("$pair: $it") }
+        assertUnreachableKflmirlCells(pair, variant, pre, after)
 
-        // What was shown before Write is what the BIN now holds, to the storage's resolution.
-        val disk = variant.iop.rows(after)
-        for (r in 0 until 16) assertClose("$pair: KFLMIOP (Rescaled) row $r", disk[r], shownZ[r], SHOWN_TORQUE)
+        for ((r, row) in variant.iop.rows(after).withIndex()) {
+            assertClose("$pair: KFMIOP (Rescaled) row $r", row, shownZ[r], SHOWN_TORQUE)
+        }
         assertClose("$pair: rescaled load axis", variant.iop.x.decode(after), shownX, SHOWN_LOAD)
-        // FR rl(5200 mbar) = (5200 * 1.016 - 71.175) * 0.096925 = 505.18 %, without a fixed vpsspls (#299).
-        assertEquals("505.18", shownX[13], "$pair: top load of the rescaled axis")
-        for (r in expected.oneOverRows) assertEquals("100", shownZ[r][13], "$pair: calculated KFLMIOP[$r][13]")
-
-        s.awaitShownMatchesDisk(listOf(kfmiop, kfmirl))
+        session.awaitShownMatchesDisk(listOf(kfmiop, kfmirl))
         waitForIdle()
         assertKflmiopInput("$pair after re-parse", variant, after)
-        assertEquals("5200", fieldText("kfmiop-target-boost-pressure").removeSuffix(".0"), "$pair: target boost")
-        assertEquals(ANALYZED_AFTER_WRITE, analyzedPressures(), "$pair: analyzed pressures after the write")
+        assertMed17MaxLoadShown(iop, after)
         return after
     }
 
     private fun ComposeUiTest.assertKflmiopInput(what: String, variant: Variant, image: ByteArray) {
-        assertGrid("$what: KFLMIOP input", variant.iop.table(image), grid("kfmiop-output", 16, 14))
+        assertGrid("$what: KFMIOP input", variant.iop.table(image), grid("kfmiop-output", 16, 14))
         assertEquals(variant.iop.x.decode(image).map(::table), headers("kfmiop-output-x-", 14), "$what: load axis")
         assertEquals(variant.iop.y.decode(image).map(::table), headers("kfmiop-output-y-", 16), "$what: rpm axis")
     }
 
-    // ── KFLMIRL ───────────────────────────────────────────────────────────
+    // ── KFMIRL ───────────────────────────────────────────────────────────
 
-    /** Opens KFLMIRL in a 1024 x 768 window with a 1.15 font scale. */
+    /** Opens KFMIRL in a 1024 x 768 window with a 1.15 font scale. */
     private fun ComposeUiTest.openSmallKflmirl(window: Window) {
         window.small()
         waitForIdle()
-        openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIRL")
+        openStep(CalibrationStepId.TORQUE_TIMING, "KFMIRL")
     }
 
     private fun ComposeUiTest.assertWriteButtonOnScreen() {
@@ -323,32 +248,36 @@ class TunerSession404eTest {
         )
     }
 
-    /** KFLMIRL went into the file with KFLMIOP ([expectedTorque] checks its bytes): the page shows it, and nothing is left to do. */
+    /** KFMIRL went into the file with KFMIOP ([expectedTorque] checks its bytes): the page shows it, and nothing is left to do. */
     private fun ComposeUiTest.kflmirlStep(pair: BinPair, variant: Variant, image: ByteArray) {
-        openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIRL")
+        openStep(CalibrationStepId.TORQUE_TIMING, "KFMIRL")
         assertKflmirlAxes("$pair after re-parse", variant, image)
-        assertGrid("$pair: just-written KFLMIRL", variant.irl.table(image), grid("kfmirl-calculated", 16, 14))
+        assertGrid("$pair: just-written KFMIRL", variant.irl.table(image), grid("kfmirl-calculated", 16, 14))
     }
 
     /**
-     * Column 0 (0 % torque) is kept. A torque no KFLMIOP row load reaches carries no information: the
-     * cell keeps its value, raised only to the largest filling already in its row.
+     * Column 0 is kept. Above the reachable torque, the file's request stays within the new Max Load
+     * and follows the largest filling already calculated for the row.
      */
     private fun assertUnreachableKflmirlCells(pair: BinPair, variant: Variant, pre: ByteArray, after: ByteArray) {
         val loads = variant.iop.rows(after)
         val iopRpm = variant.iop.y.decode(after)
         val torques = variant.irl.x.decode(after)
         val rpms = variant.irl.y.decode(after)
+        val ceiling = variant.iop.x.decode(after).last()
+        val irlStep = variant.irl.z.scale
+        val ceilingWord = kotlin.math.floor(ceiling / irlStep + 1e-8).toInt()
         for (r in 0 until 16) {
-            assertEquals(variant.irl.z.raw(pre, r * 14), variant.irl.z.raw(after, r * 14), "$pair: KFLMIRL[$r][0]")
+            assertEquals(variant.irl.z.raw(pre, r * 14), variant.irl.z.raw(after, r * 14), "$pair: KFMIRL[$r][0]")
             val i = (0 until 15).last { iopRpm[it] <= rpms[r] }
             val f = (rpms[r] - iopRpm[i]) / (iopRpm[i + 1] - iopRpm[i])
             val reachable = (0 until 14).maxOf { loads[i][it] + (loads[i + 1][it] - loads[i][it]) * f }
             for (j in 1 until 14) {
                 if (torques[j] <= reachable + 0.0016) continue
                 val kept = variant.irl.z.raw(pre, r * 14 + j)
-                val rowSoFar = (1 until j).maxOf { variant.irl.z.raw(after, r * 14 + it) }
-                assertEquals(maxOf(kept, rowSoFar), variant.irl.z.raw(after, r * 14 + j), "$pair: unreachable KFLMIRL[$r][$j]")
+                val rowSoFar = (1 until j).maxOfOrNull { variant.irl.z.raw(after, r * 14 + it) } ?: 0
+                assertTrue(maxOf(minOf(kept, ceilingWord), rowSoFar) == variant.irl.z.raw(after, r * 14 + j),
+                    "unreachable KFMIRL request at row $r, column $j")
             }
         }
     }
@@ -393,24 +322,21 @@ class TunerSession404eTest {
         assertEquals(variant.zw.y.decode(image).map(::axis), axisTexts("kfzw-output-y", 20), "$what: KFZW rpm axis")
     }
 
-    private fun ComposeUiTest.assertKfzwNotice(expected: String) {
-        assertEquals(listOf(expected), allTexts().filter { it.contains("of 320 cells") }, "the KFZW extrapolation notice")
-    }
+    private fun ComposeUiTest.dashedCells(prefix: String): Int = onAllNodes(
+        androidx.compose.ui.test.SemanticsMatcher.expectValue(ui.components.MapCellDashedKey, true) and
+            androidx.compose.ui.test.SemanticsMatcher("$prefix cells") { node ->
+                node.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("$prefix-cell-") == true
+            },
+        useUnmergedTree = true,
+    ).fetchSemanticsNodes().size
 
     private fun ComposeUiTest.kfzwStep(pair: BinPair, variant: Variant, expected: Expected, s: ReplaySession, pre: ByteArray) {
         openKfzw(variant, pre, "$pair before the rescale")
-        // KFLMIOP's 14-point load axis is shown as a reference; it is not applied to KFZW's 16.
-        val reference = textUnder("kfzw-sync-x-reference")
-        assertTrue(reference.contains("KFMIOP has 14 breakpoints") && reference.contains("own 16-point axis"), reference)
-        assertClose(
-            "$pair: KFLMIOP load axis reference", variant.iop.x.decode(pre),
-            reference.substringAfterLast(": ").split(", "), SHOWN_LOAD + 0.005
-        )
-
+        onNodeWithTag("kfzw-sync-x-reference").assertDoesNotExist()
         editCell("kfzw-input-x_cell_0_15", "475")
-        assertKfzwNotice(LOAD_ONLY)
+        assertEquals(20, dashedCells("kfzw-calculated"))
         editCell("kfzw-output-y_cell_0_19", "9000")
-        assertKfzwNotice(BOTH)
+        assertEquals(35, dashedCells("kfzw-calculated"))
 
         val after = TunerSession404e.kfzwWritten(variant, expected, pre, File(pair.xdfPath))
         val calculated = grid("kfzw-calculated", 20, 16)
@@ -423,10 +349,11 @@ class TunerSession404eTest {
 
         val kfzw = s.fixture.findMap(CalibrationMapSlot.KFZW)!!.first
         clickPageWrite()
-        TunerSession404e.assertKfzwSharers(variant, File(pair.xdfPath), pre, listedSharers())
+        val sharers = listedSharers()
         confirm("Write anyway")
         assertWritten(pair)
         assertImage("$pair after the KFZW write", after, s.bytes())
+        TunerSession404e.assertKfzwSharers(variant, File(pair.xdfPath), pre, sharers)
 
         s.awaitShownMatchesDisk(listOf(kfzw))
         waitForIdle()
@@ -438,154 +365,64 @@ class TunerSession404eTest {
 
     private fun ComposeUiTest.reopenStep(pair: BinPair, variant: Variant, written: ByteArray) {
         val what = "$pair after reopening"
-        openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIOP")
+        openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
         assertKflmiopInput(what, variant, written)
-        assertEquals("5200", fieldText("kfmiop-target-boost-pressure").removeSuffix(".0"), "$what: target boost")
-        assertEquals(ANALYZED_AFTER_WRITE, analyzedPressures(), "$what: analyzed pressures")
+        assertMed17MaxLoadShown(RawXdf(File(pair.xdfPath)).med17TorqueTable("KFMIOP"), written)
 
-        openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIRL")
+        openStep(CalibrationStepId.TORQUE_TIMING, "KFMIRL")
         assertKflmirlAxes(what, variant, written)
         val file = checkNotNull(ReplayHarness.currentFixture().findMap(CalibrationMapSlot.KFMIRL)).second
         val proposal = grid("kfmirl-calculated", 16, 14)
         for ((r, row) in variant.irl.rows(written).withIndex()) {
-            assertContentEquals(row.toTypedArray(), file.zAxis[r], "$what: stored KFLMIRL row $r")
-            assertClose("$what: KFLMIRL proposal row $r", row, proposal[r], SHOWN_LOAD)
+            assertContentEquals(row.toTypedArray(), file.zAxis[r], "$what: stored KFMIRL row $r")
+            assertClose("$what: KFMIRL proposal row $r", row, proposal[r], SHOWN_LOAD)
         }
         pageWriteButton().assertDoesNotExist()
 
         openKfzw(variant, written, what)
     }
 
-    // ── focused: the cells one count above the maximum (D1) ───────────────
+    @Test
+    fun `stored Max Load is shown when opening an existing file`() = eachPair(quickPairs) { pair ->
+        val variant = TunerSession404e.variantOf(pair)
+        val raw = RawXdf(File(pair.xdfPath))
+        TunerSession404e.session(pair) { session ->
+            val image = session.bytes()
+            app {
+                openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
+                assertKflmiopInput("$pair", variant, image)
+                assertMed17MaxLoadShown(raw.med17TorqueTable("KFMIOP"), image)
+            }
+        }
+    }
 
     @Test
-    fun `KFLMIOP for 5200 mbar sensor and boost writes the cells one count above the maximum at the maximum`() =
-        eachPair(quickPairs) { pair ->
-            val variant = TunerSession404e.variantOf(pair)
-            val expected = TunerSession404e.expectedOf(pair)
-            val literals = TunerSession404e.LITERALS.getValue(pair.label)
-            TunerSession404e.session(pair) { s ->
-                val pre = s.bytes()
+    fun `KFMIOP opens on a blank map and refuses to scale it`() = eachPair(quickPairs) { pair ->
+        val variant = TunerSession404e.variantOf(pair)
+        TunerSession404e.session(pair) { session ->
+            val blank = session.bytes()
+            variant.iop.x.put(blank, IntArray(14))
+            variant.iop.z.put(blank, IntArray(224))
+            val file = File(session.binFile.parentFile, "blank-kfmiop.bin").apply { writeBytes(blank) }
+            TunerSession404e.reopened(pair, file) { reopened ->
                 app {
-                    openStep(CalibrationStepId.INJECTORS)
-                    openKflmiopWithTargets(variant, pre)
-                    assertMaximumNotice(expected.oneOverRows.count())
-                    val taken = confirmKflmiopWrite(pair, s)
-                    val after = s.bytes()
-                    for (r in expected.oneOverRows) {
-                        val at = variant.iop.z.bytes.first + (r * 14 + 13) * 2
-                        assertContentEquals(byteArrayOf(-1, -1), after.copyOfRange(at, at + 2), "$pair: KFLMIOP[$r][13]")
-                    }
-                    val want = pre.copyOf().also {
-                        variant.iop.x.put(it, literals.xAfter)
-                        variant.iop.z.put(it, literals.zAfter)
-                    }
-                    TunerSession404e.inverseViolation(variant, after)?.let { fail("$pair: $it") }
-                    assertImage("$pair after the write", taken.into(TunerSession404e.withRegions(want, after, variant.irl.z)), after)
+                    openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
+                    assertKflmiopInput("$pair", variant, blank)
+                    assertEquals("", fieldText("med17-max-load"))
+                    assertEquals(emptyList(), allTexts().filter { it.contains("exceeds the maximum") })
+                    typeMed17MaxLoad(300.0)
+                    assertTrue("Max Load must be a finite positive percentage" in pageStatus(), pageStatus())
+                    assertTrue(onAllNodes(pageWriteMatcher and isEnabled()).fetchSemanticsNodes().isEmpty())
                 }
+                assertEquals(sha256(blank), sha256(reopened.bytes()), "$pair: the BIN is left alone")
             }
         }
-
-    // ── focused: the analyzed pressures ───────────────────────────────────
-
-    /** Opens the BIN holding the bytes the 5200/5200 write leaves, put there by hand. */
-    @Test
-    fun `the analyzed pressures of a KFLMIOP written for 5200 mbar read 5200`() =
-        eachPair(quickPairs) { pair ->
-            val variant = TunerSession404e.variantOf(pair)
-            val literals = TunerSession404e.LITERALS.getValue(pair.label)
-            TunerSession404e.session(pair) { s ->
-                val written = s.bytes()
-                variant.iop.x.put(written, literals.xAfter)
-                variant.iop.z.put(written, literals.zAfter)
-                val file = File(s.binFile.parentFile, "written-for-5200.bin").apply { writeBytes(written) }
-                TunerSession404e.reopened(pair, file) {
-                    app {
-                        openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIOP")
-                        assertKflmiopInput("$pair", variant, written)
-                        assertEquals(ANALYZED_AFTER_WRITE, analyzedPressures(), "$pair: analyzed pressures")
-                    }
-                }
-            }
-        }
-
-    /**
-     * A KFLMIOP region that reads all zero (blank flash, or a definition that does not match the BIN) has
-     * no analyzed pressure: 100 % torque is reached at 0 / 0 load. The tab still opens, shows no number
-     * for either pressure, does not claim that any cell is above the maximum, and refuses to write.
-     */
-    @Test
-    fun `KFLMIOP opens on an all-zero map with blank analyzed pressures`() =
-        eachPair(quickPairs) { pair ->
-            val variant = TunerSession404e.variantOf(pair)
-            TunerSession404e.session(pair) { s ->
-                val blank = s.bytes()
-                variant.iop.x.put(blank, IntArray(14))
-                variant.iop.z.put(blank, IntArray(224))
-                val file = File(s.binFile.parentFile, "blank-kflmiop.bin").apply { writeBytes(blank) }
-                TunerSession404e.reopened(pair, file) {
-                    app {
-                        openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIOP")
-                        assertEquals(variant.iop.z.bytes.first, ReplayHarness.currentFixture().findMap(CalibrationMapSlot.KFMIOP)?.first?.zAxis?.address, "$pair: KFLMIOP selected")
-                        assertKflmiopInput("$pair", variant, blank)
-                        assertEquals(listOf("", ""), analyzedPressures(), "$pair: analyzed pressures of a blank map")
-                        assertEquals(
-                            emptyList(), allTexts().filter { it.contains("exceeds the maximum") || it.contains("16-bit maximum") },
-                            "$pair: no cell of a blank map is above the maximum"
-                        )
-                        // Its rescaled load axis is 0 / 0 too, which the writer refuses with that reason.
-                        onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("5200")
-                        onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("5200")
-                        waitForIdle()
-                        clickPageWrite()
-                        confirm("Yes")
-                        val status = pageStatus()
-                        for (part in listOf("Write failed", "Refusing to write", "finite")) {
-                            assertTrue(status.contains(part), "$pair: the refusal must say '$part', got '$status'")
-                        }
-                    }
-                    assertEquals(sha256(blank), sha256(it.bytes()), "$pair: the BIN is left alone")
-                }
-            }
-        }
-
-    /**
-     * 5201 mbar boost on a 5200 mbar sensor: rl grows about 0.098 % load per mbar near 5200 mbar
-     * (505.18 % at 5200), so the top load asks for about 100.02 % torque, some 13 counts
-     * (13 * 100/65536 %) above the 99.998 % maximum. Only a cell at most one count above is written as the
-     * maximum; this one is refused and nothing is written.
-     */
-    @Test
-    fun `KFLMIOP torque a few counts above the maximum is refused and the BIN is left alone`() =
-        eachPair(quickPairs) { pair ->
-            val variant = TunerSession404e.variantOf(pair)
-            TunerSession404e.session(pair) { s ->
-                val pre = s.bytes()
-                app {
-                    openStep(CalibrationStepId.INJECTORS)
-                    openKflmiopWithTargets(variant, pre, boost = "5201")
-                    assertEquals(
-                        emptyList(), allTexts().filter { it.contains("16-bit maximum") },
-                        "$pair: torque several counts above the maximum must not be written as the maximum"
-                    )
-                    assertTrue(
-                        onAllNodes(pageWriteMatcher and isEnabled()).fetchSemanticsNodes().isEmpty(),
-                        "$pair: Write KFLMIOP must be disabled"
-                    )
-                    waitForIdle()
-                    val status = pageStatus()
-                    for (part in listOf("exceeds the maximum encodable", "99.998 %", "MDNORM", "reduce the target")) {
-                        assertTrue(status.contains(part), "$pair: the refusal must say '$part', got '$status'")
-                    }
-                }
-                assertEquals(sha256(pre), sha256(s.bytes()), "$pair: a refused write leaves the BIN as it was")
-            }
-        }
+    }
 
     // ── focused: the KFZW notice (D2) ─────────────────────────────────────
 
     @Test
-    fun `the KFZW screen counts every cell past the stock axes and says how each axis was filled`() =
+    fun `the KFZW screen dashes every cell past its stock axes`() =
         eachPair(quickPairs) { pair ->
             val variant = TunerSession404e.variantOf(pair)
             TunerSession404e.session(pair) { s ->
@@ -593,72 +430,79 @@ class TunerSession404eTest {
                 app {
                     openStep(CalibrationStepId.INJECTORS)
                     openKfzw(variant, pre, "$pair")
-                    assertEquals(emptyList(), allTexts().filter { it.contains("of 320 cells") }, "$pair: stock axes")
+                    assertEquals(0, dashedCells("kfzw-calculated"), "$pair: stock axes")
                     editCell("kfzw-input-x_cell_0_15", "475")
-                    assertKfzwNotice(LOAD_ONLY)
+                    assertEquals(20, dashedCells("kfzw-calculated"))
                     editCell("kfzw-output-y_cell_0_19", "9000")
-                    assertKfzwNotice(BOTH)
+                    assertEquals(35, dashedCells("kfzw-calculated"))
                     editCell("kfzw-input-x_cell_0_15", "259.9921875") // 11093 counts, the stock breakpoint
-                    assertKfzwNotice(RPM_ONLY)
+                    assertEquals(16, dashedCells("kfzw-calculated"))
                 }
             }
         }
 
-    // ── focused: the KFLMIRL layout ───────────────────────────────────────
+    // ── focused: the KFMIRL layout ───────────────────────────────────────
 
     @Test
-    fun `the write button of the KFLMIRL view is usable in a 1024 by 768 window with a larger font`() {
+    fun `the write button of the KFMIRL view is usable in a 1024 by 768 window with a larger font`() {
         val pair = quickPairs.first { it.label == "404E stock" }
         val variant = TunerSession404e.variantOf(pair)
         TunerSession404e.session(pair) { s ->
             val pre = s.bytes()
             app { window ->
                 openStep(CalibrationStepId.INJECTORS)
-                openKflmiopWithTargets(variant, pre)
+                val target = openKfmiopWithTarget(pair, variant, pre)
                 openSmallKflmirl(window)
                 assertWriteButtonOnScreen()
-                confirmKflmiopWrite(pair, s)
+                clickPageWrite()
+                confirmMed17TorqueWrite(RawXdf(File(pair.xdfPath)), target) { s.bytes() }
             }
         }
     }
 
     // ── errors are results ────────────────────────────────────────────────
 
-    /**
-     * 5300 mbar boost on a 5200 mbar sensor: the top load asks for up to 101.949 %, far more than one
-     * count above the 99.998 % the 16-bit torque holds. Refused, with the cells named, and nothing written.
-     */
     @Test
-    fun `KFLMIOP torque more than one count above the maximum is refused and the BIN is left alone`() =
-        eachPair(quickPairs) { pair ->
-            val variant = TunerSession404e.variantOf(pair)
-            // (rpm, torque) of the cells at 515.0 % load (5300 mbar), from derive_tuner_session.py.
-            val over = if (pair.label.endsWith("stock")) {
-                listOf(6500 to "100.773", 7000 to "101.949")
-            } else {
-                listOf(750, 850, 1000, 1250, 1500, 1750, 2000, 2500, 3000, 3500, 4000, 4500, 5500, 6000, 6500, 7000)
-                    .map { it to "101.949" }
-            }
-            TunerSession404e.session(pair) { s ->
-                val pre = s.bytes()
-                app {
-                    openStep(CalibrationStepId.INJECTORS)
-                    openKflmiopWithTargets(variant, pre, boost = "5300")
-                    waitForIdle()
-                    val status = pageStatus()
-                    val parts = listOf(
-                        "exceeds the maximum encodable", "99.998 %", "in ${over.size} cell(s)", "MDNORM", "reduce the target"
-                    ) + over.map { (rpm, torque) -> "($rpm rpm, 515.0 % load) = $torque %" }
-                    for (part in parts) assertTrue(status.contains(part), "$pair: the refusal must say '$part', got '$status'")
-                    assertEquals(emptyList(), allTexts().filter { it.contains("16-bit maximum") }, "$pair: no maximum notice")
-                    assertTrue(
-                        onAllNodes(pageWriteMatcher and isEnabled()).fetchSemanticsNodes().isEmpty(),
-                        "$pair: Write KFLMIOP must be disabled"
-                    )
-                }
-                assertEquals(sha256(pre), sha256(s.bytes()), "$pair: a refused write leaves the BIN as it was")
+    fun `KFMIOP torque one count above the maximum is written at the maximum`() = eachPair(quickPairs) { pair ->
+        val raw = RawXdf(File(pair.xdfPath))
+        val torque = raw.med17TorqueTable("KFMIOP")
+        TunerSession404e.session(pair) { session ->
+            val before = session.bytes()
+            val boundary = raw.med17TorqueBoundary(before, 0.0..1.0)
+            app {
+                openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
+                typeMed17MaxLoad(boundary.target)
+                assertTrue(allTexts().any { "${boundary.cells.size} cell" in it && "16-bit maximum" in it }, pageStatus())
+                clickPageWrite()
+                confirmMed17TorqueWrite(raw, boundary.target) { session.bytes() }
+                val after = session.bytes()
+                for (cell in boundary.cells) assertEquals(torque.z.largest(), torque.z.values(after)[cell.row][cell.column])
+                TunerSession404e.inverseViolation(TunerSession404e.variantOf(pair), after)?.let { fail(it) }
             }
         }
+    }
+
+    @Test
+    fun `KFMIOP refusals name all cells above the storage range and leave the BIN untouched`() = eachPair(quickPairs) { pair ->
+        val raw = RawXdf(File(pair.xdfPath))
+        TunerSession404e.session(pair) { session ->
+            val before = session.bytes()
+            for (counts in listOf(2.0..25.0, 30.0..200.0)) {
+                val boundary = raw.med17TorqueBoundary(before, counts)
+                app {
+                    openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
+                    typeMed17MaxLoad(boundary.target)
+                    val status = pageStatus()
+                    assertTrue("exceeds the maximum encodable" in status && "Reduce Max Load" in status, status)
+                    assertTrue("in ${boundary.cells.size} cell(s)" in status, status)
+                    for (cell in boundary.cells) assertTrue(cell.description in status, "the refusal identifies row ${cell.row}, column ${cell.column}")
+                    assertTrue(allTexts().none { "16-bit maximum" in it }, status)
+                    assertTrue(onAllNodes(pageWriteMatcher and isEnabled()).fetchSemanticsNodes().isEmpty())
+                }
+                assertEquals(sha256(before), sha256(session.bytes()), "$pair: a refused write leaves the BIN as it was")
+            }
+        }
+    }
 
     /**
      * 475.01 and 475 are different numbers but the same count (20267) of the load axis, so the axis that
@@ -675,23 +519,18 @@ class TunerSession404eTest {
                     openKfzw(variant, pre, "$pair")
                     editCell("kfzw-input-x_cell_0_15", "475.01")
                     editCell("kfzw-input-x_cell_0_14", "475")
-                    clickPageWrite()
-                    confirm("Write anyway")
                     val status = pageStatus()
-                    for (part in listOf("Write failed", "Refusing to write", "x-axis must be strictly increasing")) {
-                        assertTrue(status.contains(part), "$pair: the refusal must say '$part', got '$status'")
-                    }
+                    assertTrue("Refusing to write" in status && "rise" in status, status)
+                    assertTrue(onAllNodes(pageWriteMatcher and isEnabled()).fetchSemanticsNodes().isEmpty())
                 }
                 assertEquals(sha256(pre), sha256(s.bytes()), "$pair: a refused write leaves the BIN as it was")
             }
         }
 
-    // ── KFLMIRL RPM axis at 1024 x 768, font scale 1.15 (#159) ────────────
+    // ── KFMIRL RPM axis at 1024 x 768, font scale 1.15 (#159) ────────────
 
     /**
-     * #159. 404E stock KFLMIRL rpm axis: 16 words at 0x4FEBE (XDF 0x9CFEBE), X * 0.25 rpm. The last word is 28000
-     * (the same value [assertPremise] pins for KFZW's rpm[19]), 28000 * 0.25 = 7000 rpm; 7200 rpm is word 28800.
-     * 16 cells of 58 dp are wider than the 1024 dp window's content, so the last cells start out past the edge.
+     * #159. The axis row is wider than the window, so the last cells start out past the edge.
      */
     private fun ComposeUiTest.lastRpmCellState(): Pair<Boolean, String> {
         val host = onNodeWithTag(TunerSession404e.HOST_TAG).fetchSemanticsNode().boundsInRoot
@@ -703,7 +542,7 @@ class TunerSession404eTest {
     }
 
     private fun ComposeUiTest.openSmallKflmirlRpmAxis(window: Window) {
-        openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIOP")
+        openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
         openSmallKflmirl(window)
         // The page scrolls vertically. The cell's nearest scrollable ancestor is the axis row itself, so
         // performScrollTo on the cell would only scroll that row sideways: scroll the label (outside the row) into view,
@@ -724,12 +563,13 @@ class TunerSession404eTest {
     }
 
     @Test
-    fun `KFLMIRL rpm axis in a small window - Tab reaches the last breakpoint, it can be edited and written`() {
+    fun `KFMIRL rpm axis in a small window - Tab reaches the last breakpoint, it can be edited and written`() {
         val pair = quickPairs.first { it.label == "404E stock" }
         val variant = TunerSession404e.variantOf(pair)
         TunerSession404e.session(pair) { s ->
             val pre = s.bytes()
-            assertEquals(28000, variant.irl.y.raw(pre, 15), "$pair: stock KFLMIRL rpm[15] word (7000 rpm)")
+            val beforeRpm = variant.irl.y.decode(pre)
+            assertTrue(beforeRpm.last() == variant.zw.y.decode(pre).last(), "$pair: the stock RPM axes end at the same point")
             app { window ->
                 openSmallKflmirlRpmAxis(window)
                 onNodeWithTag("kfmirl-output-y_cell_0_0").performClick()
@@ -740,19 +580,17 @@ class TunerSession404eTest {
                 }
                 val (whole, detail) = lastRpmCellState()
                 assertTrue(whole, "$pair: after Tab to rpm[15] the cell must be fully visible: $detail")
-                assertEquals(
-                    "7000.00", textUnder(LAST_RPM_CELL), "$pair: KFLMIRL rpm[15] (stock word 28000 * 0.25)"
-                )
+                assertTrue(axis(beforeRpm.last()) == textUnder(LAST_RPM_CELL), "$pair: the last KFMIRL RPM cell shows the stock value")
 
                 editCell(LAST_RPM_CELL, "7200")
                 clickPageWrite()
                 confirm("Yes")
                 assertWritten(pair)
                 val after = s.bytes()
-                assertEquals(28800, variant.irl.y.raw(after, 15), "$pair: rpm[15] written as 7200 / 0.25")
+                assertTrue(variant.irl.y.decode(after).last() == 7200.0, "$pair: the last KFMIRL RPM cell holds the typed value")
                 for (i in 0 until 15) assertEquals(variant.irl.y.raw(pre, i), variant.irl.y.raw(after, i), "$pair: rpm[$i]")
                 assertImage(
-                    "$pair after the KFLMIRL write",
+                    "$pair after the KFMIRL write",
                     TunerSession404e.withRegions(pre, after, variant.irl.z, variant.irl.y), after
                 )
 
@@ -769,7 +607,7 @@ class TunerSession404eTest {
     }
 
     @Test
-    fun `KFLMIRL rpm axis in a small window - its scrollbar brings the last breakpoint into view`() {
+    fun `KFMIRL rpm axis in a small window - its scrollbar brings the last breakpoint into view`() {
         val pair = quickPairs.first { it.label == "404E stock" }
         TunerSession404e.session(pair) {
             app { window ->

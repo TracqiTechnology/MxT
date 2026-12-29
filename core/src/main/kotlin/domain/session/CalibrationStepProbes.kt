@@ -45,7 +45,9 @@ internal fun calibrationStepProbes(
     add(displacementProbe())
     add(torqueTimingProbe(workflow))
     add(ownership(TORQUE_TIMING, "KFMIRL", listOf(KFMIRL)))
-    add(ownership(TORQUE_TIMING, "KFZWOP", listOf(KFZWOP), "KFZWOP2", "KFZW_UM"))
+    if (workflow.platform != data.model.EcuPlatform.MED17) {
+        add(ownership(TORQUE_TIMING, "KFZWOP", listOf(KFZWOP), "KFZWOP2", "KFZW_UM"))
+    }
     add(ownership(TORQUE_TIMING, "KFZW", listOf(KFZW), "KFZW2"))
     add(knockProbe())
     add(ownership(TORQUE_TIMING, "Torque Monitor", emptyList(), "KFMI_UM", "KFMIZUFIL", "KFMIZUOF", "KFZW_UM"))
@@ -67,7 +69,6 @@ internal fun calibrationStepProbes(
     add(pidGainProbe())
     add(ownership(BOOST_CONTROL, "Faults", emptyList(), "KFDLULS", "KLDLUL"))
     add(ownership(INTAKE_TEMP, null, listOf(KFLDRL), "KFTARX", "LDIATA", "KFLDRL", "FWFTBRTA"))
-    workflow.range?.let { add(rangeProbe(it)) }
     workflow.settingsPages.forEach { page ->
         add(ownership(page.step, null, emptyList(), *page.names.toTypedArray()))
     }

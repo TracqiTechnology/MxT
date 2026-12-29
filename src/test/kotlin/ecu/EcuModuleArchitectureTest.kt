@@ -216,10 +216,8 @@ class EcuModuleArchitectureTest {
 
             for (tool in LogTool.entries) {
                 // VE Model reads Optimizer logs but is a calibration step, which not every family has.
-                // Range reads PLSOL logs and is a calibration step of the same kind.
                 val step = when (tool) {
                     LogTool.VE_MODEL -> CalibrationStepId.VE_MODEL
-                    LogTool.RANGE -> CalibrationStepId.RANGE
                     LogTool.LAMBDA_TARGET -> CalibrationStepId.LAMBDA_TARGET
                     else -> null
                 }
@@ -235,7 +233,6 @@ class EcuModuleArchitectureTest {
                 LogTool.VE_MODEL.appliesTo(platform),
                 "VE Model is an ME7 and MED9 tool: $platform"
             )
-            assertEquals(platform == EcuPlatform.MED17, LogTool.RANGE.appliesTo(platform), "Range is a MED17 tool: $platform")
             assertEquals(
                 platform == EcuPlatform.ME7 || platform == EcuPlatform.MED17,
                 LogTool.LAMBDA_TARGET.appliesTo(platform),
@@ -259,7 +256,6 @@ class EcuModuleArchitectureTest {
         )
         assertEquals(
             listOf(
-                CalibrationGroup(CalibrationGroupId.RANGE, listOf(CalibrationStepId.RANGE)),
                 CalibrationGroup(CalibrationGroupId.FUELING, listOf(CalibrationStepId.INJECTORS, CalibrationStepId.PFI_SHARE, CalibrationStepId.FUEL_TRIM, CalibrationStepId.LAMBDA_TARGET)),
                 CalibrationGroup(CalibrationGroupId.AIR_MODEL, listOf(CalibrationStepId.PRESSURE_SENSORS)),
                 CalibrationGroup(CalibrationGroupId.TORQUE_TIMING, listOf(CalibrationStepId.TORQUE_TIMING)),
@@ -286,15 +282,14 @@ class EcuModuleArchitectureTest {
             EcuModules.forPlatform(EcuPlatform.MOTRONIC).workflow.calibrationGroups,
         )
 
+        assertTrue(LogTool.entries.none { it.key == "range" })
         // Cross-family group/step invariants
         val stepToGroup = mutableMapOf<CalibrationStepId, CalibrationGroupId>()
         for (platform in EcuPlatform.entries) {
             val module = EcuModules.forPlatform(platform)
             val groups = module.workflow.calibrationGroups
-            assertEquals(platform == EcuPlatform.MED17, groups.any { it.id == CalibrationGroupId.RANGE }, "$platform RANGE group")
             val allSteps = groups.flatMap { it.steps }
             assertEquals(allSteps.size, allSteps.toSet().size, "$platform lists a step more than once")
-            assertEquals(platform == EcuPlatform.MED17, CalibrationStepId.RANGE in allSteps, "$platform RANGE step")
             assertEquals(platform == EcuPlatform.MED17, CalibrationStepId.PRESSURE_SENSORS in allSteps, "$platform PRESSURE_SENSORS availability")
             assertEquals(
                 platform == EcuPlatform.ME7 || platform == EcuPlatform.MED17,
@@ -354,8 +349,8 @@ class EcuModuleArchitectureTest {
         }
 
         // Spot-check key nomenclature and capability distinctions
-        assertEquals("KFLMIOP", EcuModules.forPlatform(EcuPlatform.MED17).workflow.nomenclature.kfmiopLabel)
-        assertEquals("KFLMIRL", EcuModules.forPlatform(EcuPlatform.MED17).workflow.nomenclature.kfmirlLabel)
+        assertEquals("KFMIOP", EcuModules.forPlatform(EcuPlatform.MED17).workflow.nomenclature.kfmiopLabel)
+        assertEquals("KFMIRL", EcuModules.forPlatform(EcuPlatform.MED17).workflow.nomenclature.kfmirlLabel)
         assertEquals("KFMDOPT", EcuModules.forPlatform(EcuPlatform.MOTRONIC).workflow.nomenclature.kfmiopLabel)
         assertEquals("KFVPDKLD", EcuModules.forPlatform(EcuPlatform.MED9).workflow.nomenclature.kfvpdksdLabel)
         assertEquals("KRKATE", EcuModules.forPlatform(EcuPlatform.MED17).workflow.nomenclature.krkteLabel)

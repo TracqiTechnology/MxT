@@ -81,13 +81,12 @@ import support.runReplayUiTest
  *  2. Fuel Trim "Outlier tolerance (±%)" (formerly "Max std deviation"): default 5% MUST
  *     deliver full 15–20% pulls even with realistic ±6–8% sample scatter (never capping at 5%
  *     or dropping cells to 0%), and raising to 25% must remain consistent without crashing.
- *  3. KFLMIOP 5200 mbar scaling: must scale to 5200 mbar (NEVER 5186 mbar offset!) on the
- *     Boost tab AND read back 5200 / 5200 in Current (Analyzed) after writing.
- *  4. KFLMIOP → KFLMIRL transfer: calculated KFLMIOP transfers to KFLMIRL BOTH before writing
- *     KFLMIOP (including edited RPM 9000) AND after writing KFLMIOP; KFLMIOP, KFLMIRL, and
+ *  3. KFMIOP follows the target Max Load, including readback in Torque & Timing.
+ *  4. KFMIOP → KFMIRL transfer: calculated KFMIOP transfers to KFMIRL BOTH before writing
+ *     KFMIOP (including edited RPM 9000) AND after writing KFMIOP; KFMIOP, KFMIRL, and
  *     KFZW all write cleanly across every MED17 variant & OTS tune (zero "Write failed").
  *  5. Axis Rescaler stepping beyond original axis values: multi-column extension on real
- *     404E MAIN ignition map (320, 400, 475% load) AND monotonically increasing KFLMIRL-style
+ *     main ignition map at high load and monotonically increasing KFMIRL-style
  *     table where default CLAMP holds edges, bounded extrapolation steps interior rows while
  *     protecting global bounds, and unchecked "Cap to source min/max" steps every column
  *     monotonically past the original axis instead of repeating the last value on all squares.
@@ -501,10 +500,10 @@ class Med17BalazsFeedbackReplayTest : ProjectReplayTest() {
         )
     }
 
-    // ── 3. KFLMIOP 5200 mbar (NO 5186 offset!) + KFLMIOP -> KFLMIRL transfer (pre-write & post-write) + KFZW write ──
+    // ── 3. Max Load readback, KFMIOP -> KFMIRL transfer before and after writing, and KFZW write ──
 
     @Test
-    fun `KFLMIOP scales accurately to 5200 mbar without 5186 offset, transfers to KFLMIRL both pre-write and post-write, and writes KFLMIOP, KFLMIRL, and KFZW cleanly`() {
+    fun `KFMIOP follows Max Load, transfers to KFMIRL before and after the write, and writes KFZW separately`() {
         // Independent math invariant check: Rlsol(5200) -> Plsol must equal 5200.0 mbar (NEVER 5186!)
         val loadAt5200 = Rlsol.rlsol(Kfmiop.AMBIENT_PRESSURE_MBAR, 5200.0, 0.0, 96.0, 0.106, 5200.0)
         val pressureBack = Kfmiop.loadToPressure(loadAt5200)
@@ -535,43 +534,37 @@ class Med17BalazsFeedbackReplayTest : ProjectReplayTest() {
             val r0 = store.revisionBin(carId, 0)
             waitUntil(timeoutMillis = WAIT_MS) { ReplayHarness.mapSource()?.value?.canonicalFile == r1.canonicalFile }
 
-            // A. KFLMIOP: input 5200 MAP / 5200 Boost + RPM 9000 (BEFORE writing!)
-            openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIOP")
+            // A. Enter Max Load before writing the edited RPM axis.
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
             waitForTag("kfmiop-output-y_cell_0_15")
-            onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("5200")
-            onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("5200")
-            waitForIdle()
-
-            // The standard PLSOL relation gives (5200 * 1.016 - 71.175) * 0.096925 = 505.175% load.
-            val lastLoad = projectFixture!!.findMap(CalibrationMapSlot.KFMIOP)!!.second.xAxis.lastIndex
-            assertEquals(505.175, tagText("kfmiop-shared-x_cell_0_$lastLoad").toDouble(), 0.04, "5200 mbar load breakpoint")
+            val raw = RawXdf(PrivateTestData.file(XDF_404E))
+            val iop = raw.med17TorqueTable("KFMIOP")
+            val beforeTorque = r1.readBytes()
+            val loadTarget = med17MaxLoadTarget(raw, iop, beforeTorque, 1.15)
+            typeMed17MaxLoad(loadTarget)
+            val loadAxis = iop.otherAxis(beforeTorque)
+            val lastLoad = loadAxis.values(beforeTorque).flatten().lastIndex
+            assertEquals(loadTarget, tagText("kfmiop-shared-x_cell_0_$lastLoad").toDouble(), loadAxis.oneCount(beforeTorque) + 0.01)
 
             // Edit RPM 7000 -> 9000 before the first write.
             editCell("kfmiop-output-y_cell_0_15", "9000")
 
-            // B. KFLMIRL follows the KFLMIOP on the page, EVEN BEFORE it is written: the 5200-mbar load at 100 % torque AND the edited 9000 RPM.
-            openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIRL")
-            assertEquals(9000.0, tagText("kfmirl-output-y_cell_0_15").toDouble(), 0.5, "Edited 9000 RPM axis must reach KFLMIRL")
-            assertTrue(
-                (0 until 16).any { r -> (0 until 14).any { c -> tagText("kfmirl-calculated-cell-$r-$c").toDouble() in 420.0..loadAt5200 + 0.1 } },
-                "KFLMIRL must ask for loads up to $loadAt5200 % (stock ends at 409.41 %)"
-            )
+            // B. KFMIRL already follows the edited RPM axis and new torque surface.
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFMIRL")
+            assertEquals(9000.0, tagText("kfmirl-output-y_cell_0_15").toDouble(), 0.5, "Edited 9000 RPM axis must reach KFMIRL")
+            val oldInverse = raw.med17TorqueTable("KFMIRL").z.values(beforeTorque)
+            assertTrue(oldInverse.indices.any { r -> oldInverse[r].indices.any { c ->
+                abs(tagText("kfmirl-calculated-cell-$r-$c").toDouble() - oldInverse[r][c]) > 0.5
+            } }, "the inverse preview must already contain changed load requests")
 
-            // C. One write -> wait for re-read -> Current (Analyzed) MUST read back 5200/5200!
-            openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIOP")
+            // C. The write and subsequent file read show the same Max Load.
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
             clickPageWrite()
-            confirmTorqueWrite(PrivateTestData.file(XDF_404E)) { r1.readBytes() }
-            assertTrue(pageStatus().contains("Written successfully"), "KFLMIOP 5200/5200 write must succeed")
+            confirmMed17TorqueWrite(raw, loadTarget) { r1.readBytes() }
+            assertMed17MaxLoadShown(iop, r1.readBytes())
 
-            waitUntil(timeoutMillis = WAIT_MS) {
-                onAllNodes(hasTestTag("kfmiop-target-map-pressure") and hasText("5200")).fetchSemanticsNodes().isNotEmpty() &&
-                    onAllNodes(hasTestTag("kfmiop-target-boost-pressure") and hasText("5200")).fetchSemanticsNodes().isNotEmpty()
-            }
-            onNode(hasTestTag("kfmiop-target-map-pressure") and hasText("5200")).assertExists()
-            onNode(hasTestTag("kfmiop-target-boost-pressure") and hasText("5200")).assertExists()
-
-            // D. KFLMIRL is in the file with it
-            assertKfmirlFollows("KFLMIRL")
+            // D. KFMIRL is in the file with it.
+            assertKfmirlFollows("KFMIRL")
 
             // E. KFZW write succeeds cleanly (with 475% load + 9000 RPM)
             openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
@@ -595,10 +588,10 @@ class Med17BalazsFeedbackReplayTest : ProjectReplayTest() {
         assertContentEquals(finishedBytes, restarted.revisionBin(carId, 1).readBytes(), "Finished R1 must persist across restart")
     }
 
-    // ── 4. KFLMIOP / KFLMIRL / KFZW write sweep on OTS Stage 2 / Stage 3 / Stage 4 tunes ──
+    // ── 4. KFMIOP / KFMIRL / KFZW write sweep on OTS Stage 2 / Stage 3 / Stage 4 tunes ──
 
     @Test
-    fun `KFLMIOP, KFLMIRL, and KFZW all write cleanly on 404E OTS Stage 2, Stage 3, and Stage 4 tunes with 5200 mbar readback`() {
+    fun `KFMIOP, KFMIRL, and KFZW all write cleanly on 404E OTS Stage 2, Stage 3, and Stage 4 tunes with Max Load readback`() {
         val otsBins = listOf(
             "Stage 2 980cc" to BIN_404E_STAGE2,
             "Stage 3 ALPHA" to BIN_404E_STAGE3,
@@ -624,19 +617,16 @@ class Med17BalazsFeedbackReplayTest : ProjectReplayTest() {
                 val r1 = draftBin(store, car.id, 1)
                 waitUntil(timeoutMillis = WAIT_MS) { ReplayHarness.mapSource()?.value?.canonicalFile == r1.canonicalFile }
 
-                openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIOP")
-                onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("5200")
-                onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("5200")
-                waitForIdle()
+                openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
+                val raw = RawXdf(PrivateTestData.file(XDF_404E))
+                val iop = raw.med17TorqueTable("KFMIOP")
+                val loadTarget = med17MaxLoadTarget(raw, iop, r1.readBytes(), 1.10)
+                typeMed17MaxLoad(loadTarget)
                 clickPageWrite()
-                confirmTorqueWrite(PrivateTestData.file(XDF_404E)) { r1.readBytes() }
-                assertTrue(pageStatus().contains("Written successfully"), "$label: KFLMIOP write failed: ${pageStatus()}")
-                waitUntil(timeoutMillis = WAIT_MS) {
-                    onAllNodes(hasTestTag("kfmiop-target-map-pressure") and hasText("5200")).fetchSemanticsNodes().isNotEmpty() &&
-                        onAllNodes(hasTestTag("kfmiop-target-boost-pressure") and hasText("5200")).fetchSemanticsNodes().isNotEmpty()
-                }
+                confirmMed17TorqueWrite(raw, loadTarget) { r1.readBytes() }
+                assertMed17MaxLoadShown(iop, r1.readBytes())
 
-                assertKfmirlFollows("KFLMIRL")
+                assertKfmirlFollows("KFMIRL")
 
                 openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
                 editCell("kfzw-input-x_cell_0_15", "475")
@@ -707,7 +697,7 @@ class Med17BalazsFeedbackReplayTest : ProjectReplayTest() {
             onNodeWithTag("axis-output-map-cell-0-14").assertTextEquals("-12.75")
             onNodeWithTag("axis-output-map-cell-0-15").assertTextEquals("-15.57")
 
-            // Part B: Monotonically increasing map (like KFLMIRL/KFLDRL/boost target where top column == sourceMax):
+            // Part B: Monotonically increasing map (like KFMIRL/KFLDRL/boost target where top column == sourceMax):
             //   x = [50, 100, 150, 200], y = [2000, 5000]
             //   z = [[50, 100, 150, 200], [60, 120, 180, 240]] (sourceMax = 240)
             //   Extend x to [50, 100, 200, 250, 300, 350] (3 columns beyond 200!)

@@ -13,8 +13,7 @@ import domain.model.range.RangeSpec
 import domain.model.range.RangeSyntheticBin
 import domain.model.range.RangeSyntheticBin.Companion.kindByName
 import domain.model.range.RangeSyntheticBin.Companion.row
-import domain.model.range.RangeWritePlan
-import domain.model.range.RangeWritePlanner
+import domain.model.range.planSharedAxisRows
 import domain.port.CalibrationState
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.io.ByteArrayInputStream
@@ -190,8 +189,8 @@ class AxisFamiliesTest {
         RangeSpec(listOf(row("load", RangeAnchorAxis.X, "FUEL a")), ::kindByName), inUse, parse(inUse), families,
     )
 
-    /** The write the Range step plans, with only the definition in use known to the writer, as in the app. */
-    private fun plan(families: AxisFamilies, axes: List<RangeAxis>, values: List<Int>): Pair<RangeWritePlan, FileBinWriteGateway> {
+    /** The shared-axis write, with only the definition in use known to the writer, as in the app. */
+    private fun plan(families: AxisFamilies, axes: List<RangeAxis>, values: List<Int>): Pair<SharedAxisWritePlan, FileBinWriteGateway> {
         val gateway = FileBinWriteGateway(
             writeTargetFlow = MutableStateFlow(WriteTarget.Refused("test")),
             knownDefinitionsProvider = { inUse },
@@ -200,7 +199,7 @@ class AxisFamiliesTest {
             tables = parse(inUse), tableDefinitions = inUse, binFile = bin.file, axisFamilies = families,
         )
         val choices = mapOf("load" to mapOf(axes.single().storages.single().key to values.map { it.toDouble() }))
-        return RangeWritePlanner.plan(axes, choices, calibration, gateway) to gateway
+        return planSharedAxisRows(axes, choices, calibration, gateway) to gateway
     }
 
     @Test
@@ -216,9 +215,10 @@ class AxisFamiliesTest {
         val (plan, gateway) = plan(families, axes, stretched)
 
         assertEquals(6, axes.single().mapsOnAxis)
-        assertEquals(6, plan.mapCount)
-        assertNull(plan.refusal)
-        gateway.writeBatchToFile(bin.file, plan.batch)
+        val batch = plan.buildBatch()
+        assertEquals(6, batch.size)
+        gateway.checkBatch(bin.file, batch)
+        gateway.writeBatchToFile(bin.file, batch)
 
         assertEquals(stretched, bin.counts(0x100, 8))
         assertEquals(fuelAfter + fuelAfter, bin.counts(0x1000, 16))
@@ -242,7 +242,7 @@ class AxisFamiliesTest {
 
         val (plan, _) = plan(families, rangeAxes(families), oneToEight)
 
-        assertEquals(emptyList(), plan.batch)
+        assertEquals(emptyList(), plan.buildBatch())
         assertContentEquals(before, bin.file.readBytes())
     }
 

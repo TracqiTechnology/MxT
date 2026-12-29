@@ -26,7 +26,7 @@ import kotlin.math.min
 /**
  * Closed-loop simulator adapter for Bosch MED17.x.
  *
- * Implements MED17's torque ceiling (`KLMDMXNMOT`/`KFMDRLMXNMOT` -> `KFLMIRL`, `KFRLXTSRN`),
+ * Implements MED17's torque ceiling (`KLMDMXNMOT`/`KFMDRLMXNMOT` -> `KFMIRL`, `KFRLXTSRN`),
  * native `psrs_w = rl / fupsrls_w + pbrints_w` + DS1 direct boost targets + `KFVNTUXS`/`KFVVTVATU`/`PVDSRXABS`,
  * speed-density `rl_w` estimation, 100% max WGDC, and wideband closed-loop WOT lambda.
  */
@@ -51,8 +51,8 @@ object Med17SimulatorAdapter : EcuSimulatorAdapter, SimulatedEcu {
         setOf(SimulatorInput.LDRQ0S, SimulatorInput.LDRQ1ST, SimulatorInput.KFZW2, SimulatorInput.KFZWOP2, SimulatorInput.KFLDIOPU)
 
     override fun nameOf(input: SimulatorInput): String = when (input) {
-        SimulatorInput.KFMIRL -> "KFLMIRL"
-        SimulatorInput.KFMIOP -> "KFLMIOP"
+        SimulatorInput.KFMIRL -> "KFMIRL"
+        SimulatorInput.KFMIOP -> "KFMIOP"
         SimulatorInput.LDIATA -> "BstCtl_rIntglLimAmbT_M"
         SimulatorInput.LDRQ0S -> "LDRQ0ST"
         // The port side is modelled from KRKATE; the direct side is not.
@@ -151,8 +151,8 @@ object Med17SimulatorAdapter : EcuSimulatorAdapter, SimulatedEcu {
 
         val uncappedTarget = rlsol
 
-        // Enforce KFLMIOP <-> KFLMIRL torque-structure consistency ceiling (catches unextended KFLMIOP
-        // load axes or KFLMIOP rescaled for a new MDNORM without synchronizing KFLMIRL).
+        // Enforce KFMIOP <-> KFMIRL torque-structure consistency ceiling (catches unextended KFMIOP
+        // load axes or KFMIOP rescaled for a new MDNORM without synchronizing KFMIRL).
         if (overrideLoad == null && rpm >= 3200.0) {
             val iopCappedLoad = applyKfmiopRoundTripCap(calibration, rpm, uncappedTarget, rlsol)
             if (iopCappedLoad != null) {
@@ -417,7 +417,7 @@ object Med17SimulatorAdapter : EcuSimulatorAdapter, SimulatedEcu {
     }
 
     override fun formatBottleneck(source: Me7Simulator.ErrorSource): String = when (source) {
-        Me7Simulator.ErrorSource.TORQUE_CAPPED -> "Torque capped (KLMDMXNMOT/KFLMIOP/KFLMIRL)"
+        Me7Simulator.ErrorSource.TORQUE_CAPPED -> "Torque capped (KLMDMXNMOT/KFMIOP/KFMIRL)"
         Me7Simulator.ErrorSource.PSSOL_WRONG -> "VE forward error (psrs_w / fupsrls_w)"
         Me7Simulator.ErrorSource.BOOST_SHORTFALL -> "Boost shortfall (KFLDRL/KFLDIMX)"
         Me7Simulator.ErrorSource.VE_MISMATCH -> "VE mismatch (fupsrls_w / pbrints_w)"
@@ -425,7 +425,7 @@ object Med17SimulatorAdapter : EcuSimulatorAdapter, SimulatedEcu {
     }
 
     override fun formatTorqueCapHighlight(torqueCappedSteps: Int): String =
-        "Torque structure cap detected: KLMDMXNMOT/KFLMIOP/KFLMIRL caps requested load below target on $torqueCappedSteps steps."
+        "Torque structure cap detected: KLMDMXNMOT/KFMIOP/KFMIRL caps requested load below target on $torqueCappedSteps steps."
 
     override fun buildPlatformHighlights(
         base: EcuCalibrationSnapshot,
@@ -451,7 +451,7 @@ object Med17SimulatorAdapter : EcuSimulatorAdapter, SimulatedEcu {
                 if (abs(driftRatio) > 0.12) {
                     out += String.format(
                         Locale.ROOT,
-                        "MDNORM/KFLMIOP torque-model mismatch: ECU modeled torque shifts %+.0f%% (%.0f -> %.0f Nm at %.0f%% load) — rescale KFLMIOP and KFLMIRL together with MDNORM to preserve DSG/torque-monitor calibration.",
+                        "MDNORM/KFMIOP torque-model mismatch: ECU modeled torque shifts %+.0f%% (%.0f -> %.0f Nm at %.0f%% load) — rescale KFMIOP and KFMIRL together with MDNORM to preserve DSG/torque-monitor calibration.",
                         driftRatio * 100.0, baseNm, candNm, refLoad
                     )
                 }

@@ -15,8 +15,7 @@ import domain.model.range.RangeMapKind
 import domain.model.range.RangeSpec
 import domain.model.range.RangeSyntheticBin.Companion.kindByName
 import domain.model.range.RangeSyntheticBin.Companion.row
-import domain.model.range.RangeWritePlan
-import domain.model.range.RangeWritePlanner
+import domain.model.range.planSharedAxisRows
 import domain.port.BinWriteOutcome
 import domain.port.CalibrationState
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -26,7 +25,6 @@ import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
-import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -84,7 +82,7 @@ class AxisFamilyFullReadTest {
     private fun parse(file: File, definitions: List<TableDefinition>): List<Pair<TableDefinition, Map3d>> =
         BinParser.parseToList(ByteArrayInputStream(file.readBytes()), definitions)
 
-    private class Stretch(val plan: RangeWritePlan, val gateway: FileBinWriteGateway, val mapsOnAxis: Int)
+    private class Stretch(val plan: SharedAxisWritePlan, val gateway: FileBinWriteGateway, val mapsOnAxis: Int)
 
     private fun stretch(file: File, inUse: List<TableDefinition>): Stretch {
         val families = AxisFamilies(
@@ -105,7 +103,7 @@ class AxisFamilyFullReadTest {
             tables = parse(file, inUse), tableDefinitions = inUse, binFile = file, axisFamilies = families,
         )
         val choices = mapOf("load" to mapOf(axes.single().storages.single().key to stretched.map { it.toDouble() }))
-        return Stretch(RangeWritePlanner.plan(axes, choices, calibration, gateway), gateway, axes.single().mapsOnAxis)
+        return Stretch(planSharedAxisRows(axes, choices, calibration, gateway), gateway, axes.single().mapsOnAxis)
     }
 
     @Test
@@ -117,8 +115,8 @@ class AxisFamilyFullReadTest {
         val stretch = stretch(file, listOf(ignitionMap(map)))
 
         assertEquals(3, stretch.mapsOnAxis)
-        assertNull(stretch.plan.refusal)
-        assertEquals(BinWriteOutcome.Success, stretch.gateway.writeBatchToDraft(stretch.plan.batch))
+        stretch.gateway.checkBatch(file, stretch.plan.buildBatch())
+        assertEquals(BinWriteOutcome.Success, stretch.gateway.writeBatchToDraft(stretch.plan.buildBatch()))
         val after = file.readBytes()
         assertEquals(stretched, after.values(axisX, 8))
         assertEquals(ignitionAfter + ignitionAfter, after.values(map, 16))
@@ -142,7 +140,7 @@ class AxisFamilyFullReadTest {
         val stretch = stretch(file, listOf(ignitionMap(map)))
         assertEquals(3, stretch.mapsOnAxis)
 
-        val outcome = stretch.gateway.writeBatchToDraft(stretch.plan.batch)
+        val outcome = stretch.gateway.writeBatchToDraft(stretch.plan.buildBatch())
 
         // The copy is not a map the gateway knows, so the readback check is what catches the sum written over it.
         assertTrue(outcome is BinWriteOutcome.Error && "Round-trip validation failed" in outcome.message, "$outcome")

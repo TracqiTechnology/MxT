@@ -31,6 +31,7 @@ import data.project.draft.WriteTarget
 import di.rememberTorqueTimingViewModel
 import domain.model.me7.MonitorMap
 import domain.model.me7.MonitorTable
+import domain.model.range.RangeQuantity
 import domain.port.BinWriteOutcome
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 import kotlinx.coroutines.delay
@@ -63,12 +64,14 @@ import ui.navigation.LocalNavigationState
 import ui.navigation.NavigationState
 import ui.screens.kfmiop.ClearWrittenMonitors
 import ui.screens.kfzw.toWriteStatus
+import ui.screens.torquetiming.med17.Med17TorqueTick
+import ui.screens.torquetiming.med17.Med17TorqueTicks
+import ui.screens.torquetiming.med17.bandValues
 import ui.screens.logs.LogTool
 import ui.screens.logs.rememberToolLogs
 import ui.theme.MxtDimens
 import ui.theme.TqTheme
 import java.util.Locale
-import kotlin.math.roundToInt
 
 /**
  * Unified Torque & Timing calibration screen (`TorqueTiming`, `Med17TorqueTiming`, `KfmiopMonitor`).
@@ -106,12 +109,6 @@ fun TorqueTimingScreen(
             requestShown = true
             vm.selectPill(target)
         }
-    }
-
-    // Load MED17 PLSOL/KFMIOP envelope logs when the family supports adaptive VE modeling.
-    val med17Logs = if (state.kfmiopState.usesAdaptiveVeModel) rememberToolLogs(LogTool.PLSOL) else null
-    LaunchedEffect(med17Logs?.signature) {
-        vm.kfmiop?.syncMed17Logs(med17Logs?.signature, med17Logs?.files.orEmpty())
     }
 
     // Load knock retard logs for the Knock pill (and table overlays).
@@ -262,6 +259,7 @@ fun TorqueTimingScreen(
                 onWriteBatch = { vm.requestWrite(writeTarget) },
                 onWriteMonitor = { pendingMonitorWrite = it to writeTarget },
                 onIncludeTorqueMonitor = vm::setIncludeTorqueMonitor,
+                onMed17Tick = vm::setMed17TorqueTick,
                 onKnockMarginChange = { vm.kfzw?.setKnockMarginFactor(it) },
                 onPickKnockSwitches = { vm.kfzw?.pickKnockSwitches(it) },
                 onSetKnockAllSwitches = { vm.kfzw?.setKnockAllSwitches(it) },
@@ -399,7 +397,19 @@ private fun TargetAndAxesPlate(
                 horizontalArrangement = Arrangement.spacedBy(MxtDimens.space4),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (iop.isScalar) {
+                if (iop.supportsMdnormScaling) {
+                    TargetFieldRow(
+                        label = "Max Load",
+                        value = iop.med17MaxLoadInput ?: iop.med17TargetMaxLoad?.takeIf { it.isFinite() && it > 0.0 }?.let {
+                            String.format(Locale.ROOT, "%.3f", it).trimEnd('0').trimEnd('.')
+                        }.orEmpty(),
+                        unit = "%",
+                        onValueChange = vm::updateMed17MaxLoad,
+                        tag = "med17-max-load",
+                        enabled = canEditPressure,
+                        modifier = Modifier.widthIn(max = MxtDimens.sizeContentForm),
+                    )
+                } else if (iop.isScalar) {
                     TargetFieldRow(
                         label = "Max Load", value = iop.editedScalarValue, unit = "%",
                         onValueChange = vm::updateEditedScalarValue, tag = "kfmiop-scalar-value", enabled = canEditPressure,
@@ -436,75 +446,6 @@ private fun TargetAndAxesPlate(
                         onValueChange = vm::updateDesiredMaxBoostPressure, tag = "kfmiop-target-boost-pressure",
                         enabled = canEditPressure, modifier = Modifier.weight(1f),
                     )
-                }
-            }
-
-            if (iop.supportsMdnormScaling && iop.mdnormPair != null) {
-                TargetFieldRow(
-                    label = "MDNORM", value = iop.targetMdnormText, unit = "Nm",
-                    onValueChange = vm::updateTargetMdnormText, tag = "kfmiop-target-mdnorm", enabled = true,
-                    modifier = Modifier.widthIn(max = MxtDimens.sizeContentForm),
-                    trailing = if (iop.needsHigherMdnorm && iop.recommendedMdnormNm > (iop.currentMdnormNm ?: 0.0) + 0.5) {
-                        {
-                            TqOutlineButton(
-                                text = "Auto-fit (${iop.recommendedMdnormNm.roundToInt()} Nm)",
-                                onClick = vm::autoFitMdnorm,
-                                size = TqButtonSize.SMALL,
-                                modifier = Modifier.testTag("kfmiop-mdnorm-autofit"),
-                            )
-                        }
-                    } else null,
-                )
-            }
-
-            // MED17 PLSOL model toggle & WOT log envelope actions (when available).
-            if (iop.usesAdaptiveVeModel) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                    itemVerticalAlignment = Alignment.CenterVertically,
-                ) {
-                    TqSegmented(
-                        options = listOf(false, true),
-                        selected = iop.useMed17PlsolModel,
-                        onSelect = vm::setUseMed17PlsolModel,
-                        label = {
-                            if (it) {
-                                "MED17 PLSOL (fupsrls=%.4f, pbrints=%.0f)".format(Locale.ROOT, iop.med17Fupsrls, iop.med17Pbrints)
-                            } else "Standard (KFURL 0.106)"
-                        },
-                        optionTag = { if (it) "kfmiop-med17-plsol-toggle" else "kfmiop-model-standard" },
-                    )
-                    iop.loggedEnvelope?.let { env ->
-                        val ceilings = buildString {
-                            if (env.exceedsCurrentLoadCeiling) append(" · EXCEEDS BIN LOAD CEILING")
-                            if (env.exceedsCurrentRpmCeiling) append(" · EXCEEDS BIN RPM CEILING")
-                        }
-                        Text(
-                            text = "Logged WOT (%d pts): peak %.1f%% load · %.0f mbar abs · %.0f RPM%s".format(
-                                Locale.ROOT, env.wotSampleCount, env.peakLoadPercent, env.peakBoostMbarAbs, env.peakRpm, ceilings,
-                            ),
-                            style = TqTheme.typography.bodySmall,
-                            color = if (ceilings.isEmpty()) colors.text2 else colors.warn,
-                            modifier = Modifier.testTag("kfmiop-log-envelope-summary"),
-                        )
-                        env.meanFupsrls?.let { fupsrls ->
-                            TqOutlineButton(
-                                text = "Use Log fupsrls (%.4f)".format(Locale.ROOT, fupsrls),
-                                onClick = vm::applyLogPlsolModel,
-                                size = TqButtonSize.SMALL,
-                                modifier = Modifier.testTag("kfmiop-apply-log-plsol"),
-                            )
-                        }
-                        if (env.exceedsCurrentLoadCeiling && env.peakBoostMbarAbs > 1500.0) {
-                            TqOutlineButton(
-                                text = "Fit Boost (${(kotlin.math.ceil(env.peakBoostMbarAbs * 1.05 / 100.0) * 100.0).toInt()} mbar)",
-                                onClick = vm::fitBoostFromLog,
-                                size = TqButtonSize.SMALL,
-                                modifier = Modifier.testTag("kfmiop-fit-log-boost"),
-                            )
-                        }
-                    }
                 }
             }
 
@@ -617,7 +558,8 @@ private fun activeLoadAxisSpec(state: TorqueTimingUiState): Triple<String, Array
         }
         TorqueTimingPill.KFZW, TorqueTimingPill.KFZW2 -> {
             val zw = state.kfzwState
-            val axis = if (zw.useMultiSwitchMode) {
+            val requested = state.med17?.ignitionRow(state.ignitionDefinition(), RangeQuantity.LOAD)
+            val axis = if (requested != null) requested.toTypedArray() else if (zw.useMultiSwitchMode) {
                 zw.editedSwitchXAxis.firstOrNull() ?: emptyArray()
             } else {
                 zw.editedXAxis.firstOrNull() ?: zw.outputKfzw?.xAxis ?: emptyArray()
@@ -640,7 +582,9 @@ private fun activeRpmAxisValues(state: TorqueTimingUiState): Array<Double> =
         TorqueTimingPill.KFZWOP, TorqueTimingPill.KFZWOP2 -> state.kfzwopState.editedYAxis.firstOrNull() ?: emptyArray()
         TorqueTimingPill.KFZW, TorqueTimingPill.KFZW2 -> {
             val zw = state.kfzwState
-            if (zw.useMultiSwitchMode) zw.editedSwitchYAxis.firstOrNull() ?: emptyArray()
+            val requested = state.med17?.ignitionRow(state.ignitionDefinition(), RangeQuantity.RPM)
+            if (requested != null) requested.toTypedArray()
+            else if (zw.useMultiSwitchMode) zw.editedSwitchYAxis.firstOrNull() ?: emptyArray()
             else zw.editedYAxis.firstOrNull() ?: emptyArray()
         }
         TorqueTimingPill.KFMIOP, TorqueTimingPill.TORQUE_MONITOR, TorqueTimingPill.KNOCK ->
@@ -648,6 +592,10 @@ private fun activeRpmAxisValues(state: TorqueTimingUiState): Array<Double> =
                 ?: state.kfmiopState.normalizedKfmiop?.yAxis
                 ?: emptyArray()
     }
+
+private fun TorqueTimingUiState.ignitionDefinition() =
+    if (kfzwState.useMultiSwitchMode) kfzwState.switchMaps.getOrNull(kfzwState.activeSwitchIndex)?.second?.first
+    else kfzwState.kfzwPair?.first
 
 @Composable
 private fun ReadOnlyTarget(label: String, value: String, unit: String, tag: String, modifier: Modifier = Modifier) {
@@ -721,6 +669,7 @@ private fun TorqueTimingWriteBand(
     onWriteBatch: () -> Unit,
     onWriteMonitor: (MonitorTable) -> Unit,
     onIncludeTorqueMonitor: (Boolean) -> Unit,
+    onMed17Tick: (Med17TorqueTick, Boolean) -> Unit,
     onKnockMarginChange: (Double) -> Unit,
     onPickKnockSwitches: (Set<Int>) -> Unit,
     onSetKnockAllSwitches: (Boolean) -> Unit,
@@ -805,9 +754,11 @@ private fun TorqueTimingWriteBand(
                     enabled = batch.canWrite,
                     writeRefused = !batch.canWrite && selectedMapRefused,
                     reason = batch.refusal,
+                    values = state.med17?.bandValues().orEmpty(),
                     status = status.takeIf { below == null },
                     onWrite = onWriteBatch,
                     controls = {
+                        state.med17?.let { Med17TorqueTicks(it, onMed17Tick) }
                         if (state.canIncludeTorqueMonitor) {
                             Text("Torque Monitor", style = TqTheme.typography.bodySmall, color = TqTheme.colors.text2)
                             TqSwitch(

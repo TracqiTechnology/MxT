@@ -4,6 +4,7 @@ import data.parser.xdf.AxisDefinition
 import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
 import domain.math.storedAtOrAbove
+import domain.math.storedAtOrBelow
 import domain.model.range.RangeCodec
 import domain.model.range.RangeRow
 import domain.port.BinWriteGateway
@@ -34,6 +35,18 @@ object Med17TorquePlanner {
     private const val MONITOR_OFFSET = "MoX_trqOfs_MAP"
     private const val MONITOR_MAXIMUM = "MoF_trqEngAPPMax_C"
     const val OPTIMUM_TORQUE = "KFMIW_UM"
+
+    private val monitorSymbols = listOf(EXTENDED_MONITOR_PEDAL, MONITOR_OFFSET, EXTENDED_MONITOR_MAXIMUM, MONITOR_MAXIMUM)
+
+    private fun monitorTable(tables: List<Pair<TableDefinition, Map3d>>, label: String): Pair<TableDefinition, Map3d>? =
+        when (label) {
+            EXTENDED_MONITOR_PEDAL, MONITOR_OFFSET -> Med17TorqueMaps.findGrid(tables, label)
+            else -> Med17TorqueMaps.find(tables, label)
+        }
+
+    fun monitorTables(tables: List<Pair<TableDefinition, Map3d>>): List<Pair<TableDefinition, Map3d>> =
+        (Med17TorqueMaps.monitorPedals(tables) + monitorSymbols.mapNotNull { monitorTable(tables, it) })
+            .distinctBy { it.first.zAxis.address }
 
     fun storableMaxLoad(
         definition: TableDefinition,
@@ -79,12 +92,41 @@ object Med17TorquePlanner {
         return stored
     }
 
+    /** Lifting the torque limits exposes the request cells that the inverse otherwise preserves above reachable torque. */
+    fun limitGeneratedInverse(
+        definition: TableDefinition,
+        file: Map3d,
+        generated: Map3d,
+        torque: Map3d,
+        maxLoad: Double,
+        gateway: BinWriteGateway,
+    ): Map3d {
+        if (torque.xAxis.isEmpty() || torque.yAxis.isEmpty()) return generated
+        val storageMax = gateway.encodableRange(definition.zAxis)?.endInclusive ?: maxLoad
+        val ceiling = storedAtOrBelow(definition.zAxis, minOf(maxLoad, storageMax)) {
+            gateway.storedValue(definition.zAxis, it)
+        }
+        return Map3d(generated).apply {
+            for ((r, rpm) in yAxis.withIndex()) {
+                val peak = if (rpm in torque.yAxis.first()..torque.yAxis.last()) {
+                    torque.xAxis.maxOf { load -> torque.lookup(load, rpm) }
+                } else Double.NEGATIVE_INFINITY
+                var runningMaximum = 0.0
+                for (c in 1 until zAxis[r].size) {
+                    val value = if (xAxis[c] > peak) maxOf(runningMaximum, file.zAxis[r][c]) else zAxis[r][c]
+                    zAxis[r][c] = minOf(value, ceiling)
+                    runningMaximum = maxOf(runningMaximum, zAxis[r][c])
+                }
+            }
+        }
+    }
+
     /** The monitor's current normalization, inferred from the full-pedal requests at its own engine speeds. */
     fun monitorNormalization(tables: List<Pair<TableDefinition, Map3d>>, gateway: BinWriteGateway): Double? {
         val (definition, normalization) = Med17TorqueMaps.find(Med17TorqueMaps.normalization(tables), "MDNORM") ?: return null
         val current = normalization.zAxis.single().single()
-        val driver = Med17TorqueMaps.find(tables, DRIVER_PEDAL_REFERENCE)?.second ?: return current
-        val monitor = Med17TorqueMaps.find(tables, EXTENDED_MONITOR_PEDAL)?.second ?: return current
+        val driver = Med17TorqueMaps.findGrid(tables, DRIVER_PEDAL_REFERENCE)?.second ?: return current
+        val monitor = Med17TorqueMaps.findGrid(tables, EXTENDED_MONITOR_PEDAL)?.second ?: return current
         val driverTop = driver.xAxis.lastOrNull() ?: return current
         val monitorTop = monitor.xAxis.lastOrNull() ?: return current
         // FR:2026575, FR:1572345: the driver and the extended monitor's requests are functions of pedal and RPM.
@@ -99,7 +141,7 @@ object Med17TorquePlanner {
             samples.sumOf { (driverNm, _) -> driverNm * driverNm }
         val step = abs(RangeCodec.of(definition.zAxis).step)
         val nearest = gateway.storedValue(definition.zAxis, minOf(current, inferred))
-        return listOf(nearest, nearest - step, nearest + step)
+        return listOf(nearest, nearest - step, nearest + step, current)
             .filter { it > 0.0 && it <= current }
             .minBy { nm -> samples.sumOf { (driverNm, monitorNm) ->
                 val residual = driverNm * (nm / current) - monitorNm
@@ -148,6 +190,7 @@ object Med17TorquePlanner {
         val extendedMaximum = Med17TorqueMaps.find(tables, EXTENDED_MONITOR_MAXIMUM)
         val maximum = extendedMaximum ?: Med17TorqueMaps.find(tables, MONITOR_MAXIMUM)
         val missing = mutableListOf<String>()
+        if (maxLoadChanged && fileMd == null) missing += "MDNORM"
         if (mdChanged) {
             for (label in listOf("MoF_trqNorm_C", "MoX_trqNorm_C")) {
                 if (Med17TorqueMaps.find(copies, label) == null) missing += label
@@ -158,13 +201,9 @@ object Med17TorquePlanner {
         val monitorWrites = if (includeMonitor) {
             val factor = monitorNormalization(tables, gateway)?.let { (targetMdnorm ?: fileMd ?: it) / it } ?: 1.0
             buildList {
-                val ownPedals = Med17TorqueMaps.monitorPedals(tables)
-                if (ownPedals.isEmpty()) missing += "MoF_trqEngAPP_1_MAP"
-                val named = listOf(EXTENDED_MONITOR_PEDAL, MONITOR_OFFSET, EXTENDED_MONITOR_MAXIMUM, MONITOR_MAXIMUM)
-                val otherMaps = named.mapNotNull { label ->
-                    Med17TorqueMaps.find(tables, label) ?: null.also { missing += label }
-                }
-                for ((definition, map) in (ownPedals + otherMaps).distinctBy { it.first.zAxis.address }) {
+                if (Med17TorqueMaps.monitorPedals(tables).isEmpty()) missing += "MoF_trqEngAPP_1_MAP"
+                missing += monitorSymbols.filter { monitorTable(tables, it) == null }
+                for ((definition, map) in monitorTables(tables)) {
                     // FR:1570290–1570350, 1570833–1570847: this absolute Nm allowance follows the
                     // normalization, including the same reduction curve. Its cells may hold at their storage limit.
                     val offsetMax = gateway.encodableRange(definition.zAxis)?.endInclusive

@@ -873,12 +873,12 @@ class SimulatorWiringFixesTest {
         }
         waitForIdle()
         onNode(
-            hasText("KLMDMXNMOT/KFLMIOP/KFLMIRL", substring = true) and hasAnyAncestor(hasTestTag("sim-kpi-safety")),
+            hasText("KLMDMXNMOT/KFMIOP/KFMIRL", substring = true) and hasAnyAncestor(hasTestTag("sim-kpi-safety")),
             useUnmergedTree = true
         ).assertExists()
         onNodeWithTag("sim-boost-telemetry").performScrollTo()
         waitForIdle()
-        onNodeWithTag("sim-dominant-bottleneck").assertTextContains("KLMDMXNMOT/KFLMIOP/KFLMIRL", substring = true)
+        onNodeWithTag("sim-dominant-bottleneck").assertTextContains("KLMDMXNMOT/KFMIOP/KFMIRL", substring = true)
         val bottleneckBounds = onNodeWithTag("sim-dominant-bottleneck").fetchSemanticsNode().boundsInRoot
         val telemetryBounds = onNodeWithTag("sim-boost-telemetry").fetchSemanticsNode().boundsInRoot
         assertTrue(

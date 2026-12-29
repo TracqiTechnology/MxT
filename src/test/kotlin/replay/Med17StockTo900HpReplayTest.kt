@@ -49,7 +49,6 @@ import replay.RevisionLogsInteractions.pickFirstDrive
 import replay.RevisionLogsInteractions.reloadTool
 import replay.RevisionLogsInteractions.toolLogsLabel
 import replay.TunerSession404e.allTexts
-import replay.TunerSession404e.analyzedPressures
 import replay.TunerSession404e.clickWrite
 import replay.TunerSession404e.confirm
 import replay.TunerSession404e.listedSharers
@@ -85,8 +84,8 @@ import kotlin.test.assertTrue
  *  - Fuel Trim (ALL 6 real DS1 logs, Balazs's 5% vs 25% Max Std Dev sweep, TWO sequential 63/63 `rk_w`
  *    bulk writes with ZERO failures, plus single-cell keep/revert write)
  *  - PLSOL (multi-log MED17 `BGRLSOL` auto-fill + mbar/PSI toggle)
- *  - KFLMIOP (Balazs's 5200/4800 mbar MAP/Boost + 8200/8800 RPM axis edits + zero offset verified)
- *  - KFLMIRL (`Use KFLMIOP` transfer + 530% load axis stretch + 8800 RPM axis edit + input cell edit)
+ *  - KFMIOP (Balazs's 5200/4800 mbar MAP/Boost + 8200/8800 RPM axis edits + zero offset verified)
+ *  - KFMIRL (`Use KFMIOP` transfer + 530% load axis stretch + 8800 RPM axis edit + input cell edit)
  *  - KFZWOP (SRLOPUW top-load stretch + MBT cell edit + shared-axis sibling batch)
  *  - KFZW (490% load + 8800 RPM stretch + E85 high-load retard slope + all 6 shared-axis ignition siblings)
  *  - LDRPID (multi-log DS1 including aggressive 4200 mbar log + cell edits + `KFLDRL` & `KFLDIMX` writes)
@@ -390,7 +389,7 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
 
                 // =================================================================
                 // PHASE 1: R0 Stock -> Draft R1 (Stage 2 980cc E85, 6-log Fuel Trim
-                //          Pass 1 across all 63 rk_w tables, 4000/3500 mbar KFLMIOP/KFLMIRL)
+                //          Pass 1 across all 63 rk_w tables, 4000/3500 mbar KFMIOP/KFMIRL)
                 // =================================================================
                 openStep(CalibrationStepId.INJECTORS)
                 waitForTag("draft-bar")
@@ -458,23 +457,23 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                 writeAllFuelTrimTables()
                 assertEquals(FuelTrimW3.BULK_DONE, tagText("fuel-trim-bulk-status"), "R1 Fuel Trim must succeed 63/63 with ZERO failures")
 
-                // ── R1 Step 3: KFLMIOP Stage 2 asymmetric (4000 MAP / 3500 Boost + 7800 RPM) ─
-                openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIOP")
-                onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("4000")
-                onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("3500")
-                waitForIdle()
+                // ── R1 Step 3: raise Max Load and the last RPM breakpoint. ──
+                openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
+                val rawTorque = RawXdf(PrivateTestData.file(XDF_404E))
+                val iopTable = rawTorque.med17TorqueTable("KFMIOP")
+                val r1MaxLoad = med17MaxLoadTarget(rawTorque, iopTable, r1.readBytes(), 1.33)
+                typeMed17MaxLoad(r1MaxLoad)
                 editCell("kfmiop-output-y_cell_0_15", "7800")
                 clickPageWrite()
-                confirmTorqueWrite(PrivateTestData.file(XDF_404E)) { r1.readBytes() }
-                assertTrue(pageStatus().contains("Written successfully"), "R1 KFLMIOP write status")
+                confirmMed17TorqueWrite(rawTorque, r1MaxLoad) { r1.readBytes() }
                 awaitMapParsed {
                     val iop = projectFixture!!.findMap(CalibrationMapSlot.KFMIOP)?.second
-                    iop != null && abs(iop.yAxis[15] - 7800.0) < 1.0 && iop.xAxis[13] in 335.0..355.0
+                    iop != null && abs(iop.yAxis[15] - 7800.0) < 1.0 && abs(iop.xAxis[13] - r1MaxLoad) < 0.1
                 }
-                assertEquals("3500", analyzedPressures()[1], "R1 KFLMIOP analyzed boost pressure exact 3500 mbar")
+                assertMed17MaxLoadShown(iopTable, r1.readBytes())
 
-                // ── R1 Step 4: KFLMIRL came with it ──────────────────────────────
-                assertKfmirlFollows("KFLMIRL")
+                // ── R1 Step 4: KFMIRL came with it ──────────────────────────────
+                assertKfmirlFollows("KFMIRL")
                 awaitMapParsed {
                     val irl = projectFixture!!.findMap(CalibrationMapSlot.KFMIRL)?.second
                     irl != null && irl.zAxis.maxOf { row -> row.max() } > 300.0
@@ -493,8 +492,8 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                 // PHASE 2: R1 -> Draft R2 (FULL 900 HP RS3 E85 BUILD)
                 //   1700cc -> 2000cc@5bar PFI + 650cc@250bar GDI, aggressive 4200 mbar
                 //   Split Calculator, Pass-2 63/63 Fuel Trim + single-cell revert,
-                //   PLSOL multi-log, Balazs's 5200/4800 mbar KFLMIOP + 8200/8800 RPM,
-                //   KFLMIRL 530% load stretch + cell edit, KFZWOP SRLOPUW stretch + cell edit,
+                //   PLSOL multi-log, Balazs's 5200/4800 mbar KFMIOP + 8200/8800 RPM,
+                //   KFMIRL 530% load stretch + cell edit, KFZWOP SRLOPUW stretch + cell edit,
                 //   KFZW 490% load / 8800 RPM + E85 slope + 6 shared siblings,
                 //   LDRPID with 4200 mbar aggressive log, Optimizer overhead sweep,
                 //   Axis Rescaler 480% extrapolation, and Digital Twin Simulate!
@@ -632,11 +631,10 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                 assertTrue(plsolMbar.any { it.points.size >= 10 }, "PLSOL must plot full MED17 BGRLSOL boost curve")
                 assertTrue(!exists("plsol-unit-toggle"), "MED17 Boost Request must be mbar absolute only")
 
-                // ── R2 Step 9: KFLMIOP Balazs's EXACT 5200/5200 mbar + 8200/8800 RPM axis edits ─
-                openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIOP")
-                onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("5200")
-                onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("5200")
-                waitForIdle()
+                // ── R2 Step 9: another Max Load raise, with the two highest RPM breakpoints edited. ──
+                openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
+                val r2MaxLoad = med17MaxLoadTarget(rawTorque, iopTable, r2.readBytes(), 1.48)
+                typeMed17MaxLoad(r2MaxLoad)
                 // Verify MapAxis monotonicity guard: setting RPM[14]=8200 while RPM[15]=7800 is rejected,
                 // then raising RPM[15] to 8800 first lets RPM[14]=8200 commit cleanly!
                 editCell("kfmiop-output-y_cell_0_14", "8200")
@@ -645,61 +643,62 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                 editCell("kfmiop-output-y_cell_0_14", "8200")
                 assertFalse(exists("kfmiop-output-y_error"), "Valid monotonic 8200 -> 8800 RPM edit clears validation error")
                 clickPageWrite()
-                confirmTorqueWrite(PrivateTestData.file(XDF_404E)) { r2.readBytes() }
-                assertTrue(pageStatus().contains("Written successfully"), "R2 5200/5200 KFLMIOP status")
-                r2KflmiopWritten = findDiskMap(parseFromDisk(r2, defs), CalibrationMapSlot.KFMIOP, "KFLMIOP R2")
-                assertEquals(8200.0, r2KflmiopWritten.yAxis[14], 1.0, "R2 KFLMIOP RPM[14]=8200 on disk")
-                assertEquals(8800.0, r2KflmiopWritten.yAxis[15], 1.0, "R2 KFLMIOP RPM[15]=8800 on disk")
-                assertTrue(r2KflmiopWritten.xAxis[13] > 505.0, "R2 5200 mbar KFLMIOP top load must exceed 505%, got ${r2KflmiopWritten.xAxis[13]}")
+                confirmMed17TorqueWrite(rawTorque, r2MaxLoad) { r2.readBytes() }
+                assertTrue(pageStatus().contains("Written successfully"), "R2 Max Load write status")
+                r2KflmiopWritten = findDiskMap(parseFromDisk(r2, defs), CalibrationMapSlot.KFMIOP, "KFMIOP R2")
+                assertEquals(8200.0, r2KflmiopWritten.yAxis[14], 1.0, "R2 KFMIOP RPM[14]=8200 on disk")
+                assertEquals(8800.0, r2KflmiopWritten.yAxis[15], 1.0, "R2 KFMIOP RPM[15]=8800 on disk")
+                assertEquals(r2MaxLoad, r2KflmiopWritten.xAxis[13], 0.03, "R2 stored Max Load")
                 awaitMapParsed {
                     val iop = projectFixture!!.findMap(CalibrationMapSlot.KFMIOP)?.second
-                    iop != null && abs(iop.yAxis[15] - 8800.0) < 1.0 && iop.xAxis[13] > 505.0
+                    iop != null && abs(iop.yAxis[15] - 8800.0) < 1.0 && abs(iop.xAxis[13] - r2MaxLoad) < 0.1
                 }
-                assertEquals(listOf("5200", "5200"), analyzedPressures(), "R2 KFLMIOP analyzed pressures exact 5200/5200 (no offset!)")
+                assertMed17MaxLoadShown(iopTable, r2.readBytes())
 
-                // ── R2 Step 10: a typed 540 % request updates KFLMIOP at the same RPM ─
-                assertKfmirlFollows("KFLMIRL")
+                // ── R2 Step 10: a typed 540 % request updates KFMIOP at the same RPM ─
+                assertKfmirlFollows("KFMIRL")
                 val irlMapShape = checkNotNull(projectFixture!!.findMap(CalibrationMapSlot.KFMIRL)?.second)
                 val irlRows = irlMapShape.yAxis.size
                 val irlCols = irlMapShape.xAxis.size
-                assertEquals("8800.00", textUnder("kfmirl-output-y_cell_0_${irlRows - 1}"), "KFLMIRL RPM top is KFLMIOP's")
+                assertEquals("8800.00", textUnder("kfmirl-output-y_cell_0_${irlRows - 1}"), "KFMIRL RPM top is KFMIOP's")
                 val irlPeakBefore = grid("kfmirl-calculated", irlRows, irlCols)[irlRows - 1][irlCols - 1].toDouble()
                 editCell("kfmirl-calculated-cell-${irlRows - 1}-${irlCols - 1}", "540")
                 val irlPeakAfter = grid("kfmirl-calculated", irlRows, irlCols)[irlRows - 1][irlCols - 1].toDouble()
                 assertEquals(540.0, irlPeakAfter, "typed over $irlPeakBefore")
                 clickPageWrite()
                 confirm("Yes")
-                assertTrue(pageStatus().contains("Written successfully"), "R2 900HP KFLMIRL status")
+                assertTrue(pageStatus().contains("Written successfully"), "R2 900HP KFMIRL status")
                 val afterRequestMaps = parseFromDisk(r2, defs)
-                val afterRequestTorque = findDiskMap(afterRequestMaps, CalibrationMapSlot.KFMIOP, "KFLMIOP R2 after the request edit")
+                val afterRequestTorque = findDiskMap(afterRequestMaps, CalibrationMapSlot.KFMIOP, "KFMIOP R2 after the request edit")
                 assertEquals(r2KflmiopWritten.zAxis.dropLast(1).map { it.toList() }, afterRequestTorque.zAxis.dropLast(1).map { it.toList() }, "the typed 8800 rpm request leaves the other torque rows alone")
                 assertTrue(!r2KflmiopWritten.zAxis.last().contentEquals(afterRequestTorque.zAxis.last()), "the 8800 rpm torque row follows the typed request")
                 r2KflmiopWritten = afterRequestTorque
-                r2KflmirlWritten = findDiskMap(afterRequestMaps, CalibrationMapSlot.KFMIRL, "KFLMIRL R2")
-                assertEquals(8800.0, r2KflmirlWritten.yAxis[irlRows - 1], 1.0, "R2 KFLMIRL RPM top=8800 on disk")
-                assertEquals(irlPeakAfter, r2KflmirlWritten.zAxis[irlRows - 1][irlCols - 1], 0.2, "R2 KFLMIRL peak load matches UI")
+                r2KflmirlWritten = findDiskMap(afterRequestMaps, CalibrationMapSlot.KFMIRL, "KFMIRL R2")
+                assertEquals(8800.0, r2KflmirlWritten.yAxis[irlRows - 1], 1.0, "R2 KFMIRL RPM top=8800 on disk")
+                assertEquals(irlPeakAfter, r2KflmirlWritten.zAxis[irlRows - 1][irlCols - 1], 0.2, "R2 KFMIRL peak load matches UI")
                 awaitMapParsed {
                     val irl = projectFixture!!.findMap(CalibrationMapSlot.KFMIRL)?.second
                     irl != null && abs(irl.yAxis[irlRows - 1] - 8800.0) < 1.0 && abs(irl.zAxis[irlRows - 1][irlCols - 1] - irlPeakAfter) < 0.2
                 }
 
-                // ── R2 Step 11: KFZWOP SRLOPUW stretch + MBT timing cell edit + shared-axis batch ─
-                openStep(CalibrationStepId.TORQUE_TIMING, "KFZWOP")
-                val zwopShape = checkNotNull(projectFixture!!.findMap(CalibrationMapSlot.KFZWOP)?.second)
-                val zwopLastRow = zwopShape.yAxis.size - 1
-                val zwopLastCol = zwopShape.xAxis.size - 1
-                // The 5200 mbar target has taken SRLOPUW to KFLMIOP's 505.18 % ceiling: the stretch goes beyond it.
-                editCell("kfzwop-output-x_cell_0_$zwopLastCol", "510.0")
-                val origZwopCell = grid("kfzwop-calculated", zwopShape.yAxis.size, zwopShape.xAxis.size)[zwopLastRow][zwopLastCol].toDouble()
-                val editedZwopCell = (origZwopCell - 2.25).coerceAtLeast(10.0)
-                editCell("kfzwop-calculated-cell-$zwopLastRow-$zwopLastCol", String.format(java.util.Locale.ROOT, "%.2f", editedZwopCell))
-                pressPageWrite()
-                assertTrue(InjectionW7.SHARER in tagText("shared-axis-affected-list"), "R2 KFZWOP lists shared-axis sibling")
-                onNodeWithTag("write-confirm-yes").performClick()
-                waitForIdle()
-                assertEquals("Written successfully", pageStatus(), "R2 KFZWOP write status")
+                // ── R2 Step 11: Axis Rescaler writes KFZWOP's shared load family. ──
+                val zwop = checkNotNull(projectFixture!!.findMap(CalibrationMapSlot.KFZWOP))
+                val zwopLastCol = zwop.second.xAxis.lastIndex
+                openSection("Tools")
+                openView("Axis Rescaler")
+                pickAxisRescalerMap(zwop.first.tableName)
+                val beforeZwop = r2.readBytes()
+                editCell("axis-output-x_cell_0_$zwopLastCol", "510.0")
+                replay.ComposeInteractions.run { clickBandWrite("axis-write-band") }
+                waitUntil(timeoutMillis = WAIT_MS) { !beforeZwop.contentEquals(r2.readBytes()) }
+                val afterZwop = r2.readBytes()
                 r2KfzwopWritten = findDiskMap(parseFromDisk(r2, defs), CalibrationMapSlot.KFZWOP, "KFZWOP R2")
                 assertEquals(510.0, r2KfzwopWritten.xAxis[zwopLastCol], 0.5, "R2 KFZWOP SRLOPUW[$zwopLastCol]=510% on disk")
+                val zwopAxisAddress = checkNotNull(zwop.first.xAxis).address
+                val family = rawTorque.tables.filter { it.x?.address == zwopAxisAddress || it.y?.address == zwopAxisAddress }
+                val regions = family.flatMap { listOfNotNull(it.x?.bytes, it.y?.bytes, it.z.bytes) }
+                val written = SweepOracles.nonChecksumChangedOffsets(beforeZwop, afterZwop)
+                assertTrue(written.isNotEmpty() && written.all { offset -> regions.any { offset in it } }, "KFZWOP writes only shared-axis regions")
 
                 // ── R2 Step 12: KFZW 490% Load + 8800 RPM + Safe E85 High-Load Slope + 6 Shared Siblings ─
                 openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
@@ -788,6 +787,7 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                 // ── R2 Step 15: Tools -> Axis Rescaler 404E 260%->480% Load & 7000->8800 RPM Extrapolation ─
                 openSection("Tools")
                 openView("Axis Rescaler")
+                click("axis-empty-map")
                 typeInto("axis-input-rows", "4")
                 typeInto("axis-input-cols", "4")
                 typeInto("axis-output-rows", "4")
@@ -900,24 +900,25 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
             val expected = assertNotNull(r2RkwSnapshots[entry.tableDefinition.tableName], "Missing snapshot for ${entry.tableDefinition.tableName}")
             assertMapClose("Final rk_w ${entry.tableDefinition.tableName}", expected, entry.map, 0.001)
         }
-        assertMapClose("Final KFLMIOP", r2KflmiopWritten, findDiskMap(finalDiskMaps, CalibrationMapSlot.KFMIOP, "KFLMIOP"), 0.1)
-        assertMapClose("Final KFLMIRL", r2KflmirlWritten, findDiskMap(finalDiskMaps, CalibrationMapSlot.KFMIRL, "KFLMIRL"), 0.1)
+        assertMapClose("Final KFMIOP", r2KflmiopWritten, findDiskMap(finalDiskMaps, CalibrationMapSlot.KFMIOP, "KFMIOP"), 0.1)
+        assertMapClose("Final KFMIRL", r2KflmirlWritten, findDiskMap(finalDiskMaps, CalibrationMapSlot.KFMIRL, "KFMIRL"), 0.1)
         assertMapClose("Final KFZWOP", r2KfzwopWritten, findDiskMap(finalDiskMaps, CalibrationMapSlot.KFZWOP, "KFZWOP"), 0.8)
         assertMapClose("Final KFZW", r2KfzwWritten, findDiskMap(finalDiskMaps, CalibrationMapSlot.KFZW, "KFZW"), 0.8)
         assertMapClose("Final KFLDRL", r2KfldrlWritten, findDiskMap(finalDiskMaps, CalibrationMapSlot.KFLDRL, "KFLDRL"), 0.1)
         assertMapClose("Final KFLDIMX", r2KfldimxAfterOpt, findDiskMap(finalDiskMaps, CalibrationMapSlot.KFLDIMX, "KFLDIMX"), 0.1)
 
         // Restart UI on Rev. 2 and verify its values and the next write target.
+        val storedTorque = RawXdf(PrivateTestData.file(XDF_404E)).med17TorqueTable("KFMIOP")
         app(FakeFileChooser(), window = WINDOW) {
-            awaitMapParsed { it.any { (d, _) -> d.tableName == "KFLMIOP" || d.tableName.contains("Opt eng tq") } }
+            awaitMapParsed { it.any { (d, _) -> d.zAxis.address == storedTorque.z.address } }
             openStep(CalibrationStepId.INJECTORS)
             showInjectorsView("port")
             val write = onNode(hasText("Write KRKATE_PFI × 20 to Rev. 3") and hasClickAction())
             typeInjectorField("med17-injector-flow", "1900")
             write.assertIsEnabled()
             assertContentEquals(r2FinishedBytes, persistedR2.readBytes(), "Preparing the Rev. 3 write cannot change Rev. 2")
-            openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIOP")
-            assertEquals(listOf("5200", "5200"), analyzedPressures(), "900 HP 5200/5200 mbar KFLMIOP survives restart")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
+            assertMed17MaxLoadShown(storedTorque, r2FinishedBytes)
         }
     }
 

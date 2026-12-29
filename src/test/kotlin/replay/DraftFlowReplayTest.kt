@@ -25,11 +25,13 @@ import support.PrivateTestData
 import support.RequiresPrivateTestData
 import support.firstWriteCopy
 import java.io.File
+import java.util.Locale
 import replay.FuelingBandTestHelpers.bandBefore
 import replay.FuelingBandTestHelpers.clickFuelingBandWrite
 import replay.FuelingBandTestHelpers.isBandWriteEnabled
 import replay.FuelingBandTestHelpers.krkteResultString
 import replay.FuelingBandTestHelpers.writeButtonMatcher
+import kotlin.math.roundToInt
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -51,11 +53,7 @@ import kotlin.test.assertTrue
  * element 12 (0x12B1C) = `20 4e` = 20000 = 5000 rpm; 5200 rpm = 20800 = `40 51`; 5300 rpm = 21200 = `d0 52`.
  * Neighbours 4520 and 5520 rpm keep the axis increasing.
  *
- * 404E (404E_normal.xdf, "Opt eng tq" RPM axis at 0x9CFCBE, file offset 0x4FCBE, same layout), stock and
- * OTS stage 1 alike, `xxd -s 0x4fcbe -l 32`:
- *   b80b 480d a00f 8813 7017 581b 401f 1027  e02e b036 803e 5046 f055 c05d 9065 606d
- * element 12 (0x4FCD6) = `f0 55` = 22000 = 5500 rpm; 5000 rpm = 20000 = `20 4e`; 5100 rpm = 20400 = `b0 4f`.
- * Neighbours 4500 and 6000 rpm keep the axis increasing.
+ * The MED17 fixture's original breakpoints, storage addresses and equations are read from its files.
  */
 @OptIn(ExperimentalTestApi::class)
 @Tag("replay")
@@ -100,16 +98,31 @@ class DraftFlowReplayTest : ProjectReplayTest() {
         irl = Irl("KFMIRL", "KFMIRL", 0x14BB6, 0x14BEE, 16, 12, bigEndian = false),   // XDF "KFMIRL" y 0x14BB6, z 0x14BEE, 16-bit LSB first
     )
 
-    private fun med17(label: String, binRel: String) = Case(
-        label = label,
-        bin = { PrivateTestData.file(binRel) },
-        xdf = { PrivateTestData.file("example/med17/404E/404E_normal.xdf") },
-        profileOption = 0, tab = "KFLMIOP", offset = 0x4FCD6,
-        stockBytes = byteArrayOf(0xF0.toByte(), 0x55), firstBytes = byteArrayOf(0x20, 0x4E), firstText = "5000", firstRpm = 5000.0,
-        stockText = "5500.00", secondBytes = byteArrayOf(0xB0.toByte(), 0x4F), secondText = "5100",
-        sharedAxis = false, mapTitle = "Opt eng tq",
-        irl = Irl("KFLMIRL", "KFLMIRL", 0x4FEBE, 0x4FEFA, 16, 14, bigEndian = false),   // 404E "Tgt filling" y 0x9CFEBE, z 0x9CFEFA - 0x980000
-    )
+    private fun med17(label: String, binRel: String): Case {
+        val bin = PrivateTestData.file(binRel)
+        val xdf = PrivateTestData.file("example/med17/404E/404E_normal.xdf")
+        val image = bin.readBytes()
+        val raw = RawXdf(xdf)
+        val optimum = raw.med17TorqueTable("KFMIOP")
+        val inverse = raw.med17TorqueTable("KFMIRL")
+        val rpm = optimum.speedAxis(image)
+        val inverseRpm = inverse.speedAxis(image)
+        check(rpm.bits == 16 && inverseRpm.bits == 16 && inverse.z.bits == 16 && inverseRpm.lowFirst == inverse.z.lowFirst)
+        val offset = requireNotNull(rpm.address) + 2 * 12
+        fun rpmBytes(value: Double): ByteArray {
+            val word = ((value - rpm.value(0.0)) / (rpm.value(1.0) - rpm.value(0.0))).roundToInt()
+            val littleEndian = byteArrayOf(word.toByte(), (word ushr 8).toByte())
+            return if (rpm.lowFirst) littleEndian else littleEndian.reversedArray()
+        }
+        return Case(
+            label = label, bin = { bin }, xdf = { xdf }, profileOption = 0, tab = "KFMIOP", offset = offset.toLong(),
+            stockBytes = image.copyOfRange(offset, offset + 2), stockText = "%.2f".format(Locale.ROOT, rpm.values(image).flatten()[12]),
+            firstRpm = 5000.0, firstText = "5000", firstBytes = rpmBytes(5000.0), secondText = "5100", secondBytes = rpmBytes(5100.0),
+            sharedAxis = false, mapTitle = optimum.name,
+            irl = Irl("KFMIRL", "KFMIRL", requireNotNull(inverseRpm.address), requireNotNull(inverse.z.address),
+                inverse.z.rows, inverse.z.cols, bigEndian = !inverse.z.lowFirst),
+        )
+    }
 
     /**
      * MED9 (1K090711S.xdf, "Optimal Engine Torque (KFMIOP)", RPM axis at 0x1CD672, 16 x u16 MSB first,
@@ -133,18 +146,18 @@ class DraftFlowReplayTest : ProjectReplayTest() {
 
     private val me7Stock = me7("551M 0002 stock", "8D0907551M-0002.bin")
     private val me7Tuned = me7("551M 0002 tuned (5120)", "8D0907551M-002_5120-stock_map-nyet.bin")
-    private val med17Stock = med17("404E stock", "example/med17/404E/MED17_1_62_STOCK.bin")
-    private val med17Tuned = med17("404E OTS stage 1", "example/med17/404E/ots/ots-stage-1.bin")
+    private val med17Stock by lazy { med17("404E stock", "example/med17/404E/MED17_1_62_STOCK.bin") }
+    private val med17Tuned by lazy { med17("404E OTS stage 1", "example/med17/404E/ots/ots-stage-1.bin") }
 
     @Test fun `551M 0002 stock - create car, draft, write KFMIOP, reopen, finish, mark flashed, next draft`() = flow(me7Stock)
 
     @Test fun `551M 0002 tuned - create car, draft, write KFMIOP, reopen, finish, mark flashed, next draft`() = flow(me7Tuned)
 
     @Test @RequiresPrivateTestData
-    fun `404E stock - create car, draft, write KFLMIOP, reopen, finish, mark flashed, next draft`() = flow(med17Stock)
+    fun `404E stock - create car, draft, write KFMIOP, reopen, finish, mark flashed, next draft`() = flow(med17Stock)
 
     @Test @RequiresPrivateTestData
-    fun `404E OTS stage 1 - create car, draft, write KFLMIOP, reopen, finish, mark flashed, next draft`() = flow(med17Tuned)
+    fun `404E OTS stage 1 - create car, draft, write KFMIOP, reopen, finish, mark flashed, next draft`() = flow(med17Tuned)
 
     @Test fun `MED9 stock - create car, draft, write KFMIOP, reopen, finish, mark flashed, next draft`() = flow(med9())
 

@@ -61,6 +61,11 @@ class LogOracle(private val proof: TuneProof, private val logs: List<File>, priv
         }
     }
 
+    fun med17PullConditions(): List<Triple<Double, Int, Double?>> = rows
+        .filter { it.rpm.isFinite() && it.rpm > 0.0 }
+        .map { Triple(it.rpm, it.gear?.toInt()?.takeIf { gear -> gear in 1..7 } ?: 3, it.intake) }
+        .distinctBy { (rpm, gear, iat) -> Triple((rpm / 50).toInt(), gear, iat?.div(5)?.toInt()) }
+
     /** Index of the breakpoint nearest to [value]; a tie goes to the upper one, and a breakpoint that is there several times counts as its first. */
     private fun nearest(axis: List<Double>, value: Double): Int = axis.indexOf(axis.minWith(compareBy({ abs(it - value) }, { -it })))
 

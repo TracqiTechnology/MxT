@@ -7,6 +7,7 @@ object Med17TorqueMaps {
     private val normalization = listOf("MDNORM", "MoF_trqNorm_C", "MoX_trqNorm_C").map(::symbol)
     private val pedal = symbol("""(?:AccPed_trqEng\w*_MAP|AccPed_tqEngDO_MAP)""")
     private val limits = symbol("""(?:KLMDMXNMOTVS|KLMDMXNMOT|KFMDMAXNMOTVSS|KFMDMAXNMOTVS|KFMDMAXNMOTS|KFMDRLMXNMOT)(?:\[\d+\])?""")
+    private val axisSuffix = Regex("""\s+[xy]\s+""", RegexOption.IGNORE_CASE)
     private val monitorPedal = symbol("""MoF_trqEngAPP_[012]_MAP""")
 
     fun normalization(tables: List<Pair<TableDefinition, Map3d>>): List<Pair<TableDefinition, Map3d>> =
@@ -18,19 +19,27 @@ object Med17TorqueMaps {
         }.distinctBy { it.first.zAxis.address }
 
     fun driverPedals(tables: List<Pair<TableDefinition, Map3d>>): List<Pair<TableDefinition, Map3d>> =
-        tables.filter { it.first.matches(pedal) && it.second.xAxis.isNotEmpty() && it.second.yAxis.isNotEmpty() }
+        tables.filter { it.first.matches(pedal) && it.first.isGrid() }
             .distinctBy { it.first.zAxis.address }
 
     fun torqueLimits(tables: List<Pair<TableDefinition, Map3d>>): List<Pair<TableDefinition, Map3d>> =
-        tables.filter { it.first.matches(limits) }.distinctBy { it.first.zAxis.address }
+        tables.filter { (definition, _) ->
+            definition.matches(limits) && !axisSuffix.containsMatchIn(definition.tableName) &&
+                !definition.tableName.startsWith("Axis:", ignoreCase = true)
+        }.distinctBy { it.first.zAxis.address }
 
     fun monitorPedals(tables: List<Pair<TableDefinition, Map3d>>): List<Pair<TableDefinition, Map3d>> =
-        tables.filter { it.first.matches(monitorPedal) }.distinctBy { it.first.zAxis.address }
+        tables.filter { it.first.matches(monitorPedal) && it.first.isGrid() }.distinctBy { it.first.zAxis.address }
 
     fun hasSymbol(definition: TableDefinition, symbol: String): Boolean = definition.matches(symbol(Regex.escape(symbol)))
 
     fun find(tables: List<Pair<TableDefinition, Map3d>>, label: String): Pair<TableDefinition, Map3d>? =
         tables.firstOrNull { hasSymbol(it.first, label) }
+
+    fun findGrid(tables: List<Pair<TableDefinition, Map3d>>, label: String): Pair<TableDefinition, Map3d>? =
+        tables.firstOrNull { it.first.isGrid() && hasSymbol(it.first, label) }
+
+    fun TableDefinition.isGrid(): Boolean = zAxis.rowCount > 1 && zAxis.columnCount > 1
 
     private fun symbol(pattern: String) = Regex("""(?<![\w])(?:$pattern)(?![\w])""", RegexOption.IGNORE_CASE)
 

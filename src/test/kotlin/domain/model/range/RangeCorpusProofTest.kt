@@ -24,7 +24,6 @@ import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
-import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -201,6 +200,7 @@ class RangeCorpusProofTest {
                     inUse = listed.tables,
                     bytes = corpus.bin.readBytes(),
                     hasUnlistedCopies = module.workflow.unlistedCopiesOf!!,
+                    isIgnition = { spec.kindOf(it) == RangeMapKind.IGNITION },
                 ),
             )
             val axis = RangeAxes.find(spec, before.definitionsInBin, before.tables, before.axisFamilies)
@@ -209,15 +209,16 @@ class RangeCorpusProofTest {
             val table = storage.owner.first.tableName
             val row = RangeRow.propose(storage.breakpoints, top, storage.axis, table, maps(storage)).getOrThrow().row
 
-            val plan = RangeWritePlanner.plan(
+            val plan = planSharedAxisRows(
                 listOf(axis), mapOf(axis.id to mapOf(storage.key to row)), before, corpus.gateway,
             )
 
-            assertNull(plan.refusal, "to $top")
-            assertEquals(2, plan.heldAtLimit.size, "to $top: ${plan.heldAtLimit.map { it.definition.tableName }}")
-            assertEquals(BinWriteOutcome.Success, corpus.gateway.writeBatchToDraft(plan.batch))
+            val batch = plan.buildBatch()
+            corpus.gateway.checkBatch(corpus.bin, batch)
+            assertEquals(2, plan.heldAtLimit().size, "to $top: ${plan.heldAtLimit().map { it.definition.tableName }}")
+            assertEquals(BinWriteOutcome.Success, corpus.gateway.writeBatchToDraft(batch))
             val after = corpus.tables().associate { it.first.zAxis.address to it.second }
-            for (held in plan.heldAtLimit) {
+            for (held in plan.heldAtLimit()) {
                 val z = held.definition.zAxis
                 val bounds = storable(corpus, z)
                 val atLimit = after.getValue(z.address).zAxis.sumOf { cells ->
@@ -282,6 +283,7 @@ class RangeCorpusProofTest {
                 inUse = listed.tables,
                 bytes = corpus.bin.readBytes(),
                 hasUnlistedCopies = module.workflow.unlistedCopiesOf!!,
+                    isIgnition = { spec.kindOf(it) == RangeMapKind.IGNITION },
             ),
         )
         val beforeBytes = corpus.bin.readBytes()
@@ -299,30 +301,43 @@ class RangeCorpusProofTest {
                     .getOrThrow().row
             }
         }
-        val plan = RangeWritePlanner.plan(axes, choices, before, corpus.gateway)
-        assertNull(plan.refusal, "$name refusal")
-        assertEquals(axes.sumOf { it.storages.size }, plan.axisCount, "$name axes")
+        val plan = planSharedAxisRows(axes, choices, before, corpus.gateway)
+        val batch = plan.buildBatch()
+        corpus.gateway.checkBatch(corpus.bin, batch)
+        val oldByAddress = before.tables.associate { it.first.zAxis.address to it.second }
+        val movedAxes = batch.flatMap { (definition, new) ->
+            val old = oldByAddress[definition.zAxis.address]
+            listOfNotNull(
+                definition.xAxis?.takeUnless { new.xAxis.contentEquals(old?.xAxis) },
+                definition.yAxis?.takeUnless { new.yAxis.contentEquals(old?.yAxis) },
+            ).filter { definition.zAxis.address in oldByAddress }.map(::RangeStorageKey)
+        }.toSet()
+        assertEquals(axes.sumOf { it.storages.size }, movedAxes.size, "$name axes")
 
         // Every map the definition puts on a moved storage is in the batch.
         val storages = axes.flatMap { it.storages }.distinctBy { it.key }
         val readers = corpus.definitions.filter { definition ->
             storages.any { it.key.matches(definition.xAxis) || it.key.matches(definition.yAxis) }
         }.map { it.zAxis.address }.toSet()
-        val written = plan.batch.map { it.first.zAxis.address }.toSet()
+        val written = batch.map { it.first.zAxis.address }.toSet()
         assertEquals(emptySet(), readers - written, "$name readers left out")
         val found = axes.flatMap { it.storages }.flatMap { it.readers }.map { it.definition }
             .filterNot { definition -> corpus.definitions.any { it.zAxis.address == definition.zAxis.address } }
             .distinctBy { it.zAxis.address }
         assertTrue(found.isNotEmpty(), "$name found copies")
-        assertEquals(readers.size + found.size, plan.mapCount, "$name maps")
+        assertEquals(readers.size + found.size, batch.size, "$name maps")
         val old = (before.tables + corpus.tables(found)).associateBy { it.first.zAxis.address }
 
-        assertEquals(BinWriteOutcome.Success, corpus.gateway.writeBatchToDraft(plan.batch))
+        assertEquals(BinWriteOutcome.Success, corpus.gateway.writeBatchToDraft(batch))
         val after = corpus.tables(corpus.definitions + found).associate { it.first.zAxis.address to it }
+        val rowChanges = RangeChange.of(batch.map { (definition, proposed) ->
+            RangeRewrite(definition, spec.kindOf(definition), old.getValue(definition.zAxis.address).second, proposed)
+        }).groups
+
 
         // (e) No byte outside the moved axes and the maps of the batch changes.
         val allowed = storages.map { it.axis.address until it.axis.address + it.breakpoints.size * it.axis.sizeBits / 8 } +
-            plan.batch.map { bytesOf(it.first.zAxis) }
+            batch.map { bytesOf(it.first.zAxis) }
         val afterBytes = corpus.bin.readBytes()
         val strays = beforeBytes.indices.filter { at -> beforeBytes[at] != afterBytes[at] && allowed.none { at in it } }
         assertEquals(emptyList(), strays.take(5), "$name bytes outside the named axes and maps")
@@ -337,7 +352,7 @@ class RangeCorpusProofTest {
         val load = axes.filter { it.spec.quantity == RangeQuantity.LOAD }.flatMap { it.storages }.map { it.key }
         var checked = 0
         var pastTheTop = 0
-        plan.batch.map { it.first.zAxis.address }.forEach { address ->
+        batch.map { it.first.zAxis.address }.forEach { address ->
             val (definition, old) = old.getValue(address)
             val new = after.getValue(address).second
             val label = "$name ${definition.tableName}"
@@ -423,7 +438,7 @@ class RangeCorpusProofTest {
             // (f) Between the breakpoints nothing changes by more than the page shows.
             val xs = if (movedX) dense(old.xAxis.toList(), new.xAxis.toList()) else old.xAxis.distinct()
             val ys = if (movedY) dense(old.yAxis.toList(), new.yAxis.toList()) else old.yAxis.distinct()
-            val groups = plan.changes.values.flatMap { it.groups }.filter { it.unit == definition.zAxis.unit }
+            val groups = rowChanges.filter { it.unit == definition.zAxis.unit }
             val shown = groups.filter { it.kind == kind }
             assertTrue(shown.isNotEmpty(), "$label: the page shows a change for its kind")
             for (x in xs) for (y in ys) {

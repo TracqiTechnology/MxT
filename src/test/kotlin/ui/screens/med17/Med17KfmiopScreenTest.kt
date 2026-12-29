@@ -4,7 +4,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.*
 import domain.port.CalibrationMapSlot
-import replay.confirmTorqueWrite
+import replay.RawXdf
+import replay.SweepOracles
 import kotlin.test.Test
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
@@ -15,8 +16,7 @@ import support.runComposeUiTest
  * End-to-end Compose UI test for the KFMIOP screen on MED17.
  *
  * With the corrected profile mapping (KFMIOP → "Opt eng tq"), KFMIOP is a
- * 14×16 2D table on standard (non-DS1) XDFs.  The full pressure calculator
- * and comparison area are shown, just like ME7.
+ * 14×16 2D table on standard (non-DS1) XDFs, with a single Max Load target.
  *
  * When a DS1 XDF is loaded where DS1 has collapsed KFMIOP to a 1×1 scalar,
  * the isScalar detection still triggers the simplified scalar UI automatically.
@@ -62,17 +62,11 @@ class Med17KfmiopScreenTest : Med17ScreenTestBase() {
     }
 
     @Test
-    fun kfmiopScreen2DModeShowsPressureCalculator() = runComposeUiTest {
+    fun kfmiopScreenShowsMaxLoadWithoutPressureOrMdnormFields() = runComposeUiTest {
         setFixtureContent { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFMIOP) }
-        // 2D mode shows the MAP sensor / boost pressure fields (current + target columns)
-        assertTrue(
-            onAllNodesWithText("MAP Sensor Max", substring = true).fetchSemanticsNodes().isNotEmpty(),
-            "Should show MAP Sensor Max fields"
-        )
-        assertTrue(
-            onAllNodesWithText("Boost Pressure Max", substring = true).fetchSemanticsNodes().isNotEmpty(),
-            "Should show Boost Pressure Max fields"
-        )
+        onNodeWithTag("med17-max-load").assertExists().assertIsEnabled()
+        listOf("kfmiop-target-map-pressure", "kfmiop-target-boost-pressure", "kfmiop-target-mdnorm", "kfmiop-mdnorm-autofit")
+            .forEach { onNodeWithTag(it).assertDoesNotExist() }
     }
 
     @Test
@@ -84,36 +78,42 @@ class Med17KfmiopScreenTest : Med17ScreenTestBase() {
     @Test
     fun kfmiopWriteProducesValidBinaryOutput() = runComposeUiTest {
         setFixtureContent { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFMIOP) }
-        onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("3500")
-        onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("2800")
-        waitForIdle()
-
-        val kfmiopPair = selectedMap(CalibrationMapSlot.KFMIOP)!!
-        val kfmirlPair = selectedMap(CalibrationMapSlot.KFMIRL)!!
-
-        onNodeWithText("Write", substring = true).performClick()
-        waitForIdle()
-        onNodeWithText("Are you sure you want to write KFLMIOP, KFLMIRL, KFZWOP and KFZW to the binary?").assertExists()
-        // The new target takes the timing maps with it: what they took is held to the definition, not to the app.
-        val taken = confirmTorqueWrite(XDF_FILE, { selectedMap(it)?.first }) { tempBinFile.readBytes() }
-
         val stockImage = stockBinCopy.readBytes()
-        val writtenImage = tempBinFile.readBytes()
-        for ((def, _) in listOf(kfmiopPair, kfmirlPair)) {
-            val z = def.zAxis
-            val cells = z.address until z.address + z.rowCount * z.columnCount * z.sizeBits / 8
-            assertTrue(cells.any { stockImage[it] != writtenImage[it] }, "${def.tableName} must be written")
+        val raw = RawXdf(XDF_FILE)
+        val iop = raw.tables.first { it.description.startsWith("KFMIOP ") }
+        val mdnorm = raw.tables.first { it.description.startsWith("MDNORM ") }
+        val fileMd = mdnorm.z.values(stockImage).single().single()
+        val fileLoad = iop.otherAxis(stockImage).values(stockImage).flatten().last()
+        val target = fileLoad * (fileMd + 5 * mdnorm.z.oneCount(stockImage)) / fileMd - 0.125
+        onNodeWithTag("med17-max-load").performTextReplacement(target.toString())
+        onNodeWithTag("med17-monitor-tick").assertIsOn().performClick().assertIsOff()
+        val ignition = onNodeWithTag("med17-ignition-axis-tick")
+        if (ignition.fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.ToggleableState] ==
+            androidx.compose.ui.state.ToggleableState.On
+        ) ignition.performClick()
+        onNode(hasText("Write ", substring = true) and hasClickAction()).performClick()
+        onNodeWithTag("write-confirm-yes").performClick()
+        waitForIdle()
+
+        val after = tempBinFile.readBytes()
+        val expected = raw.tables.filter { map ->
+            Regex("""\b(?:KFMIOP|KFMIRL|MDNORM|MoF_trqNorm_C|MoX_trqNorm_C|AccPed_trqEng\w*_MAP|AccPed_tqEngDO_MAP|KLMDMXNMOT\w*|KFMDMAXNMOT\w*|KFMDRLMXNMOT)\b""")
+                .containsMatchIn("${map.name} ${map.description}")
         }
-        // Binary diff: beside what the timing maps took, only KFMIOP and the KFMIRL that follows it are modified.
-        stockBinCopy.writeBytes(taken.into(stockImage))
-        BinaryDiffHelper.assertOnlyExpectedBytesChanged(stockBinCopy, tempBinFile, listOf(kfmiopPair.first, kfmirlPair.first))
+        val ranges = expected.flatMap { listOfNotNull(it.x?.bytes, it.y?.bytes, it.z.bytes) }
+        val changed = SweepOracles.nonChecksumChangedOffsets(stockImage, after)
+        assertTrue(changed.isNotEmpty() && changed.all { byte -> ranges.any { byte in it } })
+        for (slot in listOf(CalibrationMapSlot.KFMIOP, CalibrationMapSlot.KFMIRL)) {
+            val map = raw.tables.first { it.z.address == selectedMap(slot)!!.first.zAxis.address }
+            assertTrue(map.z.bytes!!.any { stockImage[it] != after[it] }, "$slot must be written")
+        }
     }
 
     @Test
     fun kfmiopScreenUnconfiguredShowsMissingMap() = runComposeUiTest {
         clearMap(CalibrationMapSlot.KFMIOP)
         setFixtureContent { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFMIOP) }
-        onNodeWithText("KFLMIOP is not in this definition").assertExists()
+        onNodeWithText("KFMIOP is not in this definition").assertExists()
         onNodeWithText("Open Setup").assertExists()
         onNodeWithText("Write", substring = true).assertIsNotEnabled()
     }
@@ -127,10 +127,10 @@ class Med17KfmiopScreenTest : Med17ScreenTestBase() {
     @Test
     fun kfmiopScreenShowsPlatformAwareLabel() = runComposeUiTest {
         setFixtureContent { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFMIOP) }
-        val nodes = onAllNodesWithText("KFLMIOP", substring = true)
+        val nodes = onAllNodesWithText("KFMIOP", substring = true)
         assertTrue(
-            nodes.fetchSemanticsNodes().size >= 3,
-            "Expected at least 3 nodes containing 'KFLMIOP', got ${nodes.fetchSemanticsNodes().size}"
+            nodes.fetchSemanticsNodes().size >= 2,
+            "Expected at least 2 nodes containing 'KFMIOP', got ${nodes.fetchSemanticsNodes().size}"
         )
     }
 }

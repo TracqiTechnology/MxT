@@ -184,7 +184,7 @@ class CalculatorDiskReadbackInvariantTest {
 
             val res = engine.callTool("mxt_calibrate_med17", buildJsonObject {
                 put("calculator", "kfmiop")
-                put("target_map_mbar", 3500.0)
+                put("target_max_load", 315.0)
                 put("apply_to_draft", true)
             })
             assertTrue(res["ok"]!!.jsonPrimitive.boolean, "DS1 1x1 scalar KFMIOP must succeed: $res")
@@ -193,11 +193,10 @@ class CalculatorDiskReadbackInvariantTest {
         }
         val scalarDefs = FileInputStream(scalarXdf).use { XdfParser.parseToList(it).second }
         val scalarDisk = FileInputStream(scalarDraft).use { BinParser.parseToList(it, scalarDefs) }.single().second
-        assertTrue(scalarDisk.zAxis[0][0] > 300.0, "DS1 scalar KFMIOP on disk must increase above 300% for 3500 mbar, got ${scalarDisk.zAxis[0][0]}")
+        assertEquals(315.0, scalarDisk.zAxis[0][0], 0.01, "DS1 scalar contains the requested Max Load")
 
-        // Part B: MED17 matrix KFMIOP peaking at 96% torque + MDNORM = 500 Nm.
-        // Without target_mdnorm_nm = 750 Nm, rescaling to 3300 mbar pushes peak torque > 120% (exceeding 16-bit 99.998% max!).
-        // With target_mdnorm_nm = 750 Nm, mdnormScale = 500/750 = 0.6667 keeps peak < 99.998% AND writes BOTH KFMIOP & MDNORM atomically!
+        // Part B: Max Load 210% -> 317.5% makes 500 Nm * 317.5 / 210 = 755.95 Nm.
+        // The two 10 Nm encodings require 760 Nm in all three scalars.
         val matBuf = ByteBuffer.allocate(512).order(ByteOrder.LITTLE_ENDIAN)
         // X load @ 0x100 (4 cols, 16-bit 0.0234375*X): [50, 110, 160, 210] -> raw [2133, 4693, 6827, 8960]
         listOf(2133, 4693, 6827, 8960).forEachIndexed { i, v -> matBuf.putShort(0x100 + i * 2, v.toShort()) }
@@ -268,13 +267,9 @@ class CalculatorDiskReadbackInvariantTest {
                 put("draft_path", matDraft.absolutePath)
             })["ok"]!!.jsonPrimitive.boolean)
 
-            // Pass non-10Nm-aligned 756.0 -> BinWriter storedValue rounds (756.0 / 10.0) = 75.6 -> 76 -> 760.0 Nm
-            // across ALL 3 scalars (including 0.1 Nm MoX_trqNorm_C, which would otherwise store 756.0 Nm)!
             val res = engine.callTool("mxt_calibrate_med17", buildJsonObject {
                 put("calculator", "kfmiop")
-                put("target_map_mbar", 3300.0)
-                put("target_boost_mbar", 3100.0)
-                put("target_mdnorm_nm", 756.0)
+                put("target_max_load", 317.5)
                 put("apply_to_draft", true)
             })
             assertTrue(res["ok"]!!.jsonPrimitive.boolean, "MED17 KFMIOP + MDNORM failed: $res")
@@ -325,17 +320,16 @@ class CalculatorDiskReadbackInvariantTest {
             val ctx = data.project.CarContext.forPlatform(data.model.EcuPlatform.MED17)
             val (scope, _) = di.MxTKoin.openCarScope(koinApp.koin, ctx, "med17-kfmiop-ui")
             val ttVm = scope.get<ui.screens.torquetiming.TorqueTimingViewModel> { org.koin.core.parameter.parametersOf(ctx) }
-            ttVm.updateDesiredMaxMapPressure("3300")
-            ttVm.updateDesiredMaxBoostPressure("3100")
-            ttVm.updateTargetMdnormText("800")
+            ttVm.updateMed17MaxLoad("317.5")
             ttVm.requestWrite()
             assertEquals(domain.port.BinWriteOutcome.Success, ttVm.confirmWrite())
             val uiDiskScalars = FileInputStream(uiDraftBin).use { BinParser.parseToList(it, matDefs) }
                 .filter { it.first.tableName == "Max indexed eng tq for tq normalization" }
             assertEquals(3, uiDiskScalars.size)
             for ((mDef, mMap) in uiDiskScalars) {
-                assertEquals(800.0, mMap.zAxis[0][0], 0.1, "KfmiopViewModel must update ${mDef.tableDescription} to 800.0 Nm")
+                assertEquals(760.0, mMap.zAxis[0][0], 0.1, "KfmiopViewModel must update ${mDef.tableDescription} to 760.0 Nm")
             }
+            kotlin.test.assertContentEquals(matDraft.readBytes(), uiDraftBin.readBytes(), "Agent and desktop Max Load write the same bytes")
             scope.close()
         } finally {
             koinApp.close()

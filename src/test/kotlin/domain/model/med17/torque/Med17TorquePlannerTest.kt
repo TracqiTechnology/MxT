@@ -95,6 +95,17 @@ class Med17TorquePlannerTest {
     }
 
     @Test
+    fun `full definition axis views do not count as torque monitor pedal maps`() {
+        norm()
+        request("AccPed_trqEng1_MAP", 0x300, 400, 400)
+        val view = bin.map("MoF_trqEngAPP_0_MAP  x MoF_rAPP(%)", 0x310, pedal, scalarY,
+            listOf(listOf(0, 100)), unit = "%")
+        val cells = request("MoF_trqEngAPP_0_MAP", 0x320, 400, 400)
+        val plan = Med17TorquePlanner.followers(bin.tables(), null, 235.0, true, 590.0, null, true, null, gateway)
+        assertEquals(listOf(cells), plan.monitor.map { it.first }, "pedal axis ${view.zAxis.address} must not be scaled")
+    }
+
+    @Test
     fun `refuses a monitor maximum above its encoding maximum`() {
         norm()
         request("AccPed_trqEng1_MAP", 0x300, 400, 400)

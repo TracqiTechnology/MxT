@@ -108,3 +108,38 @@ class RangeSyntheticBin {
         }
     }
 }
+
+/** Drive the shared writer with the explicit breakpoint rows used by the family and corpus tests. */
+fun planSharedAxisRows(
+    axes: List<RangeAxis>,
+    choices: Map<String, Map<RangeStorageKey, List<Double>>>,
+    calibration: CalibrationState,
+    gateway: domain.port.BinWriteGateway,
+): domain.model.sharedaxis.SharedAxisWritePlan {
+    val rows = axes.flatMap { row ->
+        row.storages.mapNotNull { storage ->
+            val typed = choices[row.id]?.get(storage.key) ?: return@mapNotNull null
+            if (typed == storage.breakpoints) return@mapNotNull null
+            val stored = RangeRow.validate(storage.axis, storage.breakpoints, typed, storage.owner.first.tableName, gateway)
+                .getOrThrow()
+            Triple(storage, row.spec.quantity, stored)
+        }
+    }
+    val quantities = rows.associate { (storage, quantity, _) -> storage.key to quantity }
+    val replacements = rows.associate { (storage, _, values) -> storage.key to values.toTypedArray() }
+    val writes = rows.map { it.first.owner }.distinctBy { it.first.zAxis.address }.map { (definition, map) ->
+        val x = definition.xAxis?.let { RangeStorageKey(it) }
+        val y = definition.yAxis?.let { RangeStorageKey(it) }
+        val mode = domain.model.sharedaxis.PastTop.of(
+            quantities[x], quantities[y], calibration.axisFamilies.isIgnition(definition),
+        )
+        definition to data.writer.SharedAxisBatch.atStorageLimit(
+            definition, data.writer.SharedAxisBatch.fill(map, replacements[x], replacements[y], mode),
+        ).first
+    }
+    return domain.model.sharedaxis.SharedAxisWritePlanner.planBatchWithSiblings(
+        tableDefinitions = calibration.definitionsInBin, tables = calibration.tables, binFile = calibration.binFile,
+        writes = writes, families = calibration.axisFamilies, along = { quantities[RangeStorageKey(it)] },
+        checkBatch = gateway::checkBatch,
+    )
+}

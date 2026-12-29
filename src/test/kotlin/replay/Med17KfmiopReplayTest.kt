@@ -19,7 +19,7 @@ import kotlin.test.assertNotNull
 import support.runReplayUiTest
 
 /**
- * Real-wiring end-to-end example: MED17 404E, KFMIOP (KFLMIOP) screen.
+ * Real-wiring end-to-end example: MED17 KFMIOP screen.
  *
  * Full recipe: load the real XDF+BIN through the app wiring → verify the shown value →
  * edit one cell on screen → Write → Yes → verify the exact bytes on disk → verify the
@@ -96,7 +96,7 @@ class Med17KfmiopReplayTest : ReplayTestBase() {
 
             // 3. Write through the production dialog.
             writePage(label = "Write 2 maps to Rev. 1") {
-                onNodeWithText("Are you sure you want to write KFLMIOP and KFLMIRL to the binary?").assertExists()
+                onNodeWithText("Are you sure you want to write KFMIOP and KFMIRL to the binary?").assertExists()
                 onNode(hasTestTag("write-confirm-yes") and hasText("Yes")).assertExists()
             }
 

@@ -523,7 +523,6 @@ class Med17ThreePassBugFixesTddTest {
 
             val iopRes = engine.callTool("mxt_calibrate_med17", buildJsonObject {
                 put("calculator", "kfmiop")
-                put("target_map_mbar", 4200.0)
                 put("target_max_load", 460.0)
                 put("apply_to_draft", true)
             })

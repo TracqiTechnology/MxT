@@ -1,106 +1,71 @@
 package ui.screens.med17
 
-import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.assertIsNotEnabled
-import androidx.compose.ui.test.*
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import domain.port.CalibrationMapSlot
+import support.runComposeUiTest
+import support.runSkikoComposeUiTest
+import ui.navigation.MxTApp
+import ui.navigation.NavigationState
+import ui.navigation.ToolsTab
+import ui.screens.torquetiming.TorqueTimingPill
+import ui.screens.torquetiming.TorqueTimingScreen
 import java.text.DecimalFormat
+import java.text.DecimalFormatSymbols
+import java.util.Locale
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
-import support.runComposeUiTest
 
-/**
- * End-to-end Compose UI test for the KFZWOP screen on MED17.
- *
- * Verifies:
- *  - Profile application resolves CalibrationMapSlot.KFZWOP
- *  - Screen renders without "Not configured" when profile is applied
- *  - Write button is enabled when prerequisites are met
- *  - Clicking Write + Yes performs a corruption-free identity write
- *  - Unconfigured state correctly shows "Not configured"
- */
 @OptIn(ExperimentalTestApi::class)
 class Med17KfzwopScreenTest : Med17ScreenTestBase() {
-
     @Test
     fun profileResolvesKfzwopPreference() {
-        val selected = selectedMap(CalibrationMapSlot.KFZWOP)
-        assertNotNull(selected, "Profile should resolve KFZWOP map preference")
-        assertTrue(
-            selected.first.tableName.contains("Opt model ref ignition", ignoreCase = true),
-            "KFZWOP table name should match, got '${selected.first.tableName}'"
-        )
+        val selected = assertNotNull(selectedMap(CalibrationMapSlot.KFZWOP))
+        assertTrue(selected.first.tableName.contains(KFZWOP_TITLE, ignoreCase = true))
     }
 
     @Test
-    fun kfzwopScreenConfiguredShowsNoNotConfigured() = runComposeUiTest {
-        setFixtureContent {
-            ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFZWOP)
-        }
-
-        onNodeWithTag("torque-timing-map-plate").assertExists()
-        onAllNodesWithText("is not in this definition", substring = true).assertCountEquals(0)
-    }
-
-    @Test
-    fun kfzwopHasNoWriteButtonWhenUnedited() = runComposeUiTest {
-        setFixtureContent {
-            ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFZWOP)
-        }
-
-        onNode(hasText("Write ", substring = true) and hasClickAction()).assertDoesNotExist()
-    }
-
-    @Test
-    fun kfzwopIdentityLeavesBinUntouched() = runComposeUiTest {
-        setFixtureContent {
-            ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFZWOP)
-        }
-
-        selectedMap(CalibrationMapSlot.KFZWOP)!!
-        waitForIdle()
-        onNode(hasText("Write ", substring = true) and hasClickAction()).assertDoesNotExist()
-        assertTrue(
-            stockBinCopy.readBytes().contentEquals(tempBinFile.readBytes()),
-            "unedited KFZWOP must leave the BIN byte-identical"
-        )
-    }
-
-    @Test
-    fun kfzwopScreenUnconfiguredShowsMissingMap() = runComposeUiTest {
+    fun torqueAndTimingDoesNotOfferKfzwopWithOrWithoutTheAssignment() = runComposeUiTest {
+        setFixtureContent { TorqueTimingScreen(navState = null, initialPill = TorqueTimingPill.KFZWOP) }
+        onNodeWithTag("torque-timing-pill-kfzwop").assertDoesNotExist()
         clearMap(CalibrationMapSlot.KFZWOP)
-
-        setFixtureContent {
-            ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFZWOP)
-        }
-
-        onNodeWithText("KFZWOP is not in this definition").assertExists()
-        onNodeWithText("Open Setup").assertExists()
-        onNodeWithText("Write", substring = true).assertIsNotEnabled()
-    }
-
-    @Test
-    fun kfzwopScreenDoesNotExplainDs1() = runComposeUiTest {
-        setFixtureContent {
-            ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFZWOP)
-        }
-
-        onNodeWithText("DS1 Note", substring = true).assertDoesNotExist()
-    }
-
-    @Test
-    fun nativeAxesAndIdentityRescaleRenderExactInputAndOutputValues() = runComposeUiTest {
-        val input = selectedMap(CalibrationMapSlot.KFZWOP)!!.second
-        val expectedCell = DecimalFormat("#.##", java.text.DecimalFormatSymbols(java.util.Locale.ROOT)).format(input.zAxis[0][0])
-        val expectedAxis = DecimalFormat("0.00", java.text.DecimalFormatSymbols(java.util.Locale.ROOT)).format(input.xAxis[0])
-
-        setFixtureContent { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFZWOP) }
-
-        onNodeWithTag("kfzwop-output-x_cell_0_0").assertTextEquals(expectedAxis)
-        onNodeWithTag("kfzwop-calculated-cell-0-0").assertTextEquals(expectedCell)
         waitForIdle()
-        onNodeWithTag("kfzwop-calculated-cell-0-0").assertTextEquals(expectedCell)
-        onNodeWithTag("kfzwop-calculated-cell-0-0").assertTextEquals(expectedCell)
+        onNodeWithTag("torque-timing-pill-kfzwop").assertDoesNotExist()
+        onNode(hasText("KFZWOP is not in this definition")).assertDoesNotExist()
+    }
+
+    @Test
+    fun axisRescalerOpensTheKfzwopMapAtItsStoredAxesAndValues() = runSkikoComposeUiTest(size = Size(1440f, 1700f)) {
+        val (definition, input) = assertNotNull(selectedMap(CalibrationMapSlot.KFZWOP))
+        val decimals = DecimalFormatSymbols(Locale.ROOT)
+        val cell = DecimalFormat("#.##", decimals).format(input.zAxis[0][0])
+        val axis = DecimalFormat("0.00", decimals).format(input.xAxis[0])
+        val nav = NavigationState().also { it.navigateToTools(ToolsTab.AXIS_RESCALER) }
+        setFixtureContent { MxTApp(nav) }
+        waitForIdle()
+
+        onNodeWithTag("axis-car-map").performScrollTo().performClick()
+        val tag = "map-picker-item-${definition.tableName}"
+        onNodeWithTag("map-picker-list").performScrollToNode(hasTestTag(tag))
+        onNodeWithTag(tag).performClick()
+        onNodeWithTag("map-picker-set").performClick()
+        waitForIdle()
+
+        onNodeWithTag("axis-input-x_cell_0_0").assertTextEquals(axis)
+        onNodeWithTag("axis-output-x_cell_0_0").assertTextEquals(axis)
+        onNodeWithTag("axis-input-map-cell-0-0").assertTextEquals(cell)
+        onNodeWithTag("axis-output-map-cell-0-0").assertTextEquals(cell)
+        onNode(hasText("Write ", substring = true) and hasClickAction()).assertDoesNotExist()
+        assertContentEquals(stockBinCopy.readBytes(), tempBinFile.readBytes())
     }
 }

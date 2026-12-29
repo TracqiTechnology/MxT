@@ -139,10 +139,15 @@ class Med17EndToEndCustomerWorkflowTest {
                 }
             }
 
-            // 3. DS1 1x1 scalar KFMIOP load ceiling rescale on real 404E DS1 OTS BIN
+            // 3. Rescale the KFMIOP load ceiling with the DS1 definition.
+            val rawTorque = replay.RawXdf(xdf)
+            val storedTorque = rawTorque.tables.first { it.description.startsWith("KFMIOP ") }
+            val beforeTorque = draftFile.readBytes()
+            val ceiling = storedTorque.otherAxis(beforeTorque).values(beforeTorque).flatten().last()
+            val maxLoad = replay.med17MaxLoadTarget(rawTorque, storedTorque, beforeTorque, 394.06 / ceiling)
             val iopRes = engine.callTool("mxt_calibrate_med17", buildJsonObject {
                 put("calculator", "kfmiop")
-                put("target_map_mbar", 3800.0)
+                put("target_max_load", maxLoad)
                 put("apply_to_draft", true)
             })
             assertTrue(iopRes["ok"]!!.jsonPrimitive.boolean, "Real 404E DS1 scalar KFMIOP failed: $iopRes")
@@ -207,6 +212,15 @@ class Med17EndToEndCustomerWorkflowTest {
         val draftFile = File(tmp, "404E_stock.draft.bin")
         val defs = FileInputStream(xdf).use { XdfParser.parseToList(it).second }
 
+        val raw = replay.RawXdf(xdf)
+        val stockBytes = stockCopy.readBytes()
+        val torque = raw.tables.first { it.description.startsWith("KFMIOP ") }
+        val norm = raw.tables.first { it.description.startsWith("MDNORM ") }.z
+        val normTarget = 800.0
+        val fileLoad = torque.otherAxis(stockBytes)
+        val maxLoad = fileLoad.values(stockBytes).flatten().last() * normTarget /
+            norm.values(stockBytes).single().single() - fileLoad.oneCount(stockBytes)
+
         MxTAgentEngine(File(tmp, "med17_stock_store")).use { engine ->
             assertTrue(engine.callTool("mxt_load_ecu", buildJsonObject {
                 put("definition_path", xdf.absolutePath)
@@ -220,28 +234,35 @@ class Med17EndToEndCustomerWorkflowTest {
                 putJsonArray("paths") { add(logFile.absolutePath) }
             })["ok"]!!.jsonPrimitive.boolean)
 
-            // Scale matrix Opt eng tq (KFMIOP) to 3200 mbar with companion MDNORM = 800 Nm so torque stays < 100%!
+            // One load target puts the optimum map, inverse, and normalization into the draft.
             val iopRes = engine.callTool("mxt_calibrate_med17", buildJsonObject {
                 put("calculator", "kfmiop")
-                put("target_map_mbar", 3200.0)
-                put("target_boost_mbar", 2900.0)
-                put("target_mdnorm_nm", 800.0)
+                put("target_max_load", maxLoad)
                 put("apply_to_draft", true)
             })
             assertTrue(iopRes["ok"]!!.jsonPrimitive.boolean, "404E stock KFMIOP+MDNORM failed: $iopRes")
             assertEquals(null, iopRes["encodable_overflow_warning"], "MDNORM=800 Nm must prevent overflow on 404E stock KFMIOP: $iopRes")
             assertTrue(iopRes["write_result"]!!.jsonObject["ok"]!!.jsonPrimitive.boolean, "404E stock KFMIOP+MDNORM write failed: $iopRes")
 
-            val irlRes = engine.callTool("mxt_calibrate_med17", buildJsonObject {
-                put("calculator", "kfmirl")
-                put("apply_to_draft", true)
-            })
-            assertTrue(irlRes["ok"]!!.jsonPrimitive.boolean && irlRes["write_result"]!!.jsonObject["ok"]!!.jsonPrimitive.boolean, "404E KFMIRL failed: $irlRes")
+            val torqueDraft = draftFile.readBytes()
+            val inverse = raw.tables.first { it.description.startsWith("KFMIRL ") }
+            assertTrue(inverse.z.values(torqueDraft) != inverse.z.values(stockBytes), "KFMIRL changed in the atomic write")
+            val topTorque = inverse.otherAxis(torqueDraft).values(torqueDraft).flatten().last()
+            val limitSymbols = Regex("""\b(?:KLMDMXNMOT(?:VS)?|KFMDMAXNMOT(?:S|VS|VSS)|KFMDRLMXNMOT)\b""")
+            val limitTables = raw.tables.filter { limitSymbols.containsMatchIn(it.description) }.distinctBy { it.z.address }
+            assertTrue(limitTables.size >= 2, "the definition holds the torque limits")
+            for ((tableIndex, table) in limitTables.withIndex()) {
+                val limit = table.z
+                val old = limit.values(stockBytes).flatten()
+                val actual = limit.values(torqueDraft).flatten()
+                for ((index, cell) in old.withIndex()) {
+                    val expected = maxOf(cell, topTorque)
+                    assertTrue(kotlin.math.abs(expected - actual[index]) <= limit.oneCount(stockBytes), "torque limit $tableIndex, cell $index")
+                }
+            }
 
-            // Raise authentic Bosch MED17 Stage-1 torque/filling/pressure-ratio ceilings in 404E_normal.xdf
+            // Raise the separate filling and pressure-ratio ceilings used by the plant.
             for ((mapName, factor) in listOf(
-                "Max indexed tq for sport mode" to 1.15,
-                "Max indicated tq for power lim" to 1.15,
                 "Limit of max tgt air filling dep on the intake man temp" to 1.22,
                 "Limit of max tgt air filling dep on the intake man temp Gasoline 0" to 1.22,
                 "Compression ratio to prot against overspd of turbo" to 1.18,
@@ -268,8 +289,8 @@ class Med17EndToEndCustomerWorkflowTest {
         }
 
         val diskMapList = FileInputStream(draftFile).use { BinParser.parseToList(it, defs) }
-        val diskByName = diskMapList.associateBy { it.first.tableName }
-        assertTrue(diskByName["Opt eng tq"]!!.second.xAxis.last() > 260.0, "404E Stage-1 Opt eng tq load ceiling on disk must exceed 260%")
+        val storedLoad = fileLoad.values(draftFile.readBytes()).flatten().last()
+        assertTrue(kotlin.math.abs(maxLoad - storedLoad) <= fileLoad.oneCount(stockBytes), "the new load ceiling is stored")
         val irlOnDisk = assertNotNull(ecu.registry.EcuModules.forPlatform(EcuPlatform.MED17).mapCatalog.resolveCanonicalMap("KFMIRL", diskMapList, false)).second
         assertTrue(irlOnDisk.zAxis.flatMap { row -> row.asList() }.max() > 240.0, "404E Stage-1 KFMIRL on disk must allow > 240% load")
         val primaryMdnorm = assertNotNull(domain.model.kfmiop.Kfmiop.findMdnormMap(diskMapList), "Expected MDNORM scalar in 404E_normal.xdf")
@@ -287,7 +308,7 @@ class Med17EndToEndCustomerWorkflowTest {
         assertEquals(3, allMdnormDisk.size, "404E_normal.xdf must contain all 3 synchronized torque-normalization scalars (MDNORM, MoF, MoX)")
         for ((mDef, mMap) in allMdnormDisk) {
             assertEquals(
-                800.0,
+                normTarget,
                 mMap.zAxis[0][0],
                 0.5,
                 "Synchronized MED17 torque-normalization scalar '${mDef.tableName}' (${mDef.tableDescription}) must read 800.0 Nm on disk"

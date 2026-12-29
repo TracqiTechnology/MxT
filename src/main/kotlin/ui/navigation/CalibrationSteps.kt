@@ -9,7 +9,6 @@ import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 /** The rail label for a calibration group. */
 val CalibrationGroupId.label: String
     get() = when (this) {
-        CalibrationGroupId.RANGE -> "Range"
         CalibrationGroupId.FUELING -> "Fueling"
         CalibrationGroupId.AIR_MODEL -> "Air Model"
         CalibrationGroupId.TORQUE_TIMING -> "Torque & Timing"
@@ -21,7 +20,6 @@ val CalibrationGroupId.label: String
 /** The rail item representing this calibration group. */
 val CalibrationGroupId.railItem: CarRailItem
     get() = when (this) {
-        CalibrationGroupId.RANGE -> CarRailItem.RANGE
         CalibrationGroupId.FUELING -> CarRailItem.FUELING
         CalibrationGroupId.AIR_MODEL -> CarRailItem.AIR_MODEL
         CalibrationGroupId.TORQUE_TIMING -> CarRailItem.TORQUE_TIMING
@@ -33,7 +31,6 @@ val CalibrationGroupId.railItem: CarRailItem
 /** The step-tab label for a calibration step. */
 val CalibrationStepId.label: String
     get() = when (this) {
-        CalibrationStepId.RANGE -> "Range"
         CalibrationStepId.INJECTORS -> "Injectors"
         CalibrationStepId.PFI_SHARE -> "PFI Share"
         CalibrationStepId.FUEL_TRIM -> "Fuel Trim"

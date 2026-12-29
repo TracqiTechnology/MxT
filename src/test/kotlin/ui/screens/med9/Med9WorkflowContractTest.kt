@@ -58,8 +58,8 @@ class Med9WorkflowContractTest : Med9ScreenTestBase() {
     @Test
     fun `the torque pill shows KFLMIOP and KFLMIRL for MED17`() {
         val nom = EcuModules.forPlatform(EcuPlatform.MED17).workflow.nomenclature
-        assertEquals("KFLMIOP", nom.kfmiopLabel, "KFMIOP should display as KFLMIOP on MED17")
-        assertEquals("KFLMIRL", nom.kfmirlLabel, "KFMIRL should display as KFLMIRL on MED17")
+        assertEquals("KFMIOP", nom.kfmiopLabel, "KFMIOP should display as KFMIOP on MED17")
+        assertEquals("KFMIRL", nom.kfmirlLabel, "KFMIRL should display as KFMIRL on MED17")
     }
 
     // ── Profile engine parameters ───────────────────────────────────────

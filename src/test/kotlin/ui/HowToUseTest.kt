@@ -43,6 +43,8 @@ class HowToUseTest {
                     val views: List<String?> = when {
                         step == CalibrationStepId.INJECTORS && workflow.capabilities.hasDualInjection ->
                             listOf("Fueling", "Dual Injection")
+                        step == CalibrationStepId.TORQUE_TIMING && module.platform == EcuPlatform.MED17 ->
+                            listOf("KFMIOP", "KFMIRL", "KFZW")
                         step == CalibrationStepId.TORQUE_TIMING ->
                             listOf(workflow.nomenclature.kfmiopLabel, workflow.nomenclature.kfzwopLabel, "KFZW")
                         else -> listOf(null)
@@ -59,7 +61,7 @@ class HowToUseTest {
                 }
             }
         }
-        assertEquals(41, listedSteps, "18 steps on ME7, 10 on MED17, 8 on MED9 and 5 on Motronic")
+        assertEquals(40, listedSteps, "18 steps on ME7, 9 on MED17, 8 on MED9 and 5 on Motronic")
 
         val expectedAnchors = setOf(
             // ME7 (11 baseline tab anchors + VE Model + Signal Chain + Displacement)
@@ -82,16 +84,15 @@ class HowToUseTest {
             "documentation/me7-calibration-guide.md#speed-limit",
             "documentation/me7-calibration-guide.md#wheels--gears",
             "documentation/me7-calibration-guide.md#traction",
-            // MED17 (7 baseline tab anchors + Optimizer + Range + Pressure Sensors)
-            "documentation/med17-calibration-guide.md#range-stretch-the-axes-the-logs-run-past",
+            // MED17
             "documentation/med17-calibration-guide.md#fueling-krkate--injector-scaling",
             "documentation/med17-calibration-guide.md#dual-injection-krkate_pfi--krkate_gdi",
             "documentation/med17-calibration-guide.md#fuel-trim-rk_w-correction",
             "documentation/med17-calibration-guide.md#lambda-target",
             "documentation/med17-calibration-guide.md#pressure-sensors",
             "documentation/med17-calibration-guide.md#plsol-pressure-to-load-conversion",
-            "documentation/med17-calibration-guide.md#kflmiop-loadfill-to-torque",
-            "documentation/med17-calibration-guide.md#kfzwop-optimal-ignition-timing",
+            "documentation/med17-calibration-guide.md#torque--timing",
+            "documentation/med17-calibration-guide.md#kfzw-ignition",
             "documentation/med17-calibration-guide.md#ldrpid-feed-forward-pid",
             "documentation/med17-calibration-guide.md#optimizer-med17",
             // MED9 (7 baseline tab anchors + Optimizer; it has no MAF step)
@@ -210,8 +211,8 @@ class HowToUseTest {
         val timingAndTorque = mapOf(
             EcuPlatform.ME7 to ("documentation/me7-calibration-guide.md#kfzwop-optimal-ignition-timing" to
                 "documentation/me7-calibration-guide.md#kfmiop-loadfill-to-torque"),
-            EcuPlatform.MED17 to ("documentation/med17-calibration-guide.md#kfzwop-optimal-ignition-timing" to
-                "documentation/med17-calibration-guide.md#kflmiop-loadfill-to-torque"),
+            EcuPlatform.MED17 to ("documentation/med17-calibration-guide.md#kfzw-ignition" to
+                "documentation/med17-calibration-guide.md#torque--timing"),
             EcuPlatform.MED9 to ("technical/med9/med9-tuning-workflow.md#kfzwop-and-kfzw-ignition" to
                 "technical/med9/med9-tuning-workflow.md#kfmiop-optimal-torque"),
             EcuPlatform.MOTRONIC to ("technical/motronic/motronic-tuning-workflow.md#kfzwopt-and-kfzw-ignition" to
@@ -250,8 +251,8 @@ class HowToUseTest {
                     }
                     waitForIdle()
                     onNodeWithTag("how-to-use").performClick()
-                    val kfzwopPill = EcuModules.forPlatform(family).workflow.nomenclature.kfzwopLabel
-                    runOnUiThread { nav.selectStepView(CalibrationStepId.TORQUE_TIMING, kfzwopPill) }
+                    val timingPill = if (family == EcuPlatform.MED17) "KFZW" else EcuModules.forPlatform(family).workflow.nomenclature.kfzwopLabel
+                    runOnUiThread { nav.selectStepView(CalibrationStepId.TORQUE_TIMING, timingPill) }
                     waitForIdle()
                     onNodeWithTag("how-to-use").performClick()
                 }

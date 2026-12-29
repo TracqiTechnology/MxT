@@ -23,7 +23,6 @@ private const val STEP_WAIT_MS = 30_000L
 
 /** The calibration group that lists [step] (invariant across all families, pinned by EcuModuleArchitectureTest). */
 internal fun groupOfStep(step: CalibrationStepId): CalibrationGroupId = when (step) {
-    CalibrationStepId.RANGE -> CalibrationGroupId.RANGE
     CalibrationStepId.INJECTORS,
     CalibrationStepId.PFI_SHARE,
     CalibrationStepId.FUEL_TRIM,

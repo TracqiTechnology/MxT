@@ -119,6 +119,8 @@ Copy [`documentation/skills/mxt-ecu-tuner/SKILL.md`](skills/mxt-ecu-tuner/SKILL.
 | `mxt_checksum` | Verify or fix Bosch ME7.1/ME7.5 flash checksums natively (`verify` or `fix`: calibration CRC32s, Main ROM word-sum + complement, and all 16 KB Multipoint blocks). Refuses in-place overwrite of immutable `revisions/` BINs; fail-closed on RSA-signed images. |
 | `mxt_export` | Export any loaded or calculated map to CSV, export a dyno CSV, or generate an XDF patch. |
 
+For MED17 torque calibration, call `mxt_calibrate_med17` with `calculator: "kfmiop"` and `target_max_load` in percent. The batch follows the desktop Max Load rules for KFMIOP, KFMIRL, stored MDNORM and its copies, driver pedal maps, and low torque limits. `include_ignition`, `include_lambda_target`, and `include_monitor` override the desktop tick defaults. Use `dry_run: true` to validate the batch before `apply_to_draft: true`. Requests containing `target_map_mbar`, `target_boost_mbar`, their `max_*_mbar` aliases, or `target_mdnorm_nm` return an error that names `target_max_load`.
+
 ### 4 Live Resources
 
 | URI | Description |

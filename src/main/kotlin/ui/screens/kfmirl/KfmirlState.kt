@@ -30,6 +30,7 @@ data class KfmirlInputs(
     /** The maps MxT reads only by guessing a KP's layout. */
     val guessed: List<String>,
     val storeCells: (TableDefinition, Map3d) -> Map3d = { _, map -> map },
+    val refineInverse: ((TableDefinition, Map3d, Map3d, Map3d) -> Map3d)? = null,
 )
 
 /** The KFMIRL half of the torque page. */
@@ -110,7 +111,14 @@ object KfmirlUiMapper {
         val calculated = proposal?.let {
             inputs.written?.takeIf { written ->
                 !isScalar && written.xAxis.contentEquals(it.xAxis) && written.yAxis.contentEquals(it.yAxis)
-            } ?: inputs.storeCells(checkNotNull(pair).first, it)
+            } ?: run {
+                val (definition, file) = checkNotNull(pair)
+                val kfmiop = inputs.kfmiop
+                val generated = if (kfmiop == null) it else {
+                    inputs.refineInverse?.invoke(definition, rpmRescale?.rescaledMap ?: file, it, kfmiop) ?: it
+                }
+                inputs.storeCells(definition, generated)
+            }
         }
         // A load request belongs to the torque scale it was set on.
         val edits = when {

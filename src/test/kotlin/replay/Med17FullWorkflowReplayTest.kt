@@ -43,14 +43,12 @@ import replay.RevisionLogsInteractions.keepOnly
 import replay.RevisionLogsInteractions.reloadTool
 import replay.RevisionLogsInteractions.toolLogsLabel
 import replay.TunerSession404e.allTexts
-import replay.TunerSession404e.analyzedPressures
 import replay.TunerSession404e.assertImage
 import replay.TunerSession404e.clickWrite
 import replay.TunerSession404e.confirm
 import replay.TunerSession404e.listedSharers
 import replay.TunerSession404e.sha256
 import replay.TunerSession404e.textUnder
-import replay.TunerSession404e.withRegions
 import support.PackagedReplay
 import support.PrivateTestData
 import support.RequiresPrivateTestData
@@ -82,7 +80,7 @@ import kotlin.test.fail
  *     - Fuel Trim applies FR-filtered `rk_w` corrections to all 63 tables (z-only) and reverts one
  *       kept cell `(5,5)` back to `R0`;
  *     - PLSOL evaluates MED17 `BGRLSOL` (`psrs_w = rlsol/fupsrls + pbrints`) on real DS1 WOT logs;
- *     - KFLMIOP -> KFLMIRL -> KFZWOP -> KFZW chain cleanly without clobbering any earlier table;
+ *     - KFMIOP -> KFMIRL -> KFZWOP -> KFZW chain cleanly without clobbering any earlier table;
  *     - Optimizer computes KFLDIMX corrections on top of LDRPID's newly written KFLDIMX x-axis;
  *     - Finishing `R1` freezes `R1.bin` read-only and all 10 steps survive app restart.
  *  4. Cross-variant coverage exercises `404A`, `404G`, `404H`, `404J`, and `404L` through full
@@ -199,7 +197,6 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
         val pair = BinSweepPairs.all.single { it.platform == "MED17" && it.label == pairLabel }
         val variant = TunerSession404e.variantOf(pair)
         val expected404 = TunerSession404e.expectedOf(pair)
-        val literals404 = TunerSession404e.LITERALS.getValue(pairLabel)
 
         val packagedStore = if (daza) PackagedReplay.storeFor("DAZA") else null
         val carDir = packagedStore?.resolve("inputs") ?: tempDir("mxt-med17-e2e-car")
@@ -209,7 +206,7 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
         xdfSrc.copyTo(File(carDir, xdfSrc.name))
         val stockBytes = stockBin.readBytes()
         assertEquals(emptyList(), InjectionW7.premise(stockBytes), "$pairLabel injection/KFZWOP premise")
-        assertEquals(expected404.iopBefore, sha256(TunerSession404e.iopBytes(variant, stockBytes)), "$pairLabel KFLMIOP premise")
+        assertEquals(expected404.iopBefore, sha256(TunerSession404e.iopBytes(variant, stockBytes)), "$pairLabel KFMIOP premise")
 
         val logsDir = tempDir("mxt-med17-e2e-logs")
         val coldLog = PrivateTestData.file(DS1_COLD_LOG).copyTo(File(logsDir, File(DS1_COLD_LOG).name))
@@ -223,7 +220,7 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
 
         lateinit var carId: String
         lateinit var finalR1Bytes: ByteArray
-        lateinit var kflmirlWrittenBytes: ByteArray
+        lateinit var torqueWrittenBytes: ByteArray
         lateinit var kfldrlWrittenBytes: ByteArray
         lateinit var kfldimxAfterOptBytes: ByteArray
         lateinit var rkwSnapshotAfterStep3: Map<Int, ByteArray>
@@ -447,17 +444,15 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
                 }
                 assertContentEquals(afterStep3, r1.readBytes(), "Step 4 PLSOL writes nothing")
 
-                // Steps 7 and 8 run before 5 and 6: they edit the timing maps on their stock load axes, which the new torque
-                // target of step 5 then moves with KFLMIOP's.
-                // ── STEP 7: KFZWOP (SRLOPUW col 11 + shared-axis siblings) ──
-                openStep(CalibrationStepId.TORQUE_TIMING, "KFZWOP")
+                // ── STEP 7: KFZWOP moves its shared load axis in Axis Rescaler. ──
+                openSection("Tools")
+                openView("Axis Rescaler")
+                val optimum = checkNotNull(projectFixture!!.findMap(CalibrationMapSlot.KFZWOP)).first
+                pickAxisRescalerMap(optimum.tableName)
                 val beforeZwop = r1.readBytes()
-                editCell("kfzwop-output-x_cell_0_11", InjectionW7.EDIT1)
-                pressPageWrite()
-                assertTrue(InjectionW7.SHARER in tagText("shared-axis-affected-list"), "Step 7 KFZWOP lists '${InjectionW7.SHARER}'")
-                onNodeWithTag("write-confirm-yes").performClick()
-                waitForIdle()
-                assertEquals("Written successfully", pageStatus())
+                editCell("axis-output-x_cell_0_11", InjectionW7.EDIT1)
+                replay.ComposeInteractions.run { clickBandWrite("axis-write-band") }
+                waitUntil(timeoutMillis = WAIT_MS) { !beforeZwop.contentEquals(r1.readBytes()) }
                 val afterZwop = r1.readBytes()
                 assertEquals(emptyList(), InjectionW7.loadEditProblems(beforeZwop, afterZwop, col = 11), "Step 7 SRLOPUW regions")
                 assertEquals(InjectionW7.AXIS_WORD_11, InjectionW7.bytes(afterZwop, InjectionW7.LOAD_AXIS + 22, 2), "Step 7 SRLOPUW[11]")
@@ -494,41 +489,26 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
                     zw != null && abs(zw.xAxis[15] - 474.98) < 0.1 && abs(zw.yAxis[19] - 9000.0) < 0.5
                 }
 
-                // ── STEP 5: KFLMIOP (5200/5200 + RPM 9000 + 16-bit max 0xFFFF) ──
-                openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIOP")
-                val beforeIop = r1.readBytes()
-                onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("5200")
-                onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("5200")
-                waitForIdle()
+                // ── STEP 5: Max Load and the edited RPM axis move together. ──
+                openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
+                val raw = RawXdf(xdfSrc)
+                val iop = raw.med17TorqueTable("KFMIOP")
+                val target = med17MaxLoadTarget(raw, iop, r1.readBytes(), 1.15)
+                typeMed17MaxLoad(target)
                 editCell("kfmiop-output-y_cell_0_15", "9000")
-                val oneOver = expected404.oneOverRows.count()
-                val expectedNotice = "$oneOver ${if (oneOver == 1) "cell" else "cells"} at 100.000 % written as 99.998 %, the 16-bit maximum"
-                assertTrue(expectedNotice in allTexts(), "Step 5 16-bit max notice '$expectedNotice'")
                 clickPageWrite()
-                assertTrue(
-                    "Are you sure you want to write KFLMIOP, KFLMIRL, KFZWOP and KFZW to the binary?" in allTexts(),
-                    "Step 5 question: ${allTexts().filter { "to the binary" in it }}"
-                )
-                val taken = confirmTorqueWrite(xdfSrc) { r1.readBytes() }
-                val afterIop = r1.readBytes()
-                val wantIop = beforeIop.copyOf().also {
-                    variant.iop.x.put(it, literals404.xAfter)
-                    variant.iop.y.put(it, literals404.yAfter)
-                    variant.iop.z.put(it, literals404.zAfter)
-                }
-                assertImage("Step 5 torque target write", taken.into(withRegions(wantIop, afterIop, variant.irl.y, variant.irl.z)), afterIop)
+                confirmMed17TorqueWrite(raw, target) { r1.readBytes() }
+                torqueWrittenBytes = r1.readBytes()
                 awaitMapParsed {
-                    val iop = projectFixture!!.findMap(CalibrationMapSlot.KFMIOP)?.second
-                    iop != null && abs(iop.yAxis[15] - 9000.0) < 0.5 && abs(iop.xAxis[13] - 505.17) < 0.1
+                    val map = projectFixture!!.findMap(CalibrationMapSlot.KFMIOP)?.second
+                    map != null && abs(map.yAxis[15] - 9000.0) < 0.5 && abs(map.xAxis[13] - target) < 0.1
                 }
-                assertEquals(listOf("5200", "5200"), analyzedPressures(), "Step 5 analyzed pressures")
+                assertMed17MaxLoadShown(iop, torqueWrittenBytes)
 
-                // ── STEP 6: KFLMIRL (exact inverse of Step 5 KFLMIOP) went with it ─
-                assertKfmirlFollows("KFLMIRL")
-                val afterIrl = afterIop
-                assertEquals(36000, variant.irl.y.raw(afterIrl, 15), "Step 6 KFLMIRL rpm[15] synced to 9000 RPM")
-                TunerSession404e.inverseViolation(variant, afterIrl)?.let { fail("Step 6 KFLMIRL inverse violation: $it") }
-                kflmirlWrittenBytes = afterIrl.copyOfRange(variant.irl.z.at, variant.irl.z.bytes.last + 1)
+                // ── STEP 6: KFMIRL went with it. ──
+                assertKfmirlFollows("KFMIRL")
+                assertEquals(36000, variant.irl.y.raw(torqueWrittenBytes, 15), "Step 6 KFMIRL rpm[15] synced to 9000 RPM")
+                TunerSession404e.inverseViolation(variant, torqueWrittenBytes)?.let { fail("Step 6 KFMIRL inverse violation: $it") }
 
                 // ── STEP 9: LDRPID (refusal before edit -> fix -> KFLDRL + KFLDIMX) ──
                 openStep(CalibrationStepId.BOOST_CONTROL)
@@ -639,8 +619,8 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
                 assertContentEquals(stockBytes, r0.readBytes(), "$pairLabel: R0 must stay 100% untouched")
 
                 assertAll10Med17StepsIntact(
-                    pairLabel, variant, literals404, finalR1Bytes,
-                    rkwSnapshotAfterStep3, kflmirlWrittenBytes, kfldrlWrittenBytes, kfldimxAfterOptBytes
+                    pairLabel, variant, torqueWrittenBytes, finalR1Bytes,
+                    rkwSnapshotAfterStep3, kfldrlWrittenBytes, kfldimxAfterOptBytes
                 )
             }
         }
@@ -651,8 +631,8 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
         assertContentEquals(finalR1Bytes, restarted.revisionBin(carId, 1).readBytes(), "$pairLabel: R1 survives restart")
         assertContentEquals(stockBytes, restarted.revisionBin(carId, 0).readBytes(), "$pairLabel: R0 untouched after restart")
         assertAll10Med17StepsIntact(
-            pairLabel, variant, literals404, restarted.revisionBin(carId, 1).readBytes(),
-            rkwSnapshotAfterStep3, kflmirlWrittenBytes, kfldrlWrittenBytes, kfldimxAfterOptBytes
+            pairLabel, variant, torqueWrittenBytes, restarted.revisionBin(carId, 1).readBytes(),
+            rkwSnapshotAfterStep3, kfldrlWrittenBytes, kfldimxAfterOptBytes
         )
 
         app(FakeFileChooser(), window = E2E_WINDOW) {
@@ -670,10 +650,10 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
             writePfi.assertIsEnabled()
             typeInjectorField("med17-injector-flow", "880")
             assertTrue("E0 IN REV. 1" in writeBandTexts("med17-port-write-band"), "the values shown are Rev. 1's, without a draft too")
-            openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIOP")
-            assertEquals(listOf("5200", "5200"), analyzedPressures(), "$pairLabel: KFLMIOP analyzed pressures survive restart")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
+            assertMed17MaxLoadShown(RawXdf(xdfSrc).med17TorqueTable("KFMIOP"), finalR1Bytes)
             openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
-            assertEquals("505.17", axisTexts("kfzw-input-x", 16)[15], "$pairLabel: KFZW load[15] survives restart")
+            assertEquals(variant.zw.x.decode(finalR1Bytes).last(), axisTexts("kfzw-input-x", 16)[15].toDouble(), 0.0051, "$pairLabel: KFZW load[15] survives restart")
             assertEquals("9000.00", axisTexts("kfzw-output-y", 20)[19], "$pairLabel: KFZW rpm[19] survives restart")
         }
         if (daza) PackagedReplay.checkpoint("DAZA", storeRoot, stockBytes, finalR1Bytes)
@@ -682,10 +662,9 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
     private fun assertAll10Med17StepsIntact(
         label: String,
         variant: TunerSession404e.Variant,
-        literals: TunerSession404e.Literals,
+        torqueWritten: ByteArray,
         r1: ByteArray,
         rkwSnapshot: Map<Int, ByteArray>,
-        expectedIrlZ: ByteArray,
         expectedDrlZ: ByteArray,
         expectedImxZ: ByteArray,
     ) {
@@ -694,15 +673,13 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
         for ((z, bytes) in rkwSnapshot) {
             assertContentEquals(bytes, r1.copyOfRange(z, z + 512), "$label global: Step 3 rk_w @ 0x${z.toString(16)} intact")
         }
-        assertContentEquals(literals.xAfter, variant.iop.x.raws(r1), "$label global: Step 5 KFLMIOP x intact")
-        assertContentEquals(literals.yAfter, variant.iop.y.raws(r1), "$label global: Step 5 KFLMIOP y intact")
-        assertContentEquals(literals.zAfter, variant.iop.z.raws(r1), "$label global: Step 5 KFLMIOP z intact")
-        assertContentEquals(expectedIrlZ, r1.copyOfRange(variant.irl.z.at, variant.irl.z.bytes.last + 1), "$label global: Step 6 KFLMIRL intact")
-        TunerSession404e.inverseViolation(variant, r1)?.let { fail("$label global: KFLMIOP/KFLMIRL inverse broken: $it") }
-        // The torque target of step 5 comes after the timing edits of steps 7 and 8, and moves both timing load axes to
-        // KFLMIOP's ceiling: rl(5200 mbar) = 505.18 %, 21554 at 0.023438 % a count.
-        assertEquals(TARGET_TOP_WORD, InjectionW7.bytes(r1, InjectionW7.LOAD_AXIS + 22, 2), "$label global: KFZWOP SRLOPUW[11] at the new ceiling")
-        assertEquals(21554, variant.zw.x.raw(r1, 15), "$label global: KFZW load[15] at the new ceiling")
+        assertContentEquals(TunerSession404e.iopBytes(variant, torqueWritten), TunerSession404e.iopBytes(variant, r1), "$label global: Step 5 torque intact")
+        for (region in listOf(variant.irl.x, variant.irl.y, variant.irl.z)) {
+            assertContentEquals(torqueWritten.sliceArray(region.bytes), r1.sliceArray(region.bytes), "$label global: Step 6 inverse intact")
+        }
+        TunerSession404e.inverseViolation(variant, r1)?.let { fail("$label global: KFMIOP/KFMIRL inverse broken: $it") }
+        assertEquals(InjectionW7.AXIS_WORD_11, InjectionW7.bytes(r1, InjectionW7.LOAD_AXIS + 22, 2), "$label global: written KFZWOP breakpoint remains")
+        assertEquals(variant.zw.x.raw(torqueWritten, 15), variant.zw.x.raw(r1, 15), "$label global: written KFZW breakpoint remains")
         assertEquals(36000, variant.zw.y.raw(r1, 19), "$label global: Step 8 KFZW rpm[19] (9000) intact")
         assertContentEquals(expectedDrlZ, r1.copyOfRange(KFLDRL_Z, KFLDRL_Z + KFLDRL_BYTES), "$label global: Step 9 KFLDRL intact")
         assertEquals(LDRPID_NEW_IMX_X, List(8) { u16(r1, KFLDIMX_X + 2 * it) }, "$label global: Step 9 KFLDIMX x-axis intact")
@@ -712,7 +689,7 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
     // ── Test 3: Cross-variant MED17 E2E across 404A, 404G, 404H, 404J, 404L ──
 
     @Test
-    fun `cross-variant MED17 calibration writes KFLMIOP, KFLMIRL, and KFZW through Finish and restart on 404A, 404G, 404H, 404J, and 404L`() {
+    fun `cross-variant MED17 calibration writes KFMIOP, KFMIRL, and KFZW through Finish and restart on 404A, 404G, 404H, 404J, and 404L`() {
         val variants = listOf("404A stock", "404G stock", "404H stock", "404J stock", "404L stock")
         val failures = mutableListOf<String>()
         for (label in variants) {
@@ -736,7 +713,7 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
         val stockBin = PrivateTestData.file(pair.binPath).copyTo(File(carDir, File(pair.binPath).name))
         PrivateTestData.file(pair.xdfPath).copyTo(File(carDir, File(pair.xdfPath).name))
         val stockBytes = stockBin.readBytes()
-        assertEquals(expected.iopBefore, sha256(TunerSession404e.iopBytes(variant, stockBytes)), "$pairLabel KFLMIOP premise")
+        assertEquals(expected.iopBefore, sha256(TunerSession404e.iopBytes(variant, stockBytes)), "$pairLabel KFMIOP premise")
 
         val storeRoot = tempDir("mxt-med17-store-${pairLabel.substringBefore(' ')}")
         val store = firstStart(storeRoot)
@@ -784,7 +761,7 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
             waitForTag("draft-banner")
             val r1 = draftBin(store, carId, 1)
 
-            // KFZW's own edit goes first, on its stock load axis, which the torque target below moves with KFLMIOP's.
+            // KFZW's own edit goes first, on its stock load axis, which the torque target below moves with KFMIOP's.
             // 1. KFZW 475% / 9000 RPM
             openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
             val beforeZw = r1.readBytes()
@@ -797,27 +774,21 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
             val afterZw = r1.readBytes()
             assertImage("$pairLabel KFZW write", TunerSession404e.kfzwWritten(variant, expected, beforeZw, PrivateTestData.file(pair.xdfPath)), afterZw)
 
-            // 2. KFLMIOP 5200/5200 + RPM 9000
-            openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIOP")
-            val beforeIop = r1.readBytes()
-            onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("5200")
-            onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("5200")
-            waitForIdle()
+            // 2. Max Load and RPM write KFMIOP and the inverse atomically.
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
+            val raw = RawXdf(PrivateTestData.file(pair.xdfPath))
+            val iop = raw.med17TorqueTable("KFMIOP")
+            val target = med17MaxLoadTarget(raw, iop, r1.readBytes(), 1.15)
+            typeMed17MaxLoad(target)
             editCell("kfmiop-output-y_cell_0_15", "9000")
             clickPageWrite()
-            assertTrue(
-                "Are you sure you want to write KFLMIOP, KFLMIRL, KFZWOP and KFZW to the binary?" in allTexts(),
-                "$pairLabel question: ${allTexts().filter { "to the binary" in it }}"
-            )
-            val taken = confirmTorqueWrite(PrivateTestData.file(pair.xdfPath)) { r1.readBytes() }
+            confirmMed17TorqueWrite(raw, target) { r1.readBytes() }
             val afterIop = r1.readBytes()
-            assertEquals(expected.iopAfter, sha256(TunerSession404e.iopBytes(variant, afterIop)), "$pairLabel KFLMIOP SHA-256")
-            assertImage("$pairLabel torque target write", taken.into(withRegions(beforeIop, afterIop, variant.iop.x, variant.iop.y, variant.iop.z, variant.irl.y, variant.irl.z)), afterIop)
 
-            // 3. KFLMIRL went with it
-            assertKfmirlFollows("KFLMIRL")
-            assertEquals(36000, variant.irl.y.raw(afterIop, 15), "$pairLabel KFLMIRL rpm[15] synced to 9000 RPM")
-            TunerSession404e.inverseViolation(variant, afterIop)?.let { fail("$pairLabel KFLMIRL inverse: $it") }
+            // 3. KFMIRL went with it
+            assertKfmirlFollows("KFMIRL")
+            assertEquals(36000, variant.irl.y.raw(afterIop, 15), "$pairLabel KFMIRL rpm[15] synced to 9000 RPM")
+            TunerSession404e.inverseViolation(variant, afterIop)?.let { fail("$pairLabel KFMIRL inverse: $it") }
 
             // 4. Finish R1
             click("draft-finish")

@@ -283,6 +283,21 @@ fun main() {
         return
     }
 
+    if (System.getenv("MXT_SCREENSHOTS_MED17_TORQUE") == "1") {
+        initProjectStore(File(ProjectStore.appDataDir(), "torque-timing-med17"))
+        try {
+            captureMed17Documentation(
+                File("example/med17/404E/MED17_1_62_STOCK.bin"),
+                File("example/med17/404E/404E_normal.xdf"),
+                onlyTorqueTiming = true,
+            )
+        } finally {
+            harnessController.closeCar()
+            harnessKoinApp.close()
+        }
+        return
+    }
+
     if (System.getenv("MXT_SCREENSHOTS_FUEL_TRIM") == "1") {
         initProjectStore(File(ProjectStore.appDataDir(), "fuel-trim-med17"))
         try {
@@ -1273,11 +1288,16 @@ private fun captureMe7TestSuite() {
  * Every MED17 documentation screenshot uses the single MED17 example car ("MED17 404E" under "You"),
  * with DS1 detected and draft R1 open for every Calibration capture.
  */
-private fun captureMed17Documentation(med17Bin: File, med17Xdf: File, onlyFuelTrim: Boolean = false) {
+private fun captureMed17Documentation(
+    med17Bin: File,
+    med17Xdf: File,
+    onlyFuelTrim: Boolean = false,
+    onlyTorqueTiming: Boolean = false,
+) {
     println("\n--- MED17 Screenshots ---")
     File(outputRoot, "med17").mkdirs()
 
-    if (!onlyFuelTrim) captureMed17NewCar("med17/new_car_med17.png", med17Bin, med17Xdf, "MED17 404E")
+    if (!onlyFuelTrim && !onlyTorqueTiming) captureMed17NewCar("med17/new_car_med17.png", med17Bin, med17Xdf, "MED17 404E")
 
     openCarWithFiles(
         customerName = ProjectMigration.CUSTOMER_NAME,
@@ -1301,7 +1321,13 @@ private fun captureMed17Documentation(med17Bin: File, med17Xdf: File, onlyFuelTr
 
     if (onlyFuelTrim) {
         openDraft()
-        captureFuelTrimAndRange()
+        captureFuelTrimAxes()
+        return
+    }
+
+    if (onlyTorqueTiming) {
+        openDraft()
+        captureMed17TorqueTiming(layoutEvidence = true)
         return
     }
 
@@ -1314,7 +1340,7 @@ private fun captureMed17Documentation(med17Bin: File, med17Xdf: File, onlyFuelTr
     check(harnessLogs.list(car.id, 0).isEmpty())
     openDraft()
 
-    captureScreen("workflow/med17-calibration.png") { AppBehindDialog(CalibrationStepId.TORQUE_TIMING, "KFLMIOP") }
+    captureMed17TorqueTiming(layoutEvidence = false)
     captureScreen("med17/fueling_med17.png") { AppBehindDialog(CalibrationStepId.INJECTORS) }
 
     // Injectors: the port injector view (tab 1; tab 0 is Direct Injector)
@@ -1323,38 +1349,6 @@ private fun captureMed17Documentation(med17Bin: File, med17Xdf: File, onlyFuelTr
         navState.dualInjectionTab = 1
         navState.openStep(CalibrationStepId.INJECTORS)
         MxTApp(navState)
-    }
-
-    captureInteractive(
-        filename = "med17/kfmirl_med17.png",
-        waitMs = 600,
-        interact = { scene, frame ->
-            scene.clickText("KFLMIRL", frame)
-            renderFor(scene, 500) { frame[0]++ }
-        },
-    ) {
-        AppBehindDialog(CalibrationStepId.TORQUE_TIMING, "KFLMIOP")
-    }
-    captureInteractive(
-        filename = "med17/kfzwop_med17.png",
-        waitMs = 600,
-        interact = { scene, frame ->
-            renderFor(scene, 500) { frame[0]++ }
-        },
-    ) {
-        AppBehindDialog(CalibrationStepId.TORQUE_TIMING, "KFZWOP")
-    }
-    captureInteractive(
-        filename = "med17/kfzw_med17.png",
-        waitMs = 800,
-        interact = { scene, frame ->
-            if ("kfzw-fuel-gasoline" in scene.taggedNodes()) {
-                scene.clickTag("kfzw-fuel-gasoline", frame)
-                renderFor(scene, 600) { frame[0]++ }
-            }
-        },
-    ) {
-        AppBehindDialog(CalibrationStepId.TORQUE_TIMING, "KFZW")
     }
 
     // WOT DS1 logs: PFI Share + PLSOL (Load, Airflow, Power) + Signal Chain
@@ -1367,9 +1361,6 @@ private fun captureMed17Documentation(med17Bin: File, med17Xdf: File, onlyFuelTr
         navState.dualInjectionKrkteGdi = "0.045"
         navState.openStep(CalibrationStepId.PFI_SHARE)
         MxTApp(navState)
-    }
-    captureScreenWithLogData("med17/range.png", height = 1400) {
-        MxTApp(carNavState().also { it.openStep(CalibrationStepId.RANGE) })
     }
     captureScreenWithLogData("med17/plsol_med17.png") {
         val navState = carNavState()
@@ -1718,7 +1709,60 @@ private fun captureAfterClicks(
     println(" done")
 }
 
-private fun captureFuelTrimAndRange() {
+/** The stock example with a pending Max Load, before writing or importing any logs. */
+private fun captureMed17TorqueTiming(layoutEvidence: Boolean) {
+    val step = CalibrationStepId.TORQUE_TIMING
+    val calibration = harnessCalibration.state.value
+    val iop = checkNotNull(harnessCalibration.findMap(domain.port.CalibrationMapSlot.KFMIOP))
+    val source = ecu.registry.EcuModules.forPlatform(EcuPlatform.MED17).physics.normalizeKfmiop(iop.second, iop.first)
+    val norms = domain.model.kfmiop.Kfmiop.findAllMdnormMaps(calibration.tables)
+    val (definition, norm) = norms.first()
+    val nm = norm.zAxis.single().single()
+    val count = domain.model.range.RangeCodec.of(definition.zAxis).step
+    // Raise by a whole number of normalization counts so the stored torque map stays inside its encoding.
+    val requested = source.xAxis.last() * (nm + kotlin.math.ceil(nm * 0.15 / count) * count) / nm - 0.10
+    val targetText = String.format(java.util.Locale.ROOT, "%.2f", requested)
+    val input = "med17-max-load"
+    val tick = "med17-ignition-axis-tick"
+    fun capture(filename: String, view: String, width: Int = 1440, height: Int = 1050, focus: String? = null) {
+        captureInteractive(
+            filename = filename, width = width, height = height,
+            readyTags = setOf(input, "torque-timing-write-band"),
+            interact = { scene, frame ->
+                scene.setTagText(input, targetText, frame)
+                scene.awaitTag("med17-monitor-tick", frame)
+                val pill = "torque-timing-pill-${view.lowercase()}"
+                scene.clickTag(pill, frame)
+                if (view == "KFZW") {
+                    check(waitFor(timeoutMs = 15_000) {
+                        scene.render((frame[0]++) * 16_000_000L)
+                        listOf("kfzw-input-x_root", "kfzw-switch-x_root").any { it in scene.taggedNodes() }
+                    }) {
+                        val tags = scene.taggedNodes().keys.filter { it.endsWith("-root") || it.endsWith("_root") || it.startsWith("torque-timing-pill-") }
+                        "KFZW ignition load axis row is missing; visible controls: $tags"
+                    }
+                    val state = scene.taggedNodes().getValue(tick).config.getOrNull(SemanticsProperties.ToggleableState)
+                    if (state == androidx.compose.ui.state.ToggleableState.Off) scene.clickTag(tick, frame)
+                }
+                focus?.let {
+                    val tag = if (it == "kfzw-input-x_root" && it !in scene.taggedNodes()) "kfzw-switch-x_root" else it
+                    scene.requestFocus(tag, frame)
+                }
+            },
+        ) { AppBehindDialog(step, view) }
+    }
+    capture("workflow/med17-calibration.png", "KFMIOP")
+    capture("med17/kfmirl_med17.png", "KFMIRL")
+    capture("med17/kfzw_med17.png", "KFZW")
+    if (layoutEvidence) {
+        for (width in listOf(1100, 1440, 2000)) {
+            capture("narrow/med17_torque_timing_${width}_tick.png", "KFMIOP", width, 1050, tick)
+            capture("narrow/med17_torque_timing_${width}_axis.png", "KFZW", width, 1050, "kfzw-input-x_root")
+        }
+    }
+}
+
+private fun captureFuelTrimAxes() {
     captureScreenWithLogData(
         "med17/fuel_trim_axes_no_logs.png", width = 1440, height = 1000,
         readyTags = setOf("fuel-trim-axes", "fuel-trim-view-write-tables"),
@@ -1746,9 +1790,7 @@ private fun captureFuelTrimAndRange() {
             }
         },
     ) { AppBehindDialog(CalibrationStepId.FUEL_TRIM) }
-    captureScreenWithLogData(
-        "med17/range_med17.png", width = 1440, height = 1000, readyTags = setOf("range-axes-plate", "range-largest-change"),
-    ) { AppBehindDialog(CalibrationStepId.RANGE) }
+
 }
 
 /** The 404E car with a draft open: Fuel trim grid test captures filed under narrow/. */

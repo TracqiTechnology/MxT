@@ -58,6 +58,13 @@ class TimingPageViewModelTest {
         cal.assignSlot(slot, tables[0])
         cal.assignSlot(CalibrationMapSlot.KFMIOP, tables.last())
         val writer = FakeBinWriteGateway(WriteTarget.ToDraft(Draft(carId = "car-1", number = 1, parent = 0, binFile = bin, createdAt = Instant.EPOCH)))
+        val (torqueDefinition, torqueMap) = tables.last()
+        if (family == EcuPlatform.MED17 && torqueMap.xAxis.isEmpty()) {
+            val existingRange = writer.encodableRangeResolver
+            writer.encodableRangeResolver = { axis ->
+                if (axis == torqueDefinition.zAxis) 0.0..600.0 else existingRange(axis)
+            }
+        }
         val logs = FakeLogSessionRepository()
         val koinApp = MxTKoin.createApplication(
             listOf(fakeMxTModule(TestDispatcherProvider(StandardTestDispatcher(testScheduler)), cal, writer, logsFactory = { logs }))
@@ -432,7 +439,8 @@ class TimingPageViewModelTest {
             assertEquals(load.toList(), written.xAxis.toList(), "a knock write moves no axis")
             assertEquals(listOf(atRest[0].toList(), listOf(28.0, 17.0, 14.0)), written.cells())
 
-            ttVm.updateEditedScalarValue("300")
+            ttVm.updateMed17MaxLoad("300")
+            ttVm.setMed17TorqueTick(ui.screens.torquetiming.med17.Med17TorqueTick.IGNITION, true)
             scope.advanceUntilIdle()
             assertEquals(300.0, vm.uiState.value.switchOutputs.getValue(0).second.xAxis.last(), 1e-9, "a changed scalar is their load target")
         }
@@ -442,14 +450,16 @@ class TimingPageViewModelTest {
         page(tmp, CalibrationMapSlot.KFZW, EcuPlatform.MED17, ds1Gas, ds1Ethanol, torqueLimit) { ttVm ->
             val vm = ttVm.kfzw!!
             cal.replaceAllKfzwSwitchMaps(listOf(ds1Gas.first, ds1Ethanol.first))
-            ttVm.updateEditedScalarValue("300")
+            ttVm.updateMed17MaxLoad("300")
+            ttVm.setMed17TorqueTick(ui.screens.torquetiming.med17.Med17TorqueTick.IGNITION, true)
             scope.advanceUntilIdle()
             readKnock(vm, ds1Pull(tmp, 0))
             ttVm.selectPill(ui.screens.torquetiming.TorqueTimingPill.KNOCK)
             ttVm.requestWrite()
             assertNull(ttVm.uiState.value.pendingWrite, "the switch map would go to the new load axis alone")
 
-            ttVm.updateEditedScalarValue("465")
+            ttVm.updateMed17MaxLoad("465")
+            ttVm.setMed17TorqueTick(ui.screens.torquetiming.med17.Med17TorqueTick.IGNITION, false)
             scope.advanceUntilIdle()
             readKnock(vm, ds1Pull(tmp, 0))
             ttVm.requestWrite()
@@ -464,16 +474,22 @@ class TimingPageViewModelTest {
         page(tmp, CalibrationMapSlot.KFZW, EcuPlatform.MED17, gas, ethanol, torqueLimit) { ttVm ->
             val vm = ttVm.kfzw!!
             cal.replaceAllKfzwSwitchMaps(listOf(gas.first, ethanol.first))
-            ttVm.updateEditedScalarValue("300")
+            ttVm.updateMed17MaxLoad("300")
+            ttVm.setMed17TorqueTick(ui.screens.torquetiming.med17.Med17TorqueTick.IGNITION, true)
             scope.advanceUntilIdle()
             val typed = arrayOf(60.0, 120.0, 250.0)
-            vm.updateSwitchXAxis(arrayOf(typed.copyOf()))
+            ttVm.selectPill(ui.screens.torquetiming.TorqueTimingPill.KFZW)
+            ttVm.updateActiveLoadAxis(arrayOf(typed.copyOf()))
 
             vm.removeSwitchMap(1)
             scope.advanceUntilIdle()
             assertEquals(listOf(typed.toList()), vm.uiState.value.switchOutputs.values.map { it.second.xAxis.toList() })
 
-            ttVm.updateEditedScalarValue("320")
+            ttVm.updateMed17MaxLoad("320")
+            scope.advanceUntilIdle()
+            assertEquals(typed.toList(), vm.uiState.value.switchOutputs.getValue(0).second.xAxis.toList())
+            ttVm.setMed17TorqueTick(ui.screens.torquetiming.med17.Med17TorqueTick.IGNITION, false)
+            ttVm.setMed17TorqueTick(ui.screens.torquetiming.med17.Med17TorqueTick.IGNITION, true)
             scope.advanceUntilIdle()
             assertEquals(320.0, vm.uiState.value.switchOutputs.getValue(0).second.xAxis.last(), 1e-9, "a new target is followed again")
         }
@@ -483,13 +499,15 @@ class TimingPageViewModelTest {
         page(tmp, CalibrationMapSlot.KFZW, EcuPlatform.MED17, gas, ethanol, torqueLimit) { ttVm ->
             val vm = ttVm.kfzw!!
             cal.replaceAllKfzwSwitchMaps(listOf(gas.first, ethanol.first))
-            ttVm.updateEditedScalarValue("300")
+            ttVm.updateMed17MaxLoad("300")
+            ttVm.setMed17TorqueTick(ui.screens.torquetiming.med17.Med17TorqueTick.IGNITION, true)
             scope.advanceUntilIdle()
-            vm.updateSwitchXAxis(arrayOf(arrayOf(60.0, 120.0, 250.0)))
+            ttVm.selectPill(ui.screens.torquetiming.TorqueTimingPill.KFZW)
+            ttVm.updateActiveLoadAxis(arrayOf(arrayOf(60.0, 120.0, 250.0)))
 
             vm.removeSwitchMap(0)
             scope.advanceUntilIdle()
-            assertEquals(listOf(50.0, 175.0, 300.0), vm.uiState.value.switchOutputs.values.single().second.xAxis.toList())
+            assertEquals(listOf(50.0, 150.0, 300.0), vm.uiState.value.switchOutputs.values.single().second.xAxis.toList())
         }
 
     /** A pull of knock at 5000 rpm and 100 % load on map switch [positions], on a blend of [ethanol] %. */

@@ -106,7 +106,7 @@ data class Kfmiop(
 
         /** Locate the primary 1×1 `MDNORM` torque normalization scalar in a parsed MED17 map list. */
         fun findMdnormMap(mapList: List<Pair<TableDefinition, Map3d>>): Pair<TableDefinition, Map3d>? =
-            findAllMdnormMaps(mapList).firstOrNull()
+            Med17TorqueMaps.find(findAllMdnormMaps(mapList), "MDNORM")
 
         /**
          * Extract WOT peak load, peak boost (mbar abs), peak RPM, and mean `fupsrls_w` / `pbrints_w`
