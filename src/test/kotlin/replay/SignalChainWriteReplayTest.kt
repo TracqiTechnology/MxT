@@ -132,7 +132,7 @@ class SignalChainWriteReplayTest {
             when {
                 factor <= 1.005 -> stock
                 stock.max() * factor > 65535.0 -> stock.also { kept += rpmAxis[r] }
-                else -> stock.map { (it * factor).toInt() }.also { scaled += rpmAxis[r] }
+                else -> stock.map { Math.rint(it * factor).toInt() }.also { scaled += rpmAxis[r] }
             }
         }
         return Expected(words, scaled, kept)
@@ -830,7 +830,7 @@ class SignalChainWriteReplayTest {
             // the scaled torque words. For example torque 6554 lies between 4968 and 7369,
             // so 416 + (6554 - 4968) * (768 - 416) / (7369 - 4968) truncates to 648.
             val inverseRow = (0 until 12).map { word(written, 0x14D3E + 2 * it) }
-            assertEquals(listOf(185, 648, 974, 1295, 2101, 2795, 3442, 4167, 4860, 5872, 7075, 8149), inverseRow)
+            assertEquals(listOf(185, 648, 975, 1296, 2102, 2795, 3442, 4168, 4860, 5872, 7075, 8149), inverseRow)
             val allowed = OptimizerKfmiopWrites.torqueRegions() + Me7Checksum.checksumByteRanges(written)
             assertEquals(emptyList(), ReplayOracles.changedOffsets(original, written).filter { at -> allowed.none { at in it } })
             assertContentEquals(original, stock.readBytes())

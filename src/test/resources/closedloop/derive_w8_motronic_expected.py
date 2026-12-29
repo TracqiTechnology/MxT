@@ -69,7 +69,7 @@ def kgh(word):
 
 
 def word(value):
-    return int((value - OFFSET) / FACTOR)
+    return round((value - OFFSET) / FACTOR)
 
 
 def safe_word(value):

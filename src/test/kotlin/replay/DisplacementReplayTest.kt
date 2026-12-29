@@ -61,9 +61,9 @@ class DisplacementReplayTest : ReplayTestBase() {
                         fixture.settings.hardware.value.fileDisplacementByIntakeConstants.values.contains(3.0)
                 }
                 val after = draft.binFile.readBytes()
-                // Stock 134 and 8029 counts. For 2.7 L, 134 * 10/9 truncates to 148 and
-                // 8029 * 10/9 truncates to 8921. For 2.6976 L, the counts are 149 and 8929.
-                val expected = if (oldLitres == 2.7) intArrayOf(0x94, 0xD9, 0x22) else intArrayOf(0x95, 0xE1, 0x22)
+                // Stock 134 and 8029 counts, stored to the nearest count. For 2.7 L, 134 * 10/9 = 148.89 is 149 and
+                // 8029 * 10/9 = 8921.1 is 8921. For 2.6976 L, the counts are 149 and 8929.
+                val expected = if (oldLitres == 2.7) intArrayOf(0x95, 0xD9, 0x22) else intArrayOf(0x95, 0xE1, 0x22)
                 assertContentEquals(expected, intArrayOf(after[0x10D6C].u8(), after[0x13DEA].u8(), after[0x13DEB].u8()))
                 assertEquals(setOf(0x10D6C, 0x13DEA, 0x13DEB), SweepOracles.nonChecksumChangedOffsets(before, after).toSet())
                 waitUntil("write offer clears after readback", timeoutMillis = 30_000) { onAllNodes(anyWrite).fetchSemanticsNodes().isEmpty() }
@@ -92,9 +92,9 @@ class DisplacementReplayTest : ReplayTestBase() {
                 }
                 val after = draft.binFile.readBytes()
                 // KUMSRL 134 * 2.71/2.7 = 134.496 counts. KISRM 8029 * 2.71/2.7 = 8058.737 counts,
-                // truncated to 8058 (0x1F7A). Only the low byte moves on this BIN.
+                // stored as 8059 (0x1F7B). Only the low byte moves on this BIN.
                 assertEquals(134, after[0x10D6C].u8())
-                assertEquals(0x7A, after[0x13DEA].u8())
+                assertEquals(0x7B, after[0x13DEA].u8())
                 assertEquals(0x1F, after[0x13DEB].u8())
                 assertEquals(listOf(0x13DEA), SweepOracles.nonChecksumChangedOffsets(before, after))
                 assertEquals(2.7, fixture.settings.hardware.value.fileDisplacementByIntakeConstants["0.001046875|0.24087"])

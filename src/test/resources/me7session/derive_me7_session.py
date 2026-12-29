@@ -47,12 +47,12 @@ Relations:
   values linear along load, extrapolated from the last two points past the old end and
   floored at -13.5 deg, or at the row's own lowest value where that is below it (KFZW2 stock reaches -18); rpm past the old end held.
 
-  Storing a value: a value between two counts keeps the count toward zero
-  (BinWriterRoundTripRulesTest "values between two steps still truncate"). A value
-  within 1e-6 count of a whole count is that count.
+  Storing a value: a value between two counts rounds to the nearest count (#452;
+  BinWriterRoundTripRulesTest "values between two steps round to the nearest count").
 
 Usage: python3 derive_me7_session.py [repo root] [--kotlin]
 """
+import math
 import re
 import sys
 
@@ -158,11 +158,9 @@ BOUNDARY = []
 def store(value, scale, what):
     raw = value / scale
     near = round(raw)
-    if abs(raw - near) <= 1e-6:
-        if raw != near:
-            BOUNDARY.append((what, raw))
-        return int(near)
-    return int(raw)  # toward zero
+    if abs(abs(raw - math.floor(raw)) - 0.5) <= 1e-6:
+        BOUNDARY.append((what, raw))
+    return int(near)
 
 
 # ── the ECU's lookup ──────────────────────────────────────────────────────

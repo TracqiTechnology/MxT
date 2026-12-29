@@ -76,11 +76,11 @@ class Wdkugdn161ReplayTest {
         // #192: R1, R3 and R5 are derive_wdkugdn_161.py's N1, N3 and N5 (the bundled XDF as shipped, KLAF from the BIN);
         // N1 equals the oracle's D1 (the DAMOS scales).
         val R1 = listOf(7.0744, 12.8631, 16.6378, 22.5654, 28.6325, 32.0974, 36.3424, 39.8973, 42.7682, 45.6928, 53.4783, 58.6273)
-        val R1_WORDS = intArrayOf(4636, 8429, 10903, 14788, 18764, 21035, 23817, 26147, 28028, 29945, 35047, 38421)
+        val R1_WORDS = intArrayOf(4636, 8430, 10904, 14788, 18765, 21035, 23817, 26147, 28029, 29945, 35048, 38422)
         val R2 = listOf(7.2144, 13.0515, 16.9364, 23.0173, 28.9618, 32.5694, 36.7516, 40.2948, 43.2027, 46.2331, 54.5612, 59.8342)
-        val R2_WORDS = intArrayOf(4727, 8552, 11098, 15083, 18978, 21342, 24083, 26405, 28311, 30296, 35754, 39209)
+        val R2_WORDS = intArrayOf(4728, 8553, 11099, 15083, 18979, 21343, 24084, 26405, 28311, 30297, 35754, 39210)
         val R3 = R1.take(9) + listOf(44.6063, 49.9237, 58.1527)
-        val R3_WORDS = R1_WORDS.take(9).toIntArray() + intArrayOf(29233, 32718, 38110)
+        val R3_WORDS = R1_WORDS.take(9).toIntArray() + intArrayOf(29233, 32718, 38111)
         val R5 = R1.take(9) + listOf(45.1462, R1[10], R1[11])
     }
 

@@ -96,8 +96,8 @@ class SharedAxisScaleConflictReplayTest : ReplayTestBase() {
          * axis' `COLUMN_2_AFTER` in KpOnlyCalibrationScreensReplayTest (same z bytes, a half-way breakpoint).
          */
         val COLUMN_2_AFTER = mapOf(
-            KFZW_Z to "17 1b 20 23 24 24 25 2a 2e 2f 2c 2c 30 31 32 33",
-            KFZW2_Z to "22 26 29 2c 2d 2d 2e 2f 30 33 33 32 33 34 34 35"
+            KFZW_Z to "17 1c 21 23 24 24 25 2b 2f 30 2c 2c 31 31 33 33",
+            KFZW2_Z to "23 27 29 2c 2d 2e 2f 2f 31 34 34 33 33 34 35 35"
         )
     }
 
@@ -116,7 +116,7 @@ class SharedAxisScaleConflictReplayTest : ReplayTestBase() {
             app(s) {
                 openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
                 assertEquals("27.00", tagText("kfzw-input-x_cell_0_2"), "the stock third load breakpoint")
-                editCell("kfzw-input-x_cell_0_2", "33")
+                editCell("kfzw-input-x_cell_0_2", "32.9886")
                 pageWriteButton().assertIsEnabled().performClick()
                 waitForIdle()
                 assertEquals(LOAD_SHARERS, listedMaps().sorted(), "maps listed in the confirmation")

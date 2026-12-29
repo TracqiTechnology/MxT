@@ -1229,23 +1229,8 @@ object BinWriter {
 
         for (index in values.indices) {
             val value = values[index]
-            // A value read from the BIN must go back as the same raw number. Its
-            // inverse can land just below that integer (72.9999998 instead of 73)
-            // when the scale has no exact binary form or the inverse equation was
-            // reconstructed numerically, and truncation then drops one count.
-            // Snap to the nearest integer when that integer decodes back to the
-            // requested value (to within a millionth of a step) or the gap is only
-            // floating-point noise. Genuinely fractional values keep truncation.
             val unrounded = rawValues[index]
             val nearest = Math.rint(unrounded)
-            val raw = if (
-                !axis.isFloat && (
-                    nearestDecodesToValue[index] ||
-                        abs(unrounded - nearest) <= 8 * Math.ulp(max(1.0, abs(unrounded)))
-                    )
-            ) {
-                nearest
-            } else unrounded
 
             if (!axis.isFloat) {
                 val min = if (axis.isSigned) -(1L shl (axis.sizeBits - 1)).toDouble() else 0.0
@@ -1254,9 +1239,16 @@ object BinWriter {
                 } else {
                     if (axis.sizeBits == 32) 4_294_967_295.0 else ((1L shl axis.sizeBits) - 1).toDouble()
                 }
-                require(raw in min..max) {
+                // Check bounds before rounding so out-of-range values like 255.4 or -0.4 on
+                // an unsigned 8-bit axis are still refused rather than silently clamped,
+                // while exact boundary counts that drift slightly from float precision
+                // (e.g. 65535.0000001) snap to their boundary integer first.
+                val snappedBoundary = nearestDecodesToValue[index] ||
+                    abs(unrounded - nearest) <= 8 * Math.ulp(max(1.0, abs(unrounded)))
+                val rangeCheckRaw = if (snappedBoundary) nearest else unrounded
+                require(rangeCheckRaw in min..max) {
                     val range = runCatching { encodableRange(axis) }.getOrNull()
-                    "Value $value encodes to $raw, outside ${axis.sizeBits}-bit " +
+                    "Value $value encodes to $rangeCheckRaw, outside ${axis.sizeBits}-bit " +
                         "${if (axis.isSigned) "signed" else "unsigned"} range for '${axis.id}'" +
                         (range?.let {
                             "; the maximum encodable value is ${it.endInclusive} " +
@@ -1264,6 +1256,10 @@ object BinWriter {
                         } ?: "")
                 }
             }
+
+            // Round integer axes to the nearest storable count (#452) instead of
+            // truncating toward zero via raw.toLong().
+            val raw = if (axis.isFloat) unrounded else nearest
 
             when {
                 axis.isFloat && stride == 4 -> bb.putFloat(raw.toFloat())

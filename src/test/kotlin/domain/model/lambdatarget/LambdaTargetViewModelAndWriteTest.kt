@@ -109,7 +109,7 @@ class LambdaTargetViewModelAndWriteTest {
 
                 val draftBytes = draft.binFile.readBytes()
                 val writtenByte = draftBytes[expectedOffset].toInt() and 0xFF
-                assertEquals(0x6C, writtenByte, "Encoded 0.85 at 0x1C3E7 (BinWriter truncates 0.85 / 0.0078125 = 108.8 to 108 = 0x6C)")
+                assertEquals(0x6D, writtenByte, "Encoded 0.85 at 0x1C3E7 (0.85 / 0.007813 = 108.79 counts, stored as 109 = 0x6D)")
 
                 // Checksum verification on the written draft.
                 assertTrue(Me7Checksum.verify(draftBytes).allValid, "Written draft ME7 checksums must be valid")
@@ -130,7 +130,7 @@ class LambdaTargetViewModelAndWriteTest {
 
                 // Reread shows updated value and cleared diff.
                 val rereadState = vm.uiState.await { !it.hasChangesToWrite && it.visibleTables.single().typedCells.isEmpty() }
-                assertEquals(108 * 0.0078125, rereadState.visibleTables.single().map.zAxis[14][5], 1e-4)
+                assertEquals(109 * 0.0078125, rereadState.visibleTables.single().map.zAxis[14][5], 1e-4)
 
                 // Type the stock value back. The XDF scales LAMFA with 0.007813*X, so stock 0x80 reads 1.000064.
                 vm.commitCells(LambdaTargetKey.Me7Lamfa, listOf(MapCellCommit(14, 5, 1.000064)))

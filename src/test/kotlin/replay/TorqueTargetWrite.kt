@@ -186,9 +186,7 @@ internal fun withKfzwFollowers(raw: RawXdf, primary: RawXdf.Table, before: ByteA
                 val cells = rebased.map { it[column] }.toDoubleArray()
                 support.SharedAxisResampleOracle.interpolateRow(fromY, cells, toY[row], Double.NEGATIVE_INFINITY, holdEdges = true)
             } else rebased[row][column]
-            val counts = (value - zero) / one
-            val nearest = counts.roundToLong()
-            val word = (if (abs(counts - nearest) < 1e-6) nearest else counts.toLong()).coerceIn(range.first, range.last)
+            val word = Math.rint((value - zero) / one).toLong().coerceIn(range.first, range.last)
             val index = if (map.z.byColumn) column * base.size + row else row * columns + column
             repeat(size) { byte ->
                 val shift = 8 * if (map.z.lowFirst) byte else size - 1 - byte

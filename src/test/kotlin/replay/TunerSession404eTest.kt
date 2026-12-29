@@ -431,7 +431,7 @@ class TunerSession404eTest {
         s.awaitShownMatchesDisk(listOf(kfzw))
         waitForIdle()
         assertKfzwInput("$pair after re-parse", variant, after)
-        assertEquals("474.98", axisTexts("kfzw-input-x", 16)[15], "$pair: 475 reads back as the count below")
+        assertEquals("475.01", axisTexts("kfzw-input-x", 16)[15], "$pair: 475 reads back as the nearest count")
     }
 
     // ── reopen ────────────────────────────────────────────────────────────
@@ -661,7 +661,7 @@ class TunerSession404eTest {
         }
 
     /**
-     * 475 and 474.99 are different numbers but the same count (20266) of the load axis, so the axis that
+     * 475.01 and 475 are different numbers but the same count (20267) of the load axis, so the axis that
      * would reach the BIN does not rise. The write is refused with that reason and nothing changes.
      */
     @Test
@@ -673,8 +673,8 @@ class TunerSession404eTest {
                 app {
                     openStep(CalibrationStepId.INJECTORS)
                     openKfzw(variant, pre, "$pair")
-                    editCell("kfzw-input-x_cell_0_15", "475")
-                    editCell("kfzw-input-x_cell_0_14", "474.99")
+                    editCell("kfzw-input-x_cell_0_15", "475.01")
+                    editCell("kfzw-input-x_cell_0_14", "475")
                     clickPageWrite()
                     confirm("Write anyway")
                     val status = pageStatus()

@@ -33,11 +33,9 @@ Relations:
   99.998474 %. A cell at most one count (100/65536) above it is written as the
   maximum, raw 0xFFFF; a cell further above it makes the write refused.
 
-  Storing a value: a value between two counts keeps the count toward zero
-  (BinWriterRoundTripRulesTest "values between two steps still truncate"; for
-  negative signed values the same truncation toward zero, as
-  support/SharedAxisResampleOracle records). A value within 1e-6 count of a
-  whole count is that count; such cells are flagged and the test allows +-1.
+  Storing a value: a value between two counts rounds to the nearest count (#452;
+  BinWriterRoundTripRulesTest "values between two steps round to the nearest count").
+  Values within 1e-6 count of a half-count tie are flagged and the test allows +-1.
 
   KFZW (D2): load direction = linear from the last two stock columns, floored at
   -13.5 deg (the KFZW screen's rule); rpm direction = the edge row held.
@@ -152,12 +150,10 @@ class Region:
 
 
 def store(value, scale):
-    """(count the BIN keeps, whether the value sits within 1e-6 count of a whole count)."""
+    """(count the BIN keeps, whether the value sits within 1e-6 count of a half-count tie)."""
     u = value / scale
     near = round(u)
-    if abs(u - near) <= 1e-6:
-        return near, True
-    return math.trunc(u), False
+    return near, abs(abs(u - math.floor(u)) - 0.5) <= 1e-6
 
 
 class Layout:

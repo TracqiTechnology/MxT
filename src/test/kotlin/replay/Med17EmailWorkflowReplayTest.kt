@@ -180,7 +180,7 @@ class Med17EmailWorkflowReplayTest : ProjectReplayTest() {
             val shownAt145 = shownE0()
             val beforeStep1 = r1.readBytes()
             writeInjectorBand("KRKATE_PFI × 20")
-            // 1.2929 x 0.496 / (100 x (1/60000) x AFR x 145 x density) x 96000, whole part stored:
+            // 1.2929 x 0.496 / (100 x (1/60000) x AFR x 145 x density) x 96000, nearest count stored:
             // gasoline (14.7 / 0.755) 22952.86 -> 22952; ethanol (9.0 / 0.785, typed) 36056.95 -> 36056.
             Med17Injectors.assertAllSwitchesWritten(beforeStep1, r1.readBytes(), Med17Injectors.PORT_404H, 22952, 36056)
 
@@ -191,8 +191,8 @@ class Med17EmailWorkflowReplayTest : ProjectReplayTest() {
             assertEquals(145.0 / 980.0, shownE0() / shownAt145, 1e-4, "KRKATE_PFI falls by 145/980")
             val beforeStep2 = r1.readBytes()
             writeInjectorBand("KRKATE_PFI × 20")
-            // As above at 980 cc/min: 3396.09 -> 3396; 5334.95 -> 5334. No 4-bar mismatch.
-            Med17Injectors.assertAllSwitchesWritten(beforeStep2, r1.readBytes(), Med17Injectors.PORT_404H, 3396, 5334)
+            // As above at 980 cc/min: 3396.09 -> 3396; 5334.95 -> 5335 (#452). No 4-bar mismatch.
+            Med17Injectors.assertAllSwitchesWritten(beforeStep2, r1.readBytes(), Med17Injectors.PORT_404H, 3396, 5335)
 
             // 2b. PFI Share: the operating rail stayed 4.0 bar; load the real 2025-01-21 E83% log, run the
             //     log-driven reverse calculation and write both fuels of all ten map switches, Z only
