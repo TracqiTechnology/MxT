@@ -192,7 +192,9 @@ object FuelTrimAnalyzer {
         logData: Map<Med17LogFileContract.Header, List<Double>>,
         rpmBins: DoubleArray = DEFAULT_RPM_BINS,
         loadBins: DoubleArray = DEFAULT_LOAD_BINS,
-        settings: FuelTrimSettings
+        settings: FuelTrimSettings,
+        rowWeight: (Int) -> Double = { 1.0 },
+        acceptedRow: ((FuelTrimAcceptedRow) -> Unit)? = null,
     ): FuelTrimDiagnosticResult {
         val warnings = mutableListOf<String>()
 
@@ -286,9 +288,6 @@ object FuelTrimAnalyzer {
                 warnings.add("WOT wideband mode active (lamsoni_w or lamsbg_w missing — using trim channels only)")
             }
         }
-        if (settings.targetMapSwitch != null && mapSwitch != null) {
-            warnings.add("DS1 map-switch filter active: keeping switch ${settings.targetMapSwitch} only")
-        }
         if (tmot != null) warnings.add("Warm engine filter active (tmot > $ADAPTATION_MIN_COOLANT_C °C)")
 
         val warmEngineStat = FilterCounter(
@@ -350,11 +349,6 @@ object FuelTrimAnalyzer {
             "RPM transient", Med17LogFileContract.RPM_COLUMN_LABEL, true
         )
         val missingTrimStat = FilterCounter("Missing trim value", null, true)
-        val mapSwitchStat = FilterCounter(
-            "Map switch (≠ ${settings.targetMapSwitch})",
-            Med17LogFileContract.MAP_SWITCH_LABEL.takeIf { mapSwitch != null },
-            mapSwitch != null
-        )
 
         // Optional channels must not shorten the usable RPM/load rows.
         val sampleCount = minOf(rpm.size, load.size)
@@ -435,15 +429,8 @@ object FuelTrimAnalyzer {
             .mapTo(mutableSetOf()) { fileOf(it) }
 
         for (i in 0 until sampleCount) {
-            // Optional DS1 map-switch filter: rows from other switches do not belong to this switch's run.
-            if (settings.targetMapSwitch != null && mapSwitch != null) {
-                val sw = mapSwitch.getOrNull(i)?.takeIf { it.isFinite() }?.let { Math.round(it).toInt() }
-                if (sw != null && sw != settings.targetMapSwitch) {
-                    mapSwitchStat.removed++
-                    filtered++
-                    continue
-                }
-            }
+            val rowShare = rowWeight(i)
+            if (rowShare <= 0.0) continue
 
             // Pre-filter cell visit accounting (#252): compute bilinear bin weights once when
             // (rpm, load) are finite so cells that were visited but 100% filtered can report why.
@@ -672,10 +659,11 @@ object FuelTrimAnalyzer {
             }
 
             val pfiVal = pfiSplit?.getOrNull(i)?.takeIf { it.isFinite() && it in 0.0..1.0 }
+            acceptedRow?.invoke(FuelTrimAcceptedRow(i, rpm[i], load[i], factor))
 
             for ((rpmIdx, rpmW) in rpmWeights) {
                 for ((loadIdx, loadW) in loadWeights) {
-                    val w = rpmW * loadW
+                    val w = rowShare * rpmW * loadW
                     sums[rpmIdx][loadIdx] += trimPct * w
                     sumSq[rpmIdx][loadIdx] += trimPct * trimPct * w
                     weights[rpmIdx][loadIdx] += w
@@ -839,17 +827,12 @@ java.util.Locale.ROOT,                     sampleCount,
                 )
         )
 
-        val filterStats = buildList {
-            if (settings.targetMapSwitch != null) add(mapSwitchStat.toStat())
-            addAll(
-                listOf(
-                    warmEngineStat, closedLoopStat, lambdaSettleStat, lambdaRequestStat, lambdaDelayStat,
-                    fuelCutStat, fuelCutSettleStat, purgeStat, fullLoadStat,
-                    catHeatStat, transientCompStat, controllerHeldStat,
-                    rpmTransientStat, missingTrimStat
-                ).map { it.toStat() }
-            )
-        }
+        val filterStats = listOf(
+            warmEngineStat, closedLoopStat, lambdaSettleStat, lambdaRequestStat, lambdaDelayStat,
+            fuelCutStat, fuelCutSettleStat, purgeStat, fullLoadStat,
+            catHeatStat, transientCompStat, controllerHeldStat,
+            rpmTransientStat, missingTrimStat
+        ).map { it.toStat() }
 
         return FuelTrimDiagnosticResult(
             corrections = corrections,

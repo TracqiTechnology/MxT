@@ -111,8 +111,6 @@ fun CalibrationContent(navState: NavigationState, group: CalibrationGroupId) {
                         )
                         CalibrationStepId.FUEL_TRIM -> FuelTrimScreen(
                             onOpenSetup = { navState.openCarSection(CarSection.Setup) },
-                            onOpenRange = { navState.openStep(CalibrationStepId.RANGE); Unit }
-                                .takeIf { workflow.calibrationGroups.any { CalibrationStepId.RANGE in it.steps } },
                         )
                         CalibrationStepId.CLOSED_LOOP -> ClosedLoopScreen(
                             initialTab = navState.closedLoopTab,

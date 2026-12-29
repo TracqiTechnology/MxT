@@ -283,11 +283,11 @@ class RkwTableMetadataTest {
             "RelMCorHSp2Ign", "RelMCorHSp2", "RelMCorHSp3Ign", "RelMCorHSp3", "RelMCorPfiHom1",
         )
 
-        val accepted = symbols.filter { symbol ->
-            RkwTableMetadata.isRkwTable("Fuel mass correction", "InjSys_${symbol}_MAP")
+        val accepted = symbols.indices.filter { index ->
+            RkwTableMetadata.isRkwTable("Fuel mass correction", "InjSys_${symbols[index]}_MAP")
         }
 
-        assertEquals(listOf("RelMCorHom1", "RelMCorHom2", "RelMCorHom3"), accepted)
+        assertEquals(listOf(0, 1, 2), accepted)
     }
 
     @Test
