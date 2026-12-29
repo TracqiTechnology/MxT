@@ -158,7 +158,10 @@ class TuneProof(val pair: BinPair, val tune: Tune, val xdf: RawXdf) {
         val sharing = xdf.tables.filter { t -> written.none { it.z.address == t.z.address } && listOf(t.x?.address, t.y?.address).any { it != null && it in moved } }.distinctBy { it.z.address }
             .filter { t -> defines(t.name) }
         for (t in sharing) {
-            assertTrue(listed.any { t.name in it }, "$pair ${tune.word}: $step: ${t.name} reads an axis of $map, but the write dialog lists only $listed")
+            // KFMDS is already calculated and named in the Torque & Timing question when torqueScale != null (#446).
+            if (!(t.name == "KFMDS" && torqueScale != null)) {
+                assertTrue(listed.any { t.name in it }, "$pair ${tune.word}: $step: ${t.name} reads an axis of $map, but the write dialog lists only $listed")
+            }
             val scale = if (t.name == "KFMDS") torqueScale ?: 1.0 else 1.0
             if (!follows(step, t, before, after, scale = scale)) continue
             val old = t.z.values(before); val new = t.z.values(after)
