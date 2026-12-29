@@ -384,7 +384,7 @@ internal object PfiLogRefiner {
             }
             val diMs = rawDiMs * fuelScale
 
-            if (diMs > maxLoggedDi) maxLoggedDi = diMs
+            if (rawDiMs > maxLoggedDi) maxLoggedDi = rawDiMs
 
             val rWeights = interpolatedBinWeights(rpm, rpmBins)
             val lWeights = interpolatedBinWeights(load, loadBins)

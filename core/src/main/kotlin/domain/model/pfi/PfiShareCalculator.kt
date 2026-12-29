@@ -159,7 +159,7 @@ object PfiShareCalculator {
             referencePfiDifferentialBar = portFuelPressureBar,
             operatingPfiRailGaugeBar = portFuelPressureBar,
             operatingManifoldGaugeBar = boostPressureBar,
-            referenceGdiRailBarAbsolute = 240.0,
+            referenceGdiRailBarAbsolute = Med17InjectorCalculator.DEFAULT_GDI_REFERENCE_PRESSURE_BAR,
             operatingGdiRailBarAbsolute = 240.0
         )
         val effectivePortKrkte = context.effectivePortKrkte(portKrkte)
@@ -274,7 +274,7 @@ object PfiShareCalculator {
             referencePfiDifferentialBar = portFuelPressureBar,
             operatingPfiRailGaugeBar = portFuelPressureBar,
             operatingManifoldGaugeBar = boostPressureBar,
-            referenceGdiRailBarAbsolute = 240.0,
+            referenceGdiRailBarAbsolute = Med17InjectorCalculator.DEFAULT_GDI_REFERENCE_PRESSURE_BAR,
             operatingGdiRailBarAbsolute = 240.0
         )
         val effectivePortKrkte = context.effectivePortKrkte(portKrkte)

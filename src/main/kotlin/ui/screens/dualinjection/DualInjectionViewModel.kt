@@ -685,7 +685,16 @@ class DualInjectionViewModel(
             mutateState { it.copy(split = it.split.copy(splitWriteOutcome = refused)) }
             return refused
         }
-        val fullBatch = resolveCurrentPfiShareBatch(state)
+        val fullBatch = try {
+            DualInjectionHelpers.resolvePfiShareWriteBatchOrThrow(
+                state = state,
+                tables = session.calibration.state.value.tables,
+                policy = session.ecuModule.writeTargetPolicy,
+                loadedLogData = loadedLogData,
+            )
+        } catch (e: IllegalArgumentException) {
+            return recordSplitWrite(BinWriteOutcome.Error(e.message ?: "Invalid PFI share input"))
+        }
         if (fullBatch.isEmpty()) {
             return recordSplitWrite(BinWriteOutcome.Error(split.missingMapReason ?: "PFI share is not in this definition"))
         }

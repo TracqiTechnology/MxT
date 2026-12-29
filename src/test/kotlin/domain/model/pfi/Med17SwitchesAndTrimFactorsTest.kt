@@ -4,10 +4,12 @@ import data.contract.Med17LogFileContract.Header
 import data.model.EcuPlatform
 import data.parser.xdf.AxisDefinition
 import data.parser.xdf.TableDefinition
+import data.profile.ProfileCatalog
 import data.project.Car
 import data.project.CarDefinitions
 import data.project.CarHardware
 import data.project.ProjectStore
+import data.repository.AppProjectController
 import di.FakeBinWriteGateway
 import di.FakeCarSettingsRepository
 import domain.math.map.Map3d
@@ -18,8 +20,12 @@ import domain.model.med17.switches.Med17FuelSwitchSelection
 import domain.model.med17.switches.Med17FuelTrimFactors
 import domain.model.med17.switches.fuelSwitchSelection
 import domain.model.med17.switches.saveFuelSwitchSelection
+import domain.port.DualInjectionSettings
+import domain.port.PrimaryFuelingSettings
 import domain.session.mergeMed17PfiLogs
 import domain.session.normalizeReferenceGdiPressureBar
+import ui.screens.dualinjection.DualInjectionHelpers
+import ui.screens.dualinjection.DualInjectionUiState
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -183,6 +189,8 @@ class Med17SwitchesAndTrimFactorsTest {
             gdiEthKrkate = gdiEth,
         )
         assertEquals(6.25, gasSw0.reverseResult.suggestedPfiShare[0][0], 0.05)
+        // maxLoggedDiMs must report the actual logged DI on-time (8.0 ms), not the fuel-scaled 6.4 ms
+        assertEquals(8.0, gasSw0.maxLoggedDiMs, 0.05)
 
         // Ethanol target on switch 0 scales 8.0 ms * (0.048 / 0.040) = 9.6 ms -> PFI share = 1 - 6.0 / 9.6 = 37.5 %.
         val ethSw0 = PfiShareCalculator.autoTunePfiFromLog(
@@ -242,5 +250,127 @@ class Med17SwitchesAndTrimFactorsTest {
         assertEquals(0.7135, bundledDaza.setup.settings?.primaryFueling?.e0Density)
         assertFalse(bundledDaza.setup.hardware.displacementUnset)
         assertFalse(bundledDaza.setup.hardware.cylindersUnset)
+    }
+
+    @Test
+    fun `autoApplyProfileForCar keeps stored gasoline density on existing cars and 0_7135 on new cars`(@TempDir tmp: File) {
+        val store = ProjectStore(tmp)
+        val controller = AppProjectController(store)
+        try {
+            val customer = store.addCustomer("Tuner")
+            val dummyBin = File(tmp, "daza.bin").apply { writeBytes(ByteArray(4096)) }
+            val bundledProfile = ProfileCatalog.loadBundledProfiles()
+                .first { it.ecuPlatform == EcuPlatform.MED17.name && it.name.contains("DAZA") }
+
+            // Existing car storing 0.755 keeps 0.755 after autoApplyProfileForCar
+            val car755 = store.createCar(
+                customerId = customer.id,
+                name = "Legacy 0.755",
+                family = EcuPlatform.MED17,
+                stockBin = dummyBin,
+                definitions = CarDefinitions(),
+                profileName = bundledProfile.name,
+                partNumber = null,
+            )
+            controller.updateCarSetup(car755.id) { setup ->
+                val cur = setup.settings ?: bundledProfile
+                setup.copy(settings = cur.copy(primaryFueling = cur.primaryFueling.copy(e0Density = 0.755, gasolineGramsPerCcm = 0.755)))
+            }
+            controller.autoApplyProfileForCar(car755.id, bundledProfile, emptyList())
+            val after755 = store.cars.value.first { it.id == car755.id }
+            assertEquals(0.755, after755.setup.settings?.primaryFueling?.e0Density)
+
+            // Existing car storing custom 0.74 keeps 0.74 after autoApplyProfileForCar
+            val car74 = store.createCar(
+                customerId = customer.id,
+                name = "Custom 0.74",
+                family = EcuPlatform.MED17,
+                stockBin = dummyBin,
+                definitions = CarDefinitions(),
+                profileName = bundledProfile.name,
+                partNumber = null,
+            )
+            controller.updateCarSetup(car74.id) { setup ->
+                val cur = setup.settings ?: bundledProfile
+                setup.copy(settings = cur.copy(primaryFueling = cur.primaryFueling.copy(e0Density = 0.74, gasolineGramsPerCcm = 0.74)))
+            }
+            controller.autoApplyProfileForCar(car74.id, bundledProfile, emptyList())
+            val after74 = store.cars.value.first { it.id == car74.id }
+            assertEquals(0.74, after74.setup.settings?.primaryFueling?.e0Density)
+
+            // Newly created MED17 car with bundled profile keeps 0.7135 after autoApplyProfileForCar
+            val carNew = store.createCar(
+                customerId = customer.id,
+                name = "New DAZA",
+                family = EcuPlatform.MED17,
+                stockBin = dummyBin,
+                definitions = CarDefinitions(),
+                profileName = bundledProfile.name,
+                partNumber = null,
+            )
+            controller.autoApplyProfileForCar(carNew.id, bundledProfile, emptyList())
+            val afterNew = store.cars.value.first { it.id == carNew.id }
+            assertEquals(0.7135, afterNew.setup.settings?.primaryFueling?.e0Density)
+        } finally {
+            controller.close()
+        }
+    }
+
+    @Test
+    fun `legacy 240 bar car settings flow through applySettings and default reverseCalculate to 7_326 ms and 18_1 pct`() {
+        val legacyDual = DualInjectionSettings(
+            referenceDirectPressureBarAbsolute = 240.0,
+            directInjectorFuelPressureBar = 240.0,
+            referencePortDifferentialPressureBar = 3.0,
+            portInjectorFuelPressureBar = 4.0,
+            operatingManifoldPressureBarGauge = 0.0,
+        )
+        val uiState = DualInjectionHelpers.applySettings(
+            state = DualInjectionUiState(),
+            primary = PrimaryFuelingSettings(),
+            dual = legacyDual,
+        )
+        assertEquals(100.0, uiState.split.referenceGdiPressure.toDouble(), 1e-6)
+        val pressureCtx = DualInjectionHelpers.buildPressureContext(uiState.split)
+        val onTime = PfiShareCalculator.calculateInjectionOnTime(
+            rpm = 6000.0,
+            loadPercent = 300.0,
+            pfiSharePercent = 0.0,
+            portKrkte = 0.238396,
+            directKrkte = 0.032156,
+            pressureContext = pressureCtx,
+            targetLambda = 0.85,
+        )
+        assertEquals(7.326, onTime.directOnTimeMs, 0.02)
+
+        val reverse = PfiShareCalculator.reverseCalculate(
+            targetDiOnTimeMs = 6.0,
+            rpmBins = doubleArrayOf(6000.0),
+            loadBins = doubleArrayOf(300.0),
+            portKrkte = 0.238396,
+            directKrkte = 0.032156,
+            pressureContext = null,
+            targetLambda = 0.85,
+        )
+        assertEquals(18.1, reverse.suggestedPfiShare[0][0], 0.2)
+    }
+
+    @Test
+    fun `resolvePfiShareWriteBatchOrThrow rejects invalid input instead of returning missing-map empty batch`() {
+        val invalid = DualInjectionUiState(
+            split = ui.screens.dualinjection.SplitCalculatorTabState(
+                targetDiOnTimeMs = "not-a-number",
+                portKrkte = "0.238396",
+                diKrkte = "0.032156",
+            ),
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            DualInjectionHelpers.resolvePfiShareWriteBatchOrThrow(
+                state = invalid,
+                tables = emptyList(),
+                policy = ecu.registry.EcuModules.forPlatform(EcuPlatform.MED17).writeTargetPolicy,
+                loadedLogData = null,
+            )
+        }
     }
 }

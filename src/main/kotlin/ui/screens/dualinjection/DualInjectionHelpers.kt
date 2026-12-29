@@ -544,6 +544,17 @@ internal object DualInjectionHelpers {
         tables: List<Pair<TableDefinition, Map3d>>,
         policy: MapWriteTargetPolicy,
         loadedLogData: Map<Med17LogFileContract.Header, List<Double>>?,
+    ): List<Pair<TableDefinition, Map3d>> = try {
+        resolvePfiShareWriteBatchOrThrow(state, tables, policy, loadedLogData)
+    } catch (_: Exception) {
+        emptyList()
+    }
+
+    fun resolvePfiShareWriteBatchOrThrow(
+        state: DualInjectionUiState,
+        tables: List<Pair<TableDefinition, Map3d>>,
+        policy: MapWriteTargetPolicy,
+        loadedLogData: Map<Med17LogFileContract.Header, List<Double>>?,
     ): List<Pair<TableDefinition, Map3d>> {
         val split = state.split
         val edited = split.suggestedTableMap?.takeIf { split.suggestedEdited }
@@ -558,48 +569,44 @@ internal object DualInjectionHelpers {
                 def to finalMap
             }
         }
-        return try {
-            val targetDi = DualInjectionUiMapper.parseRequiredPositiveDouble(split.targetDiOnTimeMs, "Target DI on-time")
-            val pKrkte = DualInjectionUiMapper.parseRequiredPositiveDouble(
-                split.portKrkte.ifBlank { state.port.beforeE0?.let(::format6) ?: "" },
-                "KRKATE_PFI",
-            )
-            val dKrkte = DualInjectionUiMapper.parseRequiredPositiveDouble(
-                split.diKrkte.ifBlank { state.direct.beforeE0?.let(::format6) ?: "" },
-                "KRKATE_GDI",
-            )
-            val pressureCtx = buildPressureContext(split)
-            val lambda = DualInjectionUiMapper.parseRequiredPositiveDouble(split.targetLambdaText, "Target Lambda")
-            val deadTime = DualInjectionUiMapper.parseOptionalNonNegativeDouble(split.portDeadTimeText, "PFI Dead Time (TVUB)")
-            val diWindowDeg = parseDiWindow(split)
-            val loadBins = if (split.useExtendedLoadBins) {
-                PfiShareCalculator.EXTENDED_2D_LOAD_BINS
-            } else {
-                PfiShareCalculator.DEFAULT_2D_LOAD_BINS
-            }
-            val hasLogDi = loadedLogData?.get(Med17LogFileContract.Header.FUEL_INJECTOR_ON_TIME_HEADER)
-                ?.any { it.isFinite() && it > 0.05 } == true
-            buildPfiShareWriteBatch(
-                catalog = split.pfiSplitCatalog,
-                tables = tables,
-                policy = policy,
-                targetSwitches = targetSplitSwitches(split),
-                logData = loadedLogData,
-                useLoggedDi = hasLogDi && split.reverseCalcMode == ReverseCalcMode.LOG_DRIVEN,
-                targetDi = targetDi,
-                loadBins = loadBins,
-                fallbackPortKrkte = pKrkte,
-                fallbackDirectKrkte = dKrkte,
-                pressure = pressureCtx,
-                lambda = lambda,
-                deadTime = deadTime,
-                diWindowDeg = diWindowDeg,
-                fallbackNativeWarm = split.pfiSplitCatalog.nativeWarm ?: split.pfiSplitWarmMap,
-                fallbackNativeAvg = split.pfiSplitCatalog.nativeAvgTemp,
-            )
-        } catch (_: Exception) {
-            emptyList()
+        val targetDi = DualInjectionUiMapper.parseRequiredPositiveDouble(split.targetDiOnTimeMs, "Target DI on-time")
+        val pKrkte = DualInjectionUiMapper.parseRequiredPositiveDouble(
+            split.portKrkte.ifBlank { state.port.beforeE0?.let(::format6) ?: "" },
+            "KRKATE_PFI",
+        )
+        val dKrkte = DualInjectionUiMapper.parseRequiredPositiveDouble(
+            split.diKrkte.ifBlank { state.direct.beforeE0?.let(::format6) ?: "" },
+            "KRKATE_GDI",
+        )
+        val pressureCtx = buildPressureContext(split)
+        val lambda = DualInjectionUiMapper.parseRequiredPositiveDouble(split.targetLambdaText, "Target Lambda")
+        val deadTime = DualInjectionUiMapper.parseOptionalNonNegativeDouble(split.portDeadTimeText, "PFI Dead Time (TVUB)")
+        val diWindowDeg = parseDiWindow(split)
+        val loadBins = if (split.useExtendedLoadBins) {
+            PfiShareCalculator.EXTENDED_2D_LOAD_BINS
+        } else {
+            PfiShareCalculator.DEFAULT_2D_LOAD_BINS
         }
+        val hasLogDi = loadedLogData?.get(Med17LogFileContract.Header.FUEL_INJECTOR_ON_TIME_HEADER)
+            ?.any { it.isFinite() && it > 0.05 } == true
+        return buildPfiShareWriteBatch(
+            catalog = split.pfiSplitCatalog,
+            tables = tables,
+            policy = policy,
+            targetSwitches = targetSplitSwitches(split),
+            logData = loadedLogData,
+            useLoggedDi = hasLogDi && split.reverseCalcMode == ReverseCalcMode.LOG_DRIVEN,
+            targetDi = targetDi,
+            loadBins = loadBins,
+            fallbackPortKrkte = pKrkte,
+            fallbackDirectKrkte = dKrkte,
+            pressure = pressureCtx,
+            lambda = lambda,
+            deadTime = deadTime,
+            diWindowDeg = diWindowDeg,
+            fallbackNativeWarm = split.pfiSplitCatalog.nativeWarm ?: split.pfiSplitWarmMap,
+            fallbackNativeAvg = split.pfiSplitCatalog.nativeAvgTemp,
+        )
     }
 
     fun computeDeltaMap(suggested: Map3d, current: Map3d): Map3d {
@@ -718,7 +725,7 @@ internal object DualInjectionHelpers {
         return gasVal to ethVal
     }
 
-    private fun buildPressureContext(split: SplitCalculatorTabState): InjectionPressureContext {
+    fun buildPressureContext(split: SplitCalculatorTabState): InjectionPressureContext {
         if (split.pressureAlreadyCompensated) {
             return InjectionPressureContext(mode = PressureCompensationMode.ALREADY_COMPENSATED)
         }

@@ -205,7 +205,19 @@ internal fun CarSetup.forNewCar(family: EcuPlatform, profileName: String?, stock
         val bundled = ProfileCatalog.loadBundledProfiles()
             .firstOrNull { it.name == profileName && it.ecuPlatform == family.name }
             ?: return this
-        return copy(settings = ProfileCatalog.normalizeSettingsFromProfile(bundled))
+        val normalized = ProfileCatalog.normalizeSettingsFromProfile(bundled)
+        val density = CalibrationDefaults.MED17_UNPROFILED_GASOLINE_DENSITY_G_PER_CC
+        return copy(
+            settings = normalized.copy(
+                primaryFueling = normalized.primaryFueling.copy(
+                    gasolineGramsPerCcm = density,
+                    e0Density = density,
+                ),
+                openLoopFueling = normalized.openLoopFueling.copy(
+                    gasolineGramsPerCcm = density,
+                ),
+            ),
+        )
     }
     val engine = EnginePresets.EA855_EVO_2_5T.takeIf { stockBin != null && EcuDetector.hasMed17Ea855PartNumber(stockBin) }
     val displacement = engine?.displacementCc?.div(1000.0)
