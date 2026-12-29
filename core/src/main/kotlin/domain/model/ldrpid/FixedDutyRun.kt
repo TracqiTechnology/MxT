@@ -3,6 +3,7 @@ package domain.model.ldrpid
 import data.parser.xdf.AxisDefinition
 import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
+import domain.math.storedAtOrBelow
 import kotlin.math.abs
 
 object FixedDutyRun {
@@ -55,10 +56,11 @@ object FixedDutyRun {
 
         val cut = if (duty > 0 && maps.cut != null) cutChange() else null
         val batch = buildList {
-            val mainDuty = StorableFloor.floor(maps.kfldrl.first.zAxis, duty.toDouble(), storedValue)
+            val mainAxis = maps.kfldrl.first.zAxis
+            val mainDuty = storedAtOrBelow(mainAxis, duty.toDouble()) { storedValue(mainAxis, it) }
             add(maps.kfldrl.first to BoostControlProposal.heldRun(maps.kfldrl.second, mainDuty))
             maps.kfldrlLowLift?.let { (definition, original) ->
-                val twinDuty = StorableFloor.floor(definition.zAxis, duty.toDouble(), storedValue)
+                val twinDuty = storedAtOrBelow(definition.zAxis, duty.toDouble()) { storedValue(definition.zAxis, it) }
                 add(definition to BoostControlProposal.heldRun(original, twinDuty))
             }
             if (cut != null) add(requireNotNull(maps.cut).table.first to cut.table)

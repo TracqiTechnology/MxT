@@ -20,7 +20,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
- * Pins upper-limit flooring against a nearest-count writer (#591) without modifying BinWriter:
+ * Pins upper-limit flooring via `domain.math.storedAtOrBelow` against nearest-count storing (#591):
  * 1. Fixed-duty run in KFLDRL
  * 2. Fixed-duty run in KFLDRL's low-lift twin (KFLDRLAVS)
  * 3. Dynamic I-gain where duty sat on the I-limit (both trimmed and smoothed next to rising rows)

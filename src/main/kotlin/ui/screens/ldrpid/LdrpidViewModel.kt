@@ -9,6 +9,7 @@ import data.parser.xdf.TableDefinition
 import data.project.Revision
 import data.project.draft.WriteTarget
 import domain.math.map.Map3d
+import domain.math.storedAtOrBelow
 import domain.model.ldrpid.BaseBoostRatio
 import domain.model.ldrpid.BoostControlProposal
 import domain.model.ldrpid.BoostTracking
@@ -21,7 +22,6 @@ import domain.model.ldrpid.FixedDutyRun
 import domain.model.ldrpid.FixedDutySweep
 import domain.model.ldrpid.IlimitChannels
 import domain.model.ldrpid.IlimitMaps
-import domain.model.ldrpid.StorableFloor
 import domain.model.ldrpid.UnderboostFault
 import domain.model.ldrpid.UnderboostFaultMaps
 import domain.model.pidgains.OscillationRun
@@ -2029,7 +2029,7 @@ class LdrpidViewModel(
         val latest = lastWrittenRun?.takeIf { run ->
             run.first == context?.revision &&
                 context?.current?.kfldrl?.let { (def, map) ->
-                    val expected = StorableFloor.floor(def.zAxis, run.second.toDouble(), session.binWriter::storedValue)
+                    val expected = storedAtOrBelow(def.zAxis, run.second.toDouble()) { session.binWriter.storedValue(def.zAxis, it) }
                     FixedDutyRun.heldDuty(map)?.let { held -> kotlin.math.abs(held - expected) < 0.1 } == true
                 } == true
         }
