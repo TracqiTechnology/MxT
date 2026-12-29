@@ -1,6 +1,7 @@
 package domain.model.fueltrim
 
 import data.contract.Med17LogFileContract
+import domain.model.med17.rows.Med17RowChannels
 import data.contract.Med17LogFileContract.Header as H
 import kotlin.math.abs
 import kotlin.math.max
@@ -1146,7 +1147,7 @@ java.util.Locale.ROOT,                     sampleCount,
         H.PFI_SPLIT_FACTOR_HEADER,
         H.FUEL_PRESSURE_DIRECT_HEADER,
         H.FUEL_PRESSURE_PORT_HEADER
-    )
+    ) + Med17RowChannels.HELD.map { it.first }.filterNot { it == H.MAP_SWITCH_HEADER }
 
     /**
      * Merge separately parsed fuel-trim files without losing row identity when
@@ -1172,6 +1173,7 @@ java.util.Locale.ROOT,                     sampleCount,
             H.LTFT_COLUMN_HEADER to mutableListOf()
         )
         for (header in MERGE_CARRIED_CHANNELS) output[header] = mutableListOf()
+        for ((_, held) in Med17RowChannels.HELD) output[held] = mutableListOf()
         output[H.SOURCE_FILE_INDEX_HEADER] = mutableListOf()
         output[H.LTFT_FROM_LONGFT_HEADER] = mutableListOf()
         output[H.RKA_LOGGED_HEADER] = mutableListOf()
@@ -1189,6 +1191,9 @@ java.util.Locale.ROOT,                     sampleCount,
                 log[H.LTFT_COLUMN_HEADER].isNullOrEmpty()
             val rkaLogged =
                 log[H.ADDITIVE_ADAPTATION_HEADER]?.any { it.isFinite() } == true
+            val heldColumns = Med17RowChannels.HELD.associate { (raw, held) ->
+                held to (log[held] ?: sampleAndHold(log[raw].orEmpty(), log[H.SOURCE_FILE_INDEX_HEADER]))
+            }
 
             for (index in 0 until rowCount) {
                 output.getValue(H.TIME_STAMP_COLUMN_HEADER)
@@ -1202,6 +1207,9 @@ java.util.Locale.ROOT,                     sampleCount,
                 for (header in MERGE_CARRIED_CHANNELS) {
                     output.getValue(header)
                         .add(log[header]?.getOrNull(index) ?: Double.NaN)
+                }
+                for ((header, held) in heldColumns) {
+                    output.getValue(header).add(held.getOrNull(index) ?: Double.NaN)
                 }
                 output.getValue(H.SOURCE_FILE_INDEX_HEADER).add(fileIndex.toDouble())
                 output.getValue(H.LTFT_FROM_LONGFT_HEADER)

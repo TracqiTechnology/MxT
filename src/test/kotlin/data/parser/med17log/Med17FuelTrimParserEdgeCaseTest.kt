@@ -3,6 +3,8 @@ package data.parser.med17log
 import data.contract.Med17LogFileContract.Header as H
 import domain.model.fueltrim.FuelTrimAnalyzer
 import domain.model.fueltrim.FuelTrimResult
+import domain.model.med17.rows.Med17LogRow
+import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -16,6 +18,36 @@ import kotlin.test.assertTrue
  * Bug 4 regression: zero-correction results must still produce valid Map3d output.
  */
 class Med17FuelTrimParserEdgeCaseTest {
+    @TempDir
+    lateinit var temp: File
+
+    @Test
+    fun `pooled parser exposes one aligned sample per blend channel to row consumers`() {
+        val headers = "Time(s),Engine speed(nmot_w) (1/min),Load(rl_w) (%),STFT(frm_w) (-)"
+        val first = temp.resolve("flex.csv").apply {
+            writeText(
+                "DS1 firmware:test,MED17\n" +
+                    "$headers,Ethanol(ethanolpercent) (%),Fuel(blendfuel) (%),Ignition(blendignition) (%),Load blend(blendload) (%)\n" +
+                    "0,2000,50,1.1,35,30,25,20\n0.1,2100,55,1.1,,,,\n",
+            )
+        }
+        val second = temp.resolve("stock.csv").apply {
+            writeText("DS1 firmware:test,MED17\n$headers\n0,3000,75,1.2\n")
+        }
+
+        val parsed = Med17LogParser().parseLogFiles(Med17LogParser.LogType.FUEL_TRIM, listOf(first, second)) { _, _ -> }
+        val rows = Med17LogRow.rows(parsed)
+
+        assertEquals(listOf(2000.0, 2100.0, 3000.0), parsed[H.RPM_COLUMN_HEADER])
+        assertEquals(listOf(35.0, Double.NaN, Double.NaN), parsed[H.ETHANOL_CONTENT_HEADER])
+        assertEquals(listOf(30.0, Double.NaN, Double.NaN), parsed[H.FUEL_BLEND_HEADER])
+        assertEquals(listOf(25.0, Double.NaN, Double.NaN), parsed[H.IGNITION_BLEND_HEADER])
+        assertEquals(listOf(20.0, Double.NaN, Double.NaN), parsed[H.LOAD_BLEND_HEADER])
+        assertEquals(listOf(35.0, 35.0, Double.NaN), rows.map { it.ethanolPct })
+        assertEquals(listOf(30.0, 30.0, Double.NaN), rows.map { it.fuelBlendPct })
+        assertEquals(listOf(25.0, 25.0, Double.NaN), rows.map { it.ignitionBlendPct })
+        assertEquals(listOf(20.0, 20.0, Double.NaN), rows.map { it.loadBlendPct })
+    }
 
     private val rpmBins = doubleArrayOf(1000.0, 2000.0, 3000.0, 4000.0)
     private val loadBins = doubleArrayOf(25.0, 50.0, 75.0, 100.0)

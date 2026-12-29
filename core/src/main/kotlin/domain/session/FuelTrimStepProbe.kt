@@ -29,6 +29,7 @@ private fun prepareFuelTrim(inputs: StepInputs): StepProposal? {
     }
     val base = FuelTrimBase.resolve(
         logs.logs.map { it.revision }.toSet(), draftNumber, parent, logs.sameFuelRevisions, logs.referenceRevision,
+        draftIsOpen = inputs.target is WriteTarget.ToDraft,
     ) as? FuelTrimBase.OfRevision ?: return null
     val source = inputs.revisionBin(base.number) ?: return null
     val settings = inputs.session.settings.loadFuelTrimSettings()
