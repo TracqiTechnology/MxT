@@ -7,15 +7,24 @@ import data.model.EcuPlatform
 import data.parser.bin.BinParser
 import data.parser.xdf.TableDefinition
 import data.project.MapAssignment
+import data.project.draft.changedMaps
 import domain.math.map.Map3d
 import domain.model.simulator.ConfiguredColumnsGateway
+import domain.model.simulator.checks.ConditionChecks
+import domain.model.simulator.checks.ConditionChecksGateway
+import domain.model.simulator.checks.ConditionSweep
+import domain.model.simulator.checks.Me7TorqueMonitorCheck
+import domain.model.simulator.checks.Me7TorqueMonitorSupport
 import domain.model.simulator.plant.BinComparisonResult
 import domain.model.simulator.plant.ClosedLoopEngineSimulator
 import domain.model.simulator.plant.EcuCalibrationSnapshot
 import domain.model.simulator.plant.EngineLogSample
 import domain.model.simulator.plant.EnginePlantCalibrator
+import domain.model.simulator.plant.EnginePlantModel
+import domain.model.simulator.plant.SimulationConditions
 import domain.model.simulator.plant.HeldOutAccuracy
 import domain.model.simulator.plant.LoggedWotPull
+import domain.model.simulator.plant.MapChangeSummary
 import domain.model.simulator.plant.PlantBacktestValidator
 import domain.model.simulator.plant.PlantLogLoader
 import domain.model.simulator.plant.RevisionPulls
@@ -31,24 +40,65 @@ import java.io.File
 import java.io.FileInputStream
 import java.util.Optional
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.abs
 
 /**
  * Production [SimulationGateway] executing closed-loop plant calibration and 50 Hz
  * Base-vs-Candidate BIN comparison via [EcuCalibrationSnapshot], [PlantLogLoader],
  * [EnginePlantCalibrator], and [ClosedLoopEngineSimulator].
  */
-class PlantSimulationGateway : ConfiguredColumnsGateway {
+class PlantSimulationGateway : ConfiguredColumnsGateway, ConditionChecksGateway {
 
     override fun runComparison(request: SimulationRunRequest): BinComparisonResult = runComparison(request, DEFAULT_CAM_COLUMN)
 
     override fun runComparison(request: SimulationRunRequest, camAngleColumn: String): BinComparisonResult {
+        val prepared = prepare(request, camAngleColumn)
+        val cond = conditionsFor(prepared.plant, request)
+        val asLogged = cond.gear == prepared.plant.summary.dominantGear &&
+            (prepared.loggedDs1Label == null || prepared.effectiveDs1Label == prepared.loggedDs1Label)
+        val comparison = ClosedLoopEngineSimulator.compareBins(
+            prepared.plant, prepared.plant.baseCalibration, prepared.candidate, cond, feedForward = request.feedForward
+        )
+        return comparison.copy(
+            asLogged = asLogged,
+            mapSwitchAvailable = prepared.switchesMaps,
+            mapChanges = draftMapChanges(request, prepared, comparison.mapChanges)
+        )
+    }
+
+    override fun runChecks(
+        request: SimulationRunRequest,
+        camAngleColumn: String,
+        gears: List<Int>,
+        isActive: () -> Boolean
+    ): ConditionChecks? {
+        if (!isActive()) return null
+        val prepared = prepare(request, camAngleColumn)
+        val monitor = if (EcuModules.forPlatform(request.platform).simulator is Me7TorqueMonitorSupport) {
+            Me7TorqueMonitorCheck.fromMaps(prepared.candidateMaps)
+        } else null
+        return ConditionSweep.run(
+            prepared.plant, prepared.candidate, gears, conditionsFor(prepared.plant, request), monitor, isActive
+        )
+    }
+
+    private data class PreparedComparison(
+        val plant: EnginePlantModel,
+        val candidate: EcuCalibrationSnapshot,
+        val baseMaps: List<Pair<TableDefinition, Map3d>>,
+        val candidateMaps: List<Pair<TableDefinition, Map3d>>,
+        val switchesMaps: Boolean,
+        val loggedDs1Label: String?,
+        val effectiveDs1Label: String
+    )
+
+    private fun prepare(request: SimulationRunRequest, camAngleColumn: String): PreparedComparison {
         val ecuModule = EcuModules.forPlatform(request.platform)
         val activeBin = request.activeBinFile
 
         val (widebandLogs, ecuLogs) = request.effectiveLogs.partition { it.isWideband() }
         // A wideband log is filed under any revision: the drive it was recorded on is found by its engine speed.
-        val filedElsewhere = if (request.useCarHistory) request.sameEcuLogsByRevision.values.flatten().filter { it.kind == LogKind.WIDEBAND_CSV } else emptyList()
-        val widebands = (widebandLogs + filedElsewhere).distinctBy { it.file.absolutePath }.mapNotNull(::widebandIn)
+        val widebands = (widebandLogs + historyWidebandLogs(request)).distinctBy { it.file.absolutePath }.mapNotNull(::widebandIn)
         val samplesByLog = samplesOf(ecuLogs, request.platform, widebands, camAngleColumn)
         val samples = samplesByLog.flatten()
 
@@ -71,8 +121,7 @@ class PlantSimulationGateway : ConfiguredColumnsGateway {
 
         val baseMaps = loadMapsFor(request.baseChoice)
         val candMaps = loadMapsFor(request.candidateChoice, reuseOther = request.baseChoice to baseMaps)
-        val hasSwitchCal = (baseMaps.isEmpty() && candMaps.isEmpty()) ||
-            ecuModule.mapCatalog.hasActiveMapSwitchCalibration(baseMaps) ||
+        val hasSwitchCal = ecuModule.mapCatalog.hasActiveMapSwitchCalibration(baseMaps) ||
             ecuModule.mapCatalog.hasActiveMapSwitchCalibration(candMaps)
 
         // Where no map is switched, the slot changes nothing and is never a what-if.
@@ -88,20 +137,66 @@ class PlantSimulationGateway : ConfiguredColumnsGateway {
 
         val history = if (request.useCarHistory && samples.isNotEmpty()) pullsOfOtherRevisions(request, camAngleColumn) else emptyList()
         val plant = EnginePlantCalibrator.calibrate(samples = samples, baseCalibration = baseSnap, history = history, dynoProfile = request.dynoProfile)
-        val defaultCond = ClosedLoopEngineSimulator.defaultConditionsFor(plant)
-        val cond = defaultCond.copy(
-            baroMbar = request.baroOverrideMbar ?: defaultCond.baroMbar,
-            iatC = request.iatOverrideC ?: defaultCond.iatC,
-            gear = if (request.gear in 1..7) request.gear else defaultCond.gear,
+        return PreparedComparison(plant, candSnap, baseMaps, candMaps, switchesMaps, loggedDs1Label, effectiveDs1Label)
+    }
+
+    private fun draftMapChanges(
+        request: SimulationRunRequest,
+        prepared: PreparedComparison,
+        snapshotChanges: List<MapChangeSummary>
+    ): List<MapChangeSummary> {
+        val base = prepared.plant.baseCalibration.binFile?.takeIf { it.isFile } ?: return snapshotChanges
+        val candidate = prepared.candidate.binFile?.takeIf { it.isFile } ?: return snapshotChanges
+        if (request.activeDefinitions.isEmpty()) return snapshotChanges
+        if (sameFile(base, candidate)) return emptyList()
+
+        val pages = EcuModules.forPlatform(request.platform).workflow.settingsPages
+        val names = changedMaps(base.readBytes(), candidate.readBytes(), request.activeDefinitions, pages)
+        val baseByDefinition = prepared.baseMaps.toMap()
+        val candidateByName = prepared.candidateMaps.groupBy { it.first.tableName }
+        val measured = snapshotChanges.associateBy { it.mapName }
+        return names.distinct().map { name ->
+            measured[name] ?: candidateByName[name].orEmpty().firstNotNullOfOrNull { (definition, after) ->
+                val before = baseByDefinition[definition] ?: return@firstNotNullOfOrNull null
+                measureMapChange(definition, before, after)
+            } ?: MapChangeSummary(name, "", 0, 0, 0.0, 0.0, axesChanged = false)
+        }
+    }
+
+    private fun measureMapChange(definition: TableDefinition, before: Map3d, after: Map3d): MapChangeSummary? {
+        var count = 0
+        var total = 0
+        var sum = 0.0
+        var maxDelta = 0.0
+        for ((beforeRow, afterRow) in before.zAxis.zip(after.zAxis)) {
+            for ((a, b) in beforeRow.zip(afterRow)) {
+                if (!a.isFinite() || !b.isFinite()) continue
+                total++
+                val delta = b - a
+                if (delta != 0.0) {
+                    count++
+                    sum += delta
+                    if (abs(delta) > abs(maxDelta)) maxDelta = delta
+                }
+            }
+        }
+        val axesChanged = !before.xAxis.contentEquals(after.xAxis) || !before.yAxis.contentEquals(after.yAxis)
+        if (count == 0 && !axesChanged) return null
+        return MapChangeSummary(
+            definition.tableName, definition.zAxis.unit, count, total, maxDelta,
+            if (count == 0) 0.0 else sum / count, axesChanged
+        )
+    }
+
+    private fun conditionsFor(plant: EnginePlantModel, request: SimulationRunRequest): SimulationConditions {
+        val defaults = ClosedLoopEngineSimulator.defaultConditionsFor(plant)
+        return defaults.copy(
+            baroMbar = request.baroOverrideMbar ?: defaults.baroMbar,
+            iatC = request.iatOverrideC ?: defaults.iatC,
+            gear = if (request.gear in 1..7) request.gear else defaults.gear,
             hardwareInjectorFlowRatio = request.injectorFlowRatio,
             targetLoadOverridePct = request.targetLoadOverridePct
         )
-
-        val asLogged = cond.gear == plant.summary.dominantGear &&
-            (loggedDs1Label == null || effectiveDs1Label == loggedDs1Label)
-        return ClosedLoopEngineSimulator.compareBins(
-            plant, baseSnap, candSnap, cond, feedForward = request.feedForward
-        ).copy(asLogged = asLogged)
     }
 
     private fun snapshotOf(
@@ -142,6 +237,7 @@ class PlantSimulationGateway : ConfiguredColumnsGateway {
 
     private data class AccuracyKey(
         val logs: List<Pair<Int, List<LogKey>>>,
+        val widebandLogs: List<LogKey>,
         val bins: List<Triple<String, Long, Boolean>>,
         val definitions: List<TableDefinition>,
         val selectedMaps: Map<String, MapAssignment>,
@@ -161,10 +257,14 @@ class PlantSimulationGateway : ConfiguredColumnsGateway {
         if (!request.useCarHistory || request.activeDefinitions.isEmpty()) return@synchronized null
         val base = request.baseRevisionNumber
         val revisions = request.sameEcuLogsByRevision.filterValues { it.isNotEmpty() }.keys.filter { base == null || it <= base }.sortedDescending()
-        val runs = pullsOf(revisions, request, HELD_OUT_REVISIONS + TurboDynamics.MAX_REVISIONS, camAngleColumn)
+        val widebandLogs = historyWidebandLogs(request).distinctBy { it.file.absolutePath }
+        val runs = pullsOf(
+            revisions, request, HELD_OUT_REVISIONS + TurboDynamics.MAX_REVISIONS, camAngleColumn, widebandLogs.mapNotNull(::widebandIn)
+        )
         val bins = runs.take(HELD_OUT_REVISIONS + 1).mapNotNull { request.revisionBins[it.revision] }.filter { it.file.isFile }
         val key = AccuracyKey(
             runs.map { run -> run.revision to request.sameEcuLogsByRevision.getValue(run.revision).map { keyOf(it, request.platform, camAngleColumn) } },
+            widebandLogs.map { keyOf(it, request.platform, camAngleColumn) },
             bins.map { Triple(it.file.absolutePath, it.file.lastModified(), it.hack5120) },
             request.activeDefinitions, request.selectedMaps,
             listOf(
@@ -183,6 +283,10 @@ class PlantSimulationGateway : ConfiguredColumnsGateway {
             .also { lastAccuracy = key to it }
     }
 
+    private fun historyWidebandLogs(request: SimulationRunRequest): List<SimulationLogRef> =
+        if (request.useCarHistory) request.sameEcuLogsByRevision.values.flatten().filter { it.kind == LogKind.WIDEBAND_CSV }
+        else emptyList()
+
     private fun SimulationLogRef.isWideband() = (kind ?: LogDetector.inspect(file).kind) == LogKind.WIDEBAND_CSV
 
     /** The pulls of the car's other revisions, nearest to the base revision first: older ones before newer ones. */
@@ -195,11 +299,18 @@ class PlantSimulationGateway : ConfiguredColumnsGateway {
     }
 
     /** The first [count] of [revisions] that hold a pull. */
-    private fun pullsOf(revisions: List<Int>, request: SimulationRunRequest, count: Int, camAngleColumn: String): List<RevisionPulls> {
+    private fun pullsOf(
+        revisions: List<Int>, request: SimulationRunRequest, count: Int, camAngleColumn: String,
+        widebands: List<WidebandLog> = emptyList()
+    ): List<RevisionPulls> {
         val found = mutableListOf<RevisionPulls>()
         for (some in revisions.chunked(count)) {
             found += some.parallelStream()
-                .map { rev -> RevisionPulls(rev, request.sameEcuLogsByRevision[rev].orEmpty().filter { it.kind != LogKind.WIDEBAND_CSV }.flatMap { pullsIn(it, request.platform, camAngleColumn) }) }
+                .map { revision ->
+                    val pulls = request.sameEcuLogsByRevision[revision].orEmpty().filter { it.kind != LogKind.WIDEBAND_CSV }
+                        .flatMap { pullsIn(it, request.platform, camAngleColumn, widebands) }
+                    RevisionPulls(revision, pulls)
+                }
                 .toList().filter { it.pulls.isNotEmpty() }
             if (found.size >= count) break
         }
@@ -222,9 +333,11 @@ class PlantSimulationGateway : ConfiguredColumnsGateway {
     private val logsWithoutPulls: MutableSet<LogKey> = ConcurrentHashMap.newKeySet()
 
     /** A car's logs are megabytes each and the same ones are read on every run, so their pulls are kept. */
-    private val pullsByLog = object : LinkedHashMap<LogKey, List<LoggedWotPull>>(64, 0.75f, true) {
-        override fun removeEldestEntry(eldest: Map.Entry<LogKey, List<LoggedWotPull>>) = size > 300
+    private val pullsByLog = object : LinkedHashMap<PullKey, List<LoggedWotPull>>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: Map.Entry<PullKey, List<LoggedWotPull>>) = size > 300
     }
+
+    private data class PullKey(val log: LogKey, val widebands: List<WidebandLog>)
 
     private data class SamplesKey(val logs: List<LogKey>, val widebands: List<WidebandLog>)
 
@@ -245,14 +358,19 @@ class PlantSimulationGateway : ConfiguredColumnsGateway {
             .also { lastSamples = key to it }
     }
 
-    private fun pullsIn(log: SimulationLogRef, platform: EcuPlatform, camAngleColumn: String): List<LoggedWotPull> {
-        val key = keyOf(log, platform, camAngleColumn)
-        if (key in logsWithoutPulls) return emptyList()
+    private fun pullsIn(
+        log: SimulationLogRef, platform: EcuPlatform, camAngleColumn: String, widebands: List<WidebandLog>
+    ): List<LoggedWotPull> {
+        val logKey = keyOf(log, platform, camAngleColumn)
+        if (logKey in logsWithoutPulls) return emptyList()
+        val key = PullKey(logKey, widebands)
         synchronized(pullsByLog) { pullsByLog[key] }?.let { return it }
         val pulls = PlantLogLoader.segmentWotPulls(
-            PlantLogLoader.loadFiles(listOf(log.file), platform, hack5120Fallback = log.hack5120, camAngleColumn = camAngleColumn)
+            PlantLogLoader.loadFiles(
+                listOf(log.file), platform, hack5120Fallback = log.hack5120, widebands = widebands, camAngleColumn = camAngleColumn
+            )
         )
-        if (pulls.isEmpty()) logsWithoutPulls += key else synchronized(pullsByLog) { pullsByLog[key] = pulls }
+        if (pulls.isEmpty()) logsWithoutPulls += logKey else synchronized(pullsByLog) { pullsByLog[key] = pulls }
         return pulls
     }
 

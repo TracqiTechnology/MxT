@@ -19,6 +19,7 @@ import java.util.Locale
  */
 object Med17MapCatalog : EcuMapCatalog, SourcedMapCatalog {
 
+    private val indexedFuel = Regex("""\b(Gasoline|Ethanol)\s+(\d+)\b""", RegexOption.IGNORE_CASE)
     private val DS1_SWITCH_REGEX = Regex("""^(Gasoline|Ethanol)\s+(\d+)$""", RegexOption.IGNORE_CASE)
 
     override val setupSlots: List<MapSlot> = listOf(
@@ -85,7 +86,9 @@ object Med17MapCatalog : EcuMapCatalog, SourcedMapCatalog {
             ?: ctx.bySlot(CalibrationMapSlot.RKW)?.second
             ?: ctx.byProfile("RKW")
             ?: ctx.name2d("InjSys_RelMCorHom1_MAP", "RKW")
-        val kflbts = resolveMed17Kflbts(ctx, if (useSwitchTables) sw else "")
+        val kflbts = resolveMed17KflbtsPair(ctx.mapList, sw.takeIf { useSwitchTables }.orEmpty())?.also {
+            sources?.put(SimulatorInput.KFLBTS, it)
+        }?.second
         val kfzw = switched(CalibrationMapFamily.KFZW_MAIN)
             ?: ctx.bySlot(CalibrationMapSlot.KFZW)?.second
             ?: ctx.byProfile("KFZW")
@@ -200,7 +203,12 @@ object Med17MapCatalog : EcuMapCatalog, SourcedMapCatalog {
         if (mapList.isEmpty()) return false
         if (!isSwitchBankUniformMaps(CalibrationMapFamily.KRKATE_PFI, mapList)) return true
         if (!isSwitchBankUniformMaps(CalibrationMapFamily.KRKATE_GDI, mapList)) return true
-        return hasDivergedNonDefault2dSwitchSlots(CalibrationMapFamily.KFZW_MAIN, mapList)
+        if (hasDivergedNonDefault2dSwitchSlots(CalibrationMapFamily.KFZW_MAIN, mapList)) return true
+        val lambdaSlots = btsCandidates(mapList).filter { (definition, _) -> switchOf(definition) != null }
+            .groupBy { (definition, _) -> switchOf(definition)?.lowercase(Locale.ROOT) }
+            .values.mapNotNull { preferredLambdaView(it)?.second }
+        val first = lambdaSlots.firstOrNull() ?: return false
+        return lambdaSlots.drop(1).any { it != first }
     }
 
     /**
@@ -355,35 +363,38 @@ object Med17MapCatalog : EcuMapCatalog, SourcedMapCatalog {
         }
     }
 
-    private fun resolveMed17KflbtsPair(
-        mapList: List<Pair<TableDefinition, Map3d>>,
-        switchLabel: String
-    ): Pair<TableDefinition, Map3d>? {
-        val btsCandidates = mapList.filter { (d, m) ->
+    private fun switchOf(definition: TableDefinition): String? =
+        (indexedFuel.find(definition.tableName) ?: indexedFuel.find(definition.tableDescription))?.let {
+            "${it.groupValues[1]} ${it.groupValues[2].toIntOrNull() ?: return null}"
+        }
+
+    private fun btsCandidates(mapList: List<Pair<TableDefinition, Map3d>>): List<Pair<TableDefinition, Map3d>> =
+        mapList.filter { (d, m) ->
             val desc = d.tableDescription.trim().lowercase(Locale.ROOT)
             val isAxis = desc == "x axis" || desc == "y axis"
             val isCw = d.tableName.lowercase(Locale.ROOT).let {
                 it.contains("code word") || it.contains("codeword") || it.startsWith("cw")
             }
             !isCw && !isAxis && m.zAxis.size >= 2 && (m.zAxis.firstOrNull()?.size ?: 0) >= 2 &&
-                (d.tableName.startsWith("KFLBTS", ignoreCase = true) || d.tableDescription.startsWith("KFLBTS", ignoreCase = true))
+                (listOf(d.tableName, d.tableDescription).any {
+                    it.startsWith("KFLBTS", ignoreCase = true) || it.startsWith("LAMBTS", ignoreCase = true) ||
+                        it.contains("[KFLBTS]", ignoreCase = true) || it.contains("(KFLBTS)", ignoreCase = true)
+                })
         }
-        val switchFiltered = btsCandidates.filter { (d, _) ->
-            d.tableName.contains(switchLabel, ignoreCase = true)
-        }.ifEmpty { btsCandidates }
-        val nonAfr = switchFiltered.filterNot { (d, m) ->
-            d.tableName.contains("afr", ignoreCase = true) ||
-                d.zAxis.unit.contains("afr", ignoreCase = true) ||
-                (m.zAxis.flatMap { it.asList() }.filter { it.isFinite() }.maxOrNull() ?: 0.0) > 5.0
-        }.ifEmpty { switchFiltered }
-        return nonAfr.firstOrNull()
-    }
 
-    private fun resolveMed17Kflbts(ctx: SnapshotResolutionContext, switchLabel: String): Map3d? {
-        return resolveMed17KflbtsPair(ctx.mapList, switchLabel)?.second ?: ctx.symbol(
-            "KFLBTS",
-            require2d = true,
-            preferNameContains = switchLabel
-        )
+    private fun preferredLambdaView(candidates: List<Pair<TableDefinition, Map3d>>): Pair<TableDefinition, Map3d>? =
+        candidates.firstOrNull { (d, m) ->
+            !d.tableName.contains("afr", ignoreCase = true) && !d.zAxis.unit.contains("afr", ignoreCase = true) &&
+                m.zAxis.all { row -> row.all { !it.isFinite() || it <= 5.0 } }
+        } ?: candidates.firstOrNull()
+
+    private fun resolveMed17KflbtsPair(
+        mapList: List<Pair<TableDefinition, Map3d>>,
+        switchLabel: String
+    ): Pair<TableDefinition, Map3d>? {
+        val candidates = btsCandidates(mapList)
+        val selected = candidates.filter { (d, _) -> switchOf(d).equals(switchLabel, ignoreCase = true) }
+        val native = candidates.filter { (d, _) -> switchOf(d) == null }
+        return preferredLambdaView(selected.ifEmpty { native })
     }
 }

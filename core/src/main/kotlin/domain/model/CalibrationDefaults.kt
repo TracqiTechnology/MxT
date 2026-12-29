@@ -42,6 +42,9 @@ object CalibrationDefaults {
     // The handoff of December 27 marks these starting values as the designer's own picks: not measurements, kept here so
     // the owner can change them in one place.
 
+    val SWEEP_INTAKE_TEMPERATURES_C = listOf(0.0, -15.0, 45.0)
+    val SWEEP_AMBIENT_PRESSURES_MBAR = listOf(850.0, 1040.0)
+
     /** NMAXF, the overspeed fault, follows this far above the higher limit when the file's is lower. */
     const val OVERSPEED_FAULT_ABOVE_RPM = 300.0
 

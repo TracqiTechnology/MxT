@@ -6,9 +6,13 @@ import data.model.EcuPlatform
 import data.profile.ConfigurationProfile
 import data.profile.ProfileCatalog
 import data.project.Car
+import data.project.MapAssignment
 import data.project.revLabel
 import data.parser.csv.WithheldCsvMap
 import domain.model.simulator.ConfiguredColumnsGateway
+import domain.model.simulator.checks.CheckId
+import domain.model.simulator.checks.ConditionChecks
+import domain.model.simulator.checks.ConditionChecksGateway
 import domain.model.simulator.plant.DraftPrediction
 import domain.model.simulator.plant.BinComparisonResult
 import domain.model.simulator.plant.HeldOutAccuracy
@@ -31,6 +35,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import ui.components.parseDecimalOrNull
@@ -53,6 +58,13 @@ sealed interface AccuracyCheck {
     data object NotPossible : AccuracyCheck
     data class Failed(val reason: String) : AccuracyCheck
     data class Done(val accuracy: HeldOutAccuracy) : AccuracyCheck
+}
+
+sealed interface ChecksState {
+    data object NotRun : ChecksState
+    data object Running : ChecksState
+    data class Done(val checks: ConditionChecks) : ChecksState
+    data class Failed(val reason: String) : ChecksState
 }
 
 /**
@@ -85,7 +97,9 @@ data class SimulatorUiState(
      */
     val prediction: DraftPrediction? = null,
     val absoluteBoost: Boolean = false,
-    val accuracy: AccuracyCheck = AccuracyCheck.NotPossible
+    val accuracy: AccuracyCheck = AccuracyCheck.NotPossible,
+    val checks: ChecksState = ChecksState.NotRun,
+    val openedCheck: CheckId? = null
 ) {
     val baseChoice: SimulationBinChoice?
         get() = binChoices.firstOrNull { it.id == selectedBaseId } ?: binChoices.lastOrNull()
@@ -109,6 +123,10 @@ private data class SimulationRunKey(
     val readCommit: Long,
     val profileVersion: Int,
     val activeProfile: ConfigurationProfile?,
+    val displacementLiters: Double,
+    val cylinderCount: Int,
+    val selectedMaps: Map<String, MapAssignment>,
+    val logsCustomized: Boolean,
     val logSignature: String,
     val history: Map<Int, List<SimulationLogRef>>,
     val revisionModes: List<Triple<Int, Boolean, Boolean>>,
@@ -120,6 +138,16 @@ private data class SimulationRunKey(
     val ds1MapSwitchLabel: String,
     val feedForward: Boolean,
     val camAngleColumn: String
+)
+
+private data class ChecksKey(val run: SimulationRunKey, val request: SimulationRunRequest, val gears: List<Int>)
+
+private data class CheckNavigation(
+    val iatText: String,
+    val baroText: String,
+    val gear: Int,
+    val gearCustomized: Boolean,
+    val tab: Int
 )
 
 /**
@@ -146,6 +174,9 @@ class SimulatorViewModel(
     private var lastRunKey: SimulationRunKey? = null
     private var runSequence = 0L
     private var simulationJob: Job? = null
+    private var checksJob: Job? = null
+    private var lastChecksKey: ChecksKey? = null
+    private var beforeCheck: CheckNavigation? = null
 
     private val _uiState = MutableStateFlow(
         SimulatorUiState(
@@ -205,12 +236,18 @@ class SimulatorViewModel(
     }
 
     fun onBaroTextChanged(value: String) {
-        synchronized(stateLock) { _uiState.update { it.copy(baroText = value) } }
+        synchronized(stateLock) {
+            beforeCheck = null
+            _uiState.update { it.copy(baroText = value, openedCheck = null) }
+        }
         recomputeAndMaybeSimulate()
     }
 
     fun onIatTextChanged(value: String) {
-        synchronized(stateLock) { _uiState.update { it.copy(iatText = value) } }
+        synchronized(stateLock) {
+            beforeCheck = null
+            _uiState.update { it.copy(iatText = value, openedCheck = null) }
+        }
         recomputeAndMaybeSimulate()
     }
 
@@ -227,7 +264,8 @@ class SimulatorViewModel(
     fun selectGear(gear: Int) {
         synchronized(stateLock) {
             gearCustomized = true
-            _uiState.update { it.copy(selectedGear = gear) }
+            beforeCheck = null
+            _uiState.update { it.copy(selectedGear = gear, openedCheck = null) }
         }
         recomputeAndMaybeSimulate()
     }
@@ -244,8 +282,39 @@ class SimulatorViewModel(
         synchronized(stateLock) { _uiState.update { it.copy(selectedTab = tabIndex) } }
     }
 
+    fun toggleCheck(id: CheckId) {
+        synchronized(stateLock) {
+            val current = _uiState.value
+            val checks = (current.checks as? ChecksState.Done)?.checks ?: return
+            val check = checks.results.firstOrNull { it.id == id } ?: return
+            if (checks.cases == 0 || !check.worstValue.isFinite()) return
+            val previous = beforeCheck
+            if (current.openedCheck == id && previous != null) {
+                beforeCheck = null
+                gearCustomized = previous.gearCustomized
+                _uiState.value = current.copy(
+                    iatText = previous.iatText, baroText = previous.baroText, selectedGear = previous.gear,
+                    selectedTab = previous.tab, openedCheck = null
+                )
+            } else {
+                if (previous == null) {
+                    beforeCheck = CheckNavigation(current.iatText, current.baroText, current.selectedGear, gearCustomized, current.selectedTab)
+                }
+                val (iat, baro, gear) = check.worst
+                gearCustomized = true
+                _uiState.value = current.copy(
+                    iatText = if (iat == checks.reference.iatC) "" else iat.toString().removeSuffix(".0"),
+                    baroText = if (baro == checks.reference.baroMbar) "" else baro.toString().removeSuffix(".0"),
+                    selectedGear = gear, selectedTab = id.tabIndex, openedCheck = id
+                )
+            }
+        }
+        recomputeAndMaybeSimulate()
+    }
+
     override fun close() {
         simulationJob?.cancel()
+        checksJob?.cancel()
         viewModelScope.cancel()
     }
 
@@ -262,6 +331,7 @@ class SimulatorViewModel(
             ?: Me7LogFileContract.Header.INTAKE_CAM_ANGLE_HEADER.defaultHeader
 
         var pendingRequest: Triple<Long, SimulationRunRequest, Boolean>? = null
+        var checksKey: ChecksKey? = null
 
         synchronized(stateLock) {
             val ecuModule = if (platform == session.context.family) session.ecuModule else EcuModules.forPlatform(platform)
@@ -338,6 +408,7 @@ class SimulatorViewModel(
             val car = cars?.value?.firstOrNull { it.id == ws.openCarId }
                 ?: session.context.car?.takeIf { it.id == ws.openCarId }
             val activeProfile = car?.let { ProfileCatalog.profileFor(it, ws.defaultProfiles, ws.userProfiles) }
+            val selectedMaps = session.calibration.selectedMapAssignments()
             val runKey = SimulationRunKey(
                 carId = ws.openCarId,
                 platform = platform,
@@ -353,6 +424,10 @@ class SimulatorViewModel(
                 readCommit = cal.readCommit,
                 profileVersion = profileVersion,
                 activeProfile = activeProfile,
+                displacementLiters = primaryFueling.displacement,
+                cylinderCount = primaryFueling.numCylinders,
+                selectedMaps = selectedMaps,
+                logsCustomized = logsInput?.customised == true,
                 logSignature = logSignature,
                 history = logsInput?.takeIf { !it.customised }?.sameEcuLogsByRevision.orEmpty(),
                 revisionModes = ws.revisions.map { Triple(it.number, it.hack5120, it.hasOpenDefinition) },
@@ -367,6 +442,7 @@ class SimulatorViewModel(
             )
 
             val shouldLaunch = toolLogsReady && runKey != lastRunKey
+            var resetChecks = false
             if (shouldLaunch) {
                 lastRunKey = runKey
                 val runId = ++runSequence
@@ -394,11 +470,24 @@ class SimulatorViewModel(
                     gear = requestGear,
                     ds1MapSwitchLabel = requestDs1Label,
                     ds1SwitchAutoDetect = !ds1SwitchCustomized,
-                    selectedMaps = session.calibration.selectedMapAssignments(),
+                    selectedMaps = selectedMaps,
                     revisionBins = ws.revisions.filter { it.hasOpenDefinition }
                         .mapNotNull { rev -> binChoices.firstOrNull { it.id == "rev-${rev.number}" }?.let { rev.number to it } }.toMap(),
                     feedForward = feedForward
                 )
+                val nextChecksKey = ChecksKey(
+                    runKey.copy(baroText = "", iatText = "", selectedGear = 0),
+                    request.copy(baroOverrideMbar = null, iatOverrideC = null, gear = 0),
+                    availableGears
+                )
+                checksKey = nextChecksKey
+                if (lastChecksKey != nextChecksKey) {
+                    checksJob?.cancel()
+                    checksJob = null
+                    lastChecksKey = nextChecksKey
+                    beforeCheck = null
+                    resetChecks = true
+                }
                 val isDraftAgainstParent = ws.openDraft?.let {
                     candChoice?.id == "draft-${it.number}" && baseChoice?.id == "rev-${it.parent}"
                 } == true
@@ -425,12 +514,15 @@ class SimulatorViewModel(
                     ds1MapSwitchLabel = nextDs1Label,
                     isRunning = if (shouldLaunch) true else prev.isRunning,
                     errorMessage = if (shouldLaunch) null else prev.errorMessage,
-                    prediction = if (shouldLaunch) null else prev.prediction
+                    prediction = if (shouldLaunch) null else prev.prediction,
+                    checks = if (resetChecks) ChecksState.NotRun else prev.checks,
+                    openedCheck = if (resetChecks) null else prev.openedCheck
                 )
             }
         }
 
         val (runId, request, predicts) = pendingRequest ?: return
+        val sweepKey = requireNotNull(checksKey)
         val newest = request.baseRevisionNumber ?: Int.MAX_VALUE
         val checkable = request.useCarHistory && request.sameEcuLogsByRevision.count { (revision, logs) ->
             revision <= newest && logs.any { it.kind != LogKind.WIDEBAND_CSV }
@@ -470,6 +562,7 @@ class SimulatorViewModel(
                                     errorMessage = null
                                 )
                             }
+                            startChecks(sweepKey)
                         }
                     }
                     if (!checkable) return@launch
@@ -493,6 +586,26 @@ class SimulatorViewModel(
                         }
                     }
                 }
+            }
+        }
+    }
+
+    /** Called under stateLock after the comparison is ready. Condition changes leave this job alone. */
+    private fun startChecks(key: ChecksKey) {
+        val gateway = session.simulator as? ConditionChecksGateway ?: return
+        if (lastChecksKey != key || checksJob != null) return
+        _uiState.update { it.copy(checks = ChecksState.Running) }
+        checksJob = viewModelScope.launch(session.dispatchers.default) {
+            val state = try {
+                gateway.runChecks(key.request, key.run.camAngleColumn, key.gears) { isActive }
+                    ?.let(ChecksState::Done) ?: ChecksState.NotRun
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                ChecksState.Failed(e.message ?: "Checks failed")
+            }
+            synchronized(stateLock) {
+                if (isActive && lastChecksKey == key) _uiState.update { it.copy(checks = state) }
             }
         }
     }
@@ -584,3 +697,10 @@ class SimulatorViewModel(
         const val CHECK_AFTER_MS = 400L
     }
 }
+
+internal val CheckId.tabIndex: Int
+    get() = when (this) {
+        CheckId.LEAN, CheckId.INJECTOR_DUTY, CheckId.MAF_VOLTAGE -> 1
+        CheckId.KNOCK -> 3
+        else -> 0
+    }

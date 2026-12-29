@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -14,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -23,6 +25,7 @@ import di.rememberSimulatorViewModel
 import domain.model.simulator.coverage.SimulatedFigure
 import domain.model.simulator.Me7Simulator
 import domain.model.simulator.plant.BinComparisonResult
+import domain.model.simulator.plant.HeldOutAccuracy
 import domain.model.simulator.plant.KnockRiskLevel
 import domain.model.simulator.plant.PlantCalibrationSummary
 import domain.port.SimulationBinChoice
@@ -30,7 +33,6 @@ import domain.port.SimulationLogRef
 import ecu.registry.EcuModules
 import ui.components.ChartSeries
 import ui.components.InfoTooltip
-import ui.components.LineChart
 import ui.components.tq.Kicker
 import ui.components.tq.Plate
 import ui.components.tq.PlateVariant
@@ -41,6 +43,8 @@ import ui.screens.logs.ToolLogsBar
 import ui.screens.logs.rememberToolLogs
 import ui.screens.projects.ProjectType
 import ui.screens.projects.projectColors
+import ui.theme.ChartBlue
+import ui.theme.ChartGreen
 import ui.theme.TqTheme
 import java.util.Locale
 import kotlin.math.abs
@@ -215,7 +219,7 @@ fun SimulatorScreen() {
                                         .clip(RoundedCornerShape(6.dp))
                                         .background(if (sel) tq.amber else tq.bg)
                                         .border(1.dp, if (sel) tq.amber else c.border, RoundedCornerShape(6.dp))
-                                        .clickable { vm.selectGear(g) }
+                                        .selectable(selected = sel, role = Role.RadioButton, onClick = { vm.selectGear(g) })
                                         .padding(horizontal = 10.dp, vertical = 6.dp)
                                         .testTag("sim-gear-$g")
                                 ) {
@@ -231,7 +235,7 @@ fun SimulatorScreen() {
                         }
                     }
 
-                    if (state.supportsMapSwitching) {
+                    if (state.supportsMapSwitching && comparison?.mapSwitchAvailable == true) {
                         val isEthanolBank = state.ds1MapSwitchLabel.startsWith("Ethanol", ignoreCase = true)
                         val activeBankName = if (isEthanolBank) "Ethanol" else "Gasoline"
                         val activeSlot = state.ds1MapSwitchLabel.substringAfterLast(' ').toIntOrNull()?.coerceIn(0, 9) ?: 0
@@ -325,7 +329,9 @@ fun SimulatorScreen() {
                         for (chg in cmp.mapChanges) {
                             val sign = if (chg.maxSignedDelta >= 0) "+" else ""
                             val deltaStr = when {
-                                abs(chg.maxSignedDelta) < 0.01 && chg.axesChanged -> "axes"
+                                chg.cellsChanged == 0 && chg.axesChanged -> "axes"
+                                chg.totalCells == 0 -> ""
+                                abs(chg.maxSignedDelta) < 0.001 -> String.format(Locale.ROOT, "%s%.6f%s", sign, chg.maxSignedDelta, chg.unit)
                                 abs(chg.maxSignedDelta) < 1.0 -> String.format(Locale.ROOT, "%s%.3f%s", sign, chg.maxSignedDelta, chg.unit)
                                 else -> String.format(Locale.ROOT, "%s%.1f%s", sign, chg.maxSignedDelta, chg.unit)
                             }
@@ -337,7 +343,7 @@ fun SimulatorScreen() {
                                     .padding(horizontal = 8.dp, vertical = 4.dp)
                             ) {
                                 Text(
-                                    "${chg.mapName} ($deltaStr)",
+                                    if (deltaStr.isEmpty()) chg.mapName else "${chg.mapName} ($deltaStr)",
                                     style = ProjectType.mono(),
                                     color = c.text
                                 )
@@ -347,6 +353,8 @@ fun SimulatorScreen() {
                 }
             }
         }
+
+        SimulatorChecks(state.checks, state.openedCheck, vm::toggleCheck)
 
         val prediction = state.prediction
         val from = baseChoice?.id?.removePrefix("rev-")?.toIntOrNull()
@@ -382,11 +390,12 @@ fun SimulatorScreen() {
             }
         }
 
+        val measured = (state.accuracy as? AccuracyCheck.Done)?.accuracy
         when (state.selectedTab) {
-            0 -> BoostAndLoadTab(cmp)
-            1 -> FuelingAndTrimsTab(cmp)
+            0 -> BoostAndLoadTab(cmp, measured)
+            1 -> FuelingAndTrimsTab(cmp, measured)
             2 -> VirtualDynoTab(cmp)
-            3 -> TimingAndKnockTab(cmp)
+            3 -> TimingAndKnockTab(cmp, measured)
         }
     }
 }
@@ -475,7 +484,7 @@ internal fun SimulatorKpiCards(cmp: BinComparisonResult) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun BoostAndLoadTab(cmp: BinComparisonResult) {
+internal fun BoostAndLoadTab(cmp: BinComparisonResult, accuracy: HeldOutAccuracy? = null) {
     val c = projectColors()
     val tq = TqTheme.colors
     val base = cmp.baseResult.steps
@@ -488,12 +497,12 @@ internal fun BoostAndLoadTab(cmp: BinComparisonResult) {
             "Relative Boost Pressure vs RPM (mbar)", Modifier.testTag("sim-chart-boost"),
             mark = { DefaultMark(defaulted, SimulatedFigure.BOOST) }
         ) {
-            LineChart(
+            SimulatorSignalChart(
                 series = listOf(
                     ChartSeries(
                         name = "Base Boost (${cmp.baseResult.calibrationLabel})",
                         points = base.map { it.rpm to it.relativeBoostMbar },
-                        color = Color(0xFF64B5F6),
+                        color = ChartBlue,
                         dashed = true
                     ),
                     ChartSeries(
@@ -509,7 +518,9 @@ internal fun BoostAndLoadTab(cmp: BinComparisonResult) {
                         dashed = true
                     )
                 ),
-                xAxisLabel = "RPM",
+                candidate = cand,
+                signal = SimulatorSignal.BOOST,
+                accuracy = accuracy,
                 yAxisLabel = "Boost (mbar)"
             )
         }
@@ -524,13 +535,15 @@ internal fun BoostAndLoadTab(cmp: BinComparisonResult) {
                 wgdcTitle, Modifier.weight(1f).testTag("sim-chart-wgdc"),
                 mark = { DefaultMark(defaulted, SimulatedFigure.WASTEGATE_DUTY) }
             ) {
-                LineChart(
+                SimulatorSignalChart(
                     series = listOf(
-                        ChartSeries("Base WGDC", base.map { it.rpm to it.wgdcPct }, Color(0xFF64B5F6), dashed = true),
+                        ChartSeries("Base WGDC", base.map { it.rpm to it.wgdcPct }, ChartBlue, dashed = true),
                         ChartSeries("Candidate WGDC", cand.map { it.rpm to it.wgdcPct }, tq.amber, strokeWidth = 2.5f),
                         ChartSeries("KFLDIMX I-Limit", cand.map { it.rpm to it.kfldimxLimitPct }, c.bad, dashed = true)
                     ),
-                    xAxisLabel = "RPM",
+                    candidate = cand,
+                    signal = SimulatorSignal.DUTY,
+                    accuracy = accuracy,
                     yAxisLabel = "WGDC %"
                 )
             }
@@ -538,13 +551,15 @@ internal fun BoostAndLoadTab(cmp: BinComparisonResult) {
                 "Engine Load: Requested vs Actual (%)", Modifier.weight(1f).testTag("sim-chart-load"),
                 mark = { DefaultMark(defaulted, SimulatedFigure.LOAD) }
             ) {
-                LineChart(
+                SimulatorSignalChart(
                     series = listOf(
-                        ChartSeries("Base Actual Load", base.map { it.rpm to it.rlTruePct }, Color(0xFF64B5F6), dashed = true),
+                        ChartSeries("Base Actual Load", base.map { it.rpm to it.rlTruePct }, ChartBlue, dashed = true),
                         ChartSeries("Candidate Actual Load", cand.map { it.rpm to it.rlTruePct }, tq.amber, strokeWidth = 2.5f),
                         ChartSeries("Candidate rlsol", cand.map { it.rpm to it.rlsolPct }, tq.lime, dashed = true)
                     ),
-                    xAxisLabel = "RPM",
+                    candidate = cand,
+                    signal = SimulatorSignal.LOAD,
+                    accuracy = accuracy,
                     yAxisLabel = "Load %"
                 )
             }
@@ -581,7 +596,7 @@ internal fun BoostAndLoadTab(cmp: BinComparisonResult) {
 // ── Tab 2: Fueling & Trims ───────────────────────────────────────────────
 
 @Composable
-private fun FuelingAndTrimsTab(cmp: BinComparisonResult) {
+private fun FuelingAndTrimsTab(cmp: BinComparisonResult, accuracy: HeldOutAccuracy?) {
     val tq = TqTheme.colors
     val base = cmp.baseResult.steps
     val cand = cmp.candidateResult.steps
@@ -593,13 +608,15 @@ private fun FuelingAndTrimsTab(cmp: BinComparisonResult) {
             "Predicted Short-Term Fuel Trim (STFT %) vs RPM", Modifier.testTag("sim-chart-stft"),
             mark = { DefaultMark(defaulted, SimulatedFigure.FUEL_TRIM) }
         ) {
-            LineChart(
+            SimulatorSignalChart(
                 series = listOf(
                     ChartSeries("0% Target", cand.map { it.rpm to 0.0 }, tq.lime, dashed = true),
-                    ChartSeries("Base STFT %", base.map { it.rpm to it.predictedStftPct }, Color(0xFF64B5F6), dashed = true),
+                    ChartSeries("Base STFT %", base.map { it.rpm to it.predictedStftPct }, ChartBlue, dashed = true),
                     ChartSeries("Candidate STFT %", cand.map { it.rpm to it.predictedStftPct }, tq.amber, strokeWidth = 2.6f)
                 ),
-                xAxisLabel = "RPM",
+                candidate = cand,
+                signal = SimulatorSignal.TRIM,
+                accuracy = accuracy,
                 yAxisLabel = "STFT %"
             )
         }
@@ -608,13 +625,15 @@ private fun FuelingAndTrimsTab(cmp: BinComparisonResult) {
             "Predicted WOT Lambda (Actual vs Target lamsbg_w)", Modifier.testTag("sim-chart-lambda"),
             mark = { DefaultMark(defaulted, SimulatedFigure.LAMBDA) }
         ) {
-            LineChart(
+            SimulatorSignalChart(
                 series = listOf(
                     ChartSeries("Target Lambda", cand.map { it.rpm to it.targetLambda }, tq.lime, dashed = true),
-                    ChartSeries("Base Lambda", base.map { it.rpm to it.predictedLambda }, Color(0xFF64B5F6), dashed = true),
+                    ChartSeries("Base Lambda", base.map { it.rpm to it.predictedLambda }, ChartBlue, dashed = true),
                     ChartSeries("Candidate Lambda", cand.map { it.rpm to it.predictedLambda }, tq.amber, strokeWidth = 2.6f)
                 ),
-                xAxisLabel = "RPM",
+                candidate = cand,
+                signal = SimulatorSignal.LAMBDA,
+                accuracy = accuracy,
                 yAxisLabel = "Lambda (λ)"
             )
         }
@@ -639,14 +658,16 @@ private fun VirtualDynoTab(cmp: BinComparisonResult) {
             "Virtual Dyno — Predicted Power (HP) & Torque (Nm) vs RPM", Modifier.testTag("sim-chart-dyno"),
             mark = { DefaultMark(defaulted, SimulatedFigure.POWER, SimulatedFigure.TORQUE) }
         ) {
-            LineChart(
+            SimulatorSignalChart(
                 series = listOf(
-                    ChartSeries("Base HP", base.map { it.rpm to it.powerHp }, Color(0xFF64B5F6), dashed = true),
+                    ChartSeries("Base HP", base.map { it.rpm to it.powerHp }, ChartBlue, dashed = true),
                     ChartSeries("Candidate HP", cand.map { it.rpm to it.powerHp }, tq.amber, strokeWidth = 2.8f),
-                    ChartSeries("Base Torque (Nm)", base.map { it.rpm to it.torqueNm }, Color(0xFF81C784), dashed = true),
+                    ChartSeries("Base Torque (Nm)", base.map { it.rpm to it.torqueNm }, ChartGreen, dashed = true),
                     ChartSeries("Candidate Torque (Nm)", cand.map { it.rpm to it.torqueNm }, tq.lime, strokeWidth = 2.4f)
                 ),
-                xAxisLabel = "RPM",
+                candidate = cand,
+                signal = SimulatorSignal.DYNO,
+                accuracy = null,
                 yAxisLabel = "HP / Nm"
             )
         }
@@ -684,7 +705,7 @@ private fun VirtualDynoTab(cmp: BinComparisonResult) {
 // ── Tab 4: Timing & Knock Risk ───────────────────────────────────────────
 
 @Composable
-private fun TimingAndKnockTab(cmp: BinComparisonResult) {
+private fun TimingAndKnockTab(cmp: BinComparisonResult, accuracy: HeldOutAccuracy?) {
     val c = projectColors()
     val tq = TqTheme.colors
     val base = cmp.baseResult.steps
@@ -697,13 +718,15 @@ private fun TimingAndKnockTab(cmp: BinComparisonResult) {
             "Ignition Advance vs RPM (°BTDC)", Modifier.testTag("sim-chart-timing"),
             mark = { DefaultMark(defaulted, SimulatedFigure.IGNITION) }
         ) {
-            LineChart(
+            SimulatorSignalChart(
                 series = listOf(
                     ChartSeries("KFZWOP (MBT Ref)", cand.map { it.rpm to it.optimalTimingDeg }, c.text3, dashed = true),
-                    ChartSeries("Base KFZW", base.map { it.rpm to it.timingDeg }, Color(0xFF64B5F6), dashed = true),
-                    ChartSeries("Candidate KFZW", cand.map { it.rpm to it.timingDeg }, tq.amber, strokeWidth = 2.6f)
+                    ChartSeries("Base ignition", base.map { it.rpm to it.actualTimingDeg }, ChartBlue, dashed = true),
+                    ChartSeries("Candidate ignition", cand.map { it.rpm to it.actualTimingDeg }, tq.amber, strokeWidth = 2.6f)
                 ),
-                xAxisLabel = "RPM",
+                candidate = cand,
+                signal = SimulatorSignal.IGNITION,
+                accuracy = accuracy,
                 yAxisLabel = "Timing (°BTDC)"
             )
         }
@@ -815,7 +838,8 @@ private fun AccuracyBadge(summary: PlantCalibrationSummary, check: AccuracyCheck
     }
     val (text, color) = when (check) {
         is AccuracyCheck.Done -> with(check.accuracy) {
-            "Past revisions: boost ±${fmt0(boostErrorMbar)} mbar · load ±${fmt1(loadErrorPct)}%" to
+            val pullTime = pullTimeErrorSec?.let { " · time ±${fmt2(it)} s" }.orEmpty()
+            "Past revisions: boost ±${fmt0(boostErrorMbar)} mbar · load ±${fmt1(loadErrorPct)}%$pullTime" to
                 if (boostErrorMbar < unchangedBoostErrorMbar && !(loadErrorPct >= unchangedLoadErrorPct)) tq.lime else tq.amber
         }
         AccuracyCheck.Running -> "$fit · checking past revisions" to c.text3
@@ -961,7 +985,7 @@ private fun fmtSigned(v: Double, decimals: Int, suffix: String = ""): String {
     return String.format(Locale.ROOT, "%s%.${decimals}f%s", sign, v, suffix)
 }
 
-private fun gearOrdinal(gear: Int): String = when (gear) {
+internal fun gearOrdinal(gear: Int): String = when (gear) {
     1 -> "1st"
     2 -> "2nd"
     3 -> "3rd"

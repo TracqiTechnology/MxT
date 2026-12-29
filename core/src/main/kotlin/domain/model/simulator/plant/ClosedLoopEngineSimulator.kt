@@ -1,5 +1,6 @@
 package domain.model.simulator.plant
 
+import domain.model.simulator.checks.CheckLimits
 import data.contract.Me7LogFileContract
 import data.contract.Med17LogFileContract
 import data.model.EcuPlatform
@@ -45,6 +46,8 @@ data class SimulationConditions(
     /** Optional What-If ethanol content override (0..100%) for flex-fuel stoichiometry simulation. */
     val ethanolPctOverride: Double? = null
 )
+
+enum class OutsideLogs { TURBO, AIRFLOW, FUELING, KNOCK }
 
 /** One plant time-step of a closed-loop simulated WOT pull. */
 data class SimulatedStep(
@@ -98,8 +101,11 @@ data class SimulatedStep(
     /** The air is at or past the top of MLHFM. */
     val mafAtCeiling: Boolean = false,
     /** The intake temperature (°C) at this step. */
-    val iatC: Double = 25.0
-)
+    val iatC: Double = 25.0,
+    val outsideLogs: Set<OutsideLogs> = emptySet()
+) {
+    val actualTimingDeg: Double get() = timingDeg - expectedKnockRetardDeg
+}
 
 /** High-level KPI metrics summarizing a simulated pull. */
 data class PullMetrics(
@@ -219,7 +225,8 @@ data class BinComparisonResult(
     val asLogged: Boolean = true,
     /** What each BIN's simulated ECU read, defaulted and left out. */
     val baseCoverage: SimulatorCoverage = SimulatorCoverage(),
-    val candidateCoverage: SimulatorCoverage = SimulatorCoverage()
+    val candidateCoverage: SimulatorCoverage = SimulatorCoverage(),
+    val mapSwitchAvailable: Boolean = false
 )
 
 /**
@@ -576,14 +583,8 @@ object ClosedLoopEngineSimulator {
         // ── Link 5: Fueling & Lambda ───────────────────────────────────
         val exhaustTempC = plant.fueling.exhaustTemperatureAt(rpm, rlTrue)
         val baseTrim = plant.fueling.baseTrimFactorAt(rpm, rlTrue)
-        val baseLoggedLam = plant.fueling.targetLambdaAt(rpm, rlTrue)
-        val baseCalLam = referenceBase.targetLambdaAt(rpm, rlTrue, exhaustTempC)
-        val candCalLam = calibration.targetLambdaAt(rpm, rlTrue, exhaustTempC)
-        val targetLam = if (baseCalLam != null && candCalLam != null) {
-            (baseLoggedLam + (candCalLam - baseCalLam)).coerceIn(0.62, 1.05)
-        } else {
-            baseLoggedLam
-        }
+        val targetLam = calibration.targetLambdaAt(rpm, rlTrue, exhaustTempC)
+            ?: plant.fueling.targetLambdaAt(rpm, rlTrue)
         val fuelRatio = plant.fueling.commandedFuelRatio(
             base = referenceBase,
             candidate = calibration,
@@ -697,7 +698,13 @@ object ClosedLoopEngineSimulator {
             injectorDutyPct = injection.dutyPct,
             mafVoltage = MafSensor.voltage(referenceBase, rpm, rlTrue, airflowKgH),
             mafAtCeiling = MafSensor.atCeiling(referenceBase, rpm, rlTrue, airflowKgH),
-            iatC = iat
+            iatC = iat,
+            outsideLogs = buildSet {
+                if (!plant.turbo.dynamics.wasLoggedAt(rpm, wgdc, relSetpointMbar)) add(OutsideLogs.TURBO)
+                if (!plant.airflow.wasAirflowLoggedAt(rpm)) add(OutsideLogs.AIRFLOW)
+                if (!plant.fueling.wasFuelingLoggedAt(rpm, rlTrue)) add(OutsideLogs.FUELING)
+                if (knockAssessment.beyondLogs) add(OutsideLogs.KNOCK)
+            }
         )
 
         return StepTransition(step, nextPvdks)
@@ -860,7 +867,7 @@ object ClosedLoopEngineSimulator {
         if (cm.torqueCappedSteps > 0) {
             out += simAdapter.formatTorqueCapHighlight(cm.torqueCappedSteps)
         }
-        if (cm.maxOvershootMbar > 120.0) {
+        if (cm.maxOvershootMbar > CheckLimits.OVERSHOOT_MBAR) {
             out += String.format(
                 java.util.Locale.ROOT,
                 "Boost overshoot warning: peaks %.0f mbar above plsol — review KFLDRL/KFLDIMX.",
@@ -886,7 +893,7 @@ object ClosedLoopEngineSimulator {
             )
         }
         if (cm.dominantBottleneck == Me7Simulator.ErrorSource.BOOST_SHORTFALL &&
-            (cm.windupPctOfPull > 35.0 || (feedForward && cm.meanAbsBoostErrorMbar > 80.0))
+            (cm.windupPctOfPull > CheckLimits.I_TERM_PERCENT_OF_PULL || (feedForward && cm.meanAbsBoostErrorMbar > 80.0))
         ) {
             if (feedForward) {
                 out += "Feed-forward pre-control active: adjust KFLDRL duty cells rather than raising KFLDIMX to reach target boost."
@@ -898,7 +905,7 @@ object ClosedLoopEngineSimulator {
                 )
             }
         }
-        if (cm.worstLeanLambdaError > 0.04) {
+        if (cm.worstLeanLambdaError > CheckLimits.LEAN_LAMBDA_ERROR) {
             out += String.format(
                 java.util.Locale.ROOT,
                 "Fueling lean warning: predicted WOT lambda runs +%.3f leaner than target (max |STFT| %.1f%%).",
