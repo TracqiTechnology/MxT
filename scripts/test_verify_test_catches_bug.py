@@ -31,8 +31,12 @@ class ProductionPaths(unittest.TestCase):
                 self.assertTrue(vtcb.is_production(root + "src/main/resources/profiles/p.mxtprofile.json"))
                 self.assertFalse(vtcb.is_production(root + "src/test/kotlin/TargetTest.kt"))
                 self.assertFalse(vtcb.is_production(root + "build.gradle.kts"))
-        self.assertTrue(vtcb.is_production("example/motronic/xdf/06A906018R.xdf"))
+        self.assertTrue(vtcb.is_production("example/motronic/06A906018CG.xdf"))
         self.assertTrue(vtcb.is_production("example/me7/kp/8D0907551M-20190711.kp"))
+        self.assertTrue(vtcb.is_production("example/me7/kp/8D0907551M-20190711.csv"))
+        self.assertFalse(vtcb.is_production("example/me7/logs/me7/me7logger.csv"))
+        self.assertFalse(vtcb.is_production("example/me7/logs/README.md"))
+        self.assertFalse(vtcb.is_production("example/me7/bin/8D0907551M-0002.bin"))
         self.assertFalse(vtcb.is_production("tools/src/main/example.kt"))
 
     def test_reverts_example_definition_fix_so_test_reads_caught(self):
@@ -70,6 +74,46 @@ class ProductionPaths(unittest.TestCase):
             ), mock.patch.object(sys, "argv", ["verify-test-catches-bug", "--base", base]):
                 self.assertEqual(0, vtcb.main())
 
+    def test_example_files_a_test_reads_are_not_reverted(self):
+        with tempfile.TemporaryDirectory() as temp:
+            repo = Path(temp)
+            source = Path("src/main/kotlin/Fix.kt")
+            inputs = [Path("example/me7/logs/new.csv"), Path("example/me7/xdf/new.xdf")]
+            test = Path("src/test/kotlin/FixTest.kt")
+
+            def git(*args):
+                return vtcb.git(*args, cwd=repo).strip()
+
+            git("init", "-q")
+            git("config", "user.name", "Verifier Test")
+            git("config", "user.email", "verifier@example.invalid")
+            git("config", "commit.gpgsign", "false")
+            (repo / source).parent.mkdir(parents=True)
+            (repo / source).write_text("buggy\n")
+            git("add", str(source))
+            git("commit", "-qm", "Baseline")
+            base = git("rev-parse", "HEAD")
+
+            (repo / source).write_text("fixed\n")
+            for path in (*inputs, test):
+                (repo / path).parent.mkdir(parents=True, exist_ok=True)
+                (repo / path).write_text("class FixTest {\n    @Test\n    fun readsTheNewFiles() {}\n}\n")
+                git("add", str(path))
+            git("add", str(source))
+            git("commit", "-qm", "Fix")
+            seen = {}
+
+            def run_tests(worktree, tests, label, *args, **kwargs):
+                seen[label] = [(worktree / path).is_file() for path in inputs]
+                outcome = "Passed" if "fixed" in (worktree / source).read_text() else "Failed"
+                return vtcb.Run(results={item.key: outcome for item in tests})
+
+            with mock.patch.object(vtcb.Path, "cwd", return_value=repo), mock.patch.object(
+                vtcb, "run_tests", side_effect=run_tests
+            ), mock.patch.object(sys, "argv", ["verify-test-catches-bug", "--base", base]):
+                self.assertEqual(0, vtcb.main())
+            self.assertTrue(seen)
+            self.assertTrue(all(all(there) for there in seen.values()), seen)
 
     def test_restores_source_when_production_moves_between_modules(self):
         with tempfile.TemporaryDirectory() as temp:
