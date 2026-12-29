@@ -909,17 +909,15 @@ class KfmiopViewModel(
                 normalizedKfmiop?.takeIf { it == asStored(written) } ?: written
             }
             val unrounded = writtenLayout ?: resampled?.rescaledMap ?: base
+            val stored = unrounded?.let { asStored(it) ?: it }
             // The shared-axis planner uses the requested breakpoints when a sibling reads the same storage.
             // Keep those for the write and snap the torque cells independently.
-            val storedBase = unrounded?.let { map ->
-                val cells = asStored(map)?.zAxis ?: map.zAxis
-                Map3d(map.xAxis, map.yAxis, cells)
-            }
+            val storedBase = unrounded?.let { map -> Map3d(map.xAxis, map.yAxis, stored?.zAxis ?: map.zAxis) }
             val iopEdits = state.kfmiopEdits
             val typedIop = storedBase?.let { KfmiopFromKfmirl.retainTyped(it, it.with(iopEdits), iopEdits) }
 
             val inverseInputs = KfmirlInputs(
-                kfmiop = storedBase,
+                kfmiop = stored, // KFMIRL follows the torque surface the ECU reads.
                 kfmiopRpm = editedYAxis.firstOrNull()?.takeIf { it.isNotEmpty() && !isScalar && !it.contentEquals(normalizedKfmiop?.yAxis) },
                 maxLoad = currentScalarValue.takeIf { isScalar },
                 typedMaxLoad = editedScalarValue,
