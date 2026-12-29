@@ -3,6 +3,10 @@ package domain.session
 import data.contract.Me7LogFileContract.Header
 import data.model.EcuPlatform
 import domain.math.map.Map3d
+import domain.model.ldrpid.BoostControlProposal
+import domain.model.ldrpid.IlimitChannels
+import domain.model.ldrpid.IlimitMaps
+import domain.model.ldrpid.IlimitTerms
 import domain.model.optimizer.OptimizerCalculator
 import domain.model.optimizer.PidGainOptimizer
 import domain.model.optimizer.PullSegmenter
@@ -23,7 +27,12 @@ fun optimizePidGains(
     q2: PidGainMap?,
     kfldrl: Map3d,
     kfldimx: Map3d,
-    platform: EcuPlatform
+    platform: EcuPlatform,
+    ilimitMaps: IlimitMaps = IlimitMaps.EMPTY,
+    ilimitChannels: IlimitChannels = IlimitChannels.EMPTY,
+    runFileKfldimxByRow: List<Map3d?> = emptyList(),
+    pressureUnit: Double = BoostControlProposal.pressureUnitOf(values),
+    dutyStepPct: Double = 0.005,
 ): PidGainOptimizer.PidOptimizationResult? {
     if (q0 == null && q1 == null && q2 == null) return null
     return runCatching {
@@ -33,6 +42,7 @@ fun optimizePidGains(
         val req = values[Header.REQUESTED_PRESSURE_HEADER].orEmpty()
         val baro = values[Header.BAROMETRIC_PRESSURE_HEADER].orEmpty()
         val wgdc = values[Header.WASTEGATE_DUTY_CYCLE_HEADER].orEmpty()
+        val tans = values[Header.INTAKE_TEMPERATURE_HEADER].orEmpty()
         val times = values[Header.TIME_STAMP_COLUMN_HEADER].orEmpty()
         val count = listOf(rpms.size, wdk.size, act.size, req.size, baro.size, wgdc.size).minOrNull() ?: 0
         val wot = buildList {
@@ -40,6 +50,24 @@ fun optimizePidGains(
                 val r = rpms[i]; val t = wdk[i]; val a = act[i]; val q = req[i]; val b = baro[i]; val w = wgdc[i]
                 if (!r.isFinite() || !t.isFinite() || !a.isFinite() || !q.isFinite() || !b.isFinite() || !w.isFinite()) continue
                 if (t < 80.0 || r < 1000.0 || q <= 0.0 || a <= 0.0) continue
+                val relReq = (q - b).coerceAtLeast(0.0)
+                val rowInput = IlimitTerms.RowInput(
+                    rpm = r,
+                    relReqInMapUnits = relReq,
+                    baroPhysicalHpa = b / pressureUnit,
+                    tansC = tans.getOrNull(i) ?: Double.NaN,
+                    coolantC = ilimitChannels.coolantC.getOrNull(i) ?: Double.NaN,
+                    batteryVoltage = ilimitChannels.batteryVoltage.getOrNull(i) ?: Double.NaN,
+                    loggedIlimitRef = ilimitChannels.iLimitRef.getOrNull(i) ?: Double.NaN,
+                    loggedIlimitCorr = ilimitChannels.iLimitCorr.getOrNull(i) ?: Double.NaN,
+                    loggedIlimit = ilimitChannels.iLimit.getOrNull(i) ?: Double.NaN,
+                )
+                val effectiveLimit = IlimitTerms.effectiveLimit(
+                    row = rowInput,
+                    fileKfldimx = kfldimx,
+                    maps = ilimitMaps,
+                    runFileKfldimx = runFileKfldimxByRow.getOrNull(i),
+                )
                 add(
                     OptimizerCalculator.WotLogEntry(
                         rpm = r,
@@ -50,7 +78,8 @@ fun optimizePidGains(
                         barometricPressure = b,
                         wgdc = w,
                         throttleAngle = t,
-                        timestampSec = times.getOrNull(i)?.takeIf { it.isFinite() }
+                        timestampSec = times.getOrNull(i)?.takeIf { it.isFinite() },
+                        effectiveIlimitPct = effectiveLimit,
                     )
                 )
             }
@@ -81,7 +110,8 @@ fun optimizePidGains(
             platform = platform,
             maxEncodableQ0 = q0?.maxEncodable,
             maxEncodableQ1 = q1?.maxEncodable,
-            maxEncodableQ2 = q2?.maxEncodable
+            maxEncodableQ2 = q2?.maxEncodable,
+            dutyStepPct = dutyStepPct,
         ) ?: return@runCatching null
         raw.copy(
             suggestedKfldrq0 = raw.suggestedKfldrq0?.let(norms[0].writeDenormalize),

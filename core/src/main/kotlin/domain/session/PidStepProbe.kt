@@ -1,8 +1,11 @@
 package domain.session
 
+import data.contract.LogHeaderConfig
 import domain.math.map.Map3d
 import domain.model.ldrpid.BoostControlProposal
 import domain.model.ldrpid.FixedDutyMeasurements.LogProvenance
+import domain.model.ldrpid.IlimitMaps
+import domain.model.me7.Hack5120Mode
 import domain.model.pidgains.GainFactors
 import domain.model.pidgains.SteadyGainMaps
 import domain.model.simulator.plant.EcuCalibrationSnapshot
@@ -65,8 +68,44 @@ private fun preparePid(inputs: StepInputs): StepProposal? {
             ).me7FormatValues
         }
         fun rowsByRpm(map: Map3d) = if (EcuCalibrationSnapshot.isRpmOnXAxis(map)) Map3d.transpose(map) else map
+        val ilimitMaps = IlimitMaps.resolve(inputs.tables)
+        val ilimitRead = if (selected.isEmpty()) BoostIlimitRead.EMPTY else withContext(session.dispatchers.io) {
+            readBoostIlimitChannelsWithFiles(
+                module.platform,
+                selected.map(FlowLog::file),
+                LogHeaderConfig(me7 = inputs.workspace.logHeaders, med17 = inputs.workspace.med17LogHeaders),
+            )
+        }
+        val revisionsByNumber = inputs.workspace.revisions.associateBy { it.number }
+        val revisionByFile = selected.associate { it.file to it.revision }
+        val imxByRevision = mutableMapOf<Int, Map3d?>()
+        val runFileKfldimxByRow = buildList<Map3d?> {
+            for ((file, count) in ilimitRead.rowsPerFile) {
+                val rev = revisionByFile[file]
+                val revImx = if (rev != null && rev >= 0 && revisionsByNumber[rev]?.hasOpenDefinition != false) {
+                    imxByRevision.getOrPut(rev) {
+                        inputs.revisionBin(rev)?.let { revBin ->
+                            session.calibration.readTablesFromBin(revBin, listOf(imx.first))
+                                .getOrNull()?.firstOrNull()?.second?.let(::rowsByRpm)
+                        }
+                    }
+                } else null
+                repeat(count) { add(revImx) }
+            }
+        }
+        val dutyStepPct = Hack5120Mode.linearSlope(imx.first.zAxis) ?: 0.005
         val optimizer = if (logs.pidOptimizerBlocked || values.isEmpty()) null else calculateDynamicPidOptimizer(
-            values, entries, normalized, rowsByRpm(drl.second), rowsByRpm(imx.second), session.context.family, session.binWriter,
+            values = values,
+            entries = entries,
+            normalizedPidMaps = normalized,
+            drl = rowsByRpm(drl.second),
+            imx = rowsByRpm(imx.second),
+            family = session.context.family,
+            writer = session.binWriter,
+            ilimitMaps = ilimitMaps,
+            ilimitChannels = ilimitRead.channels,
+            runFileKfldimxByRow = runFileKfldimxByRow,
+            dutyStepPct = dutyStepPct,
         )
         val proposed = calculateDynamicPid(
             DynamicPidInputs(

@@ -417,7 +417,7 @@ class PidGains5120ScaleTest {
             readBack(bin, cal, defs)
             vm.onSweepChanged(sweepForEmax(1410.0))
             assertEquals(4.20, vm.suggestedAt("KFLDRQ2", 5, 1), 1e-9)
-            assertEquals(emptyList(), vm.writtenNames())
+            assertEquals(emptyList(), vm.writtenNames().filter { it != "LDRQ1DY" })
         }
     }
 
@@ -450,7 +450,7 @@ class PidGains5120ScaleTest {
             vm.typePGainAt4000(7.0)
             vm.write()
             readBack(bin, cal, defs)
-            assertEquals(emptyList(), vm.writtenNames())
+            assertEquals(emptyList(), vm.writtenNames().filter { it != "LDRQ1DY" })
 
             // emax 1410: P at 3000 rpm is 7.092, stored as 7.05. 0.6 * 7.05 = 4.23, stored as 4.20.
             vm.onSweepChanged(sweepForEmax(1410.0))

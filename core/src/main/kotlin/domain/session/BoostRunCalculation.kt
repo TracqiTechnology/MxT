@@ -209,6 +209,7 @@ fun readBoostIlimitChannelsWithFiles(
     val rowsPerFile = mutableListOf<Pair<File, Int>>()
     if (platform == EcuPlatform.MED17) {
         for (file in files) {
+            if (!file.isFile) continue
             val parser = Med17LogParser(headers.med17)
             val parsed = runCatching {
                 parser.parseLogFile(Med17LogParser.LogType.LDRPID, file)
@@ -222,6 +223,7 @@ fun readBoostIlimitChannelsWithFiles(
         return BoostIlimitRead(combined, rowsPerFile)
     }
     for (file in files) {
+        if (!file.isFile) continue
         val parser = Me7LogParser(headers.me7)
         val parsed = runCatching {
             parser.parseLogFile(Me7LogParser.LogType.LDRPID, file)

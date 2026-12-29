@@ -238,13 +238,13 @@ class BoostControlScreenTest : Med17ScreenTestBase() {
 
         pick("ldrpid-view-1")
 
-        onNodeWithTag("ldrpid-pid-gain-picker").assertExists()
         val gain = listOf(CalibrationMapSlot.KFLDRQ0, CalibrationMapSlot.KFLDRQ1, CalibrationMapSlot.KFLDRQ2)
             .firstOrNull { selectedMap(it) != null }
         if (gain == null) {
             onNodeWithText("KFLDRQ2 is not in this definition").assertExists()
         } else {
             waitUntil(timeoutMillis = 30_000) { onAllNodesWithTag("ldrpid-pid-chart").fetchSemanticsNodes().isNotEmpty() }
+            onNodeWithTag("ldrpid-tracking-errors").assertExists()
         }
         onNodeWithTag("ldrpid-pid-write-band").assertExists()
     }

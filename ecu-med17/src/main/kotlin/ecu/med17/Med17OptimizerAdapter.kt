@@ -5,6 +5,8 @@ import data.contract.Med17LogFileContract
 import data.model.EcuPlatform
 import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
+import domain.model.ldrpid.IlimitMaps
+import domain.model.ldrpid.IlimitTerms
 import domain.model.optimizer.withFileTargets
 import domain.model.optimizer.OptimizerCalculator
 import domain.model.optimizer.OptimizerCalculator.BoostControlMode
@@ -187,10 +189,27 @@ object Med17OptimizerAdapter : EcuOptimizerAdapter {
         )
         val throttleCheck = ThrottleBodyChecker.check(wotEntries, turboMaxed = mechanicalLimits.turboMaxed)
 
+        val ilimitMaps = request.boost?.ilimitMaps ?: IlimitMaps.resolve(request.allTables)
+        val pidWotEntries = if (kfldimxMap != null) {
+            wotEntries.map { entry ->
+                val relReq = entry.relativeRequestedMbar.coerceAtLeast(0.0)
+                val effectiveLimit = IlimitTerms.effectiveLimit(
+                    row = IlimitTerms.RowInput(
+                        rpm = entry.rpm,
+                        relReqInMapUnits = relReq,
+                        baroPhysicalHpa = entry.barometricPressure,
+                        tansC = entry.loggedIntakeTemp ?: entry.intakeAirTemp,
+                    ),
+                    fileKfldimx = kfldimxMap,
+                    maps = ilimitMaps,
+                )
+                entry.copy(effectiveIlimitPct = effectiveLimit)
+            }
+        } else wotEntries
         val med17PullEntryLists = pulls.mapNotNull { p ->
-            if (p.sampleCount >= 5) wotEntries.subList(p.startIdx, (p.endIdx + 1).coerceAtMost(wotEntries.size))
+            if (p.sampleCount >= 5) pidWotEntries.subList(p.startIdx, (p.endIdx + 1).coerceAtMost(pidWotEntries.size))
             else null
-        }.ifEmpty { if (wotEntries.size >= 5) listOf(wotEntries) else emptyList() }
+        }.ifEmpty { if (pidWotEntries.size >= 5) listOf(pidWotEntries) else emptyList() }
         val pidOptimization = if (kfldrq0Map != null || kfldrq1Map != null || kfldrq2Map != null) {
             PidGainOptimizer.optimize(
                 pulls = med17PullEntryLists,

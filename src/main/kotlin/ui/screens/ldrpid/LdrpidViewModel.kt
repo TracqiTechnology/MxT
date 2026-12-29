@@ -1863,7 +1863,12 @@ class LdrpidViewModel(
                             q2 = req.q2Map?.let { m -> PidGainMap(m, req.q2MaxEncodable) },
                             kfldrl = drlWorking,
                             kfldimx = imxWorking,
-                            platform = session.context.family
+                            platform = session.context.family,
+                            ilimitMaps = ilimitMaps,
+                            ilimitChannels = ilimitRead.channels,
+                            runFileKfldimxByRow = runFileKfldimxByRow,
+                            pressureUnit = baseInputs.pressureUnit,
+                            dutyStepPct = Hack5120Mode.linearSlope(req.kfldimxScaled.first.zAxis) ?: 0.005,
                         )
                     }
                     val faultAnalysis = if (_uiState.value.faultMaps.hasAny) {

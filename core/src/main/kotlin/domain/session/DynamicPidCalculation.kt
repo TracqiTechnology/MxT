@@ -121,11 +121,9 @@ fun calculateDynamicPid(
                 }
             }
             PidGainRole.DYNAMIC_I -> {
-                val is2dMap = is2d(entry.table.second)
-                if (is2dMap && state.optimization?.suggestedKfldrq1 != null) {
+                if (state.optimization?.suggestedKfldrq1 != null) {
                     suggest(entry.symbol, stored(entry, state.optimization.suggestedKfldrq1!!), PidGainMethod.OPTIMIZER)
                 } else {
-                    // 1D LDRQ1DY has no FR formula: file-only, never suggested or written.
                     methods[entry.symbol] = PidGainMethod.FILE_ONLY
                 }
             }

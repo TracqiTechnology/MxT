@@ -3,6 +3,8 @@ package domain.session
 import data.contract.Me7LogFileContract.Header
 import data.model.EcuPlatform
 import domain.math.map.Map3d
+import domain.model.ldrpid.IlimitChannels
+import domain.model.ldrpid.IlimitMaps
 import domain.model.me7.Hack5120Mode
 import domain.model.me7.Me7ProtectionMaps
 import domain.model.me7.Me7ProtectionMaps.Me7MapSpec
@@ -26,7 +28,7 @@ fun resolvePidGainMaps(
             dy0 != null -> add(PidGainEntry(dy0.first.tableName.trim(), PidGainRole.DYNAMIC_P, dy0))
             q0 != null -> add(PidGainEntry("KFLDRQ0", PidGainRole.DYNAMIC_P, q0))
         }
-        // Dynamic I: 2D KFLDRQ1 (keeps optimizer), or 1D LDRQ1DY (file-only, per Captain point 3).
+        // Dynamic I: 2D KFLDRQ1 or 1D LDRQ1DY (load-step I-gain).
         val q1 = resolveScaledView(assigned(CalibrationMapSlot.KFLDRQ1), tables, hack5120)
         val dy1 = Me7ProtectionMaps.resolve(tables, Me7MapSpec.LDRQ1DY, hack5120)
             ?: tables.firstOrNull { (d, m) -> SteadyGainMaps.matchesSymbol(d, "LDRQ1DY") && m.zAxis.any { it.isNotEmpty() } }
@@ -96,12 +98,17 @@ fun calculateDynamicPidOptimizer(
     imx: Map3d,
     family: EcuPlatform,
     writer: BinWriteGateway,
+    ilimitMaps: IlimitMaps = IlimitMaps.EMPTY,
+    ilimitChannels: IlimitChannels = IlimitChannels.EMPTY,
+    runFileKfldimxByRow: List<Map3d?> = emptyList(),
+    dutyStepPct: Double = 0.005,
 ): domain.model.optimizer.PidGainOptimizer.PidOptimizationResult? {
     fun normFor(role: PidGainRole): EcuMapCatalog.NormalizedPidMap? =
         entries.firstOrNull { it.role == role }?.let { normalizedPidMaps[it.symbol] }
 
     fun gain(role: PidGainRole) = entries.firstOrNull {
-        it.role == role && (role == PidGainRole.DYNAMIC_D || (it.table.second.xAxis.size > 1 && it.table.second.yAxis.size > 1))
+        it.role == role && (role == PidGainRole.DYNAMIC_D || role == PidGainRole.DYNAMIC_I ||
+            (it.table.second.xAxis.size > 1 && it.table.second.yAxis.size > 1))
     }?.let { entry ->
         val (definition, map) = entry.table
         val norm = normalizedPidMaps[entry.symbol]
@@ -110,11 +117,17 @@ fun calculateDynamicPidOptimizer(
         PidGainMap(analysis, writer.encodableRange(definition.zAxis)?.endInclusive?.times(zScale))
     }
     val rawOpt = optimizePidGains(
-        values,
-        gain(PidGainRole.DYNAMIC_P),
-        gain(PidGainRole.DYNAMIC_I),
-        gain(PidGainRole.DYNAMIC_D),
-        drl, imx, family
+        values = values,
+        q0 = gain(PidGainRole.DYNAMIC_P),
+        q1 = gain(PidGainRole.DYNAMIC_I),
+        q2 = gain(PidGainRole.DYNAMIC_D),
+        kfldrl = drl,
+        kfldimx = imx,
+        platform = family,
+        ilimitMaps = ilimitMaps,
+        ilimitChannels = ilimitChannels,
+        runFileKfldimxByRow = runFileKfldimxByRow,
+        dutyStepPct = dutyStepPct,
     )
     val normP = normFor(PidGainRole.DYNAMIC_P)
     val normI = normFor(PidGainRole.DYNAMIC_I)

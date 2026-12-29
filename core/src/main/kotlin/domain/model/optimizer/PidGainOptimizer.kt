@@ -2,23 +2,24 @@ package domain.model.optimizer
 
 import data.model.EcuPlatform
 import domain.math.map.Map3d
+import domain.model.ldrpid.IlimitTerms
 import domain.model.simulator.PidSimulator
 import ecu.registry.EcuModules
 import kotlin.math.abs
 import kotlin.math.sign
 
 /**
- * Closed-loop boost PID gain optimizer for Bosch ME7 and MED17 (`KFLDRQ0`, `KFLDRQ1`, `KFLDRQ2`).
+ * Closed-loop boost PID gain optimizer for Bosch ME7 and MED17 (`KFLDRQ0`, `KFLDRQ1`, `KFLDRQ2`, and 1-D `LDRQ1DY`).
  *
  * Bins measured WOT boost control dynamics (`lde = pvds_w - psrg_w` / `plsol - pvdks`, RPM,
- * duty saturation against `KFLDIMX`, sign reversals, overshoot, and sluggish lag) directly onto
- * the `(nmot, |lde|)` grid of `KFLDRQ0` (P), `KFLDRQ1` (I), and `KFLDRQ2` (D).
+ * controller-domain duty saturation against the effective I-limit, sign reversals, overshoot, and sluggish lag)
+ * directly onto the `(nmot, |lde|)` grid of 2-D maps, and onto RPM load steps for 1-D `LDRQ1DY`.
  *
  * Safety invariants:
- * - Untouched `(RPM, |lde|)` cells stay bit-for-bit identical to the input BIN map.
- * - Per-iteration gain multipliers are bounded (`0.75..1.25` for P/I, `0.75..1.30` for D).
- * - Never increases `KFLDRQ1` in cells where the integrator is already pinned at `KFLDIMX`
- *   (windup requires `KFLDIMX` headroom, not larger I-gain).
+ * - Untouched `(RPM, |lde|)` or RPM cells stay bit-for-bit identical to the input BIN map.
+ * - Per-iteration gain multipliers are bounded (`0.75..1.20` for P, `0.78..1.25` for I, `0.75..1.30` for D).
+ * - Never increases I-gain (`KFLDRQ1` or `LDRQ1DY`) in cells where controller-domain duty is already pinned at the
+ *   effective I-limit (`ldimx_w`, or `KFLDIMX + I-limit terms`) within one duty step.
  * - On ME7, enforces Bosch Funktionsrahmen LDRPID Finding 10 (`KFLDRQ2 = 0` below 2500 RPM and
  *   `KFLDRQ2 <= 0.6 * KFLDRQ0`).
  * - Always re-simulates the longest pull with [PidSimulator] to surface before/after PID tracking.
@@ -38,7 +39,9 @@ object PidGainOptimizer {
         val baselineSimulation: PidSimulator.PidSimulationResult,
         val predictedSimulation: PidSimulator.PidSimulationResult,
         val summaryLines: List<String>,
-        val measuredSamples: Int
+        val measuredSamples: Int,
+        val atIlimitCount: Int = 0,
+        val loadStepCount: Int = 0
     ) {
         val hasAnySuggestion: Boolean
             get() = suggestedKfldrq0 != null || suggestedKfldrq1 != null || suggestedKfldrq2 != null
@@ -72,17 +75,19 @@ object PidGainOptimizer {
         minSamplesPerCell: Int = 3,
         maxEncodableQ0: Double? = null,
         maxEncodableQ1: Double? = null,
-        maxEncodableQ2: Double? = null
+        maxEncodableQ2: Double? = null,
+        dutyStepPct: Double = 0.005
     ): PidOptimizationResult? {
         val nonEmptyPulls = pulls.filter { it.size >= 5 }
         if (nonEmptyPulls.isEmpty()) return null
         if (kfldrq0 == null && kfldrq1 == null && kfldrq2 == null) return null
 
         val longestPull = nonEmptyPulls.maxBy { it.size }
+        val simQ1 = kfldrq1?.let(::forSimulator)
         val baselineSim = PidSimulator.simulate(
             pullEntries = longestPull,
             kfldrq0 = kfldrq0,
-            kfldrq1 = kfldrq1,
+            kfldrq1 = simQ1,
             kfldrq2 = kfldrq2,
             kfldrl = kfldrl,
             kfldimx = kfldimx,
@@ -90,44 +95,66 @@ object PidGainOptimizer {
         )
 
         val totalSamples = nonEmptyPulls.sumOf { it.size }
+        val loadSteps = extractLoadSteps(nonEmptyPulls, toleranceMbar)
+        val atIlimitCount = countAtIlimitSamples(nonEmptyPulls, kfldrl, kfldimx, toleranceMbar, dutyStepPct)
 
         val q0Out = kfldrq0?.let { map ->
             optimizeSingleMap(
                 map = map,
                 pulls = nonEmptyPulls,
+                kfldrl = kfldrl,
                 kfldimx = kfldimx,
                 toleranceMbar = toleranceMbar,
                 minSamples = minSamplesPerCell,
                 role = GainRole.P,
                 platform = platform,
                 referencePMap = null,
-                maxEncodable = maxEncodableQ0
+                maxEncodable = maxEncodableQ0,
+                dutyStepPct = dutyStepPct
             )
         }
+        val q1Is1d = kfldrq1 != null && is1dOverRpm(kfldrq1)
         val q1Out = kfldrq1?.let { map ->
-            optimizeSingleMap(
-                map = map,
-                pulls = nonEmptyPulls,
-                kfldimx = kfldimx,
-                toleranceMbar = toleranceMbar,
-                minSamples = minSamplesPerCell,
-                role = GainRole.I,
-                platform = platform,
-                referencePMap = null,
-                maxEncodable = maxEncodableQ1
-            )
+            if (q1Is1d) {
+                optimize1dIOnLoadSteps(
+                    map = map,
+                    loadSteps = loadSteps,
+                    kfldrl = kfldrl,
+                    kfldimx = kfldimx,
+                    minSamples = minSamplesPerCell,
+                    platform = platform,
+                    maxEncodable = maxEncodableQ1,
+                    dutyStepPct = dutyStepPct
+                )
+            } else {
+                optimizeSingleMap(
+                    map = map,
+                    pulls = nonEmptyPulls,
+                    kfldrl = kfldrl,
+                    kfldimx = kfldimx,
+                    toleranceMbar = toleranceMbar,
+                    minSamples = minSamplesPerCell,
+                    role = GainRole.I,
+                    platform = platform,
+                    referencePMap = null,
+                    maxEncodable = maxEncodableQ1,
+                    dutyStepPct = dutyStepPct
+                )
+            }
         }
         val q2Out = kfldrq2?.let { map ->
             optimizeSingleMap(
                 map = map,
                 pulls = nonEmptyPulls,
+                kfldrl = kfldrl,
                 kfldimx = kfldimx,
                 toleranceMbar = toleranceMbar,
                 minSamples = minSamplesPerCell,
                 role = GainRole.D,
                 platform = platform,
                 referencePMap = q0Out?.first ?: kfldrq0,
-                maxEncodable = maxEncodableQ2
+                maxEncodable = maxEncodableQ2,
+                dutyStepPct = dutyStepPct
             )
         }
 
@@ -138,18 +165,19 @@ object PidGainOptimizer {
         val predictedSim = PidSimulator.simulate(
             pullEntries = longestPull,
             kfldrq0 = suggestedQ0 ?: kfldrq0,
-            kfldrq1 = suggestedQ1 ?: kfldrq1,
+            kfldrq1 = (suggestedQ1 ?: kfldrq1)?.let(::forSimulator),
             kfldrq2 = suggestedQ2 ?: kfldrq2,
             kfldrl = kfldrl,
             kfldimx = kfldimx,
             platform = platform
         )
 
+        val q1Name = if (q1Is1d) "LDRQ1DY" else "KFLDRQ1"
         val deltaQ0 = if (kfldrq0 != null && suggestedQ0 != null) {
             buildDelta("KFLDRQ0", kfldrq0, suggestedQ0, q0Out!!.third)
         } else null
         val deltaQ1 = if (kfldrq1 != null && suggestedQ1 != null) {
-            buildDelta("KFLDRQ1", kfldrq1, suggestedQ1, q1Out!!.third)
+            buildDelta(q1Name, kfldrq1, suggestedQ1, q1Out!!.third)
         } else null
         val deltaQ2 = if (kfldrq2 != null && suggestedQ2 != null) {
             buildDelta("KFLDRQ2", kfldrq2, suggestedQ2, q2Out!!.third)
@@ -193,7 +221,7 @@ object PidGainOptimizer {
         }
 
         addMapChangeLine("KFLDRQ0", "P-gain", kfldrq0, suggestedQ0, q0Out?.second ?: 0)
-        addMapChangeLine("KFLDRQ1", "I-gain", kfldrq1, suggestedQ1, q1Out?.second ?: 0)
+        addMapChangeLine(q1Name, "I-gain", kfldrq1, suggestedQ1, q1Out?.second ?: 0)
         addMapChangeLine("KFLDRQ2", "D-gain", kfldrq2, suggestedQ2, q2Out?.second ?: 0)
 
         if (summaryLines.isEmpty()) {
@@ -213,22 +241,260 @@ object PidGainOptimizer {
             baselineSimulation = baselineSim,
             predictedSimulation = predictedSim,
             summaryLines = summaryLines,
-            measuredSamples = totalSamples
+            measuredSamples = totalSamples,
+            atIlimitCount = atIlimitCount,
+            loadStepCount = loadSteps.size
         )
     }
 
     private enum class GainRole { P, I, D }
 
+    private data class LoadStep(
+        val pull: List<OptimizerCalculator.WotLogEntry>,
+        val startIdx: Int,
+        val settleIdx: Int,
+        val postEndIdx: Int,
+    )
+
+    private fun is1dOverRpm(map: Map3d): Boolean =
+        (map.yAxis.size > 1 && map.zAxis.size == map.yAxis.size && map.zAxis.all { it.size == 1 } && map.xAxis.size <= 1) ||
+            (map.xAxis.size > 1 && map.zAxis.size == 1 && map.zAxis[0].size == map.xAxis.size && map.yAxis.size <= 1)
+
+    private fun forSimulator(map: Map3d): Map3d {
+        if (map.yAxis.size > 1 && map.zAxis.size == map.yAxis.size && map.zAxis.all { it.size == 1 } && map.xAxis.isEmpty()) {
+            return Map3d(arrayOf(0.0), map.yAxis, map.zAxis)
+        }
+        if (map.xAxis.size > 1 && map.zAxis.size == 1 && map.zAxis[0].size == map.xAxis.size && map.yAxis.size <= 1) {
+            return Map3d(arrayOf(0.0), map.xAxis, Array(map.xAxis.size) { i -> arrayOf(map.zAxis[0][i]) })
+        }
+        return map
+    }
+
+    private fun isAtIlimit(
+        entry: OptimizerCalculator.WotLogEntry,
+        kfldrl: Map3d?,
+        kfldimx: Map3d?,
+        dutyStepPct: Double,
+    ): Boolean {
+        val relReq = entry.relativeRequestedMbar.coerceAtLeast(0.0)
+        if (relReq <= 0.0) return false
+        val effectiveLimit = entry.effectiveIlimitPct.takeIf { it.isFinite() }
+            ?: kfldimx?.lookup(relReq, entry.rpm)?.takeIf { it.isFinite() }
+            ?: return false
+        if (effectiveLimit <= 1.0) return false
+        val controllerDuty = if (kfldrl != null) {
+            IlimitTerms.controllerDuty(entry.wgdc, entry.rpm, kfldrl)
+        } else {
+            entry.wgdc
+        }
+        return controllerDuty >= effectiveLimit - dutyStepPct
+    }
+
+    private fun countAtIlimitSamples(
+        pulls: List<List<OptimizerCalculator.WotLogEntry>>,
+        kfldrl: Map3d?,
+        kfldimx: Map3d?,
+        toleranceMbar: Double,
+        dutyStepPct: Double,
+    ): Int {
+        var count = 0
+        for (pull in pulls) {
+            for (entry in pull) {
+                val lde = entry.requestedMap - entry.actualMap
+                val isBoosted = entry.actualMap > entry.barometricPressure + 250.0
+                if (lde > toleranceMbar && entry.rpm >= 2200.0 && isBoosted &&
+                    isAtIlimit(entry, kfldrl, kfldimx, dutyStepPct)
+                ) {
+                    count++
+                }
+            }
+        }
+        return count
+    }
+
+    private fun extractLoadSteps(
+        pulls: List<List<OptimizerCalculator.WotLogEntry>>,
+        toleranceMbar: Double,
+    ): List<LoadStep> = buildList {
+        for (pull in pulls) {
+            var i = 0
+            while (i < pull.size) {
+                val lde = pull[i].requestedMap - pull[i].actualMap
+                if (lde > toleranceMbar) {
+                    val start = i
+                    var j = i
+                    while (j < pull.size && (pull[j].requestedMap - pull[j].actualMap) > toleranceMbar) {
+                        j++
+                    }
+                    val settle = j
+                    var postEnd = settle
+                    val maxPost = minOf(pull.size, settle + 15)
+                    while (postEnd < maxPost && (pull[postEnd].requestedMap - pull[postEnd].actualMap) <= toleranceMbar) {
+                        postEnd++
+                    }
+                    if (settle - start >= 2) {
+                        add(LoadStep(pull, start, settle, postEnd))
+                    }
+                    i = settle
+                } else {
+                    i++
+                }
+            }
+        }
+    }
+
+    /**
+     * Optimize a 1-D dynamic I-gain curve over RPM (ME7 `LDRQ1DY`) from load steps only.
+     *
+     * Because the ME7 log does not expose the integrator part directly, each load step is judged from its
+     * arrival and post-step overshoot:
+     * - Post-step overshoot -> step down (`0.78..0.92`) at the RPM points active in the step.
+     * - Slow arrival with controller-domain duty below the effective I-limit -> step up (`1.10..1.25`).
+     * - Controller-domain duty sitting on the effective I-limit -> never raise (hold or trim if overshooting).
+     * - No load steps or fewer than [minSamples] step samples at an RPM point -> untouched.
+     */
+    private fun optimize1dIOnLoadSteps(
+        map: Map3d,
+        loadSteps: List<LoadStep>,
+        kfldrl: Map3d?,
+        kfldimx: Map3d?,
+        minSamples: Int,
+        platform: EcuPlatform,
+        maxEncodable: Double?,
+        dutyStepPct: Double,
+    ): Triple<Map3d, Int, Array<IntArray>> {
+        val rpmOnY = map.yAxis.size > 1 && map.zAxis.size == map.yAxis.size && map.zAxis.all { it.size == 1 }
+        val rpmAxis = if (rpmOnY) map.yAxis else map.xAxis
+        val count = rpmAxis.size
+        val sampleCounts = if (rpmOnY) Array(count) { IntArray(1) } else Array(1) { IntArray(count) }
+        if (count == 0 || loadSteps.isEmpty()) {
+            return Triple(Map3d(map), 0, sampleCounts)
+        }
+
+        val stats = Array(count) { CellStats() }
+
+        for (step in loadSteps) {
+            val pull = step.pull
+            val tStart = pull[step.startIdx].timestampSec?.takeIf { it.isFinite() }
+            val tEnd = pull[step.settleIdx - 1].timestampSec?.takeIf { it.isFinite() }
+            val stepDuration = if (tStart != null && tEnd != null && tEnd >= tStart) tEnd - tStart else null
+            val stepLen = step.settleIdx - step.startIdx
+            val isSlowStep = (stepDuration != null && stepDuration >= 0.30) ||
+                (stepDuration == null && stepLen >= 5)
+
+            for (i in step.startIdx until step.settleIdx) {
+                val entry = pull[i]
+                val r = nearestIndex(rpmAxis, entry.rpm)
+                val cell = stats[r]
+                cell.samples++
+                if (rpmOnY) sampleCounts[r][0]++ else sampleCounts[0][r]++
+
+                val isBoosted = entry.actualMap > entry.barometricPressure + 250.0
+                val atCeiling = isAtIlimit(entry, kfldrl, kfldimx, dutyStepPct) || entry.wgdc >= 92.0
+                if (atCeiling) {
+                    cell.windupCount++
+                } else if (isSlowStep && entry.rpm >= 2000.0 && isBoosted) {
+                    cell.sluggishCount++
+                }
+            }
+
+            if (step.settleIdx < step.postEndIdx) {
+                val endBin = nearestIndex(rpmAxis, pull[step.settleIdx - 1].rpm)
+                for (k in step.settleIdx until step.postEndIdx) {
+                    val entry = pull[k]
+                    val lde = entry.requestedMap - entry.actualMap
+                    if (lde < -30.0) {
+                        val absLde = abs(lde)
+                        val overBin = nearestIndex(rpmAxis, entry.rpm)
+                        stats[overBin].overshootCount++
+                        stats[overBin].maxOvershootMbar = maxOf(stats[overBin].maxOvershootMbar, absLde)
+                        if (endBin != overBin) {
+                            stats[endBin].overshootCount++
+                            stats[endBin].maxOvershootMbar = maxOf(stats[endBin].maxOvershootMbar, absLde)
+                        }
+                    }
+                }
+            }
+        }
+
+        val physics = EcuModules.forPlatform(platform).physics
+        val rawFactors = DoubleArray(count) { 1.0 }
+        val touched = BooleanArray(count)
+
+        for (r in 0 until count) {
+            val cell = stats[r]
+            if (cell.samples < minSamples) continue
+            val n = cell.samples.toDouble()
+            val windupRate = cell.windupCount / n
+            val overRate = cell.overshootCount / n
+            val sluggishRate = cell.sluggishCount / n
+
+            val factor = when {
+                overRate >= 0.15 || cell.maxOvershootMbar >= 50.0 -> {
+                    if (windupRate >= 0.25) {
+                        0.92
+                    } else {
+                        val sev = ((cell.maxOvershootMbar - 30.0) / 200.0).coerceIn(0.0, 1.0)
+                        (1.0 - (0.08 + 0.12 * sev)).coerceIn(0.78, 0.92)
+                    }
+                }
+                windupRate >= 0.25 -> 1.0
+                sluggishRate >= 0.30 && cell.overshootCount == 0 -> {
+                    val sev = ((sluggishRate - 0.30) / 0.70).coerceIn(0.0, 1.0)
+                    (1.0 + 0.10 + 0.15 * sev).coerceIn(1.10, 1.25)
+                }
+                else -> 1.0
+            }
+
+            if (abs(factor - 1.0) >= 0.02) {
+                rawFactors[r] = factor
+                touched[r] = true
+            }
+        }
+
+        val newZ = Array(map.zAxis.size) { row -> map.zAxis[row].copyOf() }
+        var changedCount = 0
+        for (r in 0 until count) {
+            if (!touched[r]) continue
+            var wSum = 0.6
+            var fSum = 0.6 * rawFactors[r]
+            if (r > 0 && touched[r - 1]) { wSum += 0.2; fSum += 0.2 * rawFactors[r - 1] }
+            if (r + 1 < count && touched[r + 1]) { wSum += 0.2; fSum += 0.2 * rawFactors[r + 1] }
+            val smoothedFactor = fSum / wSum
+
+            val oldVal = if (rpmOnY) map.zAxis[r][0] else map.zAxis[0][r]
+            var candidate = oldVal * smoothedFactor
+            val upperCeiling = when {
+                maxEncodable != null && maxEncodable.isFinite() && maxEncodable > 0.0 -> maxEncodable
+                else -> physics.defaultMaxPidGain?.takeIf { it.isFinite() && it > 0.0 }?.let { maxOf(it, oldVal) }
+            }
+            candidate = if (upperCeiling != null) {
+                candidate.coerceIn(0.0, upperCeiling)
+            } else {
+                candidate.coerceAtLeast(0.0)
+            }
+            if (abs(candidate - oldVal) >= maxOf(0.005, abs(oldVal) * 0.015)) {
+                if (rpmOnY) newZ[r][0] = candidate else newZ[0][r] = candidate
+                changedCount++
+            }
+        }
+
+        val outMap = Map3d(map.xAxis.copyOf(), map.yAxis.copyOf(), newZ)
+        return Triple(outMap, changedCount, sampleCounts)
+    }
+
     private fun optimizeSingleMap(
         map: Map3d,
         pulls: List<List<OptimizerCalculator.WotLogEntry>>,
+        kfldrl: Map3d?,
         kfldimx: Map3d?,
         toleranceMbar: Double,
         minSamples: Int,
         role: GainRole,
         platform: EcuPlatform,
         referencePMap: Map3d?,
-        maxEncodable: Double? = null
+        maxEncodable: Double? = null,
+        dutyStepPct: Double = 0.005
     ): Triple<Map3d, Int, Array<IntArray>> {
         val rows = map.yAxis.size
         val cols = map.xAxis.size
@@ -284,13 +550,9 @@ object PidGainOptimizer {
                     if (s != 0) lastSign = s
                 }
 
-                // Distinguish true sluggish PID convergence from KFLDIMX ceiling / turbo hardware limit
-                val relReq = entry.relativeRequestedMbar.coerceAtLeast(0.0)
-                val imax = if (kfldimx != null && relReq > 0.0) {
-                    kfldimx.lookup(relReq, entry.rpm).takeIf { it.isFinite() && it > 0.0 } ?: 95.0
-                } else 95.0
+                // Distinguish true sluggish PID convergence from I-limit ceiling / turbo hardware limit
                 val isBoosted = entry.actualMap > entry.barometricPressure + 250.0
-                val atCeiling = entry.wgdc >= imax - 2.0 || entry.wgdc >= 92.0
+                val atCeiling = isAtIlimit(entry, kfldrl, kfldimx, dutyStepPct) || entry.wgdc >= 92.0
 
                 if (lde > toleranceMbar && entry.rpm >= 2200.0 && isBoosted) {
                     if (atCeiling) {
@@ -336,8 +598,8 @@ object PidGainOptimizer {
                     }
 
                     GainRole.I -> when {
-                        windupRate >= 0.35 -> {
-                            // Never raise I-gain while pinned at KFLDIMX; trim slightly if it also overshoots
+                        windupRate >= 0.25 -> {
+                            // Never raise I-gain while pinned at the effective I-limit; trim slightly if it also overshoots
                             if (cell.overshootCount > 0) 0.92 else 1.0
                         }
                         revRate >= 0.14 && ldeBp <= 300.0 -> {
@@ -347,7 +609,7 @@ object PidGainOptimizer {
                             val sev = ((cell.maxOvershootMbar - 30.0) / 200.0).coerceIn(0.0, 1.0)
                             (1.0 - (0.08 + 0.12 * sev)).coerceIn(0.78, 0.92)
                         }
-                        sluggishRate >= 0.30 && cell.overshootCount == 0 -> {
+                        sluggishRate >= 0.30 && windupRate < 0.25 && cell.overshootCount == 0 -> {
                             val sev = ((sluggishRate - 0.30) / 0.70).coerceIn(0.0, 1.0)
                             (1.0 + 0.10 + 0.15 * sev).coerceIn(1.10, 1.25)
                         }

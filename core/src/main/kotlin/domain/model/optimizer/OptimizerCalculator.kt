@@ -108,7 +108,9 @@ object OptimizerCalculator {
         /** This row's target read from the file; null where the analysis has one typed target for every row. */
         val fileTarget: FileTarget? = null,
         /** Controller-domain additive ECU I-limit offset (%) to subtract before solving KFLDIMX. */
-        val ilimitOffsetPct: Double = 0.0
+        val ilimitOffsetPct: Double = 0.0,
+        /** Effective controller-domain I-limit (%) on this row (`ldimx_w`, or `KFLDIMX + terms`); NaN falls back to `KFLDIMX`. */
+        val effectiveIlimitPct: Double = Double.NaN
     ) {
         /** The load (%) this row should reach: the file's own where it was read, else [typed]. Null when the file names none. */
         fun targetLoad(typed: Double): Double? = if (fileTarget == null) typed else fileTarget.pct

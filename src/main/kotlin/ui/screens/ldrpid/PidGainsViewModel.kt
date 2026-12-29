@@ -1,13 +1,16 @@
 package ui.screens.ldrpid
 
+import data.contract.LogHeaderConfig
 import data.contract.Me7LogFileContract.Header
 import data.parser.xdf.TableDefinition
 import data.project.draft.WriteTarget
 import domain.math.map.Map3d
 import domain.model.ldrpid.BoostControlProposal
 import domain.model.ldrpid.BoostTracking
+import domain.model.ldrpid.IlimitMaps
 import domain.model.ldrpid.kfldimxAxisConflicts
 import domain.model.ldrpid.scaledKfldimx
+import domain.model.me7.Hack5120Mode
 import domain.model.optimizer.PidGainOptimizer
 import ecu.api.EcuMapCatalog
 import domain.model.pidgains.GainFactors
@@ -26,6 +29,7 @@ import domain.session.calculateDynamicPid
 import domain.session.pidDynamicToReal
 import domain.session.pidOperatingPoints
 import domain.session.pidSweepInputs
+import domain.session.readBoostIlimitChannelsWithFiles
 import domain.session.storedPidGain
 import domain.session.calculateDynamicPidOptimizer
 import domain.session.resolvePidGainMaps
@@ -83,7 +87,7 @@ data class PidGainsUiState(
     val chosenSymbol: String? = null,
     val optimization: PidGainOptimizer.PidOptimizationResult? = null,
     val optimizerBlockReason: String? = null,
-    /** Dynamic suggestions keyed by symbol (excludes FILE_ONLY maps such as 1D LDRQ1DY). */
+    /** Dynamic suggestions keyed by symbol. */
     val dynamicSuggestions: Map<String, Map3d> = emptyMap(),
     val dynamicMethods: Map<String, PidGainMethod> = emptyMap(),
     /** A gain map as the tuner typed it over the suggestion. */
@@ -174,39 +178,41 @@ data class PidGainsUiState(
             method(it.symbol) == PidGainMethod.OPTIMIZER
         }
 
-    /** True when the selected gain has no method without a 0 % baseline (e.g., ME7 1D LDRQ0DY). */
+    /** True when any 1-D dynamic P map needs a 0 % baseline (e.g., ME7 1D LDRQ0DY). */
     val activeNeedsBaseline: Boolean
-        get() {
-            val entry = activeEntry ?: return false
-            return !hasBaselineRun && !holdsOscillationRun &&
-                entry.role == PidGainRole.DYNAMIC_P &&
-                !is2d(entry.table.second)
+        get() = !hasBaselineRun && !holdsOscillationRun && entries.any { entry ->
+            entry.role == PidGainRole.DYNAMIC_P && !is2d(entry.table.second)
         }
 
-    /** True when [symbol] is a 1D file-only map (shown in picker, never in band or write). */
-    fun isFileOnly(symbol: String): Boolean =
-        entries.firstOrNull { it.symbol == symbol }?.role == PidGainRole.DYNAMIC_I &&
-            entries.firstOrNull { it.symbol == symbol }?.let { !is2d(it.table.second) } == true
+    /** True when a 1-D dynamic I map has logs loaded without any load step to fit from. */
+    fun noLoadStepsFor(symbol: String): Boolean {
+        val entry = entries.firstOrNull { it.symbol == symbol } ?: return false
+        return entry.role == PidGainRole.DYNAMIC_I &&
+            !is2d(entry.table.second) &&
+            hasLogs &&
+            !holdsOscillationRun &&
+            optimization != null &&
+            optimization.loadStepCount == 0
+    }
+
+    /** Every gain map is typeable; unmoved maps stay out of [writes]. */
+    fun isFileOnly(symbol: String): Boolean = false
 
     fun method(symbol: String): PidGainMethod = dynamicMethods[symbol] ?: PidGainMethod.FILE_ONLY
 
     fun suggested(symbol: String): Map3d? {
-        if (holdsOscillationRun || isFileOnly(symbol)) return null
+        if (holdsOscillationRun) return null
         return dynamicSuggestions[symbol]
     }
 
-    /** What is written for [symbol]: what was typed (unless file-only), else the suggestion. */
-    fun calculated(symbol: String): Map3d? {
-        if (isFileOnly(symbol)) return null
-        return edited[symbol] ?: suggested(symbol)
-    }
+    /** What is written for [symbol]: what was typed, else the suggestion. */
+    fun calculated(symbol: String): Map3d? = edited[symbol] ?: suggested(symbol)
 
     /** Maps that differ from the file's (dynamic + steady restore when leaving an oscillation run). */
     val writes: List<Pair<TableDefinition, Map3d>>
         get() = buildList {
             val seenDefs = mutableSetOf<TableDefinition>()
             for (entry in entries) {
-                if (isFileOnly(entry.symbol)) continue
                 val (definition, current) = entry.table
                 val next = calculated(entry.symbol) ?: continue
                 if (!next.zAxis.contentDeepEquals(current.zAxis) && seenDefs.add(definition)) {
@@ -229,11 +235,10 @@ data class PidGainsUiState(
         get() {
             val changed = writes.map { it.first.tableName }
             if (changed.isNotEmpty()) return changed
-            return entries.filterNot { isFileOnly(it.symbol) }.map { it.table.first.tableName }
+            return entries.map { it.table.first.tableName }
         }
 
     fun changed(symbol: String, row: Int, column: Int): Boolean {
-        if (isFileOnly(symbol)) return false
         val current = maps[symbol]?.second?.zAxis?.getOrNull(row)?.getOrNull(column) ?: return false
         val next = calculated(symbol)?.zAxis?.getOrNull(row)?.getOrNull(column) ?: return false
         return next != current
@@ -374,8 +379,7 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
     fun edit(symbol: String, map: Map3d) {
         synchronized(stateLock) {
             _uiState.update {
-                if (it.isFileOnly(symbol)) it
-                else recomputeDynamic(
+                recomputeDynamic(
                     it.copy(
                         edited = it.edited + (symbol to map),
                         declined = it.declined - symbol,
@@ -888,10 +892,53 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
                 return@launch
             }
 
+            val ilimitMaps = IlimitMaps.resolve(session.calibration.state.value.tables)
+            val wsState = session.workspace.state.value
+            val ilimitRead = withContext(session.dispatchers.io) {
+                readBoostIlimitChannelsWithFiles(
+                    platform = session.context.family,
+                    files = files,
+                    headers = LogHeaderConfig(me7 = wsState.logHeaders, med17 = wsState.med17LogHeaders),
+                )
+            }
+            val revMap = synchronized(stateLock) { logsByRevision.toMap() }
+            val runFileKfldimxByRow = withContext(session.dispatchers.io) {
+                val carId = wsState.openCarId
+                val revisions = wsState.revisions.associateBy { it.number }
+                val byRevision = mutableMapOf<Int, Map3d?>()
+                buildList<Map3d?> {
+                    for ((file, rowCount) in ilimitRead.rowsPerFile) {
+                        val rev = revMap[file]
+                        val map = if (carId != null && rev != null && rev != UNASSIGNED_REVISION &&
+                            revisions[rev]?.hasOpenDefinition != false
+                        ) {
+                            byRevision.getOrPut(rev) {
+                                session.calibration.findRevisionBin(carId, rev)?.let { bin ->
+                                    session.calibration.readTablesFromBin(bin, listOf(kfldimx.first))
+                                        .getOrNull()?.firstOrNull()?.second?.let(::rowsByRpm)
+                                }
+                            }
+                        } else null
+                        repeat(rowCount) { add(map) }
+                    }
+                }
+            }
+            val dutyStepPct = Hack5120Mode.linearSlope(kfldimx.first.zAxis) ?: 0.005
+
             val (optimization, tracking) = withContext(session.dispatchers.default) {
                 val denormOpt = if (optimizerBlockReason == null) {
                     calculateDynamicPidOptimizer(
-                        logs.me7FormatValues, entries, normalizedPidMaps, drl, imx, session.context.family, session.binWriter,
+                        values = logs.me7FormatValues,
+                        entries = entries,
+                        normalizedPidMaps = normalizedPidMaps,
+                        drl = drl,
+                        imx = imx,
+                        family = session.context.family,
+                        writer = session.binWriter,
+                        ilimitMaps = ilimitMaps,
+                        ilimitChannels = ilimitRead.channels,
+                        runFileKfldimxByRow = runFileKfldimxByRow,
+                        dutyStepPct = dutyStepPct,
                     )
                 } else null
                 denormOpt to BoostTracking.perRpm(logs.me7FormatValues, drl.yAxis)

@@ -68,7 +68,7 @@ private val STRIP_CELL = 56.dp
 private val STRIP_LABEL = 140.dp
 
 @Composable
-private fun ErrorStrip(rows: List<BoostTracking.Row>, display: BoostDisplay) {
+internal fun ErrorStrip(rows: List<BoostTracking.Row>, display: BoostDisplay) {
     val colors = TqTheme.colors
     val numbers = TqTheme.typography.monoNumbers
     val errors = rows.map { row -> row.error?.div(row.pressureUnit)?.let(display::differenceFromMbar) }

@@ -200,12 +200,14 @@ class PidGainsViewModelTest {
             )
             advanceUntilIdle()
             val s = vm.uiState.value
-            // LDRQ1DY appears in picker, file-only, never suggested or in band/write.
+            // LDRQ1DY is typeable and gets a load-step suggestion when the pull overshoots after a load step (#472).
             assertTrue(s.entries.any { it.symbol == "LDRQ1DY" })
-            assertTrue(s.isFileOnly("LDRQ1DY"))
-            assertNull(s.suggested("LDRQ1DY"))
-            assertFalse("LDRQ1DY" in s.bandMapNames)
-            assertFalse(s.writes.any { it.first.tableName == "LDRQ1DY" })
+            assertFalse(s.isFileOnly("LDRQ1DY"))
+            val iSug = assertNotNull(s.suggested("LDRQ1DY"))
+            assertTrue(iSug.zAxis[0][1] in 7.8..9.2, "3500 rpm LDRQ1DY must step down on overshoot, got ${iSug.zAxis[0][1]}")
+            assertEquals(10.0, iSug.zAxis[0][0], 1e-6)
+            assertTrue("LDRQ1DY" in s.bandMapNames)
+            assertTrue(s.writes.any { it.first.tableName == "LDRQ1DY" })
 
             // emax = 800 hPa -> P = 12.5 %/100 hPa; 2000 rpm stays 5.0 (never raise), others lowered to 12.5.
             val pSug = assertNotNull(s.suggested("LDRQ0DY"))
@@ -342,10 +344,11 @@ class PidGainsViewModelTest {
             }
         }
         assertNull(with1d.suggested("LDRQ0DY"))
-        assertNull(with1d.suggested("LDRQ1DY"))
+        val iSug = assertNotNull(with1d.suggested("LDRQ1DY"))
+        assertTrue(iSug.zAxis[0][1] in (4.0 * 0.78 - 1e-6)..(4.0 * 0.92 + 1e-6))
         val writeNames = with1d.writes.map { it.first.tableName }.toSet()
         assertFalse("LDRQ0DY" in writeNames, "LDRQ0DY must not be written without a baseline")
-        assertFalse("LDRQ1DY" in writeNames, "LDRQ1DY must not be written without a baseline")
+        assertTrue("LDRQ1DY" in writeNames, "LDRQ1DY enters writes when the load step moves it")
     }
 
     @Test
