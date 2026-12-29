@@ -35,15 +35,17 @@ data class PressureSensorDefinition internal constructor(
             val line = preset?.values?.takeUnless { useStoredLine }
             val factor = line?.get(sensor.factor) ?: scalars[sensor.factor]?.value
             val offset = line?.get(sensor.offset) ?: scalars[sensor.offset]?.value
-            val limit = scalars[sensor.limit]?.value
+            val limit = line?.get(sensor.limit) ?: scalars[sensor.limit]?.value
             val lastSignal = if (interfaceType == PressureSensorInterface.Sent) LAST_SENT_COUNT
                 else scalars[sensor.analogSignalMax]?.value
             if (factor == null || offset == null) null
             else {
-                val highest = if (preset != null) 1000.0 * preset.bar
-                    else if (lastSignal != null && limit != null)
-                        minOf(limit, factor * lastSignal + offset).takeIf { it.isFinite() && it > 0 }
-                    else null
+                val highest = if (preset != null) {
+                    val rated = 1000.0 * preset.bar
+                    (if (limit != null) minOf(rated, limit) else rated).takeIf { it.isFinite() && it > 0 }
+                } else if (lastSignal != null && limit != null)
+                    minOf(limit, factor * lastSignal + offset).takeIf { it.isFinite() && it > 0 }
+                else null
                 PressureSensorReading(factor, offset, highest)
             }
         }
