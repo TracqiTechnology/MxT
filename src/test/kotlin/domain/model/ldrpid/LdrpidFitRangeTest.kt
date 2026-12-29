@@ -3,6 +3,7 @@ package domain.model.ldrpid
 import data.contract.Me7LogFileContract.Header
 import domain.math.map.Map3d
 import ui.screens.ldrpid.LDRPID_NOTHING_TO_WRITE
+import kotlin.math.roundToInt
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -151,5 +152,31 @@ class LdrpidFitRangeTest {
         assertEquals(1600.0 * psiPerMbar, result.nonLinearOutput.zAxis[1][6], 1e-6, "95% still holds highest logged boost")
         assertEquals(0.0, result.kfldrl.zAxis[1][0], 1e-6, "KFLDRL starts at 0% with spring anchor")
         assertEquals(70.0, result.kfldrl.zAxis[1][6], 1e-6, "KFLDRL still caps at highest logged duty")
+    }
+
+    @Test
+    fun `KFLDIMX pressure axis is idempotent when storedLoad rounds the low endpoint up`() {
+        // 551M stock XDF uses factor 0.039063 (10240 * 0.039063 = 400.00512 > 400.0).
+        // Writing KFLDIMX moves nativeMin from 250.0032 to 400.00512; recalculating on the written
+        // map with the same logs must produce the exact same 8 stored breakpoints.
+        val factor = 0.039063
+        val storedLoad: (Double) -> Double = { (it / factor).roundToInt() * factor }
+        val stockWords = listOf(6400, 7680, 8960, 10240, 14080, 17920, 21760, 25600)
+        val stockX = stockWords.map { it * factor }.toTypedArray()
+        val stockZ = Array(2) { row -> Array(8) { col -> 10.0 + col * 10.0 + row * 5.0 } }
+        val kfldrl = Map3d(dutyAxis, rpmAxis, Array(2) { stockDrl[it].copyOf() })
+        val kfldimx = Map3d(stockX, rpmAxis, stockZ)
+        val data = log(
+            Triple(4000.0, 30.0, 412.1),
+            Triple(4000.0, 70.0, 1364.3),
+        )
+
+        val first = LdrpidCalculator.calculateWithCounts(data, kfldrl, kfldimx, storedLoad = storedLoad)
+        val second = LdrpidCalculator.calculateWithCounts(data, kfldrl, first.kfldimx, storedLoad = storedLoad)
+
+        val firstWords = first.kfldimx.xAxis.map { (it / factor).roundToInt() }
+        val secondWords = second.kfldimx.xAxis.map { (it / factor).roundToInt() }
+        assertEquals(firstWords, secondWords, "re-running on the written KFLDIMX axis must not drift")
+        assertEquals(listOf(10240, 12434, 14629, 16823, 19017, 21211, 23406, 25600), firstWords)
     }
 }

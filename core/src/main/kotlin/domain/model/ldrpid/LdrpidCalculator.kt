@@ -646,9 +646,11 @@ object LdrpidCalculator {
                 kfldimxXAxis[i] = kfldimxMap.xAxis[i]
             }
         } else {
-            val interval = if (kfldimxXAxis.size > 1) (max - min) / (kfldimxXAxis.size - 1) else 0.0
+            val minStored = storedLoad(min)
+            val maxStored = storedLoad(max)
+            val interval = if (kfldimxXAxis.size > 1) (maxStored - minStored) / (kfldimxXAxis.size - 1) else 0.0
             for (i in kfldimxXAxis.indices) {
-                kfldimxXAxis[i] = storedLoad(min + interval * i)
+                kfldimxXAxis[i] = storedLoad(minStored + interval * i)
             }
         }
 
