@@ -110,6 +110,7 @@ class RangeViewModel(
     /** The maps last read, the ones what was chosen is about, and the BIN they were read from. */
     private var chosenFor: List<Pair<TableDefinition, Map3d>> = emptyList()
     private var chosenFrom: File? = null
+    private var lastBin: File? = session.calibration.state.value.binFile?.canonicalFile
 
     init {
         scope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
@@ -121,12 +122,20 @@ class RangeViewModel(
     }
 
     private fun onCalibration(calibration: CalibrationState) {
+        // The open BIN changes before its tables arrive: when revisions switch quickly, StateFlow can drop the
+        // intermediate tables in between. Comparing binFile (excepting FirstDraftWrite) catches it (#471).
+        val openedBin = calibration.binFile?.canonicalFile
+        val otherBin = openedBin != null && lastBin != null && openedBin != lastBin &&
+            calibration.firstDraftWrite?.moves(lastBin, openedBin) != true
+        if (openedBin != null) lastBin = openedBin
         // A file still being read has no maps yet; what was chosen holds until it is read.
         val read = calibration.tables.isNotEmpty() || calibration.binParseError != null
         val before = chosenFor
-        val others = read && before.isNotEmpty() && calibration.tables != before
+        val tablesChanged = read && before.isNotEmpty() && calibration.tables != before
+        val others = otherBin || tablesChanged
         // The first write into a new draft is the same car's work going on, not another BIN.
-        val draftOpened = others && calibration.firstDraftWrite?.moves(chosenFrom, calibration.mapSource) == true
+        val draftOpened = !otherBin && tablesChanged &&
+            calibration.firstDraftWrite?.moves(chosenFrom, calibration.mapSource) == true
         val unmoved = if (draftOpened) unmovedAxes(calibration.definitionsInBin, before, calibration.tables) else emptySet()
         if (calibration.tables.isNotEmpty()) {
             chosenFor = calibration.tables

@@ -238,9 +238,9 @@ object RevisionLogsInteractions {
     }
 
     private fun ComposeUiTest.openChangeLogs() {
-        // Some tools scroll, and an analysis result can move the link while loading (#365).
+        // Stationary ToolLogsBar (#370): Change logs stays put while analysis runs, so wait for the node without waiting for loading to end.
+        waitUntil(timeoutMillis = CHANGE_LOGS_WAIT_MS) { tagExists("tool-logs-change") }
         runCatching { onNodeWithTag("tool-logs-change").performScrollTo() }
-        awaitSettledControl("tool-logs-change", noProgress = tagExists("signalchain-screen"))
         onNodeWithTag("tool-logs-change").performClick()
         waitForIdle()
         waitUntil(timeoutMillis = CHANGE_LOGS_WAIT_MS) { tagExists("change-logs-apply") }

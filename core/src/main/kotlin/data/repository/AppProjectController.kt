@@ -610,6 +610,39 @@ class AppProjectController(
         store.updateCar(open.id) { it.copy(profileName = name, profileSource = null) }
     }
 
+    override fun loadProfileForOpenCar(
+        profile: ConfigurationProfile,
+        tableDefinitions: List<TableDefinition>,
+    ): String? {
+        val open = _openCar.value ?: return null
+        return loadProfileForCar(open.id, profile, tableDefinitions)
+    }
+
+    /**
+     * Saves [profile] to `<root>/profiles/` and applies it to [carId] atomically: both succeed or neither changes.
+     * Returns a refusal message without writing when the profile targets another ECU family.
+     */
+    fun loadProfileForCar(
+        carId: String,
+        profile: ConfigurationProfile,
+        tableDefinitions: List<TableDefinition>,
+    ): String? {
+        val car = store.cars.value.firstOrNull { it.id == carId } ?: return null
+        val profileFamily = EcuPlatform.entries.firstOrNull { it.name == profile.ecuPlatform }
+        if (profileFamily != null && profileFamily != car.family) {
+            return "This profile is for ${profileFamily.shortName}; this car is ${car.family.shortName}"
+        }
+        val updated = store.saveUserProfileAndUpdateCar(profile, car.id) { current ->
+            applyProfileTransform(current, profile, tableDefinitions, recordProfileName = true)
+        }
+        if (_openCar.value?.id == carId) {
+            _openCar.value = updated
+        }
+        profileCatalog.addUserProfile(profile)
+        _profileVersion.update { it + 1 }
+        return null
+    }
+
     override fun applyProfile(
         profile: ConfigurationProfile,
         tableDefinitions: List<TableDefinition>,
@@ -870,61 +903,70 @@ class AppProjectController(
         tableDefinitions: List<TableDefinition>,
         recordProfileName: Boolean,
     ) {
-        val resolvedSource = Car.sourceOf(profile, profileCatalog.defaultProfiles.value)
         val updated = store.updateCar(carId) { current ->
-            val resolvedMaps = ProfileCatalog.resolveProfileMaps(
-                profile = profile,
-                tableDefs = tableDefinitions,
-                existingMaps = current.setup.maps,
-                existingKfzwSwitch = current.setup.kfzwSwitchMaps,
-            )
-            val existingSettings = current.setup.settings
-            val normalizedSettings = ProfileCatalog.normalizeSettingsFromProfile(profile, existingSettings).let { normalized ->
-                if (current.family != EcuPlatform.MED17 || existingSettings == null) return@let normalized
-                val dense = if (!recordProfileName || resolvedSource == Car.BUNDLED_PROFILE) {
-                    normalized.withGasolineDensitiesFrom(existingSettings)
-                } else {
-                    normalized
-                }
-                val brought = dense.primaryFueling
-                val kept = existingSettings.primaryFueling
-                dense.copy(
-                    primaryFueling = brought.copy(
-                        displacement = if (profile.bringsDisplacement) brought.displacement else kept.displacement,
-                        numCylinders = if (profile.bringsCylinders) brought.numCylinders else kept.numCylinders,
-                    ),
-                )
-            }
-            val hardware = current.setup.hardware
-            // On a MED17 car with nothing saved yet, the values the profile lacks are defaults.
-            val nothingSaved = current.family == EcuPlatform.MED17 && existingSettings == null
-            val nextHardware = hardware.copy(
-                displacementUnset = (nothingSaved || hardware.displacementUnset) && !profile.bringsDisplacement,
-                cylindersUnset = (nothingSaved || hardware.cylindersUnset) && !profile.bringsCylinders,
-            )
-            val nextSetup = current.setup.copy(
-                maps = resolvedMaps.resolvedMaps,
-                kfzwSwitchMaps = resolvedMaps.resolvedKfzwSwitch,
-                settings = normalizedSettings,
-                hardware = nextHardware,
-            )
-            val normDefs = current.definitions.normalized()
-            val updatedLib = current.definitionLibrary.map { entry ->
-                if (entry.definitions.normalized() == normDefs) {
-                    entry.copy(maps = nextSetup.maps, kfzwSwitchMaps = nextSetup.kfzwSwitchMaps)
-                } else entry
-            }
-            current.copy(
-                profileName = if (recordProfileName) profile.name else current.profileName,
-                profileSource = if (recordProfileName) resolvedSource else current.profileSource,
-                setup = nextSetup,
-                definitionLibrary = updatedLib,
-            )
+            applyProfileTransform(current, profile, tableDefinitions, recordProfileName)
         }
         if (_openCar.value?.id == carId) {
             _openCar.value = updated
         }
         _profileVersion.update { it + 1 }
+    }
+
+    private fun applyProfileTransform(
+        current: Car,
+        profile: ConfigurationProfile,
+        tableDefinitions: List<TableDefinition>,
+        recordProfileName: Boolean,
+    ): Car {
+        val resolvedSource = Car.sourceOf(profile, profileCatalog.defaultProfiles.value)
+        val resolvedMaps = ProfileCatalog.resolveProfileMaps(
+            profile = profile,
+            tableDefs = tableDefinitions,
+            existingMaps = current.setup.maps,
+            existingKfzwSwitch = current.setup.kfzwSwitchMaps,
+        )
+        val existingSettings = current.setup.settings
+        val normalizedSettings = ProfileCatalog.normalizeSettingsFromProfile(profile, existingSettings).let { normalized ->
+            if (current.family != EcuPlatform.MED17 || existingSettings == null) return@let normalized
+            val dense = if (!recordProfileName || resolvedSource == Car.BUNDLED_PROFILE) {
+                normalized.withGasolineDensitiesFrom(existingSettings)
+            } else {
+                normalized
+            }
+            val brought = dense.primaryFueling
+            val kept = existingSettings.primaryFueling
+            dense.copy(
+                primaryFueling = brought.copy(
+                    displacement = if (profile.bringsDisplacement) brought.displacement else kept.displacement,
+                    numCylinders = if (profile.bringsCylinders) brought.numCylinders else kept.numCylinders,
+                ),
+            )
+        }
+        val hardware = current.setup.hardware
+        // On a MED17 car with nothing saved yet, the values the profile lacks are defaults.
+        val nothingSaved = current.family == EcuPlatform.MED17 && existingSettings == null
+        val nextHardware = hardware.copy(
+            displacementUnset = (nothingSaved || hardware.displacementUnset) && !profile.bringsDisplacement,
+            cylindersUnset = (nothingSaved || hardware.cylindersUnset) && !profile.bringsCylinders,
+        )
+        val nextSetup = current.setup.copy(
+            maps = resolvedMaps.resolvedMaps,
+            kfzwSwitchMaps = resolvedMaps.resolvedKfzwSwitch,
+            settings = normalizedSettings,
+            hardware = nextHardware,
+        )
+        val normDefs = current.definitions.normalized()
+        val updatedLib = current.definitionLibrary.map { entry ->
+            if (entry.definitions.normalized() == normDefs) {
+                entry.copy(maps = nextSetup.maps, kfzwSwitchMaps = nextSetup.kfzwSwitchMaps)
+            } else entry
+        }
+        return current.copy(
+            profileName = if (recordProfileName) profile.name else current.profileName,
+            profileSource = if (recordProfileName) resolvedSource else current.profileSource,
+            setup = nextSetup,
+            definitionLibrary = updatedLib,
+        )
     }
 
     private fun applyDefinitionEntry(carId: String, entry: DefinitionEntry) {

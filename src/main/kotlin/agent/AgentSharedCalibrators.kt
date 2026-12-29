@@ -86,8 +86,9 @@ internal object AgentSharedCalibrators {
     }
 
     fun calcKfmiop(engine: MxTAgentEngine, args: JsonObject, apply: Boolean, dryRun: Boolean): JsonObject {
-        val pair = engine.findMap(args.str("map_name") ?: "KFMIOP")
-            ?: throw IllegalArgumentException("KFMIOP map not found")
+        val mapName = args.str("map_name") ?: "KFMIOP"
+        val pair = engine.findMap(mapName)
+            ?: throw engine.mapNotFound(mapName)
         val (def, baseMap) = pair
         val ecuModule = engine.ecuModule
         ecuModule.workflow.kfmiopWriteBlockedReason(def)?.let { throw IllegalStateException(it) }
@@ -280,8 +281,9 @@ internal object AgentSharedCalibrators {
     }
 
     fun calcKfmirl(engine: MxTAgentEngine, args: JsonObject, apply: Boolean, dryRun: Boolean): JsonObject {
-        val irlPair = engine.findMap(args.str("map_name") ?: "KFMIRL")
-            ?: throw IllegalArgumentException("KFMIRL map not found")
+        val mapName = args.str("map_name") ?: "KFMIRL"
+        val irlPair = engine.findMap(mapName)
+            ?: throw engine.mapNotFound(mapName)
         val ecuModule = engine.ecuModule
         val rawKfmiopPair = engine.findMap("KFMIOP")
         val iopMap = if (args.bool("use_pending_kfmiop", default = true)) {
@@ -289,7 +291,9 @@ internal object AgentSharedCalibrators {
                 ?: rawKfmiopPair?.let { (def, map) -> ecuModule.physics.normalizeKfmiop(map, def) }
         } else {
             rawKfmiopPair?.let { (def, map) -> ecuModule.physics.normalizeKfmiop(map, def) }
-        } ?: throw IllegalArgumentException("KFMIOP map not found (run kfmiop first or ensure KFMIOP is in definitions)")
+        } ?: throw IllegalArgumentException(
+            "${engine.mapNotFound("KFMIOP").message} (run kfmiop first or ensure KFMIOP is in definitions)"
+        )
 
         val baseWorking = ecuModule.physics.normalizeKfmirl(irlPair.second, irlPair.first)
         val iopIsScalar = iopMap.xAxis.isEmpty() && iopMap.yAxis.isEmpty() &&
@@ -383,7 +387,7 @@ internal object AgentSharedCalibrators {
             } else {
                 listOfNotNull(engine.findMap(explicitMapName ?: defaultName))
             }
-        if (targets.isEmpty()) throw IllegalArgumentException("$defaultName map not found")
+        if (targets.isEmpty()) throw engine.mapNotFound(explicitMapName ?: defaultName)
         // The ECU fires from KFZW2 with the intake cam switched: it takes the same axes, and the knock logged on it.
         val switchedTiming = if (!isKfzwop && isCanonicalKfzwAlias && ecuModule.workflow.capabilities.hasCamSwitchedTiming) {
             CamTiming.switched(targets.first(), engine.mapList)
