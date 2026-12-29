@@ -315,6 +315,16 @@ data class VehicleDynoProfile(
 
     val usable: Boolean get() = unusableReason() == null
 
+    /** [preset]'s vehicle, keeping how this profile reads and corrects a log. */
+    fun withPreset(preset: VehicleDynoProfile): VehicleDynoProfile = preset.copy(
+        correctionStandard = correctionStandard,
+        speedSource = speedSource,
+        smoothingLevel = smoothingLevel,
+        showCrankEstimate = showCrankEstimate,
+        requireLoggedDataForSae = requireLoggedDataForSae,
+        useLoggedAtmosphere = useLoggedAtmosphere,
+    )
+
     companion object {
         const val KG_TO_LB = 2.20462262185
         const val LB_TO_KG = 1.0 / KG_TO_LB

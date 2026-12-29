@@ -3,6 +3,7 @@ package agent
 import data.model.EcuPlatform
 import data.project.CarDefinitions
 import data.project.ProjectStore
+import domain.model.logplotter.VehicleDynoProfile
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -154,5 +155,65 @@ class CarDynoProfileAgentTest {
             assertEquals(4210.0, engine.curbLb(), 0.1)
             assertEquals(before, carJson().readText())
         }
+    }
+
+    @Test
+    fun `naming a preset keeps the display settings`() {
+        val engine = opened()
+        ProjectStore(storeRoot).updateCar(carId) {
+            it.copy(setup = it.setup.copy(dynoProfile = VehicleDynoProfile.B5_S4.copy(showCrankEstimate = true, useLoggedAtmosphere = false)))
+        }
+        engine.ok("mxt_dyno") { put("speed_source", "LOGGED_SPEED"); put("smoothing_level", 6) }
+
+        engine.ok("mxt_dyno") { put("vehicle_preset", "RS3") }
+
+        val saved = savedProfile()!!
+        fun value(key: String) = saved.getValue(key).jsonPrimitive.content
+        assertEquals("LOGGED_SPEED", value("speedSource"))
+        assertEquals("6", value("smoothingLevel"))
+        assertEquals("true", value("showCrankEstimate"))
+        assertEquals("false", value("useLoggedAtmosphere"))
+        assertEquals("235/35R19", value("tireSizeSpec"))
+    }
+
+    @Test
+    fun `without a car, settings given with log_paths last for the session`() {
+        val engine = MxTAgentEngine(storeRoot = storeRoot).also { engines += it }
+        engine.ok("mxt_load_ecu") {
+            put("bin_path", File(dir, "stock.bin").absolutePath)
+            put("definition_path", File(dir, "defs.xdf").absolutePath)
+        }
+
+        engine.ok("mxt_dyno") {
+            put("log_paths", buildJsonArray { add(JsonPrimitive(csv.absolutePath)) })
+            put("curb_weight_lb", 4300.0)
+        }
+
+        assertEquals(4300.0, engine.curbLb(), 0.1)
+    }
+
+    @Test
+    fun `a call with a bad argument saves nothing`() {
+        val engine = opened()
+        val before = carJson().readText()
+
+        val result = engine.call("mxt_dyno") {
+            put("curb_weight_lb", 4300.0)
+            put("et_ranges", buildJsonArray { add(buildJsonObject { put("unit", "mph") }) })
+        }
+
+        assertFalse(result["ok"]!!.jsonPrimitive.boolean, "accepted: $result")
+        assertEquals(before, carJson().readText())
+    }
+
+    @Test
+    fun `a call that fails for lack of logs says what it saved`() {
+        val engine = MxTAgentEngine(storeRoot = storeRoot).also { engines += it }
+        engine.ok("mxt_project") { put("action", "open_car"); put("car_id", carId); put("load_logs", false) }
+        fun error(args: JsonObjectBuilder.() -> Unit) = engine.call("mxt_dyno", args).getValue("error").jsonPrimitive.content
+
+        assertFalse("saved" in error {})
+        assertTrue("settings were saved with the car" in error { put("curb_weight_lb", 4300.0) })
+        assertEquals(4300.0, savedCurbLb(), 0.1)
     }
 }

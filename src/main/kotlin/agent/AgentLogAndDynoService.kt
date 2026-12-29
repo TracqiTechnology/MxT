@@ -250,9 +250,6 @@ internal object AgentLogAndDynoService {
         engine.rereadCar()
         val before = engine.dynoProfile
         val profile = withDynoProfileArgs(before, args)
-        val keep = args.strList("log_paths").isEmpty() && args.bool("persist", default = true)
-        // Naming a preset is a choice to save even when the car already reads the same.
-        if (keep && (profile != before || presetNamed(args) != null)) engine.dynoProfile = profile
         applyCustomEtArgs(engine, args)
         applyPullFilterArgs(engine, args)
 
@@ -268,13 +265,27 @@ internal object AgentLogAndDynoService {
         } else {
             engine.loadedLogTables
         }
-        require(tables.isNotEmpty()) { "No logs loaded for Virtual Dyno. Load logs via mxt_logs or pass log_paths." }
+        val includeCurves = args.bool("include_curves", default = false)
+        val units = if (args.str("units")?.equals("metric", ignoreCase = true) == true) PlotterUnits.METRIC else PlotterUnits.IMPERIAL
+
+        // Saved only now that every argument has been read, so that a refused call changes nothing. Without a car
+        // there is nothing on disk to protect, and the session keeps what was given.
+        val hasCar = engine.activeCar() != null
+        val keep = !hasCar || (inlinePaths.isEmpty() && args.bool("persist", default = true))
+        // Naming a preset is a choice to save even when the car already reads the same.
+        val kept = keep && (profile != before || presetNamed(args) != null)
+        if (kept) engine.dynoProfile = profile
+        require(tables.isNotEmpty()) {
+            "No logs loaded for Virtual Dyno. Load logs via mxt_logs or pass log_paths." + when {
+                !kept -> ""
+                hasCar -> " The dyno settings were saved with the car."
+                else -> " The dyno settings are kept for this session."
+            }
+        }
 
         val pulls = tables.flatMap { t ->
             VirtualDynoCalculator.segmentAndAnalyzePulls(t, profile, engine.pullFilter, engine.etRanges)
         }
-        val includeCurves = args.bool("include_curves", default = false)
-        val units = if (args.str("units")?.equals("metric", ignoreCase = true) == true) PlotterUnits.METRIC else PlotterUnits.IMPERIAL
 
         return okObj {
             put("units", units.name)
@@ -500,13 +511,7 @@ internal object AgentLogAndDynoService {
     /** [before] with the profile arguments of one call; throws, giving the reason, when no car has the result. */
     private fun withDynoProfileArgs(before: VehicleDynoProfile, args: JsonObject): VehicleDynoProfile {
         var p = before
-        presetNamed(args)?.let { found ->
-            p = found.copy(
-                correctionStandard = before.correctionStandard,
-                requireLoggedDataForSae = before.requireLoggedDataForSae,
-                drivetrainLossPct = before.drivetrainLossPct,
-            )
-        }
+        presetNamed(args)?.let { p = before.withPreset(it) }
         args.dbl("curb_weight_lb")?.let { p = p.copy(curbWeightKg = it * VehicleDynoProfile.LB_TO_KG) }
         args.dbl("curb_weight_kg")?.let { p = p.copy(curbWeightKg = it) }
         args.dbl("occupant_lb")?.let { p = p.copy(occupantCargoKg = it * VehicleDynoProfile.LB_TO_KG) }

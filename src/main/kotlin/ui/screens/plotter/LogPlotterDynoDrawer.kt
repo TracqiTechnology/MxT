@@ -306,16 +306,7 @@ internal fun BoxScope.DynoSetupDrawer(
                                     text = { Text(preset.name, fontSize = 12.5.sp) },
                                     onClick = {
                                         focus.clearFocus()
-                                        onPresetChosen(
-                                            preset.copy(
-                                                correctionStandard = profile.correctionStandard,
-                                                speedSource = profile.speedSource,
-                                                smoothingLevel = profile.smoothingLevel,
-                                                showCrankEstimate = profile.showCrankEstimate,
-                                                requireLoggedDataForSae = profile.requireLoggedDataForSae,
-                                                useLoggedAtmosphere = profile.useLoggedAtmosphere,
-                                            )
-                                        )
+                                        onPresetChosen(profile.withPreset(preset))
                                         presetMenuOpen = false
                                     },
                                 )
