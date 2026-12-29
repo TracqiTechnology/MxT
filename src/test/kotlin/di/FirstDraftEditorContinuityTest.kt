@@ -148,8 +148,8 @@ class FirstDraftEditorContinuityTest {
         vm.setForceMultiSwitch(true)
         vm.addSwitchMap(assertNotNull(session.calibration.findMap(CalibrationMapSlot.KFZW)).first)
         vm.updateSwitchTargetMaxLoad("155")
-        val original = assertNotNull(vm.uiState.value.activeSwitchCalculated)
-        val edit = changed(original)
+        val original = assertNotNull(vm.uiState.value.activeSwitchOutput)
+        val edit = changed(original, amount = 0.75)
         vm.updateSwitchCalculated(edit)
         observe(edit.zAxis[0][0]) { vm.uiState.value.activeSwitchOutput?.zAxis?.get(0)?.get(0) }
     }
