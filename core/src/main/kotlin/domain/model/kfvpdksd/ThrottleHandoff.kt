@@ -89,10 +89,14 @@ object ThrottleHandoff {
         return writer.decodeRaw(definition.zAxis, counts.toLong())
     }
 
-    /** The cells of the lowest rpm row of [map] at or above PSPVDKUG: there the ECU's start functions are disturbed. */
-    fun lowestRowReaching(map: Map3d, limit: Double): Int {
-        val row = lowestRow(map.yAxis)
-        return map.zAxis.getOrNull(row)?.count { it >= limit - LIMIT_EPSILON } ?: 0
+    /** Whether [value] reaches [limit] once [definition] stores it: the count it lands on may lie above it. */
+    private fun reaches(definition: TableDefinition, value: Double, limit: Double, writer: BinWriteGateway): Boolean =
+        writer.storedValue(definition.zAxis, value) >= limit - LIMIT_EPSILON
+
+    /** The cells of the lowest rpm row of [map] stored at or above PSPVDKUG: there the ECU's start functions are disturbed. */
+    fun lowestRowReaching(definition: TableDefinition, map: Map3d, pspvdkug: Kfvpdksd.Companion.Pspvdkug, writer: BinWriteGateway): Int {
+        val limit = pspvdkugValue(definition, pspvdkug, writer)
+        return map.zAxis.getOrNull(lowestRow(map.yAxis))?.count { reaches(definition, it, limit, writer) } ?: 0
     }
 
     /** One map's suggestion and the rows kept from the file. */
@@ -129,7 +133,9 @@ object ThrottleHandoff {
         val z = Array(kept.size) { row ->
             when {
                 row != lowest -> kept[row]
-                row in keptRows -> Array(kept[row].size) { if (kept[row][it] >= limit - LIMIT_EPSILON) throttled else kept[row][it] }
+                row in keptRows -> Array(kept[row].size) {
+                    if (reaches(definition, kept[row][it], limit, writer)) throttled else kept[row][it]
+                }
                 else -> Array(kept[row].size) { throttled }
             }
         }
@@ -184,8 +190,13 @@ object ThrottleHandoff {
         val steadyHeld = steady?.let { held(log, it.second.yAxis, maxWgdcPercent) }
         val highest = (steadyHeld ?: primaryHeld).ratios.max()
 
-        fun axisOf(table: Pair<TableDefinition, Map3d>) =
-            snapAxis(table.first.xAxis, RescaleAxis.rescaleAxis(table.second.xAxis, highest))
+        fun axisOf(table: Pair<TableDefinition, Map3d>) = RescaleAxis.rescaleAxis(table.second.xAxis, highest)
+
+        // The cells are decided on the calculated breakpoints: the last one is the highest ratio held, and the count
+        // it is stored as may lie just above that.
+        fun snapped(table: Pair<TableDefinition, Map3d>, suggestion: Suggestion) = suggestion.map.let {
+            suggestion.copy(map = Map3d(snapAxis(table.first.xAxis, it.xAxis), it.yAxis, it.zAxis))
+        }
 
         val primaryAxis = axisOf(primary)
         var tipInRows: TipInRows? = null
@@ -203,7 +214,7 @@ object ThrottleHandoff {
                 pspvdkug, smoothRamp, writer,
             )
         }
-        return Maps(primaryMap, steadyMap, tipInRows)
+        return Maps(snapped(primary, primaryMap), steadyMap?.let { snapped(steady, it) }, tipInRows)
     }
 
     private const val LIMIT_EPSILON = 1e-9

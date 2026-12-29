@@ -182,7 +182,22 @@ class ThrottleHandoffTest {
         val limit = ThrottleHandoff.pspvdkugValue(pair.first, missing, writer)
         assertEquals(ratio(31130), limit)
         val typed = Map3d(pair.second.xAxis, pair.second.yAxis, arrayOf(arrayOf(t, ratio(31130), o, t), arrayOf(o, o, o, o), arrayOf(o, o, o, o)))
-        assertEquals(2, ThrottleHandoff.lowestRowReaching(typed, limit))
+        assertEquals(2, ThrottleHandoff.lowestRowReaching(pair.first, typed, missing, writer))
+    }
+
+    /** The writer stores the nearest count: 30801.6 lies below PSPVDKUG (30802) and is stored as PSPVDKUG. */
+    @Test
+    fun `a cell of the lowest row that is stored as PSPVDKUG counts as reaching it`() {
+        val nearest = FakeBinWriteGateway(WriteTarget.Refused("no car")).apply {
+            storedValueResolver = { _, value -> ratio(Math.rint(value * 32768).toInt()) }
+        }
+        val found = Kfvpdksd.Companion.Pspvdkug.Found(30802)
+        val pair = table("KFVPDKSD", 0x140, 3)
+        pair.second.zAxis[0] = arrayOf(30801.4 / 32768, 30801.6 / 32768, ratio(30801), ratio(30000))
+
+        assertEquals(1, ThrottleHandoff.lowestRowReaching(pair.first, pair.second, found, nearest))
+        val suggestion = ThrottleHandoff.suggest(pair, pair.second.xAxis, arrayOf(0.0, 1.5, 1.7), listOf(0), found, false, nearest)
+        assertContentEquals(arrayOf(30801.4 / 32768, ratio(30801), ratio(30801), ratio(30000)), suggestion.map.zAxis[0])
     }
 
     @Test

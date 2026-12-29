@@ -594,7 +594,7 @@ class KfvpdksdViewModel(
                 siblingPair?.first?.let { def -> effectiveSteadyMap?.let { def to it } },
             )
             pairs.sumOf { (def, map) ->
-                ThrottleHandoff.lowestRowReaching(map, ThrottleHandoff.pspvdkugValue(def, effectivePspvdkug, session.binWriter))
+                ThrottleHandoff.lowestRowReaching(def, map, effectivePspvdkug, session.binWriter)
             }
         }
 
