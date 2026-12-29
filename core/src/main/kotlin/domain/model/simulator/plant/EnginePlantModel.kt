@@ -69,6 +69,9 @@ data class TurboPlantModel(
     /** True when logged WGDC stays ~0%/constant under boost (external/manual boost controller or spring-only). */
     val isExternalBoostControl: Boolean = false
 ) {
+    /** The duty-to-boost curve measured on the car, by engine speed, with the duties and rows it rests on. */
+    val wastegate: List<WastegateRow> get() = dynamics.wastegate
+
     /** Absolute pressure before the throttle [dtSec] after [absMbar]; [flowShare] as in [TurboDynamics.next]. */
     fun nextAbsPressure(absMbar: Double, rpm: Double, wgdcPct: Double, baroMbar: Double, iatC: Double, dtSec: Double, flowShare: Double = 1.0): Double =
         baroMbar + dynamics.next(absMbar - baroMbar, rpm, wgdcPct, baroMbar, iatC, dtSec, flowShare)

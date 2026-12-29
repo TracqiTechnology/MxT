@@ -100,6 +100,7 @@ enum class SimulatorInput(
     EXHAUST_TEMPERATURE("exhaust temperature", setOf(LAMBDA), absentNote = "estimated from load and speed"),
     // Of the engine half: listed where the logs could not give it.
     INTAKE_TEMPERATURE_RISE("intake temperature rise", PRESSURES, absentNote = "constant through the pull"),
+    WASTEGATE_CURVE("wastegate curve", CONTROL, absentNote = "linear in duty"),
 
     // Ignition
     KFZW("KFZW", TIMING, "${D.KFZW_DEG}°", presentIn = { it.kfzw != null }),

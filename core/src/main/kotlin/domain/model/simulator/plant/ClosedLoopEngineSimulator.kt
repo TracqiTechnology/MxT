@@ -279,7 +279,8 @@ object ClosedLoopEngineSimulator {
 
     /** What the engine half stands in for where the logs could not give it. */
     private fun estimatedOfTheEngine(plant: EnginePlantModel): List<CoverageEntry> = listOfNotNull(
-        SimulatorInput.INTAKE_TEMPERATURE_RISE.takeIf { plant.intakeRise == null }
+        SimulatorInput.INTAKE_TEMPERATURE_RISE.takeIf { plant.intakeRise == null },
+        SimulatorInput.WASTEGATE_CURVE.takeIf { plant.turbo.wastegate.isEmpty() }
     ).map { CoverageEntry(it.boschName, CoverageSource.NotModelled(it.absentNote), it.figures) }
 
     private fun simulatedEcu(calibration: EcuCalibrationSnapshot): SimulatedEcu =
