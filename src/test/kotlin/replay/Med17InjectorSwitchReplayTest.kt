@@ -33,8 +33,8 @@ import kotlin.time.Duration.Companion.minutes
  * - PFI Share writes all 40 tables (20 warm + 20 avg temp, avg raised only) by default.
  *
  * Hand values (0.7135 g/cc E0, 0.785 g/cc E100 typed):
- *   290 cc/min:    E0 12143.70 -> 12143, E100 18028.47 -> 18028
- *   1615.5 cc/min: E0  2179.93 ->  2179, E100  3236.31 ->  3236
+ *   290 cc/min:    E0 12143.70 -> 12144, E100 18028.11 -> 18028
+ *   1615.5 cc/min: E0  2179.93 ->  2180, E100  3236.24 ->  3236
  */
 @Tag("replay")
 @RequiresPrivateTestData
@@ -47,7 +47,7 @@ class Med17InjectorSwitchReplayTest {
         showInjectorsView("port")
         typeInjectorField("med17-injector-flow", "290")
         writeInjectorBand("KRKATE_PFI × 20")
-        Med17Injectors.assertAllSwitchesWritten(stock, open.bytes(), Med17Injectors.PORT, e0 = 12143, e100 = 18028)
+        Med17Injectors.assertAllSwitchesWritten(stock, open.bytes(), Med17Injectors.PORT, e0 = 12144, e100 = 18028)
     }
 
     @Test
@@ -55,7 +55,7 @@ class Med17InjectorSwitchReplayTest {
         val stock = open.bytes()
         typeInjectorField("med17-injector-flow", "1615.5")
         writeInjectorBand("KRKATE × 20")
-        Med17Injectors.assertAllSwitchesWritten(stock, open.bytes(), Med17Injectors.DIRECT, e0 = 2179, e100 = 3236)
+        Med17Injectors.assertAllSwitchesWritten(stock, open.bytes(), Med17Injectors.DIRECT, e0 = 2180, e100 = 3236)
     }
 
     @Test

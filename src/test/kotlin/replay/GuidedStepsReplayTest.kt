@@ -93,7 +93,7 @@ class GuidedStepsReplayTest {
                 capture("me7-ready-dark")
                 write(band, hasText("Yes") and hasClickAction()) {
                     val address = definition.zAxis.address
-                    assertEquals(555, u16(it, address))
+                    assertEquals(556, u16(it, address))
                 }
                 dot("fueling-tab-krkte", written)
                 follow(MAF, "MLHFM")
@@ -227,20 +227,16 @@ class GuidedStepsReplayTest {
             val (definition, _) = requireNotNull(selectedMap(CalibrationMapSlot.KRKTE))
             follow(INJECTORS, "KRKTE")
             write("krkte-write-band", hasText("Yes") and hasClickAction()) {
-                assertEquals(555, u16(it, definition.zAxis.address))
+                assertEquals(556, u16(it, definition.zAxis.address))
             }
         }
 
         private fun SkikoComposeUiTest.writeManualTorqueTarget() {
-            // KFMIOP's torque target is supplied by the tuner, so this stop is opened directly.
+            // The configured sensor already has a torque proposal, even before its transfer line is written.
             val group = requireNotNull(EcuModules.forPlatform(EcuPlatform.ME7).workflow.groupOf(TORQUE_TIMING))
             val rail = "rail-sub-${group.label}"
             val step = "step-$TORQUE_TIMING"
-            val noStatus = SemanticsMatcher.keyNotDefined(SemanticsProperties.StateDescription)
-            awaitScan()
-            onNodeWithTag(rail).assert(noStatus).performClick()
-            onNodeWithTag(step).assert(noStatus).performClick()
-            onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("3000")
+            follow(TORQUE_TIMING, "KFMIOP")
             onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("2500")
             editCell("kfmiop-output-y_cell_0_15", "7000")
             write("torque-timing-write-band", hasTestTag("write-confirm-yes")) { bytes ->

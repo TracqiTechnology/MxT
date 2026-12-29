@@ -110,8 +110,8 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
         // Step 1: 440 cc/min -> raw 7563 = 0x1D8B -> decoded 0.078781 ms/%
         // Step 2a: Dual Injection Port 440 -> 880 cc/min (x0.5) on top of Step 1 -> raw 3781 = 0x0EC5 -> 0.039385 ms/%
         // Step 2b: Dual Injection Direct 380 -> 570 cc/min (x2/3) on stock 3087 -> raw 2058 = 0x080A -> 0.021437 ms/%
-        val PFI_440_BYTES = listOf(0x8B, 0x1D)
-        val PFI_880_BYTES = listOf(0xC5, 0x0E)
+        val PFI_440_BYTES = listOf(0x8C, 0x1D)
+        val PFI_880_BYTES = listOf(0xC6, 0x0E)
         val GDI_1615_BYTES = listOf(0x0C, 0x08)
 
         // Step 4: PLSOL FR curve at log WOT means 1002.4 / 30.2 / 0.1045 / 336.1
@@ -124,18 +124,18 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
         const val KFLDIMX_BYTES = 16 * 8 * 2
         const val KFLDIMX_X = 0x4EBBC
         const val KFLDIMX_X_BYTES = 8 * 2
-        val LDRPID_NEW_IMX_X = listOf(0, 3291, 6582, 9874, 13165, 16457, 19748, 23040)
+        val LDRPID_NEW_IMX_X = listOf(0, 3291, 6583, 9874, 13166, 16457, 19749, 23040)
 
         // Step 10: Optimizer KFLDIMX cells computed ON TOP OF LDRPID's new KFLDIMX x-axis (8% overhead)
         // Independently derived by src/test/resources/e2e/derive_med17_full_e2e.py
         val CHAINED_OPT_IMX_CELLS = mapOf(
             (7 to 7) to 8669,
-            (8 to 7) to 11553,
+            (8 to 7) to 11554,
             (9 to 7) to 11249,
-            (10 to 7) to 11579,
+            (10 to 7) to 11580,
             (11 to 7) to 20000,
             (12 to 7) to 20000,
-            (13 to 7) to 19988,
+            (13 to 7) to 19989,
             (14 to 7) to 20000,
             (15 to 7) to 20000,
         )
@@ -276,12 +276,12 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
                 assertTrue(text("draft-banner-summary").startsWith("Rev. 1 DRAFT from Rev. 0"))
                 assertTrue(r1.isFile && r1.canWrite(), "R1 draft BIN must be writable")
                 assertContentEquals(stockBytes, beforeStep1)
-                // KRKATE = 1.2929 x 0.496 / (100 x 1.6667e-5 x AFR x cc/min x density) x 96000, whole part stored,
-                // as InjectionW7 derives the words: gasoline 440 = 7563.86 -> 7563, ethanol (9.0 / 0.785) 11882.
+                // KRKATE = 1.2929 x 0.496 / (100 x 1.6667e-5 x AFR x cc/min x density) x 96000, nearest count stored,
+                // as InjectionW7 derives the words: gasoline 440 = 7563.86 -> 7564, ethanol (9.0 / 0.785) 11882.
                 val afterStep1 = r1.readBytes()
                 assertEquals(PFI_440_BYTES, InjectionW7.bytes(afterStep1, Med17Injectors.PORT.gasoline(0), 2), "Step 1 KRKTE_PFI switch 0 bytes")
-                Med17Injectors.assertAllSwitchesWritten(beforeStep1, afterStep1, Med17Injectors.PORT, 7563, 11882)
-                awaitBefore(port, "0.078781")
+                Med17Injectors.assertAllSwitchesWritten(beforeStep1, afterStep1, Med17Injectors.PORT, 7564, 11882)
+                awaitBefore(port, "0.078792")
 
                 // ── STEP 2: a bigger port injector, a bigger direct injector, then PFI Share's on-time ──
                 // Step 2a: 440 -> 880 cc/min: half of step 1's gasoline value, 3781.93 -> 3781; ethanol 5941.
@@ -291,8 +291,8 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
                 writeInjectorBand("KRKATE_PFI × 20")
                 val afterStep2a = r1.readBytes()
                 assertEquals(PFI_880_BYTES, InjectionW7.bytes(afterStep2a, Med17Injectors.PORT.gasoline(0), 2), "Step 2a KRKATE_PFI 880cc switch 0 bytes")
-                Med17Injectors.assertAllSwitchesWritten(beforeStep2a, afterStep2a, Med17Injectors.PORT, 3781, 5941)
-                awaitBefore(port, "0.039385")
+                Med17Injectors.assertAllSwitchesWritten(beforeStep2a, afterStep2a, Med17Injectors.PORT, 3782, 5941)
+                awaitBefore(port, "0.039396")
 
                 // Step 2b: 1615.5 cc/min direct injectors at 100 bar: gasoline 2060.05 -> 2060, ethanol 3236.
                 showInjectorsView("direct")
@@ -484,11 +484,11 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
                 editCell("kfzw-input-x_cell_0_15", "475")
                 editCell("kfzw-output-y_cell_0_19", "9000")
                 clickPageWrite()
-                assertEquals(TunerSession404e.SHARERS_404E.sorted(), listedSharers().sorted(), "Step 8 KFZW sharers")
+                TunerSession404e.assertKfzwSharers(variant, xdfSrc, beforeZw, listedSharers())
                 confirm("Write anyway")
                 assertTrue(pageStatus().contains("Written successfully"))
                 val afterZw = r1.readBytes()
-                assertImage("Step 8 KFZW write", TunerSession404e.kfzwWritten(variant, expected404, beforeZw), afterZw)
+                assertImage("Step 8 KFZW write", TunerSession404e.kfzwWritten(variant, expected404, beforeZw, xdfSrc), afterZw)
                 awaitMapParsed {
                     val zw = projectFixture!!.findMap(CalibrationMapSlot.KFZW)?.second
                     zw != null && abs(zw.xAxis[15] - 474.98) < 0.1 && abs(zw.yAxis[19] - 9000.0) < 0.5
@@ -664,7 +664,7 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
             writeGdi.assertIsEnabled()
             typeInjectorField("med17-injector-flow", "1615.5")
             showInjectorsView("port")
-            waitUntil(timeoutMillis = WAIT_MS) { writeBandBefore("med17-port-write-band").firstOrNull() == "0.039385" }
+            waitUntil(timeoutMillis = WAIT_MS) { writeBandBefore("med17-port-write-band").firstOrNull() == "0.039396" }
             val writePfi = onNode(hasText("Write KRKATE_PFI × 20 to Rev. 2") and hasClickAction())
             typeInjectorField("med17-injector-flow", "900")
             writePfi.assertIsEnabled()
@@ -791,11 +791,11 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
             editCell("kfzw-input-x_cell_0_15", "475")
             editCell("kfzw-output-y_cell_0_19", "9000")
             clickPageWrite()
-            assertEquals(variant.sharersSha, sha256(listedSharers().sorted().joinToString("\n").toByteArray()), "$pairLabel KFZW sharers")
+            TunerSession404e.assertKfzwSharers(variant, PrivateTestData.file(pair.xdfPath), beforeZw, listedSharers())
             confirm("Write anyway")
             assertTrue(pageStatus().contains("Written successfully"))
             val afterZw = r1.readBytes()
-            assertImage("$pairLabel KFZW write", TunerSession404e.kfzwWritten(variant, expected, beforeZw), afterZw)
+            assertImage("$pairLabel KFZW write", TunerSession404e.kfzwWritten(variant, expected, beforeZw, PrivateTestData.file(pair.xdfPath)), afterZw)
 
             // 2. KFLMIOP 5200/5200 + RPM 9000
             openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIOP")

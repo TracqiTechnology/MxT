@@ -108,22 +108,21 @@ class AxisRescalerIntoKfzwSessionTest {
      * Map min is -13.5 (0xEE), max 42.75 (0x39).
      *
      * Row 15 at y=9000: ratio = (9000-6520)/(6520-6000) = 2480/520 = 4.769230...; value = row15 + (row15-row14)*ratio,
-     * bounded to [-13.5, 42.75]; the copy rounds to two decimals. The write stores the count below a value that lies
-     * between two steps (BinWriter truncates; pinned by BinWriterRoundTripRulesTest "values between two steps still truncate"),
+     * bounded to [-13.5, 42.75]; the copy rounds to two decimals. The write rounds to the nearest count (#452),
      * the exact multiples of 0.75 are stored as they are:
      *   col  row15-row14   unbounded   bounded   copied   copied/0.75         count  byte
      *    0    0            41.25       41.25     41.25    55                  55     37
      *    1    0            41.25       41.25     41.25    55                  55     37
      *    2    0.75         43.327      42.75     42.75    57                  57     39
      *    3    0            36.75       36.75     36.75    49                  49     31
-     *    4    1.5          40.904      40.904    40.9     54.53               54     36
+     *    4    1.5          40.904      40.904    40.9     54.53               55     37
      *    5    3            46.558      42.75     42.75    57                  57     39
      *    6    3            42.058      42.058    42.06    56.08               56     38
      *    7    5.25         49.038      42.75     42.75    57                  57     39
      *    8    2.25         29.481      29.481    29.48    39.31               39     27
      *    9    2.25         24.981      24.981    24.98    33.31               33     21
-     *   10    0.75          5.827       5.827     5.83     7.77                7     07
-     *   11    3.75         16.385      16.385    16.38    21.84               21     15
+     *   10    0.75          5.827       5.827     5.83     7.77                8     08
+     *   11    3.75         16.385      16.385    16.38    21.84               22     16
      * rpm axis element 15 = 9000/40 = 225 = 0xE1 at 0x100C2 + 15 = 0x100D1.
      * Cells beyond the stock rpm range in one row: 12 (status "12 extrapolated").
      */
@@ -132,11 +131,11 @@ class AxisRescalerIntoKfzwSessionTest {
         val x = ME7.x.decode(pre)
         val y = ME7.y.decode(pre).also { it[15] = 9000.0 }
         // #442: KFZW shows the step-quantized value the file will hold (count * 0.75 from the table above).
-        val row15 = listOf("41.25", "41.25", "42.75", "36.75", "40.5", "42.75", "42", "42.75", "29.25", "24.75", "5.25", "15.75")
+        val row15 = listOf("41.25", "41.25", "42.75", "36.75", "41.25", "42.75", "42", "42.75", "29.25", "24.75", "6", "16.5")
         val shown = List(16) { r -> if (r == 15) row15 else z[r].map(::table) }
         val after = pre.copyOf()
         after[0x100D1] = 0xE1.toByte()
-        hex(0x37, 0x37, 0x39, 0x31, 0x36, 0x39, 0x38, 0x39, 0x27, 0x21, 0x07, 0x15).copyInto(after, 0x11D26)
+        hex(0x37, 0x37, 0x39, 0x31, 0x37, 0x39, 0x38, 0x39, 0x27, 0x21, 0x08, 0x16).copyInto(after, 0x11D26)
         // Pull cell [15][7] from 42.75 to 41.25: raw 57 -> 55, byte 0x39 -> 0x37 at 0x11D26 + 7 = 0x11D2D.
         return Scenario(
             "ME7-A rpm to 9000, extrapolate", x, y, true, "12 extrapolated", shown, after,
@@ -154,8 +153,8 @@ class AxisRescalerIntoKfzwSessionTest {
      *   - column 15 (475) is beyond the stock load range: each row keeps its own stock column 15;
      *   - beyond-range cells: 20 + 16 - 1 = 35.
      * Disk: z row 18 := the pre-write bytes of row 19 (so are the other rows' column 15, unchanged);
-     * load[15] = 475 / 0.0234375 = 20266.67, a value between two steps: the writer keeps the count below (see ME7-A) = 20266 = 0x4F2A,
-     * little endian `2a 4f` (reads back as 474.98);
+     * load[15] = 475 / 0.0234375 = 20266.67, rounded to nearest count (#452) = 20267 = 0x4F2B,
+     * little endian `2b 4f` (reads back as 475.01);
      * rpm[18] = 7000 / 0.25 = 28000 = 0x6D60 `60 6d`, rpm[19] = 9000 / 0.25 = 36000 = 0x8CA0 `a0 8c`.
      * Load [0..14] must read back to the same raw word after going through the two-decimal copy
      * (shown 10.01 for 427 * 0.0234375 = 10.0078; error 0.0022 / 0.0234 < 0.5 count).
@@ -169,19 +168,21 @@ class AxisRescalerIntoKfzwSessionTest {
      * (z, 20 x 16 signed bytes, row-major, rpm on y) takes the same bytes as KFZW: row 18 := its row 19.
      * ME7-A moves only the last rpm breakpoint outward, so there every sharer keeps its bytes.
      */
-    private fun med17(pre: ByteArray, rpmSharers: List<Int>): Scenario {
+    private fun med17(pre: ByteArray, definition: File): Scenario {
         val z = MED17.z(pre)
         val x = MED17.x.decode(pre).also { it[15] = 475.0 }
         val y = MED17.y.decode(pre).also { it[18] = 7000.0; it[19] = 9000.0 }
         val shown = List(20) { r -> (if (r >= 18) z[19] else z[r]).map(::table) }
         val after = pre.copyOf()
         pre.copyOfRange(MED17.zAt + 19 * 16, MED17.zAt + 20 * 16).copyInto(after, MED17.zAt + 18 * 16)
-        for (z in rpmSharers) pre.copyOfRange(z + 19 * 16, z + 20 * 16).copyInto(after, z + 18 * 16)
-        hex(0x2A, 0x4F).copyInto(after, MED17.x.at + 15 * 2)
+        hex(0x2B, 0x4F).copyInto(after, MED17.x.at + 15 * 2)
         hex(0x60, 0x6D).copyInto(after, MED17.y.at + 18 * 2)
         hex(0xA0, 0x8C).copyInto(after, MED17.y.at + 19 * 2)
         // Pull cell [0][0] by 1.5 degrees: -2 raw counts at the first z byte (0.75 per count).
         val raw00 = MED17.zRaw(pre, 0, 0)
+        val raw = RawXdf(definition)
+        val main = raw.tables.first { it.z.address == MED17.zAt }
+        withKfzwFollowers(raw, main, pre, after, requestedLoad = 475.0)
         return Scenario(
             "MED17-A load to 475, rpm to 7000/9000, clamp", x, y, false, "35 clamped", shown, after,
             listOf("Ignition special valve lift", "Ignition closed charge flap"),
@@ -189,15 +190,18 @@ class AxisRescalerIntoKfzwSessionTest {
         )
     }
 
-    private fun scenarioOf(layout: Layout, pre: ByteArray, s: ReplaySession) =
-        if (layout === ME7) me7(pre) else med17(pre, rpmSharersOf(s))
+    private fun scenarioOf(layout: Layout, pre: ByteArray, s: ReplaySession): Scenario {
+        if (layout === ME7) return me7(pre)
+        assertRpmSharers(s)
+        return med17(pre, s.xdfFile)
+    }
 
     /**
      * #136: the z storage of every other map whose y (rpm) axis is KFZW's rpm storage (404E_normal.xdf: 68
      * consumer maps link their y axis to a 'y nmot_w(1/min)' view at 0x9D9892, each 20 x 16 signed 8-bit
      * row-major `X*0.75`; minus this KFZW, 67). The views themselves (z on the axis storage) are not maps.
      */
-    private fun rpmSharersOf(s: ReplaySession): List<Int> {
+    private fun assertRpmSharers(s: ReplaySession) {
         val rpm = MED17.y
         val sharers = s.definitions.filter { def ->
             def.yAxis?.let { it.address == rpm.at && it.indexCount == rpm.count && it.sizeBits == rpm.width * 8 } == true &&
@@ -212,7 +216,6 @@ class AxisRescalerIntoKfzwSessionTest {
             )
         }
         assertEquals(67, sharers.size, "maps sharing KFZW's rpm storage: ${sharers.map { it.tableName }}")
-        return sharers.map { it.zAxis.address }
     }
 
     /**

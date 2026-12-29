@@ -57,15 +57,15 @@ def main():
     # 440 cc/min @ 0.755 g/cc, Vhzyl = 2.48 / 5 = 0.496 dm^3, Lst = 14.7
     krk_fr_440 = (1.293 * 0.496) / (100.0 * (1.0 / 60000.0) * 14.7 * 440.0 * 0.755)
     krk_app_440 = (1.2929 * 0.496) / (100.0 * 1.6667e-5 * 14.7 * 440.0 * 0.755)
-    pfi_440_raw = math.trunc(krk_app_440 * 96000.0)
+    pfi_440_raw = round(krk_app_440 * 96000.0)
     pfi_440_decoded = pfi_440_raw / 96000.0
     # Dual Injection Port tab: scale 440 -> 880 cc/min (factor = 0.5) on top of written pfi_440_decoded!
     pfi_880_val = pfi_440_decoded * 0.5
-    pfi_880_raw = math.trunc(pfi_880_val * 96000.0)
+    pfi_880_raw = round(pfi_880_val * 96000.0)
     # Dual Injection Direct tab: scale stock 380 -> 570 cc/min (factor = 2/3)
     stock = STOCK_BIN.read_bytes()
     gdi_stock_raw = u16(stock, 0x51A7A)
-    gdi_570_raw = math.trunc((gdi_stock_raw / 96000.0) * (380.0 / 570.0) * 96000.0)
+    gdi_570_raw = round((gdi_stock_raw / 96000.0) * (380.0 / 570.0) * 96000.0)
     print(f"[Step 1] KRKATE_PFI 440cc: FR={krk_fr_440:.6f}, raw={pfi_440_raw} (0x{pfi_440_raw:04X}) = {pfi_440_decoded:.6f}")
     print(f"[Step 2a] KRKTE_PFI 440->880cc: val={pfi_880_val:.6f}, raw={pfi_880_raw} (0x{pfi_880_raw:04X}) = {pfi_880_raw/96000.0:.6f}")
     print(f"[Step 2b] KRKTE_GDI 380->570cc: stock={gdi_stock_raw} -> raw={gdi_570_raw} (0x{gdi_570_raw:04X}) = {gdi_570_raw/96000.0:.6f}")
@@ -107,7 +107,7 @@ def main():
     # After LDRPID writes KFLDIMX (with edits (10,4)="7.25", (10,5)="8.7"), 404E KFLDIMX x-axis @ 0x4EBBC holds:
     #   [0, 3291, 6582, 9874, 13165, 16457, 19748, 23040] * 0.0390625 hPa
     imx_y = [u16(stock, 0x520F0 + 2 * i) * 0.25 for i in range(16)]
-    ldrpid_imx_x_words = [0, 3291, 6582, 9874, 13165, 16457, 19748, 23040]
+    ldrpid_imx_x_words = [0, 3291, 6583, 9874, 13166, 16457, 19749, 23040]
     ldrpid_imx_x = [w * 0.0390625 for w in ldrpid_imx_x_words]
 
     wot_rows = []
@@ -146,7 +146,7 @@ def main():
     for (ri, ci), duties in sorted(cell_duties.items()):
         mx = max(duties)
         mn = sum(duties) / len(duties)
-        w8 = math.trunc(min(100.0, mx * 1.08) / 0.005)
+        w8 = round(min(100.0, mx * 1.08) / 0.005)
         print(f"  ({ri:2d},{ci}) rpm={imx_y[ri]:4.0f} x={ldrpid_imx_x[ci]:6.2f} hPa n={len(duties):2d} max={mx:6.2f} mean={mn:6.2f} raw8={w8}")
 
 

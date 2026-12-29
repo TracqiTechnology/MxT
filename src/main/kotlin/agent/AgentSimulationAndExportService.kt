@@ -46,6 +46,8 @@ internal object AgentSimulationAndExportService {
                 }
                 val baseBin = args.str("base_bin")?.let { File(it) } ?: engine.baseBinFile ?: engine.activeBinFile!!
                 val candBin = args.str("candidate_bin")?.let { File(it) } ?: engine.writableDraftBin() ?: engine.activeBinFile!!
+                engine.rereadCar()
+                val dynoProfile = engine.dynoProfile
                 val selectedMaps = engine.activeCar()?.setup?.maps.orEmpty()
                 val mapSwitch = args.str("map_switch") ?: "Gasoline 0"
                 val baseSnap = EcuCalibrationSnapshot.fromBin(
@@ -67,14 +69,14 @@ internal object AgentSimulationAndExportService {
                 val plantCacheKey = buildString {
                     append(baseBin.canonicalPath).append('|').append(baseBin.lastModified()).append('|').append(baseBin.length())
                     append('|').append(engine.platform.name).append('|').append(engine.hack5120Of(baseBin)).append('|').append(mapSwitch)
-                    append('|').append(engine.dynoProfile.hashCode())
+                    append('|').append(dynoProfile.hashCode())
                     for (lf in engine.loadedLogFiles + engine.loadedAfrFiles) {
                         append(';').append(lf.canonicalPath).append(':').append(lf.lastModified()).append(':').append(lf.length())
                         append(':').append(engine.hack5120Of(lf))
                     }
                 }
                 val plant = engine.cachedPlant?.takeIf { engine.cachedPlantKey == plantCacheKey }
-                    ?: EnginePlantCalibrator.calibrate(samples, baseSnap, dynoProfile = engine.dynoProfile).also {
+                    ?: EnginePlantCalibrator.calibrate(samples, baseSnap, dynoProfile = dynoProfile).also {
                         engine.cachedPlant = it
                         engine.cachedPlantKey = plantCacheKey
                     }
@@ -264,6 +266,7 @@ internal object AgentSimulationAndExportService {
             }
 
             "dyno_csv" -> {
+                engine.rereadCar()
                 val pulls = engine.loadedLogTables.flatMap { t ->
                     VirtualDynoCalculator.segmentAndAnalyzePulls(t, engine.dynoProfile, engine.pullFilter, engine.etRanges)
                 }

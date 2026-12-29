@@ -88,15 +88,63 @@ class BinWriterRoundTripRulesTest {
     }
 
     @Test
-    fun `values between two steps still truncate`() {
-        val def = TableDefinition(
+    fun `values between two steps round to the nearest count`() {
+        // Positive ignition angle: 10.4° at 0.75°/count = 13.867 counts -> 14 (10.5°), not 13 (9.75°).
+        // Negative ignition angle: -3.4° at 0.75°/count = -4.533 counts -> -5 (-3.75°), not -4 (-3.0°).
+        val timingDef = TableDefinition(
+            "KFZW", "", null, null,
+            AxisDefinition("z", 1, 0x10, 0, 8, 1, 2, "deg", "0.75 * X", "X", emptyList(), lsbFirst = false)
+        )
+        val timingFile = tempBin(ByteArray(0x20))
+        BinWriter.write(timingFile, timingDef, Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(10.4, -3.4))))
+        val timingBytes = timingFile.readBytes()
+        assertEquals(14, timingBytes[0x10].toInt(), "10.4° must round to raw 14 (10.5°)")
+        assertEquals(-5, timingBytes[0x11].toInt(), "-3.4° must round to raw -5 (-3.75°), not advance to -4")
+        val timingRead = read(timingFile, timingDef)
+        assertEquals(10.5, timingRead.zAxis[0][0], 1e-9)
+        assertEquals(-3.75, timingRead.zAxis[0][1], 1e-9)
+
+        // Lambda target: 0.856 at 1/128 per count = 109.568 counts -> 110; 0.855 = 109.44 -> 109.
+        val lambdaDef = TableDefinition(
+            "LAMFA", "", null, null,
+            AxisDefinition("z", 0, 0x10, 0, 8, 1, 2, "lambda", "X / 128", "X", emptyList(), lsbFirst = false)
+        )
+        val lambdaFile = tempBin(ByteArray(0x20))
+        BinWriter.write(lambdaFile, lambdaDef, Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(0.856, 0.855))))
+        val lambdaBytes = lambdaFile.readBytes()
+        assertEquals(110, lambdaBytes[0x10].toInt() and 0xFF, "0.856 lambda must round to raw 110")
+        assertEquals(109, lambdaBytes[0x11].toInt() and 0xFF, "0.855 lambda must round to raw 109")
+
+        // Offset equation: (100 - 40) * 0.75 + 0.5 = 45.5 -> inverse 100.667 -> rounds to 101.
+        val offsetDef = TableDefinition(
             "fractional", "", null, null,
             AxisDefinition("z", 0, 0x10, 0, 16, 1, 1, "", "(X-40)*0.75", "X", emptyList(), lsbFirst = true)
         )
+        val offsetFile = tempBin(ByteArray(0x20))
+        BinWriter.write(offsetFile, offsetDef, Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf((100 - 40) * 0.75 + 0.5))))
+        val raw = ByteBuffer.wrap(offsetFile.readBytes()).order(ByteOrder.LITTLE_ENDIAN).getShort(0x10).toInt()
+        assertEquals(101, raw)
+    }
+
+    @Test
+    fun `out of range values near storage bounds are still refused while in-range values round to the bound`() {
+        val def = TableDefinition(
+            "u8", "", null, null,
+            AxisDefinition("z", 0, 0x10, 0, 8, 1, 1, "", "X", "X", emptyList(), lsbFirst = false)
+        )
         val file = tempBin(ByteArray(0x20))
-        BinWriter.write(file, def, Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf((100 - 40) * 0.75 + 0.5))))
-        val raw = ByteBuffer.wrap(file.readBytes()).order(ByteOrder.LITTLE_ENDIAN).getShort(0x10).toInt()
-        assertEquals(100, raw)
+
+        // 254.6 is inside [0, 255] and rounds to 255.
+        BinWriter.write(file, def, Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(254.6))))
+        assertEquals(255, file.readBytes()[0x10].toInt() and 0xFF)
+
+        // 255.4 and -0.4 are outside [0, 255] and must be refused, not rounded to 255 or 0.
+        assertFailsWith<IllegalArgumentException> {
+            BinWriter.write(file, def, Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(255.4))))
+        }
+        assertFailsWith<IllegalArgumentException> {
+            BinWriter.write(file, def, Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(-0.4))))
+        }
     }
 
     // ── 2. Native axes that don't strictly increase ─────────────────────

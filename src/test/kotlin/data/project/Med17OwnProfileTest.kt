@@ -64,6 +64,22 @@ class Med17OwnProfileTest {
             assertEquals(null, controller.applyProfileForCar(id, profile, emptyList()))
         }
 
+        fun bundled(marker: String): ConfigurationProfile =
+            controller.defaultProfiles.value.single {
+                it.ecuPlatform == EcuPlatform.MED17.name && it.name.contains(marker)
+            }
+
+        fun newBundledCar(name: String, profile: ConfigurationProfile): Car {
+            val bin = File(dir, "$name.bin").apply { writeBytes(ByteArray(4096)) }
+            return controller.createCar(
+                customerId = customer, name = name, family = EcuPlatform.MED17, stockBin = bin,
+                definitions = CarDefinitions(), profileName = profile.name, partNumber = null,
+                profileSource = Car.BUNDLED_PROFILE,
+            ).also { controller.openCar(it.id) }
+        }
+
+        fun directFlow(id: String): Double = settings(id) { it.loadDualInjectionSettings().directInjectorFlowRateCcMin }
+
         override fun close() = controller.close()
     }
 
@@ -230,6 +246,142 @@ class Med17OwnProfileTest {
 
             assertEquals(4.0 to 8, bench.engine(car.id).let { it.displacement to it.numCylinders })
             assertFalse(bench.hardware(car.id).displacementUnset || bench.hardware(car.id).cylindersUnset)
+        }
+    }
+
+    @Test
+    fun `new DNWA car keeps hardware empty and picking bundled DAZA brings 1077 while DAZA to DNWA brings 1333`(@TempDir dir: File) {
+        Bench(dir).use { bench ->
+            val dnwa = bench.bundled("DNWA")
+            val daza = bench.bundled("DAZA")
+
+            val dnwaCar = bench.newBundledCar("DNWA then DAZA", dnwa)
+            assertNull(bench.hardware(dnwaCar.id).directCcMinAt100Bar, "bundled profile must not be recorded as fitted hardware")
+            assertEquals(1333.0, bench.directFlow(dnwaCar.id))
+
+            bench.pick(dnwaCar.id, daza)
+            assertNull(bench.hardware(dnwaCar.id).directCcMinAt100Bar)
+            assertEquals(1077.0, bench.directFlow(dnwaCar.id))
+
+            val dazaCar = bench.newBundledCar("DAZA then DNWA", daza)
+            assertNull(bench.hardware(dazaCar.id).directCcMinAt100Bar)
+            assertEquals(1077.0, bench.directFlow(dazaCar.id))
+
+            bench.pick(dazaCar.id, dnwa)
+            assertNull(bench.hardware(dazaCar.id).directCcMinAt100Bar)
+            assertEquals(1333.0, bench.directFlow(dazaCar.id))
+        }
+    }
+
+    @Test
+    fun `a profile saved from a car and loaded again brings its injector sizes, 1077 included`(@TempDir dir: File) {
+        Bench(dir).use { bench ->
+            val dnwa = bench.bundled("DNWA")
+            val daza = bench.bundled("DAZA")
+
+            val source = bench.newBundledCar("Stock DAZA", daza)
+            val savedDaza = bench.saved(source.id, "Saved DAZA")
+
+            val target = bench.newBundledCar("Target DNWA", dnwa)
+            assertEquals(1333.0, bench.directFlow(target.id))
+
+            bench.pick(target.id, savedDaza)
+            assertEquals(1077.0, bench.directFlow(target.id))
+            assertEquals(145.0, bench.settings(target.id) { it.loadDualInjectionSettings().portInjectorFlowRateCcMin })
+        }
+    }
+
+    @Test
+    fun `a size typed on the car stays through both DNWA and DAZA picks`(@TempDir dir: File) {
+        Bench(dir).use { bench ->
+            val dnwa = bench.bundled("DNWA")
+            val daza = bench.bundled("DAZA")
+            val car = bench.newBundledCar("Typed", daza)
+            bench.settings(car.id) { it.updateHardware { hw -> hw.copy(directCcMinAt100Bar = 1250.0, portCcMinAt3Bar = 520.0) } }
+
+            bench.pick(car.id, dnwa)
+            assertEquals(1250.0, bench.directFlow(car.id))
+            assertEquals(520.0, bench.settings(car.id) { it.loadDualInjectionSettings().portInjectorFlowRateCcMin })
+
+            bench.pick(car.id, daza)
+            assertEquals(1250.0, bench.directFlow(car.id))
+            assertEquals(520.0, bench.settings(car.id) { it.loadDualInjectionSettings().portInjectorFlowRateCcMin })
+        }
+    }
+
+    @Test
+    fun `a profile file without dualInjection leaves the car's sizes alone, also after store persistence and restart`(@TempDir dir: File) {
+        val noBlockFile = File(dir, "no-dual-block.mxtprofile.json").apply {
+            writeText("""{"name":"No Dual Block","ecuPlatform":"MED17","primaryFueling":{"displacement":2.48,"numCylinders":5}}""")
+        }
+        val storeDir = File(dir, "store")
+        val carId: String
+        Bench(storeDir).use { bench ->
+            val dnwa = bench.bundled("DNWA")
+            val car = bench.newBundledCar("DNWA", dnwa)
+            carId = car.id
+            val loaded = bench.controller.loadProfileFromFile(noBlockFile).getOrThrow()
+            assertEquals(null, bench.controller.loadProfileForCar(car.id, loaded, emptyList()))
+            assertEquals(1333.0, bench.directFlow(car.id))
+        }
+
+        // Restart over the same store: loadUserProfiles() reads the store's own copy (which has encodeDefaults = true).
+        Bench(storeDir).use { reopened ->
+            val userProfile = reopened.store.loadUserProfiles().single { it.name == "No Dual Block" }
+            assertEquals(1333.0, reopened.directFlow(carId))
+            reopened.pick(carId, userProfile)
+            assertEquals(1333.0, reopened.directFlow(carId))
+        }
+    }
+
+    @Test
+    fun `auto-apply of DAZA on a car holding 1333 keeps 1333, and first-start import still records a non-default size`(@TempDir dir: File) {
+        Bench(dir).use { bench ->
+            val daza = bench.bundled("DAZA")
+            val car = bench.newCar("Auto-apply")
+            bench.settings(car.id) { it.saveDualInjectionSettings(it.loadDualInjectionSettings().copy(directInjectorFlowRateCcMin = 1333.0)) }
+            assertNull(bench.hardware(car.id).directCcMinAt100Bar)
+
+            bench.controller.autoApplyProfileForCar(car.id, daza, emptyList())
+            assertEquals(1333.0, bench.directFlow(car.id))
+
+            // First-start import passes setup.settings directly before forNewCar.
+            val importedSettings = ConfigurationProfile(
+                ecuPlatform = EcuPlatform.MED17.name,
+                dualInjection = DualInjectionConfig(directInjectorFlowRateCcMin = 1333.0),
+            )
+            val customerId = bench.store.customers.value.first().id
+            val importedCar = bench.store.createCarWithoutBin(
+                customerId = customerId,
+                name = "Imported MED17",
+                family = EcuPlatform.MED17,
+                workingBin = null,
+                definitions = CarDefinitions(),
+                profileName = null,
+                partNumber = null,
+                setup = CarSetup(settings = importedSettings),
+            )
+            assertEquals(1333.0, importedCar.setup.hardware.directCcMinAt100Bar)
+        }
+    }
+
+    @Test
+    fun `a stored car with 1333 as hardware keeps it on reopen and through a DAZA pick`(@TempDir dir: File) {
+        val storeDir = File(dir, "store")
+        val carId: String
+        Bench(storeDir).use { bench ->
+            val car = bench.newBundledCar("Legacy Hardware", bench.bundled("DAZA"))
+            bench.settings(car.id) { it.updateHardware { hw -> hw.copy(directCcMinAt100Bar = 1333.0) } }
+            carId = car.id
+        }
+
+        Bench(storeDir).use { reopened ->
+            assertEquals(1333.0, reopened.hardware(carId).directCcMinAt100Bar)
+            assertEquals(1333.0, reopened.directFlow(carId))
+
+            reopened.pick(carId, reopened.bundled("DAZA"))
+            assertEquals(1333.0, reopened.hardware(carId).directCcMinAt100Bar)
+            assertEquals(1333.0, reopened.directFlow(carId))
         }
     }
 }

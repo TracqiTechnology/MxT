@@ -119,6 +119,8 @@ data class CarHardware(
     val mapSensorConstants: MapSensorConstants? = null,
     /** Displacement in litres keyed by the file's stored KUMSRL and, when defined, KISRM. */
     val fileDisplacementByIntakeConstants: Map<String, Double> = emptyMap(),
+    /** Physical MAP sensor range applied to each stored KFMIOP grid. */
+    val fileMapSensorRangeByKfmiop: Map<String, Double> = emptyMap(),
 ) {
     /** This hardware with a conflict settled by a chosen size; throws on a value that no part can have. */
     fun validated(): CarHardware {
@@ -159,6 +161,9 @@ data class CarHardware(
                 "Invalid intake constant key '$key'"
             }
             require(displacement.isFinite() && displacement > 0.0) { "Invalid file displacement '$displacement'" }
+        }
+        require(fileMapSensorRangeByKfmiop.values.all { it.isFinite() && it > 0.0 }) {
+            "A stored KFMIOP sensor range must be a positive finite number"
         }
         return if (injectorCcMin != null) copy(legacyInjectorConflict = null) else this
     }
@@ -221,7 +226,17 @@ data class CarSetup(
     val hardware: CarHardware = CarHardware(),
     /** The MAF housing diameter (mm) each MLHFM curve of this car was made for, by the curve's fingerprint. */
     val mlhfmHousingByCurve: Map<String, Double> = emptyMap(),
+    /** The Virtual Dyno settings somebody changed for this car; null while the preset applies. Read [usableDynoProfile]. */
+    @Serializable(with = SavedDynoProfileSerializer::class)
+    val dynoProfile: VehicleDynoProfile? = null,
 )
+
+/** The saved dyno profile, or null when there is none that can be used. */
+val CarSetup.usableDynoProfile: VehicleDynoProfile? get() = dynoProfile?.takeIf { it.usable }
+
+/** The dyno profile in force for the car: the saved one, else the preset its family and name pick. */
+val Car.dynoProfileInForce: VehicleDynoProfile
+    get() = setup.usableDynoProfile ?: VehicleDynoProfile.defaultFor(family, name)
 
 /** Keep [existing]'s three gasoline densities when applying a profile that must not overwrite them. */
 internal fun ConfigurationProfile.withGasolineDensitiesFrom(existing: ConfigurationProfile): ConfigurationProfile = copy(

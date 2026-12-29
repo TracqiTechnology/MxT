@@ -217,13 +217,14 @@ class KfmiopKfmirlKfzwopViewModelTest {
         set(123.0)
         assertEquals(before.also { it.zAxis[1][3] = 123.0 }, vm.uiState.value.kfmirl.output, "that cell and no other")
         assertTrue(vm.uiState.value.kfmirl.isEdited)
+        vm.resetKfmirlLoads()
+        assertEquals(calculated, vm.uiState.value.kfmirl.output!!.zAxis[1][3])
+        set(123.0)
         ttVm.requestWrite()
         assertEquals(BinWriteOutcome.Success, ttVm.confirmWrite())
         assertEquals(123.0, writer.writtenBatches.last().second[1].second.zAxis[1][3])
         assertEquals(123.0, vm.uiState.value.kfmirl.output!!.zAxis[1][3], "the write leaves it")
 
-        vm.resetKfmirlLoads()
-        assertEquals(calculated, vm.uiState.value.kfmirl.output!!.zAxis[1][3])
         set(124.0)
         ttVm.updateDesiredMaxBoostPressure("2300")
         assertFalse(vm.uiState.value.kfmirl.isEdited, "it was set on another torque scale")
@@ -241,7 +242,7 @@ class KfmiopKfmirlKfzwopViewModelTest {
     }
 
     @Test
-    fun `a load request set by hand stays at its rpm when KFMIRL's rpm axis moves`(@TempDir tmp: File) = torquePage(tmp) { ttVm, _, writer ->
+    fun `a load request set by hand clears when KFMIRL's rpm axis moves`(@TempDir tmp: File) = torquePage(tmp) { ttVm, _, writer ->
         val vm = assertNotNull(ttVm.kfmiop)
         fun move() = vm.updateKfmirlRpmAxis(arrayOf(arrayOf(1000.0, 2000.0, 2500.0, 6800.0)))
         val at2500 = vm.uiState.value.kfmirl.output!!.zAxis[1][3]
@@ -251,11 +252,12 @@ class KfmiopKfmirlKfzwopViewModelTest {
         vm.updateKfmirlLoads(Map3d(vm.uiState.value.kfmirl.output!!).also { it.zAxis[1][3] = at2500 + 15.0 })
         move()
         val output = vm.uiState.value.kfmirl.output!!
-        assertEquals(at2500 + 15.0, output.zAxis[2][3], 1e-9, "2500 rpm is the third row now")
-        assertEquals(at2000 + 10.0, output.zAxis[1][3], 1e-9, "2000 rpm is two thirds of the way from 1000 to 2500")
+        assertEquals(at2500, output.zAxis[2][3], 1e-9, "2500 rpm is the third row now")
+        assertEquals(at2000, output.zAxis[1][3], 1e-9, "2000 rpm uses its calculated request")
+        assertFalse(vm.uiState.value.kfmirl.isEdited)
         ttVm.requestWrite()
         assertEquals(BinWriteOutcome.Success, ttVm.confirmWrite())
-        assertEquals(at2500 + 15.0, writer.writtenBatches.last().second[1].second.zAxis[2][3], 1e-9)
+        assertEquals(at2500, writer.writtenBatches.last().second[1].second.zAxis[2][3], 1e-9)
     }
 
     /** Where KFMIOP is a single value, the 150 % the loads are limited to, KFMIRL is a map of its own. */
@@ -307,22 +309,6 @@ class KfmiopKfmirlKfzwopViewModelTest {
         val other = File(tmp, "r2.bin").apply { writeBytes(ByteArray(64)) }
         cal.updateState { it.copy(binFile = other, mapSource = other) }
         assertFalse(vm.uiState.value.kfmirl.isEdited)
-    }
-
-    @Test
-    fun `keeping KFMIOP writes KFMIRL alone, from the KFMIOP in the file`(@TempDir tmp: File) = torquePage(tmp) { ttVm, _, writer ->
-        val vm = assertNotNull(ttVm.kfmiop)
-        ttVm.updateDesiredMaxBoostPressure("not a number")
-        assertFalse(vm.uiState.value.canWrite)
-        ttVm.setKeepKfmiop(true)
-        assertEquals(listOf("KFMIRL"), vm.uiState.value.writtenMaps)
-        // The file's 1000 rpm row is 10 + 18 per column over 20, 60, 100 %: 50 % torque is 100 + 4 / 18 x 50 = 111.11 % load.
-        assertEquals(100.0 + 4.0 / 18.0 * 50.0, vm.uiState.value.kfmirl.output!!.zAxis[0][2], 1e-9)
-        ttVm.requestWrite()
-        assertEquals(BinWriteOutcome.Success, ttVm.confirmWrite())
-        assertEquals(listOf("KFMIRL"), writer.names())
-        ttVm.setKeepKfmiop(false)
-        assertEquals(listOf("KFMIOP", "KFMIRL"), vm.uiState.value.writtenMaps)
     }
 
     @Test
@@ -418,10 +404,9 @@ class KfmiopKfmirlKfzwopViewModelTest {
             ttVm.updateDesiredMaxMapPressure("3000")
             ttVm.updateDesiredMaxBoostPressure("3600")
             ttVm.autoFitMdnorm()
-            ttVm.setKeepKfmiop(true)
-            assertFalse(vm.uiState.value.mdnormChanged, "MDNORM is the scale KFMIOP is in: it stays with it")
-            ttVm.setKeepKfmiop(false)
             assertTrue(vm.uiState.value.mdnormChanged)
+            ttVm.resetTargetToCurrent()
+            assertFalse(vm.uiState.value.mdnormChanged, "Reset Target returns to the file's torque scale")
 
             // Start async MED17 log envelope summary and close CarScope mid-flight -> must cancel cleanly
             vm.syncMed17Logs("rev0:ds1", listOf(File(tmp, "ds1.csv")))
@@ -751,48 +736,6 @@ class KfmiopKfmirlKfzwopViewModelTest {
             vm.selectKfzwopMap(native.first)
             advanceUntilIdle()
             assertEquals(native.second.zAxis[0][0], vm.uiState.value.outputKfzwop!!.zAxis[0][0], 1e-9, "reset must clear persisted mode paste")
-
-            vm.close()
-            scope.close()
-        } finally {
-            koinApp.close()
-        }
-    }
-
-    /** #447 (2): a typed KFMIOP RPM axis must come back when Keep KFMIOP is ticked on and then off. */
-    @Test
-    fun `KFMIOP keeps a typed RPM axis when Keep KFMIOP is ticked on and off`() = runTest {
-        val kfmiop = syntheticKfmiop()
-        val kfmirl = syntheticKfmirl()
-        val cal = FakeCalibrationRepository(
-            CalibrationState(
-                tables = listOf(kfmiop, kfmirl),
-                tableDefinitions = listOf(kfmiop.first, kfmirl.first)
-            )
-        )
-        cal.assignSlot(CalibrationMapSlot.KFMIOP, kfmiop)
-        cal.assignSlot(CalibrationMapSlot.KFMIRL, kfmirl)
-
-        val koinApp = MxTKoin.createApplication(
-            listOf(fakeMxTModule(TestDispatcherProvider(StandardTestDispatcher(testScheduler)), cal))
-        )
-        try {
-            val ctx = CarContext.forPlatform(EcuPlatform.ME7)
-            val (scope, _) = MxTKoin.openCarScope(koinApp.koin, ctx, "iop-keep-y")
-            val vm = scope.get<KfmiopViewModel> { parametersOf(ctx) }
-
-            val stockRpm = kfmiop.second.yAxis.copyOf()
-            val typedRpm = arrayOf(1000.0, 2750.0, 4750.0, 7000.0)
-            vm.updateEditedYAxis(arrayOf(typedRpm.copyOf()))
-            assertContentEquals(typedRpm, vm.uiState.value.editedYAxis[0], "premise: typed RPM axis held")
-            assertContentEquals(typedRpm, vm.uiState.value.finalOutputKfmiop!!.yAxis, "premise: output rescaled to typed RPM")
-
-            vm.setKeepKfmiop(true)
-            assertContentEquals(stockRpm, vm.uiState.value.finalOutputKfmiop!!.yAxis, "while Keep is on, output uses file RPM axis")
-
-            vm.setKeepKfmiop(false)
-            assertContentEquals(typedRpm, vm.uiState.value.editedYAxis[0], "typed RPM axis must come back after Keep is unticked")
-            assertContentEquals(typedRpm, vm.uiState.value.finalOutputKfmiop!!.yAxis, "output must rescale back to typed RPM axis")
 
             vm.close()
             scope.close()

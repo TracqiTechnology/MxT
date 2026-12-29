@@ -2,6 +2,8 @@ package domain.model.intaketemp
 
 import data.parser.bin.InlineLayout
 import data.parser.xdf.TableDefinition
+import domain.math.storedAtOrAbove
+import domain.math.storedAtOrBelow
 import domain.math.map.Map3d
 import domain.model.me7.Me7ProtectionMaps
 import domain.model.plsol.Plsol
@@ -184,6 +186,16 @@ object IntakeTempCalibrator {
             change.map.zAxis.forEachIndexed { r, row -> for (c in row.indices) if (row[c] != current.zAxis[r][c]) row[c] = stored(definition, row[c]) }
             return ProposedTable(definition, current, change.map, change.note)
         }
+        /** As [stored], but never past a limit: rounding to the nearest count could cross one. */
+        fun within(definition: TableDefinition, value: Double, atLeast: Double, atMost: Double): Double {
+            val axis = definition.zAxis
+            val nearest = stored(definition, value)
+            return when {
+                nearest > atMost + 1e-9 -> storedAtOrBelow(axis, atMost) { stored(definition, it) }
+                nearest < atLeast - 1e-9 -> storedAtOrAbove(axis, atLeast) { stored(definition, it) }
+                else -> nearest
+            }
+        }
         val notes = mutableListOf<String>()
         val kftarx = tables.kftarx?.second
         val ldrxn = calibration.ldrxn?.zAxis?.flatMap { it.asList() }?.filter { it.isFinite() && it > 0.0 }.orEmpty()
@@ -218,7 +230,7 @@ object IntakeTempCalibrator {
         val boostFit = TemperatureFit.of(open.mapNotNull { boostPoint(it) }, reference)
         val coldRows = rows.count { (_, _, s) -> isFullPedal(s) && s.iatC <= reference - COLD_BELOW_REFERENCE_C && s.rpm >= MIN_BOOST_RPM }
 
-        val fwftbrta = tables.fwftbrta?.let { propose(it, proposeFwftbrta(it.second, densityFit, reference)) }
+        val fwftbrta = tables.fwftbrta?.let { propose(it, proposeFwftbrta(it.second, densityFit, reference) { value, atLeast, atMost -> within(it.first, value, atLeast, atMost) }) }
         val model = if (fwftbrta != null && correctFilling) base.copy(fwftbrta = fwftbrta.proposed) else base
 
         val limits = mutableListOf<MutableList<ColdLimit>>()
@@ -252,9 +264,13 @@ object IntakeTempCalibrator {
                     val (row, col) = if (rpmOnX) t to r else r to t
                     if (iat < reference) {
                         val sameBoost = loadAt(model, rpm, referencePressure, iat)
-                        val (limit, allowed) = (caps + listOfNotNull(compressor(rpm, iat))).minByOrNull { it.second }?.takeIf { it.second < sameBoost } ?: (ColdLimit.SAME_BOOST to sameBoost)
+                        val lowest = (caps + listOfNotNull(compressor(rpm, iat))).minByOrNull { it.second }
+                        val (limit, allowed) = lowest?.takeIf { it.second < sameBoost } ?: (ColdLimit.SAME_BOOST to sameBoost)
                         val byHand = edits[LoadCell(rpm, iat)]
-                        out.zAxis[row][col] = (byHand ?: maxOf(load, allowed)) / full
+                        val factor = (byHand ?: maxOf(load, allowed)) / full
+                        // A limit the mild-air load is already past holds nothing back.
+                        val highest = lowest?.second?.takeIf { byHand == null && it >= load }
+                        out.zAxis[row][col] = if (highest == null) factor else within(tables.kftarx.first, factor, Double.NEGATIVE_INFINITY, highest / full)
                         limits[row][col] = if (byHand == null) limit else ColdLimit.SET_BY_HAND
                         if (byHand != null) most[LoadCell(rpm, iat)] = limit to maxOf(load, allowed)
                     }
@@ -455,7 +471,12 @@ object IntakeTempCalibrator {
 
     private class Change(val map: Map3d, val note: String)
 
-    private fun proposeFwftbrta(current: Map3d, fit: TemperatureFit?, referenceC: Double): Change {
+    private fun proposeFwftbrta(
+        current: Map3d,
+        fit: TemperatureFit?,
+        referenceC: Double,
+        within: (value: Double, atLeast: Double, atMost: Double) -> Double,
+    ): Change {
         val out = Map3d(current)
         val note = when {
             fit == null -> "Unchanged: no tune's logs span ${"%.0f".format(Locale.ROOT, TemperatureFit.MIN_SPAN_C)} °C of intake temperature."
@@ -470,8 +491,9 @@ object IntakeTempCalibrator {
                     else {
                         // The logs go on asking until all of their difference is written, so the limit also counts from the ECU's standard curve.
                         val usual = atReference * standardFilling(iat) / standardFilling(referenceC)
-                        (value * fit.factor(iat, referenceC, edge).coerceIn(1 - MAX_DENSITY_CORRECTION, 1 + MAX_DENSITY_CORRECTION))
-                            .coerceIn(minOf(value, usual * (1 - MAX_DENSITY_CORRECTION)), maxOf(value, usual * (1 + MAX_DENSITY_CORRECTION)))
+                        val atLeast = maxOf(value * (1 - MAX_DENSITY_CORRECTION), minOf(value, usual * (1 - MAX_DENSITY_CORRECTION)))
+                        val atMost = minOf(value * (1 + MAX_DENSITY_CORRECTION), maxOf(value, usual * (1 + MAX_DENSITY_CORRECTION)))
+                        within((value * fit.factor(iat, referenceC, edge)).coerceIn(atLeast, atMost), atLeast, atMost)
                     }
                 }
                 "Load at the same boost differs from the ECU's model by ${percent(fit)} (${fit.logs} logs)."

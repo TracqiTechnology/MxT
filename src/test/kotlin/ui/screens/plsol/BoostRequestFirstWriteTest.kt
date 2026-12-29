@@ -100,21 +100,21 @@ class BoostRequestFirstWriteTest {
             assertEquals(1, draft.number)
             assertEquals(0, draft.parent)
             assertEquals(commits + 1, opened.fixture.binWriter.commitCount.value)
-            // Raw 7114 and 6046, least significant byte first, at the eighth cell of each curve.
+            // Raw 7114 and 6047, least significant byte first, at the eighth cell of each curve.
             assertContentEquals(bytes(0xCA, 0x1B), draft.binFile.bytesAt(0x1DD02, 2))
-            assertContentEquals(bytes(0x9E, 0x17), draft.binFile.bytesAt(0x1DD44, 2))
+            assertContentEquals(bytes(0x9F, 0x17), draft.binFile.bytesAt(0x1DD44, 2))
             assertContentEquals(stock, opened.r0.readBytes())
             assertContentEquals(me7Bin.readBytes(), opened.picked.readBytes())
             awaitReread(opened, draft.binFile)
             onNodeWithText("Written successfully").assertExists()
 
-            // 150 % is raw 6399, at the ninth cell.
+            // 150 % is raw 6400 (150 / 0.023438 = 6399.86 -> 6400), at the ninth cell.
             editCell("plsol-ldrxn-cell-0-8", "150")
             clickBandWrite("plsol-write-band")
             confirm()
 
             assertEquals(1, requireNotNull(opened.draft()).number)
-            assertContentEquals(bytes(0xCA, 0x1B, 0xFF, 0x18), draft.binFile.bytesAt(0x1DD02, 4))
+            assertContentEquals(bytes(0xCA, 0x1B, 0x00, 0x19), draft.binFile.bytesAt(0x1DD02, 4))
             assertContentEquals(stock, opened.r0.readBytes())
         }
 

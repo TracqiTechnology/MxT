@@ -60,6 +60,13 @@ object TorqueMonitor {
         )
     }
 
+    /** The request offset can be checked against the monitor's limit without KFMIOP. */
+    fun checkOffset(tables: List<Pair<TableDefinition, Map3d>>): MonitorTable? {
+        val offset = table(tables, "KFMIZUOF") ?: return null
+        val limits = limits(table(tables, "KFMIZUFIL"), offset, table(tables, "KFMPED_UM"), table(tables, "KFMDZOF_UM"))
+        return offset(offset, limits)
+    }
+
     /**
      * KFZW_UM, the monitor's own optimal timing, beside [optimal]: KFZWOP and KFZWOP2, load on x and engine speed on y. Where it
      * is below them the monitor sees less retard than there is, reads too much torque and can cut the fuel.

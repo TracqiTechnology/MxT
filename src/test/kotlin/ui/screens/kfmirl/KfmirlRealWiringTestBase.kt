@@ -50,8 +50,14 @@ abstract class KfmirlRealWiringTestBase(
     @OptIn(ExperimentalTestApi::class)
     protected fun ComposeUiTest.openKfmirl(label: String) {
         setFixtureContent { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFMIRL) }
-        onNodeWithTag("kfmiop-keep").performClick()
         waitForIdle()
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    protected fun ComposeUiTest.moveARequestRpmBreakpoint() {
+        val y = session.fixture.findMap(domain.port.CalibrationMapSlot.KFMIRL)!!.second.yAxis
+        val betweenFirstAndSecond = (y[0] + y[1]) / 2.0
+        with(replay.ComposeInteractions) { editCell("kfmirl-output-y_cell_0_1", betweenFirstAndSecond.toString()) }
     }
 
     /** Raw little-endian u16s read from [file] at [offset]. */

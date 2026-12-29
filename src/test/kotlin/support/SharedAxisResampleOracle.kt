@@ -44,13 +44,8 @@ object SharedAxisResampleOracle {
         return max(zs[i] + t * (zs[i + 1] - zs[i]), floor)
     }
 
-    /** raw = value / scale with the writer's snap-or-truncate integer rule. */
-    fun quantize(value: Double, scale: Double): Long {
-        val raw = value / scale
-        val nearest = Math.rint(raw)
-        val snapped = if (abs(raw - nearest) <= 8 * Math.ulp(max(1.0, abs(raw)))) nearest else raw
-        return snapped.toLong()
-    }
+    /** raw = value / scale rounded to the nearest count (#452). */
+    fun quantize(value: Double, scale: Double): Long = Math.rint(value / scale).toLong()
 
     /**
      * Expected z values (engineering units) after resampling every row of [stockZ]

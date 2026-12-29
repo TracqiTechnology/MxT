@@ -10,11 +10,15 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
 import domain.port.CalibrationMapSlot
+import replay.RawXdf
 import replay.clickPageWrite
 import replay.pageStatus
 import replay.pageWriteLabel
+import replay.unlistedCopies
 import org.junit.jupiter.api.Tag
 import support.Med17RealWiringTestBase
+import support.PrivateTestData
+import support.RealWiringTestBase
 import support.nodeText
 import support.textsContaining
 import java.nio.ByteBuffer
@@ -83,6 +87,13 @@ class ReplayKfzwSwitchMapsPromptTest : Med17RealWiringTestBase() {
         val siblingZBytes = siblingDef.zAxis.rowCount * siblingDef.zAxis.columnCount * (siblingDef.zAxis.sizeBits / 8)
         val stockSiblingZ = readBinBytes(stockBinCopy, siblingDef.zAxis.address.toLong(), siblingZBytes)
         val preWriteHash = sha256(tempBinFile)
+        val definition = RawXdf(PrivateTestData.file(RealWiringTestBase.MED17_XDF))
+        val consumers = definition.tables.filter { it.x?.address?.toLong() == axisAddr }.distinctBy { it.z.address }
+        val otherMaps = (consumers + unlistedCopies(definition, consumers.filter { it.isIgnitionAngle }, stockBinCopy.readBytes()))
+            .filterNot { it.name == switch0 || it.name == switch1 }
+        val expectedList = otherMaps.groupBy { it.name }.flatMap { (name, maps) ->
+            if (maps.size == 1) listOf(name) else maps.map { "$name (z 0x${it.z.address!!.toString(16)})" }
+        }
 
         runReplayUiTest {
             setFixtureContent { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFZW) }
@@ -100,14 +111,8 @@ class ReplayKfzwSwitchMapsPromptTest : Med17RealWiringTestBase() {
             val count = Regex("by (\\d+) other").find(warning)?.groupValues?.get(1)?.toInt() ?: 0
             assertEquals(64, count, "66 consumers of 0x9D98D6 minus the 2 written; prompt said: $warning")
             val listed = nodeText("shared-axis-affected-list").split("•").map { it.trim() }.filter { it.isNotEmpty() }
-            // Changed for #136 (Admiral ruling: the dialog lists every map Confirm
-            // rewrites): 404E_normal.xdf has 68 "x rlzwgru_w(%)" views at 0x9D98D6,
-            // one per consumer map, under 66 titles ('Ignition closed charge flap/exh
-            // cam control' and its '/special valve lift' each name two maps). Minus the
-            // 2 written: 64 titles (the warning's count), 66 maps, so 66 lines, the two
-            // repeated titles listed once per map as "<title> (z 0x...)".
-            assertEquals(66, listed.size, "one line per affected map; got ${listed.size}")
-            assertTrue(sibling in listed, "prompt must list the Ethanol 0 switch map; got: ${listed.take(5)}")
+            assertEquals(expectedList.sorted(), listed.sorted(), "one line per physical map, including the unlisted copies")
+            assertTrue(listed.any { it.substringBefore(" (z 0x") == sibling }, "prompt must list the Ethanol 0 switch map")
             assertTrue(switch0 !in listed && switch1 !in listed, "maps already in the batch are not listed")
 
             onNodeWithText("No").performClick()
@@ -139,15 +144,17 @@ class ReplayKfzwSwitchMapsPromptTest : Med17RealWiringTestBase() {
         // After the app's own re-parse the sibling reads the new breakpoints with
         // the oracle's resample of its stock values (within one raw step).
         val reparsed = awaitParsedMap(sibling) { it.xAxis.isNotEmpty() && kotlin.math.abs(it.xAxis.last() - 300.0) < 1e-9 }
-        val expected = support.SharedAxisResampleOracle.expectedResampledValues(
-            siblingStock.xAxis.toDoubleArray(),
-            Array(siblingStock.zAxis.size) { r -> siblingStock.zAxis[r].toDoubleArray() },
-            reparsed.xAxis.toDoubleArray(),
-            // A shared-axis sibling gets no -13.5 ignition floor and holds its edge
-            // values past the old range (#136: SharedAxisBatch.build).
-            floor = Double.NEGATIVE_INFINITY,
-            holdEdges = true
-        )
+        val stockAxis = siblingStock.xAxis.toDoubleArray()
+        val expected = siblingStock.zAxis.map { row ->
+            reparsed.xAxis.map { x ->
+                val extends = x > stockAxis.last()
+                support.SharedAxisResampleOracle.interpolateRow(
+                    stockAxis, row.toDoubleArray(), x,
+                    floor = if (extends) minOf(-13.5, row.min()) else Double.NEGATIVE_INFINITY,
+                    holdEdges = !extends,
+                )
+            }
+        }
         fun rawStep(axis: data.parser.xdf.AxisDefinition): Double {
             val range = data.writer.BinWriter.encodableRange(axis)!!
             return (range.endInclusive - range.start) / ((1L shl axis.sizeBits) - 1)

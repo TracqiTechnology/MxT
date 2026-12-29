@@ -158,8 +158,9 @@ class EuropeanInputAndKfzwWarningReplayTest : ProjectReplayTest() {
             assertEquals(listOf(9.0, -2.25), diskZw.zAxis[15].takeLast(2), "KFZW on disk is what was typed")
 
             // 2. KFMIOP typed with comma decimals ("4500,5", "4200,5") + comma RPM axis edit ("7600,0")
+            openStep(CalibrationStepId.MAP_SENSOR)
+            onNodeWithTag("map-wizard-range").performTextReplacement("4500,5")
             openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
-            onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("4500,5")
             onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("4200,5")
             waitForIdle()
             editCell("kfmiop-output-y_cell_0_15", "7600,0")

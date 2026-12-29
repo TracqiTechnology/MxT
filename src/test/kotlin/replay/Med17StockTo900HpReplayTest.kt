@@ -411,9 +411,9 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                 waitForTag("draft-banner")
                 assertTrue(text("draft-banner-summary").startsWith("Rev. 1 DRAFT from Rev. 0"))
                 assertTrue(r1.isFile && r1.canWrite(), "R1 draft BIN must be writable")
-                // 1.2929 x 0.496 / (100 x (1/60000) x AFR x 980 x density) x 96000, whole part stored:
-                // E0 fields holding E85 (9.8 / 0.785) 4899.45 -> 4899; E100 (9.0 / 0.789) 5307.90 -> 5307.
-                Med17Injectors.assertAllSwitchesWritten(beforeR1Krkate, r1.readBytes(), Med17Injectors.PORT, 4899, 5307)
+                // 1.2929 x 0.496 / (100 x (1/60000) x AFR x 980 x density) x 96000, rounded to nearest (#452):
+                // E0 fields holding E85 (9.8 / 0.785) 4899.45 -> 4899; E100 (9.0 / 0.789) 5307.90 -> 5308.
+                Med17Injectors.assertAllSwitchesWritten(beforeR1Krkate, r1.readBytes(), Med17Injectors.PORT, 4899, 5308)
                 val diskPfiR1 = FuelTrimW3.u16(r1.readBytes(), Med17Injectors.PORT.gasoline(0)) / 96000.0
                 assertEquals(fr980E85, diskPfiR1, 0.0002, "R1 980cc E85 KRKTE_PFI switch 0 round-trip on disk")
 
@@ -516,24 +516,24 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                 assertEquals(fr1700E85, writeBandAfter("med17-port-write-band").first().toDouble(), 0.0003, "R2 1700cc E85 KRKATE vs FR")
                 var beforeWrite = r2.readBytes()
                 writeInjectorBand("KRKATE_PFI × 20", revision = "Rev. 2")
-                // As above at 1700 cc/min: E0 2824.39 -> 2824; E100 3059.85 -> 3059.
-                Med17Injectors.assertAllSwitchesWritten(beforeWrite, r2.readBytes(), Med17Injectors.PORT, 2824, 3059)
+                // As above at 1700 cc/min: E0 2824.39 -> 2824; E100 3059.85 -> 3060 (#452).
+                Med17Injectors.assertAllSwitchesWritten(beforeWrite, r2.readBytes(), Med17Injectors.PORT, 2824, 3060)
                 val pfiAfterStep5 = FuelTrimW3.u16(r2.readBytes(), Med17Injectors.PORT.gasoline(0)) / 96000.0
                 assertEquals(fr1700E85, pfiAfterStep5, 0.0002, "R2 1700cc E85 KRKTE_PFI switch 0 on disk")
 
                 // ── R2 Step 6a: Port: 2000 cc/min rated at 5 bar ─
                 // The constant is calibrated at 3 bar, where the injector flows less: x sqrt(5 / 3) = 1.290994.
-                // 2000 E85 2400.73 -> 3099.3; E100 2600.87 -> 3357.7.
+                // 2000 E85 2400.73 -> 3099.3 -> 3099; E100 2600.87 -> 3357.7 -> 3358.
                 typeInjector("2000", "5.0")
                 beforeWrite = r2.readBytes()
                 writeInjectorBand("KRKATE_PFI × 20", revision = "Rev. 2")
-                Med17Injectors.assertAllSwitchesWritten(beforeWrite, r2.readBytes(), Med17Injectors.PORT, 3099, 3357)
+                Med17Injectors.assertAllSwitchesWritten(beforeWrite, r2.readBytes(), Med17Injectors.PORT, 3099, 3358)
                 expectedPfi900Hp = 3099.0 / 96000.0
                 val diskPfi900 = FuelTrimW3.u16(r2.readBytes(), Med17Injectors.PORT.gasoline(0)) / 96000.0
                 assertEquals(expectedPfi900Hp, diskPfi900, 0.00015, "R2 2000cc@5bar KRKTE_PFI switch 0 on disk")
 
                 // ── R2 Step 6b: Direct: 650 cc/min rated at 250 bar ─
-                // Calibrated at 100 bar: x sqrt(250 / 100) = 1.581139. 650 E85 7386.86 -> 11679.7; E100 8002.69 -> 12653.4.
+                // Calibrated at 100 bar: x sqrt(250 / 100) = 1.581139. 650 E85 -> 11679.42 -> 11679; E100 -> 12653.12 -> 12653.
                 showInjectorsView("direct")
                 typeInjector("650", "250.0")
                 beforeWrite = r2.readBytes()
@@ -657,9 +657,8 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                 }
                 assertEquals(listOf("5200", "5200"), analyzedPressures(), "R2 KFLMIOP analyzed pressures exact 5200/5200 (no offset!)")
 
-                // ── R2 Step 10: KFLMIRL came with the KFLMIOP write; 540 % typed in at the top, and KFLMIRL written alone ─
+                // ── R2 Step 10: a typed 540 % request updates KFLMIOP at the same RPM ─
                 assertKfmirlFollows("KFLMIRL")
-                click("kfmiop-keep")
                 val irlMapShape = checkNotNull(projectFixture!!.findMap(CalibrationMapSlot.KFMIRL)?.second)
                 val irlRows = irlMapShape.yAxis.size
                 val irlCols = irlMapShape.xAxis.size
@@ -671,7 +670,12 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                 clickPageWrite()
                 confirm("Yes")
                 assertTrue(pageStatus().contains("Written successfully"), "R2 900HP KFLMIRL status")
-                r2KflmirlWritten = findDiskMap(parseFromDisk(r2, defs), CalibrationMapSlot.KFMIRL, "KFLMIRL R2")
+                val afterRequestMaps = parseFromDisk(r2, defs)
+                val afterRequestTorque = findDiskMap(afterRequestMaps, CalibrationMapSlot.KFMIOP, "KFLMIOP R2 after the request edit")
+                assertEquals(r2KflmiopWritten.zAxis.dropLast(1).map { it.toList() }, afterRequestTorque.zAxis.dropLast(1).map { it.toList() }, "the typed 8800 rpm request leaves the other torque rows alone")
+                assertTrue(!r2KflmiopWritten.zAxis.last().contentEquals(afterRequestTorque.zAxis.last()), "the 8800 rpm torque row follows the typed request")
+                r2KflmiopWritten = afterRequestTorque
+                r2KflmirlWritten = findDiskMap(afterRequestMaps, CalibrationMapSlot.KFMIRL, "KFLMIRL R2")
                 assertEquals(8800.0, r2KflmirlWritten.yAxis[irlRows - 1], 1.0, "R2 KFLMIRL RPM top=8800 on disk")
                 assertEquals(irlPeakAfter, r2KflmirlWritten.zAxis[irlRows - 1][irlCols - 1], 0.2, "R2 KFLMIRL peak load matches UI")
                 awaitMapParsed {
@@ -702,7 +706,8 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                 val zwOrig = checkNotNull(projectFixture!!.findMap(CalibrationMapSlot.KFZW)?.second)
                 val zwRows = zwOrig.yAxis.size
                 val zwCols = zwOrig.xAxis.size
-                val zwInFile = TunerSession404e.VARIANTS.getValue("404E").zw
+                val variant = TunerSession404e.VARIANTS.getValue("404E")
+                val zwInFile = variant.zw
                 val beforeZw = r2.readBytes()
                 editCell("kfzw-input-x_cell_0_${zwCols - 1}", "490")
                 editCell("kfzw-output-y_cell_0_${zwRows - 1}", "8800")
@@ -712,7 +717,7 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                 scrollAndEditTableCell("kfzw-calculated", zwRows - 1, zwCols - 2, "11.25")
                 scrollAndEditTableCell("kfzw-calculated", zwRows - 1, zwCols - 1, "2.25")
                 clickPageWrite()
-                assertEquals(TunerSession404e.SHARERS_404E.sorted(), listedSharers().sorted(), "R2 KFZW lists all 6 ignition siblings")
+                TunerSession404e.assertKfzwSharers(variant, xdfCopy, beforeZw, listedSharers())
                 confirm("Write anyway")
                 assertTrue(pageStatus().contains("Written successfully"), "R2 900HP KFZW write status")
                 r2KfzwWritten = findDiskMap(parseFromDisk(r2, defs), CalibrationMapSlot.KFZW, "KFZW R2")

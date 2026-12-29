@@ -75,7 +75,7 @@ class SpeedLimitTest {
     }
 
     @Test
-    fun `turning On from Off defaults to 250 kmh and typed 280 kmh writes FD 8B`() {
+    fun `turning On from Off defaults to 250 kmh and typed 280 kmh writes FE 8B`() {
         val offBytes = Me7SettingsFixture.STOCK.readBytes().apply {
             this[0x1E4C4] = 0xFF.toByte()
             this[0x1E4C5] = 0xFF.toByte()
@@ -95,13 +95,13 @@ class SpeedLimitTest {
         gw.writeBatchToFile(bin, batch)
 
         val after = bin.readBytes()
-        // floor(280.0 / 0.007813) = 35837 = 0x8BFD -> little-endian FD 8B (BinWriter truncates fractional raw counts)
+        // round(280.0 / 0.007813) = round(35837.706) = 35838 = 0x8BFE -> little-endian FE 8B
         assertEquals(
-            Me7SettingsFixture.expect(offBytes, 0x1E4C4 to "FD 8B"),
+            Me7SettingsFixture.expect(offBytes, 0x1E4C4 to "FE 8B"),
             Me7SettingsFixture.changes(offBytes, after),
         )
         val readback = Me7Settings.read(Me7SettingsFixture.state(Me7SettingsFixture.xdf2017, bin), page)
-        assertEquals(35837 * 0.007813, assertNotNull(SpeedLimit.state(readback, gw).speedKmh), 1e-4)
+        assertEquals(35838 * 0.007813, assertNotNull(SpeedLimit.state(readback, gw).speedKmh), 1e-4)
     }
 
     @Test

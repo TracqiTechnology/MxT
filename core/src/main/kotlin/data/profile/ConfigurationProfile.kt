@@ -26,6 +26,8 @@ data class ConfigurationProfile(
     val displacementUnset: Boolean = false,
     /** The same of the cylinder count. */
     val cylindersUnset: Boolean = false,
+    /** True when the profile file held no `dualInjection` block (leaves the car's injector sizes alone). */
+    val dualInjectionUnset: Boolean = false,
 ) {
     /** ME7's default displacement and cylinder count, neither said to be typed or not, are no engine. */
     private val hasNoEngine: Boolean
@@ -35,6 +37,7 @@ data class ConfigurationProfile(
 
     internal val bringsDisplacement: Boolean get() = !displacementUnset && !hasNoEngine
     internal val bringsCylinders: Boolean get() = !cylindersUnset && !hasNoEngine
+    internal val bringsInjection: Boolean get() = !dualInjectionUnset
 }
 
 @Serializable

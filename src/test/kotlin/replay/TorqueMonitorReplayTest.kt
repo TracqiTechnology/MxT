@@ -3,10 +3,16 @@ package replay
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SkikoComposeUiTest
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.isEnabled
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
@@ -41,8 +47,7 @@ class TorqueMonitorReplayTest : ProjectReplayTest() {
             assertTrue(!offered(), "$map has nothing to write")
         }
 
-        openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
-        typeInto("kfmiop-target-map-pressure", "4000")
+        setSensorRange("4000")
         typeInto("kfmiop-target-boost-pressure", "3800")
         onNodeWithText("Write", substring = true).performClick()
         waitForTag("write-confirm-yes")
@@ -61,9 +66,12 @@ class TorqueMonitorReplayTest : ProjectReplayTest() {
     @Test
     fun `MDNORM and KFMDS follow another sensor when the boost limit stays`() = onDraft({}) { draft ->
         val stock = draft.readBytes()
-        typeInto("kfmiop-target-map-pressure", "3000")
-        // rl(2012.2) is 191.25 %, where the stock load axis ends (2012.2 mbar is also what the page analyzes there).
-        typeInto("kfmiop-target-boost-pressure", "2012.2")
+        setSensorRange("3000")
+        val rail = hasTestTag("rail-sub-Torque & Timing")
+        val ready = SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Ready to write")
+        waitUntil("Torque & Timing waits for the sensor change", timeoutMillis = WAIT_MS) {
+            onAllNodes(rail and ready).fetchSemanticsNodes().isNotEmpty()
+        }
         onNodeWithText("Write", substring = true).performClick()
         waitForTag("write-confirm-yes")
         click("write-confirm-yes")
@@ -73,6 +81,10 @@ class TorqueMonitorReplayTest : ProjectReplayTest() {
         assertReference(stock, written)
 
         // The file is on the typed sensor's scale now: another write has nothing left to scale.
+        val done = SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Written")
+        waitUntil("Torque & Timing has written the new sensor scale", timeoutMillis = WAIT_MS) {
+            onAllNodes(rail and done).fetchSemanticsNodes().isNotEmpty()
+        }
         assertTrue(!offered(), "nothing to write after the write")
         assertContentEquals(written, draft.readBytes())
     }
@@ -103,6 +115,27 @@ class TorqueMonitorReplayTest : ProjectReplayTest() {
         .flatMap { it.config.getOrElse(androidx.compose.ui.semantics.SemanticsProperties.Text) { emptyList() } }.joinToString(" ") { it.text }
 
     @Test
+    fun `the monitor switch adds the proposed offset to the batch and retains a typed cell`() = onDraft({ bin ->
+        for (name in listOf("KFMIZUFIL", "KFMIZUOF")) for (at in table(name).z.bytes!!) bin[at] = 0xFC.toByte()
+    }) { draft ->
+        val before = draft.readBytes()
+        val switch = "torque-monitor-include-offset"
+        onNode(hasTestTag(switch) and androidx.compose.ui.test.isOff()).assertExists()
+        onNodeWithTag("torque-monitor-kfmizuof-calculated-root").assertDoesNotExist()
+        click(switch)
+        waitForTag("torque-monitor-kfmi_um-calculated-root")
+        waitForTag("torque-monitor-kfmizuof-calculated-root")
+        onNodeWithTag("torque-monitor-kfmizuof-calculated-root").performScrollTo()
+        onNodeWithTag("torque-monitor-kfmizuof-calculated-cell-0-1").assertIsDisplayed()
+        with(ComposeInteractions) { editCell("torque-monitor-kfmizuof-calculated-cell-0-1", "10.15625") }
+        assertEquals("1 by hand", text("torque-monitor-kfmizuof-by-hand"))
+        writePage("Write KFMIZUOF to Rev. 1")
+        val after = draft.readBytes()
+        assertOnly(before, after, "KFMIZUOF")
+        assertEquals(26L, table("KFMIZUOF").z.raw(after, 0, 1))
+    }
+
+    @Test
     fun `an opened request limit goes back below the monitor's`() = onDraft({ bin ->
         for (name in listOf("KFMIZUFIL", "KFMIZUOF")) for (at in table(name).z.bytes!!) bin[at] = 0xFC.toByte()
     }) { draft ->
@@ -122,6 +155,15 @@ class TorqueMonitorReplayTest : ProjectReplayTest() {
             assertEquals(limit.indices.map { r -> limit[r].indices.map { c -> if (c == 0) was[r][c] else minOf(limit[r][c], was[r][c]) } }, table(map).z.values(now), map)
         }
         waitUntil("the warning is gone", timeoutMillis = WAIT_MS) { !exists("kfmiop-monitor-warning") }
+    }
+
+    private fun SkikoComposeUiTest.setSensorRange(value: String) {
+        openStep(CalibrationStepId.MAP_SENSOR)
+        typeInto("map-wizard-range", value)
+        openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
+        waitForTag("kfmiop-target-map-pressure")
+        assertEquals(value, text("kfmiop-target-map-pressure"))
+        onNode(hasTestTag("kfmiop-target-map-pressure") and hasSetTextAction()).assertDoesNotExist()
     }
 
     /** Imports the stock 551M as [change] leaves it, creates the draft and opens KFMIOP. */
