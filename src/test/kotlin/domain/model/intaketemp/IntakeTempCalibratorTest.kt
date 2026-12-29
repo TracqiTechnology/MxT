@@ -2,6 +2,7 @@ package domain.model.intaketemp
 
 import data.model.EcuPlatform
 import data.parser.bin.BinParser
+import data.writer.BinWriter
 import data.parser.xdf.XdfParser
 import data.project.MapAssignment
 import domain.math.map.Map3d
@@ -307,6 +308,51 @@ class IntakeTempCalibratorTest {
         assertEquals(0, few.fwftbrta!!.changedCells)
         assertTrue("4 logs" in few.fwftbrta!!.note && "at least 5" in few.fwftbrta!!.note, few.fwftbrta!!.note)
         assertNull(analyze(densityLogs(-0.004, warmest = 40.0)).densityFit, "a heat-soaked sensor is no mild air")
+    }
+
+    private fun written(rows: List<IntakeTempRow> = emptyList(), peak: Double? = null, cal: EcuCalibrationSnapshot = stock, t: IntakeTempTables = tables) =
+        IntakeTempCalibrator.analyze(cal, t, rows, peak, stored = { definition, value -> BinWriter.storedValue(definition.zAxis, value) })
+
+    /** LDRXN 191 % everywhere, KFTARX 0.9 in counts of 1/128: the file asks for 171.9 % in mild air. */
+    private val coarse = stock.copy(
+        ldrxn = Map3d(stock.ldrxn!!).apply { zAxis.forEach { it.fill(191.0) } },
+        kftarx = Map3d(stock.kftarx!!).apply { zAxis.forEach { it.fill(0.9) } },
+        kfldhbn = null,
+    )
+    private val coarseTables = tables.copy(
+        kftarx = tables.kftarx!!.let { (definition, map) ->
+            definition.copy(zAxis = definition.zAxis.copy(equation = "X/128", sizeBits = 8)) to Map3d(map).apply { zAxis.forEach { it.fill(0.9) } }
+        }
+    )
+
+    @Test
+    fun `a KFTARX cell a limit sets is stored at the count below, never above the limit`() {
+        // 180 % of 191 % is 120.63 counts.
+        val r = written(peak = 180.0, cal = coarse, t = coarseTables)
+        assertEquals(ColdLimit.PEAK_LOAD, r.limit(5000.0, -20.25))
+        assertEquals(120.0 / 128, r.factor(5000.0, -20.25), 1e-12)
+    }
+
+    @Test
+    fun `rounding a KFTARX cell to the nearest count never takes it past a limit just above it`() {
+        for (step in 0..56) {
+            val peak = 172.0 + step * 0.25
+            val r = written(peak = peak, cal = coarse, t = coarseTables)
+            for (rpm in rpms.filter { it >= 2000.0 }) for (iat in listOf(-20.25, 0.0)) {
+                assertTrue(r.factor(rpm, iat) * 191.0 <= peak + 1e-9, "peak $peak: ${r.factor(rpm, iat) * 191.0} % at $rpm rpm, $iat °C")
+            }
+        }
+    }
+
+    @Test
+    fun `the stored FWFTBRTA stays within 3 percent of the file's value, either way`() {
+        for (perC in listOf(-0.004, 0.004)) {
+            val table = written(densityLogs(perC)).fwftbrta!!
+            assertTrue(table.changedCells > 0)
+            for ((before, after) in table.current.zAxis[0].zip(table.proposed.zAxis[0])) {
+                assertTrue(after <= before * 1.03 + 1e-9 && after >= before * 0.97 - 1e-9, "$perC: $before -> $after")
+            }
+        }
     }
 
     /** KFLDRL as a tune that keeps the wastegate shut to 4000 rpm, whatever the controller asks for. */

@@ -419,17 +419,17 @@ class PidGainsViewModelTest {
     @Test
     fun `MED17 offers no write for an optimizer step smaller than one stored count`(@TempDir tmp: File) = runTest {
         val bin = File(tmp, "rs3.bin").apply { writeBytes(ByteArray(64)) }
-        // Whole counts: at 3.0 every raise of at most 30 % is stored as 3 again.
+        // Whole counts: at 1.0 every raise of at most 30 % (<= 1.3) rounds back to 1.
         val q0Def = fakeTableDef("KFLDRQ0", "KFLDRQ0", "%/100hPa", rows = 4, cols = 4, xUnit = "hPa", yUnit = "rpm")
         val q1Def = fakeTableDef("KFLDRQ1", "KFLDRQ1", "%/100hPa", rows = 4, cols = 4, xUnit = "hPa", yUnit = "rpm")
-        val three = Map3d(lde, rpm, Array(4) { Array(4) { 3.0 } })
-        val tables = listOf(q0Def to three, q1Def to three, q2Def to three, drlDef to drl, imxDef to imx)
+        val one = Map3d(lde, rpm, Array(4) { Array(4) { 1.0 } })
+        val tables = listOf(q0Def to one, q1Def to one, q2Def to one, drlDef to drl, imxDef to imx)
         val cal = FakeCalibrationRepository(
             CalibrationState(tables = tables, tableDefinitions = tables.map { it.first }, binFile = bin, mapSource = bin)
         )
-        cal.assignSlot(CalibrationMapSlot.KFLDRQ0, q0Def to three)
-        cal.assignSlot(CalibrationMapSlot.KFLDRQ1, q1Def to three)
-        cal.assignSlot(CalibrationMapSlot.KFLDRQ2, q2Def to three)
+        cal.assignSlot(CalibrationMapSlot.KFLDRQ0, q0Def to one)
+        cal.assignSlot(CalibrationMapSlot.KFLDRQ1, q1Def to one)
+        cal.assignSlot(CalibrationMapSlot.KFLDRQ2, q2Def to one)
         cal.assignSlot(CalibrationMapSlot.KFLDRL, drlDef to drl)
         cal.assignSlot(CalibrationMapSlot.KFLDIMX, imxDef to imx)
         val writer = FakeBinWriteGateway(
@@ -447,7 +447,7 @@ class PidGainsViewModelTest {
             advanceUntilIdle()
 
             val optimized = assertNotNull(vm.uiState.value.optimization?.suggestedKfldrq2)
-            assertTrue(optimized.zAxis.any { row -> row.any { it > 3.0 && it < 4.0 } }, "the overshoot raises D by less than a count")
+            assertTrue(optimized.zAxis.any { row -> row.any { it > 1.0 && it < 1.5 } }, "the overshoot raises D by less than half a count")
             val state = vm.uiState.value
             for (name in listOf("KFLDRQ0", "KFLDRQ1", "KFLDRQ2")) {
                 for (row in assertNotNull(state.suggested(name)).zAxis) {

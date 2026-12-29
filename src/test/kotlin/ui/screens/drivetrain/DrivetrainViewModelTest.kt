@@ -137,11 +137,11 @@ class DrivetrainViewModelTest {
         assertEquals(listOf("Speed limit: VMAXNB"), draftChanges())
         assertFalse(page.state.value.view!!.plan.on)
 
-        // Turning back On and typing 280 writes FD 8B (floor(280 / 0.007813) = 35837)
+        // Turning back On and typing 280 writes FE 8B (round(280 / 0.007813) = 35838)
         page.enabled(true)
         page.speed(280.0)
         write(page)
-        assertEquals(expect(stockBytes, 0x1E4C4 to "FD 8B"), changes(stockBytes, draft().binFile.readBytes()))
+        assertEquals(expect(stockBytes, 0x1E4C4 to "FE 8B"), changes(stockBytes, draft().binFile.readBytes()))
 
         // Unencodable value is refused and retains edit without writing
         val beforeBad = draft().binFile.readBytes()

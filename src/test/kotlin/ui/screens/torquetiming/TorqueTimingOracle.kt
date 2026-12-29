@@ -51,8 +51,8 @@ internal class TorqueTimingOracle(definition: File, private val before: ByteArra
 
     // ── Storing ──────────────────────────────────────────────────────────
 
-    /** A value between two counts keeps the count toward zero; one within 1e-6 count of a whole count is that count. */
-    private fun truncated(raw: Double): Long = if (abs(raw - raw.roundToLong()) <= 1e-6) raw.roundToLong() else raw.toLong()
+    /** The count nearest to the value (IEEE round-half-to-even, matching BinWriter #452). */
+    private fun rounded(raw: Double): Long = Math.rint(raw).toLong()
 
     /** The count nearest to the value, as the torques in percent of MDNORM are stored. */
     private fun nearest(raw: Double): Long = floor(raw + 0.5 + 1e-9).toLong()
@@ -69,17 +69,17 @@ internal class TorqueTimingOracle(definition: File, private val before: ByteArra
         repeat(size) { k -> image[at + k] = (raw shr (8 * if (axis.lowFirst) k else size - 1 - k)).toByte() }
     }
 
-    private fun cells(t: RawXdf.Table, z: List<List<Double>>, round: (Double) -> Long = ::truncated) {
+    private fun cells(t: RawXdf.Table, z: List<List<Double>>, round: (Double) -> Long = ::rounded) {
         written[t.z.address!!] = t
         for (r in z.indices) for (c in z[r].indices) {
             if (sideways(t)) put(t.z, c, r, z[r][c], round) else put(t.z, r, c, z[r][c], round)
         }
     }
 
-    private fun breakpoints(axis: RawXdf.Axis, values: List<Double>) = values.forEachIndexed { i, v -> put(axis, 0, i, v, ::truncated) }
+    private fun breakpoints(axis: RawXdf.Axis, values: List<Double>) = values.forEachIndexed { i, v -> put(axis, 0, i, v, ::rounded) }
 
     /** A single value, such as MDNORM. */
-    fun scalar(t: RawXdf.Table, value: Double, round: (Double) -> Long = ::truncated) {
+    fun scalar(t: RawXdf.Table, value: Double, round: (Double) -> Long = ::rounded) {
         written[t.z.address!!] = t
         put(t.z, 0, 0, value, round)
     }
@@ -198,7 +198,7 @@ internal class TorqueTimingOracle(definition: File, private val before: ByteArra
             val scale = scaledBy[map.name]
             val at = asRead(listOfNotNull(map.x, map.y).first { it.address == address }, new)
             val z = old.z.map { row -> at.map { lookup(old.load, row, it) * (scale ?: 1.0) } }
-            cells(map, z, if (scale == null) ::truncated else ::nearest)
+            cells(map, z, if (scale == null) ::rounded else ::nearest)
         }
     }
 
@@ -213,7 +213,7 @@ internal class TorqueTimingOracle(definition: File, private val before: ByteArra
         val stored = axis.raw(image, 0, i)
         when {
             stored == axis.raw(before, 0, i) -> axis.value(stored.toDouble())
-            truncated((asked - zero) / count) == stored -> asked
+            rounded((asked - zero) / count) == stored -> asked
             else -> axis.value(stored.toDouble())
         }
     }

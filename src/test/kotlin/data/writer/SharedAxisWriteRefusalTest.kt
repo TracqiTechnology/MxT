@@ -61,9 +61,9 @@ class SharedAxisWriteRefusalTest {
             76.14624704825785, 91.32248454500251, 120.72644469494529, 150.13040484488806,
             180.48287983837736, 209.8868399883201, 239.29080013826285
         )
-        // new[i] / 0.023438 truncated (writer encode rule: 861.16, 1346.79, 2601.33, 3248.84, 3896.34,
-        // 5150.89, 6405.43, 7700.44, 8954.98, 10209.52)
-        val NEW_LOAD_AXIS_RAW = intArrayOf(416, 861, 1346, 2601, 3248, 3896, 5150, 6405, 7700, 8954, 10209)
+        // new[i] / 0.023438 rounded to nearest (writer encode rule #452: 861.16, 1346.79, 2601.33, 3248.84,
+        // 3896.34, 5150.89, 6405.43, 7700.44, 8954.98, 10209.52)
+        val NEW_LOAD_AXIS_RAW = intArrayOf(416, 861, 1347, 2601, 3249, 3896, 5151, 6405, 7700, 8955, 10210)
     }
 
     private lateinit var merged: List<TableDefinition>
@@ -280,8 +280,8 @@ class SharedAxisWriteRefusalTest {
                 "z@0x${z.toString(16)}: only the last breakpoint moved outward, so every cell keeps its stock byte"
             )
         }
-        // 300 / 0.023438 = 12799.73, between two steps: the writer keeps the count below.
-        assertEquals(12799, (after[LOAD_AXIS_ADDR + 20].toInt() and 0xFF) or ((after[LOAD_AXIS_ADDR + 21].toInt() and 0xFF) shl 8))
+        // 300 / 0.023438 = 12799.73, rounded to nearest count (#452): 12800.
+        assertEquals(12800, (after[LOAD_AXIS_ADDR + 20].toInt() and 0xFF) or ((after[LOAD_AXIS_ADDR + 21].toInt() and 0xFF) shl 8))
     }
 
     /**

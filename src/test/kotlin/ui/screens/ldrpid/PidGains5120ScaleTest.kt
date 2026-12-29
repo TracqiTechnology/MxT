@@ -328,9 +328,9 @@ class PidGains5120ScaleTest {
         openPage(dir, stockBin, hack5120 = false) { vm, bin, _, _, _ ->
             vm.onSweepChanged(sweepForEmax800())
 
-            // 5.09 is stored as 101 counts = 5.05. 0.6 * 5.05 = 3.03, stored as 60 counts = 3.00.
+            // 5.09 rounds to 102 counts = 5.10. 0.6 * 5.10 = 3.06, floored to 61 counts = 3.05.
             vm.typePGainAt4000(5.09)
-            assertEquals(3.00, vm.suggestedAt("KFLDRQ2", 5, 1), 1e-9)
+            assertEquals(3.05, vm.suggestedAt("KFLDRQ2", 5, 1), 1e-9)
 
             vm.reset("LDRQ0DY")
             assertEquals(4.40, vm.suggestedAt("KFLDRQ2", 5, 1), 1e-9)
@@ -338,8 +338,8 @@ class PidGains5120ScaleTest {
             vm.typePGainAt4000(5.09)
             vm.write()
             val after = bin.readBytes()
-            assertEquals(101, readU16Le(after, 0x1D958 + 10 * 2))
-            assertEquals(60, readRow(after, 0x1D8EE, row = 5, cols = 4)[1])
+            assertEquals(102, readU16Le(after, 0x1D958 + 10 * 2))
+            assertEquals(61, readRow(after, 0x1D8EE, row = 5, cols = 4)[1])
         }
     }
 
@@ -367,9 +367,9 @@ class PidGains5120ScaleTest {
             vm.write()
             readBack(bin, cal, defs)
 
-            // A P gain typed lower is a new limit too: 5.05 gives 3.00.
+            // A P gain typed lower is a new limit too: 5.09 rounds to 5.10, giving 0.6 * 5.10 = 3.06 -> 3.05.
             vm.typePGainAt4000(5.09)
-            assertEquals(3.00, vm.uiState.value.calculated("KFLDRQ2")!!.zAxis[5][1], 1e-9)
+            assertEquals(3.05, vm.uiState.value.calculated("KFLDRQ2")!!.zAxis[5][1], 1e-9)
         }
     }
 

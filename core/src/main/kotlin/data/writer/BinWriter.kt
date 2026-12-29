@@ -398,16 +398,22 @@ object BinWriter {
      * count: otherwise nothing says it is the axis's count word.
      */
     private fun isCountWordView(storage: Storage, axis: AxisDefinition, original: ByteArray): Boolean {
+        if (!coversAxisAndWordBefore(storage, axis)) return false
+        val element = axis.sizeBits / 8
+        val bytes = (0 until element).map { original[storage.address + it].toInt() and 0xFF }
+        val mostSignificantFirst = if (axis.lsbFirst) bytes.asReversed() else bytes
+        return mostSignificantFirst.fold(0L) { word, byte -> (word shl 8) or byte.toLong() } == axis.indexCount.toLong()
+    }
+
+    /** A table as [isCountWordView] describes, whatever its first word holds. */
+    private fun coversAxisAndWordBefore(storage: Storage, axis: AxisDefinition): Boolean {
         val view = storage.zData ?: return false
         val element = axis.sizeBits / 8
         val words = axis.indexCount + 1
         if (view.sizeBits != axis.sizeBits || (element > 1 && view.lsbFirst != axis.lsbFirst)) return false
         if (view.isFloat || axis.isFloat || view.minorStrideBits != 0 || axis.minorStrideBits != 0) return false
         if (storage.address != axis.address - element || storage.byteSize != words * element) return false
-        if (maxOf(view.rowCount, 1) * maxOf(view.columnCount, 1) != words) return false
-        val bytes = (0 until element).map { original[storage.address + it].toInt() and 0xFF }
-        val mostSignificantFirst = if (axis.lsbFirst) bytes.asReversed() else bytes
-        return mostSignificantFirst.fold(0L) { word, byte -> (word shl 8) or byte.toLong() } == axis.indexCount.toLong()
+        return maxOf(view.rowCount, 1) * maxOf(view.columnCount, 1) == words
     }
 
     private fun knownTableByteRanges(definitions: List<TableDefinition>, imageSize: Int): List<IntRange> =
@@ -541,6 +547,13 @@ object BinWriter {
      * over the axis it shows (see [isSquareAxisView]), or the count-word view
      * over its axis. Where the written cells are the axis itself (see
      * [cellsAreAxis]), its count-word view is judged as for an axis write.
+     *
+     * Two maps a definition lists over the same cells may each be written: only
+     * one of them can be right for the file, and the tuner picks it. A batch
+     * with both is refused where their bytes differ. That holds for a view of an
+     * axis too, but not beside a raw view whose first word is not the axis's
+     * count. A single value inside a map is still refused: that is a definition
+     * of another file.
      */
     private fun validatePartialOverlaps(
         writes: List<Pair<TableDefinition, Map3d>>,
@@ -566,11 +579,14 @@ object BinWriter {
             }
             if (changed.none { it }) continue
             val axisInCells = axes[start]?.takeIf { isZ && cellsAreAxis(region.tableDefinition, it) }
+            val writesMap = isZ && region.tableDefinition.zAxis.let { maxOf(it.rowCount, 1) * maxOf(it.columnCount, 1) > 1 }
             for (def in knownDefinitions) {
                 val defKey = def.tableName to def.zAxis.address
                 if (defKey == regionKey) continue
                 for (storage in storagesOf(def, axes)) {
                     if (storage.byteSize <= 0) continue
+                    val countWordView = axisInCells != null && coversAxisAndWordBefore(storage, axisInCells)
+                    if (writesMap && storage.zData != null && !countWordView) continue
                     // Exact alias: same address and same size — allowed.
                     if (storage.address == start && storage.byteSize == region.bytes.size) continue
                     if (isZ && storage.address == start && storage.declaredByteSize == region.bytes.size) continue
@@ -1213,23 +1229,8 @@ object BinWriter {
 
         for (index in values.indices) {
             val value = values[index]
-            // A value read from the BIN must go back as the same raw number. Its
-            // inverse can land just below that integer (72.9999998 instead of 73)
-            // when the scale has no exact binary form or the inverse equation was
-            // reconstructed numerically, and truncation then drops one count.
-            // Snap to the nearest integer when that integer decodes back to the
-            // requested value (to within a millionth of a step) or the gap is only
-            // floating-point noise. Genuinely fractional values keep truncation.
             val unrounded = rawValues[index]
             val nearest = Math.rint(unrounded)
-            val raw = if (
-                !axis.isFloat && (
-                    nearestDecodesToValue[index] ||
-                        abs(unrounded - nearest) <= 8 * Math.ulp(max(1.0, abs(unrounded)))
-                    )
-            ) {
-                nearest
-            } else unrounded
 
             if (!axis.isFloat) {
                 val min = if (axis.isSigned) -(1L shl (axis.sizeBits - 1)).toDouble() else 0.0
@@ -1238,9 +1239,16 @@ object BinWriter {
                 } else {
                     if (axis.sizeBits == 32) 4_294_967_295.0 else ((1L shl axis.sizeBits) - 1).toDouble()
                 }
-                require(raw in min..max) {
+                // Check bounds before rounding so out-of-range values like 255.4 or -0.4 on
+                // an unsigned 8-bit axis are still refused rather than silently clamped,
+                // while exact boundary counts that drift slightly from float precision
+                // (e.g. 65535.0000001) snap to their boundary integer first.
+                val snappedBoundary = nearestDecodesToValue[index] ||
+                    abs(unrounded - nearest) <= 8 * Math.ulp(max(1.0, abs(unrounded)))
+                val rangeCheckRaw = if (snappedBoundary) nearest else unrounded
+                require(rangeCheckRaw in min..max) {
                     val range = runCatching { encodableRange(axis) }.getOrNull()
-                    "Value $value encodes to $raw, outside ${axis.sizeBits}-bit " +
+                    "Value $value encodes to $rangeCheckRaw, outside ${axis.sizeBits}-bit " +
                         "${if (axis.isSigned) "signed" else "unsigned"} range for '${axis.id}'" +
                         (range?.let {
                             "; the maximum encodable value is ${it.endInclusive} " +
@@ -1248,6 +1256,10 @@ object BinWriter {
                         } ?: "")
                 }
             }
+
+            // Round integer axes to the nearest storable count (#452) instead of
+            // truncating toward zero via raw.toLong().
+            val raw = if (axis.isFloat) unrounded else nearest
 
             when {
                 axis.isFloat && stride == 4 -> bb.putFloat(raw.toFloat())

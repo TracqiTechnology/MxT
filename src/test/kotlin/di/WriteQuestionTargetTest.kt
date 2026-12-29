@@ -50,8 +50,8 @@ class WriteQuestionTargetTest {
         private const val KRKTE_OFFSET = 0x1C2BCL
         private val KRKTE_STOCK_BYTES = byteArrayOf(0x70, 0x03)
         // MBox 2.7 L / 6, air 1.2929, fuel density 0.7, AFR 14.7 and 550 cc/min yield
-        // approximately 0.06168 ms/%. The XDF resolution is 0.000111, so the raw word truncates to 555.
-        private val KRKTE_550CC_BYTES = byteArrayOf(0x2B, 0x02)
+        // approximately 0.06168 ms/%. The XDF resolution is 0.000111, so the raw word rounds to 556 (0x022C).
+        private val KRKTE_550CC_BYTES = byteArrayOf(0x2C, 0x02)
 
         private const val KFMIOP_RPM12_OFFSET = 0x12B1CL
         private val KFMIOP_RPM12_STOCK_BYTES = byteArrayOf(0x20, 0x4E)
@@ -198,8 +198,8 @@ class WriteQuestionTargetTest {
                 assertEquals(BinWriteOutcome.Success, vm.confirmWrite())
                 // KVB is an unsigned byte at 0x1A4D7 with 3.046875 cm³/min per count.
                 assertEquals(192, readBytesAt(draft, 0x1A4D7, 1).single().toUByte().toInt())
-                // 585 cc/min with a +0.1% KRKTE offset gives 522.495 counts.
-                assertContentEquals(byteArrayOf(0x0A, 0x02), readBytesAt(draft, KRKTE_OFFSET, 2))
+                // 585 cc/min gives 522.43 counts, with the +0.1% KRKTE offset 522.95: 523 = 0x020B.
+                assertContentEquals(byteArrayOf(0x0B, 0x02), readBytesAt(draft, KRKTE_OFFSET, 2))
                 val written = draft.readBytes()
                 val checksumSlots = Me7Checksum.checksumByteRanges(stock)
                 assertTrue(Me7Checksum.verify(written).allValid)

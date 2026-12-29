@@ -182,8 +182,8 @@ class InjectorTableWritesTest {
             vm.updateOffsetPercent(0.1f)
             val primary = assertNotNull(vm.uiState.value.krkteMapPair).first
             val commit = fixture.binWriter.commitCount.value
-            // Prepare a draft whose KRKTE already holds count 522 (0.057942 ms/%).
-            val prefilled = Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(0.057942)))
+            // Prepare a draft whose KRKTE already holds the proposed count, 523 (0.058053 ms/%).
+            val prefilled = Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(0.058053)))
             assertEquals(BinWriteOutcome.Success, fixture.binWriter.writeToDraft(primary, prefilled))
             fixture.awaitCalibrationState { it.readCommit > commit && !it.isRereadPending }
             assertEquals("KVB", vm.uiState.value.singleWriteTitle)

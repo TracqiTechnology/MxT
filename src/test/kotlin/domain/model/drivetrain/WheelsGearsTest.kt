@@ -387,9 +387,9 @@ class WheelsGearsTest {
         gw.writeBatchToFile(bin, batch)
 
         val after = bin.readBytes()
-        // NVQUOT6U at 0x13BD8: floor(18.0 / 0.007813) = 2303 = 0x08FF -> LE FF 08 (BinWriter truncates fractional raw counts)
+        // NVQUOT6U at 0x13BD8: round(18.0 / 0.007813) = round(2303.8525) = 2304 = 0x0900 -> LE 00 09
         assertEquals(
-            Me7SettingsFixture.expect(before, 0x12A56 to "AB 0F", 0x13BD8 to "FF 08"),
+            Me7SettingsFixture.expect(before, 0x12A56 to "AB 0F", 0x13BD8 to "00 09"),
             Me7SettingsFixture.changes(before, after),
         )
         val reread = Me7Settings.read(Me7SettingsFixture.state(Me7SettingsFixture.xdf2017, bin), page)

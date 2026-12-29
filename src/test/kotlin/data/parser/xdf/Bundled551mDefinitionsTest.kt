@@ -290,10 +290,10 @@ class Bundled551mDefinitionsTest {
         }
     }
 
-    /** 0.1 %/hPa is 43690.7 counts of 0.15 / 65536, and MxT stores the whole ones. */
+    /** 0.1 %/hPa is 43690.7 counts of 0.15 / 65536, rounded to nearest count 43691. */
     @Test
     fun `a KFURL written through the 5120 definition is stored in Bosch's counts`() {
         val definition = definitions(XDF_2019).single { it.tableName == "KFURL" && "2x value" in it.tableDescription }
-        assertClose(43690 * 0.15 / 65536, BinWriter.storedValue(definition.zAxis, 0.1), 1e-12, "0.1 %/hPa")
+        assertClose(43691 * 0.15 / 65536, BinWriter.storedValue(definition.zAxis, 0.1), 1e-12, "0.1 %/hPa")
     }
 }
