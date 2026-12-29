@@ -46,7 +46,7 @@ object FuelChangeBoundary {
      * Collects all fueling [TableDefinition]s for [family]:
      * 1. Native and flex-fuel / map-switched tables discovered by [ecu.api.MapWriteTargetPolicy] for [FUEL_FAMILIES].
      * 2. Explicitly assigned tables in [assignments] for [FUEL_SLOTS].
-     * 3. Named FKKVS and TVUB tables on the legacy fueling pages.
+     * 3. Named FKKVS, TVUB and KFKHFM tables on the legacy fueling pages.
      */
     fun selectFuelDefinitions(
         family: EcuPlatform,
@@ -71,7 +71,7 @@ object FuelChangeBoundary {
             }
             val capabilities = module.workflow.capabilities
             if (capabilities.hasMlhfmTable || capabilities.hasFkkvsTab) {
-                for (symbols in listOf(arrayOf("FKKVS"), arrayOf("TVUB", "TVUBAT"))) {
+                for (symbols in listOf(arrayOf("FKKVS"), arrayOf("TVUB", "TVUBAT"), arrayOf("KFKHFM"))) {
                     InjectorTables.find(tables, *symbols)?.let { record(MapSlotResolver.liveVariant(it, tables).first) }
                 }
             }

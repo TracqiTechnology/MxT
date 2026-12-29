@@ -31,9 +31,16 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalTestApi::class)
 class InjectorLogBoundaryTest {
     @Test
-    fun `FKKVS TVUB and MLHFM individually exclude on-car logs from both correction pages`(@TempDir dir: File) {
-        // MBox XDF Z addresses: FKKVS, TVUB, MLHFM, and the unrelated KFMIOP torque request.
-        for ((symbol, offset) in listOf("FKKVS" to 0x1C08E, "TVUB" to 0x14EEE, "MLHFM" to 0x14254, "KFMIOP" to 0x12B24)) {
+    fun `saved fueling changes individually exclude on-car logs from injector and MAF corrections`(@TempDir dir: File) {
+        // MBox XDF Z addresses, including the unrelated KFMIOP torque request as a control.
+        val edits = listOf(
+            "FKKVS" to 0x1C08E,
+            "TVUB" to 0x14EEE,
+            "MLHFM" to 0x14254,
+            "KFMIOP" to 0x12B24,
+            "KFKHFM" to 0x10CA1,
+        )
+        for ((symbol, offset) in edits) {
             withChangedRevision(File(dir, symbol), offset) { fixture, carId, log ->
                 val car = fixture.controller.openCar.value!!
                 val stockLog = (fixture.logLibrary.import(car, 0, listOf(log)).single() as ImportResult.Imported).log
@@ -54,14 +61,14 @@ class InjectorLogBoundaryTest {
     }
 
     @Test
-    fun `FKKVS skips the first drive after either FKKVS or TVUB changes`(@TempDir dir: File) {
-        for ((symbol, offset) in listOf("FKKVS" to 0x1C08E, "TVUB" to 0x14EEE)) {
+    fun `FKKVS skips the first drive after a saved FKKVS TVUB or KFKHFM change`(@TempDir dir: File) {
+        for ((symbol, offset) in listOf("FKKVS" to 0x1C08E, "TVUB" to 0x14EEE, "KFKHFM" to 0x10CA1)) {
             withChangedRevision(File(dir, symbol), offset) { fixture, _, log ->
                 fixture.controller.markRevisionOnTheCar(1)
                 val car = fixture.controller.openCar.value!!
                 val firstDrive = (fixture.logLibrary.import(car, 1, listOf(log)).single() as ImportResult.Imported).log
                 awaitLogAnalysis(fixture)
-                assertEquals(setOf(1), fixture.logLibrary.analysisSnapshot(car).fuelChangeRevisions)
+                assertEquals(setOf(1), fixture.logLibrary.analysisSnapshot(car).fuelChangeRevisions, symbol)
                 assertEquals(setOf(firstDrive.id), fixture.logLibrary.analysisSnapshot(car).stillAdapting)
                 val picked = resolveToolLogs(car, LogTool.FKKVS, fixture.logLibrary)
                 assertTrue(picked.logs.isEmpty())

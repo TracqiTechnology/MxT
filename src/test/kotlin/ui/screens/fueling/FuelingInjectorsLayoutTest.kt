@@ -28,6 +28,7 @@ import di.FakeCalibrationRepository
 import di.ProvideCarScope
 import di.TestDispatcherProvider
 import domain.math.map.Map3d
+import domain.model.me7.Me7Checksum
 import domain.port.CalibrationMapSlot
 import domain.port.CalibrationRepository
 import domain.port.CalibrationState
@@ -46,6 +47,7 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 @OptIn(ExperimentalTestApi::class)
 class FuelingInjectorsLayoutTest {
@@ -313,6 +315,46 @@ class FuelingInjectorsLayoutTest {
             onNodeWithTag("fueling-temin-input").performTextReplacement("9999")
             teminWrite.assertIsNotEnabled()
             onNodeWithTag("write-target-reason").assertTextEquals("TEMIN is outside the storable range.")
+        }
+    }
+
+    @Test
+    fun `bundled WinOLS CSV writes KVB with KRKTE and shows consumption in the band`(@TempDir dir: File) {
+        val bin = File("example/me7/bin/8D0907551M-0002.bin").copyTo(File(dir, "stock.bin"))
+        val csv = File("example/me7/kp/8D0907551M-20190711.csv").copyTo(File(dir, "551M.csv"))
+        TestCarFixture.unconfined(File(dir, "store")).use { fixture ->
+            val opened = fixture.openCar(EcuPlatform.ME7, bin, winOlsCsv = csv, openDraft = true)
+            fixture.applyBundledProfile("/profiles/MBox.mxtprofile.json")
+            val draft = checkNotNull(opened.draft).binFile
+            val before = draft.readBytes()
+            runDesktopComposeUiTest(width = 1100, height = 800) {
+                setContent { fixture.ProvideKoin { MxTTheme(darkTheme = false) { FuelingScreen() } } }
+                onNodeWithContentDescription("Injector Size").performTextReplacement("585")
+                onNodeWithText("KRKTE · KVB").assertExists()
+                assertFalse(onAllNodesWithText("Consumption display", ignoreCase = true).fetchSemanticsNodes().isEmpty())
+                onNodeWithText("320").assertExists()
+                onNode(hasText("585") and !hasSetTextAction()).assertExists()
+                onNode(hasText("Write 2 maps to Rev. 1") and hasClickAction()).assertIsEnabled().performClick()
+                onNodeWithText("Write 2 maps to Rev. 1?").assertExists()
+                onNodeWithText("Yes").performClick()
+                waitUntil(timeoutMillis = 15_000) {
+                    onAllNodesWithText("Write KRKTE to Rev. 1").fetchSemanticsNodes().isNotEmpty()
+                }
+                val after = draft.readBytes()
+                // WinOLS KVB: 8-bit at 0x1A4D7, 3.046875 cm³/min per count.
+                assertEquals(192, after[0x1A4D7].toUByte().toInt())
+                // 585 cm³/min with the stock MBox setup gives 0.057939 ms/%.
+                val krkte = after[0x1C2BC].toUByte().toInt() + 256 * after[0x1C2BD].toUByte().toInt()
+                assertEquals(0.057939, krkte * 0.000111, 0.000111)
+                val checksumSlots = Me7Checksum.checksumByteRanges(before)
+                assertTrue(Me7Checksum.verify(after).allValid)
+                assertEquals(listOf(0x1A4D7, 0x1C2BC, 0x1C2BD), before.indices.filter { address ->
+                    before[address] != after[address] && checksumSlots.none { address in it }
+                })
+                onNode(hasText("Write KRKTE to Rev. 1") and hasClickAction()).assertIsEnabled().performClick()
+                onNodeWithText("Yes").assertDoesNotExist()
+                assertContentEquals(after, draft.readBytes())
+            }
         }
     }
 

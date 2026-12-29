@@ -8,8 +8,8 @@ import domain.port.BinWriteGateway
 object InjectorConsumption {
     fun find(tables: List<Pair<TableDefinition, Map3d>>): Pair<TableDefinition, Map3d>? =
         tables.firstOrNull { (definition, map) ->
+            // WinOLS CSV scalars can carry one-point axes.
             definition.tableName.equals("KVB", ignoreCase = true) &&
-                definition.xAxis == null && definition.yAxis == null &&
                 map.zAxis.size == 1 && map.zAxis[0].size == 1
         }
 
