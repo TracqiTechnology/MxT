@@ -254,12 +254,9 @@ class NativeCalibrationStrategyReplayTest : ProjectReplayTest() {
             assertFalse(exists("med17-injectors-view-port"), "GDI-only OEM MED17 must hide Port Injector pill")
             assertFalse(exists("med17-injectors-view-dead-time"), "GDI-only OEM MED17 must hide Dead Time pill")
 
-            // Pick EA824 4.0T engine preset via the real UI picker and enter upgraded 1800 cc/min GDI injectors
-            click("med17-engine-preset")
-            onNodeWithText("EA824 4.0T (C7/C7.5 S6/S7)", substring = true).performClick()
-            waitForIdle()
-            assertEquals("3.993", text("med17-displacement"))
-            assertEquals("8", text("med17-cylinders"))
+            // Type the EA824 4.0T engine and upgraded 1800 cc/min GDI injectors
+            typeInto("med17-displacement", "3.993")
+            typeInto("med17-cylinders", "8")
 
             typeInto("med17-injector-flow", "1800")
             waitUntil(timeoutMillis = WAIT_MS) {
@@ -278,7 +275,7 @@ class NativeCalibrationStrategyReplayTest : ProjectReplayTest() {
             assertEquals("0.020508", sixDecValues[1], "Calculated KRKATE shown on screen")
             val expectedRawU16 = 205
 
-            onNodeWithText("Write KRKATE_GDI to Rev. 1").performClick()
+            onNodeWithText("Write KRKATE to Rev. 1").performClick()
 
             // Wait for write to commit on disk and StoreCalibrationRepository to re-parse the updated BIN onto screen
             try {

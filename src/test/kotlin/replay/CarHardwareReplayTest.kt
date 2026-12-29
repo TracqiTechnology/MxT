@@ -182,6 +182,7 @@ class CarHardwareReplayTest : ProjectReplayTest() {
         app(FakeFileChooser()) {
             openStep(CalibrationStepId.INJECTORS)
             waitForTag("med17-injectors-page")
+            showInjectorsView("port")
             typeInjector("600", "12")
             // 600 cc/min at 12 bar flows 600 x sqrt(3 / 12) = 300 cc/min at 3 bar.
             assertEquals(300.0, assertNotNull(projectFixture!!.settings.hardware.value.portCcMinAt3Bar), 1e-9)
