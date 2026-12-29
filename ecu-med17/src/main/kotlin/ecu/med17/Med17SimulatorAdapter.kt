@@ -39,7 +39,7 @@ object Med17SimulatorAdapter : EcuSimulatorAdapter, SimulatedEcu {
             KFLDHBN, KFVNTUXS, KFVVTVATU, PVDSRXABS, DS1_BOOST_TARGET, KFURL, KFPRG, KFPBRK, FUPSRLS, PBRINTS, CAM_ANGLE,
             KFLDRL, KFLDIMX, LDIATA, KFLDIOPU, LDDIMXN, LDDIMNN, TVLDMX, LIMIT_ADAPTATION,
             UMDYLDR, KFLDRQ0, KFLDRQ1, KFLDRQ2, LDRQ0S, LDRQ1ST,
-            KRKTE, TVUB, RKW, PFI_SPLIT, LAMFA, KFLBTS, TABGBTS, EXHAUST_TEMPERATURE,
+            KRKTE, TVUB, RKW, PFI_SPLIT, INJECTION_TIME, LAMFA, KFLBTS, TABGBTS, EXHAUST_TEMPERATURE,
             KFZW, KFZW2, KFZWOP, KFZWOP2, TORQUE_INTERVENTIONS, LATE_LIMIT, EGR_LAMBDA_TIMING, BANK2_OFFSET, CONTINUOUS_CAM
         )
 
@@ -55,6 +55,8 @@ object Med17SimulatorAdapter : EcuSimulatorAdapter, SimulatedEcu {
         SimulatorInput.KFMIOP -> "KFLMIOP"
         SimulatorInput.LDIATA -> "BstCtl_rIntglLimAmbT_M"
         SimulatorInput.LDRQ0S -> "LDRQ0ST"
+        // The port side is modelled from KRKATE; the direct side is not.
+        SimulatorInput.INJECTION_TIME -> "injection time (direct)"
         else -> input.boschName
     }
 

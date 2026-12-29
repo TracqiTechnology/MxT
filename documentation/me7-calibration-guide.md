@@ -1090,6 +1090,17 @@ Each map comes from its step page's own calculation, described in that page's se
    Where a run stays over the KFDLULS overboost limit long enough, the pull chart marks those steps and says from which
    speed the cut starts; the run does not react to it. The intake cam angle is read under the column named on
    **Setup → Log Headers**
+
+   The run takes from the car's logs:
+
+   | What | From the logs | Without them |
+   |------|---------------|--------------|
+   | Wastegate | The boost this revision's pulls held at each engine speed and duty; past the duties logged, a straight line carries on | A straight line over duty |
+   | Intake temperature | **IAT (°C)** is the start of the pull, and it climbs as in your logged pulls (four or more) | It stays at **IAT (°C)** |
+   | Knock | The retard your pulls expect at each point comes off the torque | No retard |
+   | Exhaust temperature | KFLBTS switches on the logged `tabgm_w` | An estimate from load and speed |
+
+   **Show list** names what fell back to the right-hand column
 6. Flash, log again, and work on the next link
 
 **Collect WOT logs** with `nmot`, `wdkba`, `ldtvm`, `pus_w`, `pvdks_w`, `pssol_w`, `rlsol_w` and `rl_w`, across the full

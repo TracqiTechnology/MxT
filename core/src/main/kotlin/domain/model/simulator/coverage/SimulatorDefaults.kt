@@ -55,4 +55,13 @@ object SimulatorDefaults {
     const val KFZWOP_OVER_BASE_DEG = 6.0
     const val WARM_UP_DEG = 0.0
     const val FZWWLRLN = 1.0
+
+    /** The exhaust temperature with none logged: this much at no load, more per % load and per rpm past [EXHAUST_FROM_RPM]. */
+    const val EXHAUST_BASE_C = 520.0
+    const val EXHAUST_C_PER_LOAD_PCT = 1.9
+    const val EXHAUST_C_PER_RPM = 0.035
+    const val EXHAUST_FROM_RPM = 2500.0
+
+    fun estimatedExhaustTempC(rpm: Double, loadPct: Double): Double =
+        EXHAUST_BASE_C + loadPct * EXHAUST_C_PER_LOAD_PCT + (rpm - EXHAUST_FROM_RPM).coerceAtLeast(0.0) * EXHAUST_C_PER_RPM
 }

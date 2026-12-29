@@ -57,7 +57,10 @@ object Med9Module : EcuModule {
         boostControllerCycleMs = 50.0
     ) {
         /** The one-mode controller has no floor under its I-term on overshoot. */
-        override fun inputs(): List<SimulatorInput> = super.inputs() - SimulatorInput.OVERSHOOT_I_FLOOR
+        override fun inputs(): List<SimulatorInput> =
+            super.inputs() - SimulatorInput.OVERSHOOT_I_FLOOR + SimulatorInput.INJECTION_TIME
+
+        override val injectsOnPort: Boolean = false
 
         /**
          * The I-term limits and the duty ceiling are read as on ME7: the MED9 A2L gives them the same roles. The
