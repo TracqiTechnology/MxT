@@ -129,4 +129,50 @@ class BinWriterPartialOverlapViewTest {
         )
         assertContentEquals(before, file.readBytes(), "a refused write leaves the BIN byte-identical")
     }
+
+    @Test
+    fun `z-data write overlapping another table's axis storage is refused`() {
+        val file = bin()
+        val defs = listOf(ldeView, q2, kfldimx)
+        val maps = parsed(file, defs)
+        val before = file.readBytes()
+
+        // Mutate a byte of the 6x6 Launch Control view that falls inside KFLDIMX's x-axis (0x48..0x57, offset +8 = row 1 col 2).
+        val editedView = Map3d(maps[0].second).also { it.zAxis[1][2] = 99.0 }
+        val e = assertFailsWith<IllegalArgumentException> {
+            BinWriter.write(file, ldeView, editedView, knownDefinitions = defs)
+        }
+        assertTrue(e.message!!.contains("'KFLDIMX'") && e.message!!.contains("partial overlaps"), "got: ${e.message}")
+        assertContentEquals(before, file.readBytes(), "a refused z-data write leaves the BIN byte-identical")
+    }
+
+    @Test
+    fun `z-data write partially overlapping another table's z-data at a different size is refused`() {
+        val file = bin()
+        // Mirrors the Motronic MLOFS-over-MLHFM hazard: a 2-byte scalar at 0x90 overlaps KFLDIMX's 32-byte z-data at 0x90.
+        val scalarAlias = TableDefinition("MLOFS", "", null, null, axis("z", 0x90, 0, 16, rows = 1, cols = 1))
+        val defs = listOf(kfldimx, scalarAlias)
+        val before = file.readBytes()
+
+        val e = assertFailsWith<IllegalArgumentException> {
+            BinWriter.write(file, scalarAlias, Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(42.0))), knownDefinitions = defs)
+        }
+        assertTrue(e.message!!.contains("'KFLDIMX'") && e.message!!.contains("partial overlaps"), "got: ${e.message}")
+        assertContentEquals(before, file.readBytes(), "a refused z-data write leaves the BIN byte-identical")
+    }
+
+    @Test
+    fun `z-data write to an exact alias with same address and size stays allowed`() {
+        val file = bin()
+        val twin = TableDefinition("KFLDIMX copy", "", kfldimx.xAxis, kfldimx.yAxis, kfldimx.zAxis)
+        val defs = listOf(kfldimx, twin)
+        val maps = parsed(file, defs)
+
+        val edited = Map3d(maps[0].second).also { it.zAxis[0][0] = 77.0 }
+        BinWriter.write(file, kfldimx, edited, knownDefinitions = defs)
+
+        val after = parsed(file, defs)
+        assertTrue(after[0].second.zAxis[0][0] == 77.0)
+        assertTrue(after[1].second.zAxis[0][0] == 77.0)
+    }
 }

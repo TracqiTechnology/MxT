@@ -495,16 +495,17 @@ object BinWriter {
     }
 
     /**
-     * Bug #15 (Admiral rule): if the bytes a write actually CHANGES overlap
-     * another parsed table's storage (axis or z) at a DIFFERENT address or
-     * size, refuse outright — there is no safe confirm for a partial overlap
-     * (e.g. 551M KFLDIMX's 16-point y-axis vs KFWPLGTA's 8-point y-axis at
-     * the same address). Only exact aliases (same address AND same effective
-     * size) stay allowed. An axis-definition view is sized by the largest axis
-     * linked to it (see [axisBytesByAddress]), so a view reaching past the
-     * written axis is a partial overlap like any other. Exact shared axes
-     * follow [validateSharedAxes]. Keyed on changed bytes:
-     * z-only writes and identity axis writes are unaffected.
+     * Rule W4 (Bug #15 / #456): if the bytes a write actually CHANGES (axis or
+     * z-data) overlap another parsed table's storage (axis or z) at a DIFFERENT
+     * address or size, refuse outright — there is no safe confirm for a partial
+     * overlap (e.g. 551M KFLDIMX's 16-point y-axis vs KFWPLGTA's 8-point y-axis
+     * at the same address, or a 2-byte scalar overlapping a 1024-byte table).
+     * Only exact aliases (same address AND same effective size) stay allowed.
+     * An axis-definition view is sized by the largest axis linked to it (see
+     * [axisBytesByAddress]), so a view reaching past the written axis is a
+     * partial overlap like any other. Exact shared axes follow
+     * [validateSharedAxes]. Keyed on changed bytes: identity writes are
+     * unaffected.
      *
      * Fix "Allow writing an axis whose raw hex view covers the same bytes"
      * (Admiral rule): a table covering exactly an axis's stored bytes, its
@@ -522,8 +523,7 @@ object BinWriter {
         val batchKeys = writes.map { it.first.tableName to it.first.zAxis.address }.toSet()
         val axisSizes = axisBytesByAddress(knownDefinitions)
         for (region in regions) {
-            // Z-only writes are exempt by rule; the hazard is axis regions.
-            if (region.isZData || region.axis.id == "z") continue
+            val isZ = region.isZData || region.axis.id == "z"
             // Only validate writes of tables the app has actually parsed —
             // the parsed definition list is the storage map being checked.
             val regionKey = region.tableDefinition.tableName to region.tableDefinition.zAxis.address
@@ -547,16 +547,17 @@ object BinWriter {
                     if (lo >= hi) continue
                     val changedInOverlap = (lo until hi).filter { changed[it - start] }
                     if (changedInOverlap.isEmpty()) continue
-                    if (isCountWordView(storage, region.axis, original)) continue
+                    if (!isZ && isCountWordView(storage, region.axis, original)) continue
                     // A batch that writes the other table too still cannot make
                     // a partial overlap consistent in general; refuse outright
                     // unless the overlapping bytes are also exactly what the
                     // other table's own region encodes (caught by the existing
                     // conflicting-bytes overlap check later).
                     if (defKey in batchKeys) continue
+                    val regionLabel = if (isZ) "z-data" else "${region.axis.id}-axis"
                     throw IllegalArgumentException(
                         "Refusing to write '${region.tableDefinition.tableName}': changed " +
-                            "${region.axis.id}-axis bytes 0x${changedInOverlap.first().toString(16)}.." +
+                            "$regionLabel bytes 0x${changedInOverlap.first().toString(16)}.." +
                             "0x${changedInOverlap.last().toString(16)} overlap '${def.tableName}' " +
                             "${storage.label} storage at 0x${storage.address.toString(16)}.." +
                             "0x${(storage.address + storage.byteSize).toString(16)} with a different " +

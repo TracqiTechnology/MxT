@@ -1764,13 +1764,16 @@ class RealWorkflowBugHuntFixesTest {
             // under a sluggish/undershooting 5120 pull (-160 mbar): PidGainOptimizer increases P & I gains;
             // physical maxEncodable scaling (0.5x) MUST cap BOTH Q0 and Q1 at <= 12.75 on 2x write-back!
             val raw5120UndershootLog = File(dir, "raw_5120_undershoot.csv").also { write5120Log(it, 0.5, overshootMbar = -160.0, wgdcPct = 25.0) }
+            val origQ0Addr = 0xE0000
+            val origQ1Addr = 0xE0040
+            val origQ2Addr = 0xE0080
             val tightQ0Def = TableDefinition(
                 "KFLDRQ0", "Tight 8-bit 0.05*X KFLDRQ0", null, null,
-                stockSlopeQ2.first.zAxis.copy(address = stockSlopeQ2.first.zAxis.address, sizeBits = 8, equation = "0.05 * X", rowCount = 4, columnCount = 4)
+                stockSlopeQ2.first.zAxis.copy(address = origQ0Addr, sizeBits = 8, equation = "0.05 * X", rowCount = 4, columnCount = 4)
             )
             val tightQ1Def = TableDefinition(
                 "KFLDRQ1", "Tight 8-bit 0.05*X KFLDRQ1", null, null,
-                stockSlopeQ2.first.zAxis.copy(address = stockSlopeQ2.first.zAxis.address + 0x20, sizeBits = 8, equation = "0.05 * X", rowCount = 4, columnCount = 4)
+                stockSlopeQ2.first.zAxis.copy(address = origQ1Addr, sizeBits = 8, equation = "0.05 * X", rowCount = 4, columnCount = 4)
             )
             val tightPidMap = Map3d(
                 xAxis = arrayOf(20.0, 60.0, 150.0, 350.0),
@@ -1803,18 +1806,17 @@ class RealWorkflowBugHuntFixesTest {
             // With overshootMbar=160: doubled [40, 120, 320] bins 160 into ROW 1 (120, leaving row 2 untouched!);
             // un-doubled [20, 60, 160] would wrongly bin 160 into ROW 2 (160) — proving transposed lde doubling for Q0, Q1, AND Q2!
             // Also proves 0.6xP cap uses physical KFLDRQ0 at row 1 (6.0), NOT corner cell Q0[2][0] (40.0)!
-            val baseAddr = stockSlopeQ2.first.zAxis.address
             val trpQ0Def = TableDefinition(
                 "KFLDRQ0", "Transposed 5120 KFLDRQ0", null, null,
-                stockSlopeQ2.first.zAxis.copy(address = baseAddr, equation = "0.05 * X", rowCount = 3, columnCount = 4)
+                stockSlopeQ2.first.zAxis.copy(address = origQ0Addr, equation = "0.05 * X", rowCount = 3, columnCount = 4)
             )
             val trpQ1Def = TableDefinition(
                 "KFLDRQ1", "Transposed 5120 KFLDRQ1", null, null,
-                stockSlopeQ2.first.zAxis.copy(address = baseAddr + 0x40, equation = "0.05 * X", rowCount = 3, columnCount = 4)
+                stockSlopeQ2.first.zAxis.copy(address = origQ1Addr, equation = "0.05 * X", rowCount = 3, columnCount = 4)
             )
             val trpQ2Def = TableDefinition(
                 "KFLDRQ2", "Transposed 5120 KFLDRQ2", null, null,
-                stockSlopeQ2.first.zAxis.copy(address = baseAddr + 0x80, equation = "0.05 * X", rowCount = 3, columnCount = 4)
+                stockSlopeQ2.first.zAxis.copy(address = origQ2Addr, equation = "0.05 * X", rowCount = 3, columnCount = 4)
             )
             val trpRpms = arrayOf(2000.0, 3600.0, 4800.0, 6000.0)
             val trpLdes = arrayOf(20.0, 60.0, 160.0)
