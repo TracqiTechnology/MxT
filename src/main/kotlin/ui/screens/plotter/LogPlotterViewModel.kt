@@ -62,6 +62,10 @@ data class LogPlotterUiState(
     val showIndividualPullsInSets: Boolean = false,
     val loadedTables: List<LogTable> = emptyList(),
     val tablesById: Map<String, LogTable> = emptyMap(),
+    /** The simulated pulls opened from Simulate, which no file holds; the selected ones are among [loadedTables]. */
+    val runTables: List<LogTable> = emptyList(),
+    /** The pulls of a run just opened are selected once, when they are first there. */
+    val selectRunPulls: Boolean = false,
     val isLoadingLogs: Boolean = false,
     val cohortTablesById: Map<String, List<LogTable>> = emptyMap(),
     val allCohortTables: List<LogTable> = emptyList(),
@@ -134,11 +138,11 @@ class LogPlotterViewModel(
 
     private var boundCar: Car? = null
     private var boundInitialLogId: String? = null
-    private var lastObservedStoredProfile: VehicleDynoProfile? = null
     private var nextPaneId: Int = 3
     private var userEditedPullSelection: Boolean = false
     private var lastLogLoadKey: LogLoadKey? = null
     private var lastCohortLoadKey: CohortLoadKey? = null
+    private var boundRunId: String? = null
     private var logLoadSeq: Long = 0L
     @Volatile
     private var cohortLoadSeq: Long = 0L
@@ -154,34 +158,17 @@ class LogPlotterViewModel(
                 refreshFromRepository()
             }
         }
-        viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
-            session.settings.dynoProfile.collect { persisted ->
-                val clean = persisted?.sanitized()
-                val (prevStored, carSnap) = synchronized(stateLock) {
-                    val old = lastObservedStoredProfile
-                    lastObservedStoredProfile = clean
-                    old to boundCar
-                }
-                if (clean != null) {
-                    if (_uiState.value.dynoProfile != clean) {
-                        mutateAndRecompute { it.copy(dynoProfile = clean) }
-                    }
-                } else if (prevStored != null) {
-                    val fallback = carSnap?.let { VehicleDynoProfile.defaultFor(it.family, it.name) }
-                        ?: VehicleDynoProfile.defaultFor(session.context.family)
-                    if (_uiState.value.dynoProfile != fallback) {
-                        mutateAndRecompute { it.copy(dynoProfile = fallback) }
-                    }
-                }
-            }
-        }
     }
 
     /** Bind or refresh the active [car] and optional [initialLogId] requested by navigation. */
-    fun bindCar(car: Car, initialLogId: String? = null) {
+    fun bindCar(car: Car, initialLogId: String? = null, run: PlotterRun? = null) {
         val jobs: JobsToStart? = synchronized(stateLock) {
-            if (boundCar == car && boundInitialLogId == initialLogId) {
+            val opened = run?.takeIf { it.carId == car.id }
+            if (boundCar == car && boundInitialLogId == initialLogId && boundRunId == opened?.runId) {
                 null
+            } else if (boundCar == car && boundInitialLogId == initialLogId) {
+                boundRunId = opened?.runId
+                applyAndRecomputeLocked(car = car) { prev -> withRun(prev, opened) }
             } else {
                 val carChanged = boundCar?.id != car.id
                 val initialChanged = boundInitialLogId != initialLogId
@@ -191,6 +178,8 @@ class LogPlotterViewModel(
                 val (logsByRev, allLogs, otherCars) = readRepositorySnapshot(car)
                 val availRevs = logsByRev.map { it.first }
                 val defaults = computeDefaultLogIds(car, initialLogId, logsByRev, allLogs)
+                val newRun = boundRunId != opened?.runId || carChanged
+                boundRunId = opened?.runId
 
                 if (carChanged) {
                     logLoadSeq++
@@ -200,9 +189,7 @@ class LogPlotterViewModel(
                     nextPaneId = 3
                     userEditedPullSelection = false
                     val defaultCohorts = buildDefaultCohorts(availRevs)
-                    val persisted = (session.settings.dynoProfile.value ?: car.setup.dynoProfile)?.sanitized()
-                    lastObservedStoredProfile = persisted
-                    val defaultProfile = persisted ?: VehicleDynoProfile.defaultFor(car.family, car.name)
+                    val defaultProfile = VehicleDynoProfile.defaultFor(car.family, car.name)
                     applyAndRecomputeLocked(
                         car = car,
                         forceCancelLogs = true,
@@ -239,7 +226,7 @@ class LogPlotterViewModel(
                             catalogById = emptyMap(),
                             zoomRange = null,
                             activePicker = null
-                        )
+                        ).let { withRun(it, opened) }
                     }
                 } else {
                     applyAndRecomputeLocked(car = car) { prev ->
@@ -252,42 +239,15 @@ class LogPlotterViewModel(
                                 defaults
                             else -> prev.selectedLogIds
                         }
-                        val persisted = (session.settings.dynoProfile.value ?: car.setup.dynoProfile)?.sanitized()
-                        lastObservedStoredProfile = persisted
-                        val nextProfile = when {
-                            persisted != null -> persisted
-                            prev.car != null && prev.car.name != car.name -> {
-                                val oldDefault = VehicleDynoProfile.defaultFor(prev.car.family, prev.car.name)
-                                val uncustomized = prev.dynoProfile.copy(
-                                    correctionStandard = oldDefault.correctionStandard,
-                                    speedSource = oldDefault.speedSource,
-                                    smoothingLevel = oldDefault.smoothingLevel,
-                                    showCrankEstimate = oldDefault.showCrankEstimate,
-                                    requireLoggedDataForSae = oldDefault.requireLoggedDataForSae,
-                                    useLoggedAtmosphere = oldDefault.useLoggedAtmosphere,
-                                ) == oldDefault
-                                if (uncustomized) {
-                                    VehicleDynoProfile.defaultFor(car.family, car.name).copy(
-                                        correctionStandard = prev.dynoProfile.correctionStandard,
-                                        speedSource = prev.dynoProfile.speedSource,
-                                        smoothingLevel = prev.dynoProfile.smoothingLevel,
-                                        showCrankEstimate = prev.dynoProfile.showCrankEstimate,
-                                        requireLoggedDataForSae = prev.dynoProfile.requireLoggedDataForSae,
-                                        useLoggedAtmosphere = prev.dynoProfile.useLoggedAtmosphere,
-                                    )
-                                } else prev.dynoProfile
-                            }
-                            else -> prev.dynoProfile
-                        }
-                        prev.copy(
+                        val next = prev.copy(
                             car = car,
                             otherCars = otherCars,
                             logsByRevision = logsByRev,
                             availableRevisions = availRevs,
                             allCarLogs = allLogs,
-                            selectedLogIds = nextSelected,
-                            dynoProfile = nextProfile
+                            selectedLogIds = nextSelected
                         )
+                        if (newRun) withRun(next, opened) else next
                     }
                 }
             }
@@ -401,8 +361,11 @@ class LogPlotterViewModel(
 
     fun toggleLog(logId: String) {
         mutateAndRecompute(onLocked = { userEditedPullSelection = false }) { prev ->
-            val next = if (logId in prev.selectedLogIds) prev.selectedLogIds - logId else prev.selectedLogIds + logId
-            prev.copy(selectedLogIds = next, zoomRange = null)
+            val ticked = logId !in prev.selectedLogIds
+            val next = if (ticked) prev.selectedLogIds + logId else prev.selectedLogIds - logId
+            // A side of a run is ticked to be looked at, so its pull comes back into the panes with it.
+            val selectRunPulls = prev.selectRunPulls || (ticked && logId.startsWith(PlotterRun.SIDE_PREFIX))
+            prev.copy(selectedLogIds = next, selectRunPulls = selectRunPulls, zoomRange = null)
         }
     }
 
@@ -415,7 +378,7 @@ class LogPlotterViewModel(
 
     fun selectAllLogs() {
         mutateAndRecompute(onLocked = { userEditedPullSelection = false }) { prev ->
-            val allIds = prev.allCarLogs.map { it.id }.toSet() + prev.externalLogs.map { it.id }.toSet()
+            val allIds = prev.allCarLogs.map { it.id }.toSet() + prev.externalLogs.map { it.id }.toSet() + prev.runTables.map { it.id }
             prev.copy(selectedLogIds = allIds, zoomRange = null)
         }
     }
@@ -491,11 +454,7 @@ class LogPlotterViewModel(
     // ── Dyno Setup, Units, Pull Filters & ET Ranges ───────────────────────
 
     fun updateDynoProfile(profile: VehicleDynoProfile) {
-        val clean = profile.sanitized()
-        mutateAndRecompute { it.copy(dynoProfile = clean) }
-        if (boundCar != null) {
-            session.settings.saveDynoProfile(clean)
-        }
+        mutateAndRecompute { it.copy(dynoProfile = profile) }
     }
 
     fun updateUnits(units: PlotterUnits) {
@@ -766,6 +725,10 @@ class LogPlotterViewModel(
     }
 
     override fun close() {
+        synchronized(stateLock) {
+            boundRunId = null
+            _uiState.update { withRun(it, null).copy(loadedTables = emptyList(), tablesById = emptyMap()) }
+        }
         logLoadJob?.cancel()
         cohortLoadJob?.cancel()
         viewModelScope.cancel()
@@ -777,6 +740,27 @@ class LogPlotterViewModel(
         val logJob: Job? = null,
         val cohortJob: Job? = null,
     )
+
+    /**
+     * [state] showing [run], or no run: both sides ticked, and with them the car's own logs of the revisions it was
+     * simulated on, so that a simulated and a real pull are in the same panes.
+     */
+    private fun withRun(state: LogPlotterUiState, run: PlotterRun?): LogPlotterUiState {
+        val real = state.selectedLogIds.filterNot { it.startsWith(PlotterRun.SIDE_PREFIX) }.toSet()
+        if (run == null) {
+            return state.copy(runTables = emptyList(), selectRunPulls = false, selectedLogIds = real, zoomRange = null)
+        }
+        val revisions = run.tables.mapNotNull { it.revision }.toSet()
+        val ofTheRun = state.logsByRevision.filter { it.first in revisions }.flatMap { it.second }.map { it.id }.toSet()
+        return state.copy(
+            runTables = run.tables,
+            selectRunPulls = true,
+            selectedLogIds = ofTheRun.ifEmpty { real } + run.tables.map { it.id },
+            plotMode = if (state.plotMode == PlotMode.AGGREGATE_SETS) PlotMode.WOT_PULLS else state.plotMode,
+            selectedPullIds = emptySet(),
+            zoomRange = null
+        )
+    }
 
     private fun startJobs(jobs: JobsToStart) {
         jobs.logJob?.start()
@@ -985,6 +969,11 @@ class LogPlotterViewModel(
         base: LogPlotterUiState,
         userEditedPulls: Boolean,
     ): LogPlotterUiState {
+        // The run's tables are put back on every pass, so a log load that lands later neither drops nor revives them.
+        val real = base.loadedTables.filterNot { it.id.startsWith(PlotterRun.SIDE_PREFIX) }
+        val loaded = real + base.runTables.filter { it.id in base.selectedLogIds }.map { PlotterRun.namedAs(it, real) }
+        @Suppress("NAME_SHADOWING")
+        val base = base.copy(loadedTables = loaded, tablesById = loaded.associateBy { it.id })
         val baseFilter = base.pullFilter.copy(gearFilter = null, goodPullsOnly = false)
         val allDetected = base.loadedTables.flatMap { table ->
             VirtualDynoCalculator.segmentAndAnalyzePulls(table, base.dynoProfile, baseFilter, base.etRanges)
@@ -1004,7 +993,16 @@ class LogPlotterViewModel(
             if (best != null) setOf(best.pullId) else emptySet()
         } else keptPulls
 
-        val activePulls = filtered.filter { it.pullId in nextSelectedPulls }
+        // Both sides, and one real pull to hold them against, once the car's logs are read.
+        val runPulls = filtered.filter { it.logId.startsWith(PlotterRun.SIDE_PREFIX) }
+        val selectNow = base.selectRunPulls && !base.isLoadingLogs && runPulls.isNotEmpty()
+        val selectedPulls = if (!selectNow) nextSelectedPulls else {
+            val realPull = if (nextSelectedPulls.any { !it.startsWith(PlotterRun.SIDE_PREFIX) }) null else filtered.filterNot { it.logId.startsWith(PlotterRun.SIDE_PREFIX) }.sortedWith(
+                compareByDescending<PlotterWotPull> { it.quality == PullQuality.GOOD }.thenByDescending { it.rpmEnd - it.rpmStart }
+            ).firstOrNull()
+            nextSelectedPulls + runPulls.map { it.pullId } + listOfNotNull(realPull?.pullId)
+        }
+        val activePulls = filtered.filter { it.pullId in selectedPulls }
 
         val cohortResults = base.cohorts.map { cohort ->
             val tables = base.cohortTablesById[cohort.id].orEmpty()
@@ -1042,8 +1040,9 @@ class LogPlotterViewModel(
         return base.copy(
             allDetectedPulls = allDetected,
             filteredPulls = filtered,
-            selectedPullIds = nextSelectedPulls,
+            selectedPullIds = selectedPulls,
             activePulls = activePulls,
+            selectRunPulls = base.selectRunPulls && !selectNow,
             cohortResults = cohortResults,
             nonEmptyCohortResults = nonEmptyCohorts,
             cohortDeltas = cohortDeltas,

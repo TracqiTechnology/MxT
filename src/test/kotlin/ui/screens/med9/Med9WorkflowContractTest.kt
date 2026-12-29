@@ -23,7 +23,7 @@ class Med9WorkflowContractTest : Med9ScreenTestBase() {
         val groups = EcuModules.forPlatform(EcuPlatform.MED9).workflow.calibrationGroups
         assertEquals(
             listOf(
-                CalibrationGroup(CalibrationGroupId.FUELING, listOf(CalibrationStepId.INJECTORS, CalibrationStepId.CLOSED_LOOP, CalibrationStepId.OPEN_LOOP)),
+                CalibrationGroup(CalibrationGroupId.FUELING, listOf(CalibrationStepId.INJECTORS)),
                 CalibrationGroup(CalibrationGroupId.AIR_MODEL, listOf(CalibrationStepId.VE_MODEL, CalibrationStepId.ALPHA_N)),
                 CalibrationGroup(CalibrationGroupId.TORQUE_TIMING, listOf(CalibrationStepId.TORQUE_TIMING)),
                 CalibrationGroup(CalibrationGroupId.BOOST, listOf(CalibrationStepId.SIGNAL_CHAIN, CalibrationStepId.BOOST_REQUEST, CalibrationStepId.THROTTLE_HANDOFF, CalibrationStepId.BOOST_CONTROL)),
@@ -37,6 +37,7 @@ class Med9WorkflowContractTest : Med9ScreenTestBase() {
         val steps = EcuModules.forPlatform(EcuPlatform.MED9).workflow.calibrationGroups.flatMap { it.steps }
         assertFalse(CalibrationStepId.PFI_SHARE in steps, "PFI_SHARE should not be listed on MED9")
         assertFalse(CalibrationStepId.FUEL_TRIM in steps, "FUEL_TRIM should not be listed on MED9")
+        assertFalse(CalibrationStepId.MAF in steps, "MED9 has no MLHFM, so no MAF step")
     }
 
     // ── Label overrides ─────────────────────────────────────────────────

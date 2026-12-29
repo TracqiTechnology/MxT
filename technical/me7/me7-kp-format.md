@@ -1,215 +1,136 @@
 # WinOLS KP Format Support
 
-> **Status:** Full binary parsing implemented.
-> Reference: `example/me7/kp/8D0907551M-20190711.kp`
-> CSV ground truth: `example/me7/kp/8D0907551M-20190711.csv`
+> **Status:** Full multi-series KP container parsing (`1xx` V1 inline, `245`-class V2 hybrid, `2xx`/`3xx` V2, and `5xx`/`8xx` WinOLS 5) + legacy heuristic fallback (`KpHintParser`) implemented.
+> **References:** `example/me7/kp/8D0907551M-20190711.kp`, `example/me7/kp/8D0907551M-20190711.csv`, and the public format notes at https://github.com/nyetlabs/xdfkit/blob/master/docs/kp-format.md (MxT's Kotlin parser is an independent Apache-2.0 implementation).
 
 ---
 
-## What the KP File Actually Is
+## Container Structure and Header Versions
 
-The WinOLS `.kp` file is **NOT XML**. It is a proprietary closed-source binary container format created by EVC GmbH for WinOLS (https://www.evc.de/en/product/ols/software/). The format is:
+A WinOLS `.kp` file is a proprietary EVC/WinOLS binary container (not XML). All multi-byte integers and IEEE-754 doubles are little-endian. Strings are encoded as `int32_le` byte length followed by that many `ISO-8859-15` bytes and a trailing NUL (`0x00`); a zero-length string has no trailing NUL.
 
+At offset `0x10`, a `uint32_le` header ID selects the container layout by hundreds series:
+
+| Header ID (`0x10`) | Series | WinOLS Version | Map Stream | MxT Support |
+|---|---|---|---|---|
+| `113`, `116` | `1xx` (V1) | Legacy | Inline (no ZIP) | **Full (`KpHintParser` + `KpV2Parser.entriesV1`)** |
+| `245` (`headerLen == 0`) | `2xx`/`3xx` hybrid | V1 header + V2 zip | ZIP entry `intern` | **Full (`KpV2Parser.entriesHybrid`)** |
+| `292` (`0x124`), `329` (`0x149`), other `2xx`/`3xx` | `2xx`/`3xx` (v2) | `292` = WinOLS 2.24 | ZIP entry `intern` | **Full (`KpV2Parser`)** |
+| `503`, `597` | `5xx` (OLS5) | WinOLS 5.x | ZIP entry `intern` | **Full (`KpOls5Parser`)** |
+| `839`, `855`, `859` | `8xx` (OLS5) | WinOLS 5.92–5.94 | ZIP entry `intern` | **Full (`KpOls5Parser`)** |
+
+For supported v2 packs (`0x124` / `0x149`), the file consists of:
+
+```text
+[WinOLS File Header]  magic "WinOLS File\0", header ID at 0x10, file length at 0x14
+[ZIP archive]         local entry named "intern" (DEFLATE)
+  └─ intern           1-byte flag + uint32_le record count + sequential variable-length records
 ```
-[WinOLS File Header]   bytes 0–792   — binary header with metadata (ECU name, OLS version, vehicle info)
-[ZIP archive]          bytes 793+    — standard DEFLATE-compressed ZIP
-  └─ intern            236 KB        — flat binary record database (WinOLS internal format)
-```
-
-### The `intern` Binary Database
-
-The `intern` blob is a flat sequence of variable-length binary records. Each record describes one map/table/scalar. The first 4 bytes of each record are a `uint32_le` specifying the total record length.
 
 ---
 
-## Decoded Record Layout
+## Counted `intern` Stream Layout (`KpV2Parser`)
 
-Cross-referencing 25 matched KP records against WinOLS CSV ground truth, the binary record layout is:
+`core/src/main/kotlin/data/parser/kp/KpV2Parser.kt` walks the entire `intern` blob sequentially without per-record length prefixes:
 
-### Fixed offsets within each record
+1. **Stream header:** `flag` (1 byte, must be `0`) followed by `count` (`int32_le`, `0..100000`).
+2. **Sequential records (`count` times):** each record stores every field in fixed order, with variable-length strings and optional free-editable axis value lists inline.
+3. **Strict framing:** after reading `count` records, `position` must equal `blob.size` (trailing bytes or truncated streams throw rather than returning partial definitions).
 
-```
-Offset  Size  Content
-0       4     record_length (uint32_le) — total bytes including this field
-4       6     unknown flags/metadata
-10      4     unknown
-14      2     unknown (description length hint?)
-16      ?     description string (null-terminated, ASCII/Latin-1)
-?       28    dimension fields (6 × uint32_le — row/col counts, data counts)
-?       ?     name string — format: "MAPNAME (AR HEXADDR)" or "MAPNAME"
-              e.g. "KFPBRK (AR 1E3B0)" or "KFLDRQ2 (AR 27C02)"
-```
+### Map Record Field Order (v2 `0x124` / `0x149`)
 
-### Anchored off name string end (`ne`)
+| Order | Type | Field / Meaning |
+|---|---|---|
+| 1 | `flag` + `int32` + `string` + `flag` | Marker flag, `LinkID` (`-1` if none), comment string, comment flag |
+| 2 | `string` | Long description (`Name` in WinOLS) |
+| 3 | `int32`, `int32` | `Type` / organization (`2` single, `3` 1D, `4` 2D, `5` 2D inverse), display pane (`RWin`) |
+| 4 | `int32`, `int32`, `int32`, `int32` | `DataOrg` (`1..7`), element `Width` (bytes), display `Radix` (`10`/`16`/`2`), `FolderID` |
+| 5 | `string` | Short map identifier (`ID`, e.g. `KFMIOP` or `KFPBRK (AR 1E3B0)`) |
+| 6 | `57 bytes` | ID metadata (`9` bytes) + raw display ranges (`48` bytes: low/high pairs for 8/16/32-bit) |
+| 7 | `4 × flag` | `Reciprocal`, **`Signed`** (explicit sign flag), `Difference`, `Percent` |
+| 8 | `int32`, `int32` | `Cols`, `Rows` (`0..8192`; `0` permitted only on zero-span stub records) |
+| 9 | `12 bytes` | Cursor state and display precision |
+| 10 | `Value` | Z-axis `(description: string, unit: string, factor: float64, offset: float64)` |
+| 11 | `int32`, `int32`, `int32` | `Start` address, `End` address, `ImageSize` |
+| 12 | `28 bytes` | Image padding, secondary address, image metadata |
+| 13 | `Axis`, `Axis` | X-axis record, then Y-axis record (both slots are always present on disk) |
+| 14 | `6 bytes` | View/axis metadata |
+| 15 | `int32`, `int32` | `StoredCols`, `StoredRows` (swapped relative to `Cols`/`Rows` on `Type = 5`) |
+| 16 | `63 bytes` + `3 × flag` | 3D view state residue + 3 trailing flags (e.g. `1, 1, 1` or `1, 1, 0`) |
 
-The name string (including the null terminator) ends at position `ne`. All subsequent fields are relative to this anchor:
+### Axis Sub-Record Field Order (v2 `0x124` / `0x149`)
 
-```
-ne+61   4+4   cols (u32_le), rows (u32_le)       — 11/11 non-scalar maps match CSV
-ne+89   ?     z_units string (null-terminated)    — 21/25 records found (e.g. "%/100hPa", "Upm")
-```
+| Order | Type | Field / Meaning |
+|---|---|---|
+| 1 | `Value` | `(description: string, unit: string, factor: float64, offset: float64)` |
+| 2 | `int32`, `int32`, `int32`, `int32`, `int32` | `DataSrc`, `Addr`, `DataOrg`, `Width`, `Radix` |
+| 3 | `flag`, `flag`, `2 bytes` | 4-byte flag word: byte 0 = `Backwards` (mirrored display), byte 1 = `Reciprocal`, bytes 2–3 = `FlagPad` |
+| 4 | `9 bytes` + `flag` | `BackwardsPad` (9 bytes) + `ReciprocalPad` (1 byte, `0`) |
+| 5 | `int32`, `flag` | Display `Precision`, explicit **`Signed`** flag |
+| 6 | `int32` + `N bytes` | Free-editable `Values` byte length (`N % 4 == 0`) + inline bytes |
+| 7 | `int32`, `int32` | `DataHeader` (bytes of axis header preceding `Addr`, e.g. `0`/`1`/`2`/`4`), `SignatureByte` (`-1` if none) |
 
-### Anchored off z_units string end (`ue`)
+### Enums
 
-```
-ue+0    8     z_scale (float64_le)               — 17/21 exact match, 4 off by 2×
-ue+8    8     zero padding
-ue+16   4     z_addr (u32_le)                    — 20/21 match (95%)
-ue+20   4     z_end_addr (u32_le)                — bit_width derivation source
-ue+24   4     0x100000 flag (constant)
-ue+~64  ?     x_units string (null-terminated)   — if x-axis exists
-```
-
-### Anchored off x_units string end (`xue`)
-
-```
-xue+0   8     x_scale (float64_le)              — 10/10 exact match
-xue+20  4     x_addr (u32_le)                   — 10/10 match
-xue+75  ?     y_units string (null-terminated)   — if y-axis exists
-```
-
-### Anchored off y_units string end (`yue`)
-
-```
-yue+0   8     y_scale (float64_le)              — 5/5 exact match
-yue+20  4     y_addr (u32_le)                   — 5/5 exact match
-```
-
-### Key derivations
-
-- **`bit_width`** = `(z_end_addr - z_addr) * 8 / (cols × rows)` — works for 20/21 records, snapped to 8/16/32
-- **`byte_order`** — assumed little-endian (LoHi) for all ME7 ECUs, consistent with XDF defaults
-- **`signed`** — derived from scale sign or `value_min < 0`
-
-### Scale anomaly
-
-4/21 records have binary scale ≠ CSV scale:
-- 3 records: binary scale = 2× CSV scale
-- 1 record: binary scale = 0.5× CSV scale
-
-These may be related to flags in the `ne+69..88` region. For production use, the binary scale is used directly — it is close enough for reading, and BinWriter's equation inversion is scale-independent.
+| Field | Values |
+|---|---|
+| `Type` (organization) | `2` = single value, `3` = 1D curve, `4` = 2D map, `5` = 2D inverse |
+| `DataOrg` | `1` = 8-bit, `2` = 16-bit HiLo (BE), `3` = 16-bit LoHi (LE), `4` = 32-bit HiLo (BE), `5` = 32-bit LoHi (LE), `6` = IEEE float HiLo, `7` = IEEE float LoHi |
+| `DataSrc` | `0` = ordinal (no EEPROM axis), `1` = EEPROM (direct), `2` = EEPROM add, `3` = EEPROM subtract, `4` = free-editable inline values, `5` = EEPROM backwards |
 
 ---
 
-## What We CAN Extract
+## Special Cases Handled by `KpV2Parser`
 
-| Extractable | How | Accuracy |
-|-------------|-----|----------|
-| Map name (string) | Regex `[A-Z][A-Z0-9_]{1,20}` in name field | 100% |
-| Binary address (AR addr) | Regex `\(AR ([0-9A-F]{5,6})\)` in name string | 100% |
-| Description string | Null-terminated string at offset 16 | 100% |
-| Dimensions (cols × rows) | u32 pair at ne+61 | 100% (11/11) |
-| Z-axis units | Null-terminated string at ne+89 | 84% (21/25) |
-| Z-axis scale | float64_le at ue+0 | 81% exact, 19% within 2× |
-| Z-axis address | u32_le at ue+16 | 95% (20/21) |
-| Bit width | Derived from (z_end - z_addr) | 95% (20/21) |
-| X-axis units | Null-terminated string at ~ue+64 | 100% (10/10) |
-| X-axis scale | float64_le at xue+0 | 100% (10/10) |
-| X-axis address | u32_le at xue+20 | 100% (10/10) |
-| Y-axis units | Null-terminated string at ~xue+75 | 100% (5/5) |
-| Y-axis scale | float64_le at yue+0 | 100% (5/5) |
-| Y-axis address | u32_le at yue+20 | 100% (5/5) |
-
-## What We Cannot Extract
-
-| Field | Why |
-|-------|-----|
-| Axis breakpoint values | Stored at the axis address in the BIN, not in the KP record |
-| Byte order flag | No known flag field — assumed LE (correct for ME7) |
-| Explicit signed/unsigned | No known flag field — derived from scale sign |
-| Records without AR address | ~62/152 records have no `(AR HEXADDR)` annotation |
+- **Records without axes / unsupported axis encodings:** Scalars (`cols == 1, rows == 1`) emit no X/Y `AxisDefinition`. Multi-cell maps with `DataSrc == 4` (free-editable inline values) and non-empty packed `Values` bytes (`4 * count` total, `count` consecutive elements of `width` bytes) emit a **virtual/read-only** `AxisDefinition` (`address = 0`, `majorStrideBits = -32`, `axisValues`) so `BinParser` displays exact breakpoints while `BinWriter` only writes Z bytes. Maps whose axis has `DataSrc` in `{0, 2, 3, 5}` (ordinal, add, subtract, backwards), empty `DataSrc == 4`, `Backwards == true`, or `Reciprocal == true` remain **hints only** (`KpMapHint`), never fabricated into writable tables.
+- **Framing-skew guards:** Every record requires `Term2[0..1] == {1, 1}`, `width in 1..8`, `cols/rows in 0..4096`, `precision in -1..16`, `abs(factor) <= 1e9`, and cross-map `ImageSize` agreement across the stream. A guard that fails rejects the stream, except on standard `292`/`329` containers, which `KpHintParser` reads with `strict = false`: there the odd record alone stays a hint or is read by its own values, and only a stream that cannot be followed to its end is rejected.
+- **Zero-dimension stub records:** A stub record with `cols == 0` or `rows == 0` and `end == address` is skipped as a hint without aborting sibling maps in the file; a zero-dimension record with `end != address` fails validation.
+- **2D inverse (`Type = 5`):** Only `StoredCols`/`StoredRows` are swapped (`StoredCols == rows`, `StoredRows == cols`). Cell bytes in the ECU image remain row-major (`cols` contiguous, verified on the ME7 551M `KFZW` and MED9 `KFMIOP` fixtures).
+- **Mismatched stored counts (`NMAXOG` scalar pattern):** Some KP exports (e.g. ME7 551M `NMAXOG`) pack a 1×1 scalar next to an adjacent word as `cols = 2, rows = 1`, `StoredCols = 1, StoredRows = 1`, with both axes `DataSrc = 0` and `end - address == 2 * width`. `KpV2Parser` exposes only the first word as a 1×1 scalar so generic writers never modify the adjacent calibration word.
+- **Duplicate map names & 5120 MAP-sensor folders:** Unnamed entries are read past and omitted. Identical duplicate definitions are deduplicated; conflicting same-name definitions are withheld except when two copies differ solely by a 2× pressure factor (`forTheStockSensor`, keeping the ECU's stock-sensor scaling).
+- **Exact Bosch factors:** `WinOlsScale.exact` restores full Bosch binary-fraction factors where WinOLS truncated stored doubles to six decimals.
 
 ---
 
-## Comparison: KP vs. XDF vs. CSV
+## Legacy Heuristic Scanner (`KpHintParser`)
 
-| Feature | XDF (TunerPro) | KP (WinOLS binary) | CSV (WinOLS export) |
-|---------|---------------|---------------------|---------------------|
-| Format | XML (open) | Proprietary binary | Text (open) |
-| Addresses | Explicit | From name annotation + binary field | Explicit column |
-| Scaling | Explicit equation | float64 in binary record | Explicit column |
-| Dimensions | Explicit | u32 pair in binary record | Explicit column |
-| Axis addresses | Explicit | From binary record | Explicit columns |
-| Units | Explicit | Null-terminated strings | Explicit column |
-| Bit width | Explicit | Derived from address range | Explicit column |
-| Map count (this ECU) | ~393 | ~90 with address | ~90 |
-| Writeability | Full | Full (via equation inversion) | Full |
-| Documentation | Public (TunerPro SDK) | Reverse-engineered | N/A (text format) |
+`KpHintParser.parseFileFull` still runs its original heuristic scanner (`parseInternBlob`) for historical ME7 fixtures with `(AR HEXADDR)` annotations, then overlays counted v2 layouts from `KpV2Parser` whenever the container is `0x124`/`0x149` (`withCountedArLayouts`, `withPlainNamedMaps`, `withRs4NamedMaps`):
+
+- Maps resolved by `KpV2Parser` use exact counted axes, encodings, and signedness (`addressNote = false`).
+- Maps where `KpV2Parser` recognizes the record as an unsupported axis layout remain hints rather than falling back to heuristic guesses.
+- Legacy-only containers that `KpV2Parser` does not yet support fall back to the heuristic scanner (`addressNote = true`, read-only/guarded).
 
 ---
 
-## WinOLS CSV Export: The Full-Fidelity Companion
+## WinOLS CSV Export (`WinOlsCsvParser`)
 
-WinOLS can export its project database as a CSV file: **File → Export → Map data as CSV**.
-This CSV is a human-readable, complete representation of the KP binary — every field that
-the binary format encodes is present here.
+WinOLS can also export its map list as text (**File → Export → Map data as CSV**). `data/parser/csv/WinOlsCsvParser.kt` parses that 21-column CSV (`ID`, `Address`, `Name`, `Size`, `Organization`, `Description`, `Units`, `X/Y Address`, `X/Y Units`, `Scale`, `X/Y Scale`, `Value min/max`).
 
-### CSV Column Layout (21 columns)
+### How wide an axis is
 
-| Col | Header        | Example                             | Notes |
-|-----|---------------|-------------------------------------|-------|
-| 0   | `ID`          | `"KFPBRK (AR 1E3B0)"`               | Map name + AR address annotation |
-| 1   | `Address`     | `"0x1e3b0"`                         | Explicit BIN address |
-| 2   | `Name`        | `"Correction factor for..."`        | English or German title |
-| 3   | `Size`        | `"10x10"`                           | Columns × rows |
-| 4   | `Organization`| `"8 Bit"` / `"16 Bit (LoHi)"`       | Bit width + byte order |
-| 5   | `Description` | `"Umrechnung..."` (German desc)     | Long description |
-| 6   | `Units`       | `"%/100hPa"`                        | Z-axis physical unit |
-| 7   | `X Address`   | `"0x1bb3a"` or `"-"`                | Explicit X-axis breakpoint address |
-| 8   | `Y Address`   | `"0x1037a"` or `"-"`                | Explicit Y-axis breakpoint address |
-| 9   | `X Units`     | `"%"`                               | X-axis unit |
-| 10  | `Y Units`     | `"Upm"`                             | Y-axis unit |
-| 11  | `Scale`       | `"0.023438"`                        | Z scaling: physical = raw × scale |
-| 12  | `X Scale`     | `"0.75"`                            | X axis scaling |
-| 13  | `Y Scale`     | `"40.0"`                            | Y axis scaling |
-| 14  | `Value min`   | `"0.0"`                             | Physical minimum |
-| 15  | `Value max`   | `"127.0"`                           | Physical maximum |
-| 16  | `Value min*1` | `"0x0"`                             | Raw hex minimum |
-| 17  | `Value max*1` | `"0x7f"`                            | Raw hex maximum |
-| 18+ | `*.kp`        | `"4Z7907551R.kp"` etc               | Cross-refs to other ECU variants |
+`Organization` is the width of the values. The export names no width for the X and Y breakpoints, and they often differ:
+of the 85 axes the bundled 551M CSV shares with the 2019 XDF, 20 do (`TVUB` holds words over breakpoints of one byte).
+`WinOlsCsvAxisWidths` works the width out, in this order:
 
-### Implementation
+1. another definition of the car that lists the axis;
+2. a row of the CSV at the axis' address (many axes are rows whose ID is `-`);
+3. an odd address holds bytes;
+4. the next address the CSV names: no room for words means bytes, exactly filled by words means words;
+5. the scale: 255 × 0.25 rpm reaches no engine speed, so those are words.
 
-**Parser files:**
-- `data/parser/csv/WinOlsCsvMapDefinition.kt` — data class for one CSV row
-- `data/parser/csv/WinOlsCsvParser.kt` — CSV parser (state-machine tokeniser)
-- `data/parser/csv/WinOlsCsvDefinitionAdapter.kt` — CSV → TableDefinition bridge
+A map with an axis that none of these settles is left out with the reason `no CSV axis width`. In the bundled CSV that
+is `KFFLDEO`.
 
-**KP binary parser files:**
-- `data/parser/kp/KpMapHint.kt` — lightweight name + address hint
-- `data/parser/kp/KpMapDefinition.kt` — full definition (dimensions, scaling, units, axes)
-- `data/parser/kp/KpHintParser.kt` — ZIP extraction + binary record parsing
-- `data/parser/kp/KpDefinitionAdapter.kt` — KpMapDefinition → TableDefinition bridge
-
-**Definition merge priority (in BinParser):**
+**Definition merge priority (in `BinParser`):**
 1. XDF definitions (highest — open format, most complete)
 2. WinOLS CSV definitions (fills gaps not in XDF)
 3. KP binary definitions (fills remaining gaps)
 
 ---
 
-## KP Address Format Note
-
-The `(AR HEXADDR)` addresses in KP name strings are raw ECU binary addresses relative to **segment base = 0**. This matches XDF's `EMBEDDEDDATA mmedaddress + BASEOFFSET`. For the 8D0907551M ECU:
-
-- XDF BASEOFFSET = `0x0` for most definitions (the XDF addresses are already absolute)
-- KP AR addresses are **identical** to XDF addresses for the same maps
-
-Cross-reference verification:
-
-| Map | XDF address | KP AR address |
-|-----|------------|---------------|
-| KFPBRK | `0x1E3B0` | `0x1E3B0` |
-| MLHFM | `0x13974` | `0x13974` |
-| KFMIRL | `0x14A1C` | `0x14A1C` |
-| KRKTE | `0x1EB44` | `0x1EB44` |
-
----
-
 ## References
 
-- WinOLS product page: https://www.evc.de/en/product/ols/software/
-- KP file sample: `example/me7/kp/8D0907551M-20190711.kp`
-- CSV ground truth: `example/me7/kp/8D0907551M-20190711.csv`
-- XDF file sample: `example/8D0907551M-20170411-16bit-kfzw.xdf`
-- Community KP files: https://files.s4wiki.com/defs/
+- Public KP format notes: https://github.com/nyetlabs/xdfkit/blob/master/docs/kp-format.md
+- Parser implementation: `core/src/main/kotlin/data/parser/kp/KpV2Parser.kt`, `KpOls5Parser.kt`, `KpHintParser.kt`, `KpDefinitionAdapter.kt`
+- CSV parser: `core/src/main/kotlin/data/parser/csv/WinOlsCsvParser.kt`, `WinOlsCsvAxisWidths.kt`, `WinOlsCsvDefinitionAdapter.kt`
+- Fixtures: `example/me7/kp/8D0907551M-20190711.kp`, `example/me7/kp/8D0907551M-20190711.csv`

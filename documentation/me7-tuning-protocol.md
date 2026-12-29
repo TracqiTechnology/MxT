@@ -1,6 +1,6 @@
 # ME7 Tuning Protocol — Agent Decision Framework
 
-This document defines the structured workflow for AI-driven ECU calibration of ME7.x ECUs. Use the standalone tools and MxT CLI commands below. The `me7-tune-copilot` and `me7-tune-analyze` wrappers still call retired MxT CLI commands.
+This document defines the structured workflow for AI-driven ECU calibration of ME7.x ECUs. Use the standalone tools and MxT CLI commands below.
 
 ## Tool Inventory
 
@@ -14,7 +14,7 @@ This document defines the structured workflow for AI-driven ECU calibration of M
 | `bin/me7-query` | Unified queries | SQL/Cypher | Structured results |
 | `bin/me7-bin-write` | Binary writer | XDF + BIN + changes | New BIN |
 | `bin/me7-bin-compare` | Binary diff | Two BINs + XDF | Map-level changes |
-| `bin/me7-tune-analyze` | Standalone checks and legacy CLI phases | XDF + BIN + logs | Text report |
+| `bin/me7-tune-analyze` | Standalone checks and CLI phases | XDF + BIN + logs | Text report |
 | `bin/me7-knock-analyze` | Knock analysis | ME7Logger log directory | Per-cylinder report |
 | MxT CLI (`./gradlew cli`) | Optimizer + MLHFM + KRKTE | XDF + BIN + logs | Structured output |
 | ecuxPlot CLI | SAE correction + trends | Logs | Analysis |
@@ -64,7 +64,7 @@ calibrate-me7 mlhfm --dry-run
 quit
 EOF
 
-# Standalone phases (the wrapper still calls retired MxT CLI commands)
+# Standalone phases
 bin/me7-tune-analyze --xdf "$XDF" --bin "$BIN" --logs "$LOGS"
 
 # Per-cylinder knock

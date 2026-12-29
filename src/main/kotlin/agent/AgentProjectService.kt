@@ -13,6 +13,7 @@ import data.parser.bin.BinParser
 import data.parser.bin.InlineLayout
 import data.parser.csv.WinOlsCsvDefinitionAdapter
 import data.parser.csv.WinOlsCsvParser
+import data.parser.csv.WithheldCsvMap
 import data.parser.kp.KpDefinitionAdapter
 import data.parser.kp.KpHintParser
 import data.parser.xdf.TableDefinition
@@ -20,7 +21,9 @@ import data.parser.xdf.XdfParser
 import data.project.Car
 import data.project.CarDefinitions
 import data.project.ProjectStore
+import data.project.draft.Draft
 import data.project.draft.DraftCar
+import data.project.draft.DraftService
 import domain.model.sharedaxis.AxisFamilies
 import data.project.ProjectPlatforms
 import data.project.ResolvedProjectPlatform
@@ -94,7 +97,7 @@ internal object AgentProjectService {
                 engine.store.reload()
                 val carId = args.str("car_id")
                 val carName = args.str("car_name")
-                val car = when {
+                var car = when {
                     carId != null -> engine.store.cars.value.firstOrNull { it.id == carId }
                     carName != null -> engine.store.cars.value.firstOrNull { it.name.equals(carName, ignoreCase = true) }
                         ?: engine.store.cars.value.firstOrNull { it.name.contains(carName, ignoreCase = true) }
@@ -111,8 +114,9 @@ internal object AgentProjectService {
 
                 val openDraftRequested = args.bool("open_draft", default = (explicitRev == null))
                 val draft = existingDraft?.takeIf { openDraftRequested }
-                val entry = if (draft != null) car.effectiveLibrary().firstOrNull { it.id == draft.definitionId }
-                    else car.definitionFor(revNum)
+                if (draft != null) car = openDraft(engine, car, dc, draft)
+                // An open draft is read with the definition in use, the one finish_draft records.
+                val entry = if (draft != null) null else car.definitionFor(revNum)
                 val carDefs = entry?.definitions ?: car.definitions
                 val defFile = primaryFile(carDefs)
                 val binToLoad = when {
@@ -134,6 +138,7 @@ internal object AgentProjectService {
                     car, binToLoad, car.revisions.firstOrNull { draft == null && it.number == revNum }, entry,
                 ).hack5120
                 engine.hack5120 = hack5120
+                engine.dynoProfile = VehicleDynoProfile.defaultFor(car.family)
 
                 if (defFile != null && binToLoad != null && binToLoad.isFile) {
                     loadMergedCarDefinitionsAndBin(engine, carDefs, defFile, binToLoad, baseBin, car.family, hack5120)
@@ -163,8 +168,7 @@ internal object AgentProjectService {
             "create_draft" -> {
                 val carId = args.str("car_id") ?: engine.activeCarId
                 if (carId != null) {
-                    engine.store.reload()
-                    val car = engine.store.cars.value.firstOrNull { it.id == carId }
+                    var car = engine.store.cars.value.firstOrNull { it.id == carId }
                         ?: throw IllegalArgumentException("Car not found: $carId")
                     val switchingCar = car.id != engine.activeCarId
                     val fromParent = args.int("from_revision")
@@ -176,18 +180,23 @@ internal object AgentProjectService {
                             engine.activeRevisionNumber
                         }
                     val dc = DraftCar(car.id, engine.store.carDir(car.id))
-                    val draft = engine.draftService.draftOf(dc) ?: engine.draftService.create(dc, fromParent = fromParent)
+                    val existing = engine.draftService.draftOf(dc)
+                    if (existing != null) car = openDraft(engine, car, dc, existing)
+                    val draft = existing ?: engine.draftService.create(dc, fromParent = fromParent)
                     val hack5120 = storedHack5120(engine, car.id, draft.binFile)
                     if (switchingCar) {
                         engine.resetSessionState()
                         engine.activeCarId = car.id
-                        engine.activeRevisionNumber = draft.parent
                         engine.platform = car.family
                         engine.hack5120 = hack5120
+                        engine.dynoProfile = VehicleDynoProfile.defaultFor(car.family)
                     }
+                    engine.activeRevisionNumber = draft.parent
                     engine.standaloneDraftBin = null
-                    val entry = car.effectiveLibrary().firstOrNull { it.id == draft.definitionId }
-                        ?: car.definitionFor(draft.parent)
+                    // A draft just made reads with its own entry: [car] is from before it put that one in use.
+                    val entry = if (existing != null) null
+                        else car.effectiveLibrary().firstOrNull { it.id == draft.definitionId }
+                            ?: car.definitionFor(draft.parent)
                     openCarBin(
                         engine, car, entry?.definitions ?: car.definitions,
                         draft.binFile, engine.store.revisionBin(car.id, draft.parent), hack5120,
@@ -239,7 +248,6 @@ internal object AgentProjectService {
                         code = "no_draft",
                     )
                 }
-                engine.store.reload()
                 val car = engine.store.cars.value.firstOrNull { it.id == carId }
                     ?: throw IllegalArgumentException("Active car not found: $carId")
                 val dc = DraftCar(car.id, engine.store.carDir(car.id))
@@ -260,13 +268,13 @@ internal object AgentProjectService {
             "discard_draft" -> {
                 val carId = engine.activeCarId
                 if (carId != null && engine.activeDraft != null) {
-                    engine.store.reload()
                     val car = engine.store.cars.value.first { it.id == carId }
                     val dc = DraftCar(car.id, engine.store.carDir(car.id))
                     val discarded = engine.draftService.discard(dc)
                     val parentNum = discarded?.parent ?: engine.activeDraft!!.parent
                     val parentBin = engine.store.revisionBin(car.id, parentNum)
                     engine.activeDraft = null
+                    engine.activeRevisionNumber = parentNum
                     openCarBin(
                         engine, car, car.definitionFor(parentNum)?.definitions ?: car.definitions,
                         parentBin, parentBin, storedHack5120(engine, car.id, parentBin),
@@ -294,6 +302,17 @@ internal object AgentProjectService {
                 "Unknown project action '$action'. Use: list_cars, open_car, create_draft, diff_draft, finish_draft, discard_draft"
             )
         }
+    }
+
+    /**
+     * Opens the draft a car already has as the app does, with its own definition and that one's map assignments in
+     * use, so [DraftService.finish] records it. A draft from before definitions were recorded that is the working BIN
+     * keeps the one in use. Returns the car as the store then has it.
+     */
+    private fun openDraft(engine: MxTAgentEngine, car: Car, dc: DraftCar, draft: Draft): Car {
+        val isWorkingBin = car.workingBin?.let { dc.isDraftBin(File(it)) } == true
+        if (draft.definitionId != null || !isWorkingBin) engine.draftService.open(dc)
+        return engine.store.cars.value.first { it.id == car.id }
     }
 
     fun diffDraft(engine: MxTAgentEngine): JsonObject {
@@ -443,7 +462,7 @@ internal object AgentProjectService {
 
         engine.resetSessionState()
         engine.activeCarId = null
-        engine.standaloneDynoProfile = VehicleDynoProfile.defaultFor(plat)
+        engine.dynoProfile = VehicleDynoProfile.defaultFor(plat)
 
         val pair = loadDefinitionsAndBin(engine, defFile, binFile, binFile, plat, is5120)
 
@@ -498,11 +517,13 @@ internal object AgentProjectService {
         is5120: Boolean,
     ): PlatformPair {
         val ext = defFile.extension.lowercase(Locale.ROOT)
+        var withheld = emptyList<WithheldCsvMap>()
         val defs: List<TableDefinition> = when (ext) {
             "xdf" -> FileInputStream(defFile).use { XdfParser.parseToList(it).second }
             "kp" -> KpDefinitionAdapter.toTableDefinitions(KpHintParser.parseFileDefinitions(defFile))
             "a2l" -> A2lParser.parse(defFile).toTableDefinitions()
-            "csv" -> WinOlsCsvDefinitionAdapter.toTableDefinitions(WinOlsCsvParser.parseFile(defFile))
+            "csv" -> WinOlsCsvDefinitionAdapter.convert(WinOlsCsvParser.parseFile(defFile))
+                .also { withheld = it.withheld }.tables
             else -> throw IllegalArgumentException("Unsupported definition extension '.$ext' (supported: .xdf, .kp, .a2l, .csv)")
         }
         return applyLoadedDefinitionsAndBin(
@@ -514,12 +535,13 @@ internal object AgentProjectService {
             baseBin = baseBin,
             plat = plat,
             is5120 = is5120,
+            withheld = withheld,
         )
     }
 
     /**
      * Merges all configured [CarDefinitions] in ADR 0003 / Rule D2 priority order (`XDF > CSV > KP > A2L`)
-     * via [BinParser.mergeDefinitions], matching [data.repository.StoreCalibrationRepository].
+     * via [BinParser.mergeDefinitionsWithReasons], matching [data.repository.StoreCalibrationRepository].
      */
     private fun loadMergedCarDefinitionsAndBin(
         engine: MxTAgentEngine,
@@ -557,7 +579,8 @@ internal object AgentProjectService {
                 .getOrDefault(emptyList())
         } else emptyList()
 
-        val merged = ProjectPlatforms.withPressureViews(BinParser.mergeDefinitions(xdfDefs, csvDefs, kpDefs, a2lDefs), xdfDefs)
+        val (tables, withheld) = BinParser.mergeDefinitionsWithReasons(xdfDefs, csvDefs, kpDefs, a2lDefs)
+        val merged = ProjectPlatforms.withPressureViews(tables, xdfDefs)
         if (merged.isEmpty() && firstErr != null) throw firstErr!!
         val formats = listOfNotNull(
             "xdf".takeIf { xdfFile != null },
@@ -574,6 +597,7 @@ internal object AgentProjectService {
             baseBin = baseBin,
             plat = plat,
             is5120 = is5120,
+            withheld = withheld,
             carDefs = carDefs,
         )
     }
@@ -587,9 +611,11 @@ internal object AgentProjectService {
         baseBin: File?,
         plat: EcuPlatform,
         is5120: Boolean,
+        withheld: List<WithheldCsvMap>,
         carDefs: CarDefinitions? = null,
     ): PlatformPair {
         val platforms = readBin(engine, defs, carDefs, binFile, plat, is5120)
+        engine.withheldMaps = withheld
         engine.definitionFile = primaryDefFile
         engine.definitionFormat = defFormat
         engine.baseBinFile = baseBin ?: binFile

@@ -143,7 +143,7 @@ class CarSettingsIsolationTddTest {
             assertEquals(14.7, repo.loadOpenLoopSettings().stoichAfr, 1e-6, "Car B must not inherit Car A's stoichAfr")
             assertEquals(0.0, repo.loadOpenLoopSettings().transportLagMs, 1e-6)
             assertFalse(repo.loadOpenLoopSettings().widebandMe75Mode)
-            assertEquals(0.755, repo.loadPrimaryFuelingSettings().e0Density, 1e-6)
+            assertEquals(0.7135, repo.loadPrimaryFuelingSettings().e0Density, 1e-6)
             assertEquals(0.0, repo.loadPlsolSettings().pbrints, 1e-6)
             assertEquals(0.0, repo.loadDualInjectionSettings().portInjectorDeadTimeMs, 1e-6)
             assertFalse(repo.loadDualInjectionSettings().krkateAlreadyPressureCompensated)

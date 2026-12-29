@@ -293,9 +293,9 @@ class Med17MultiVariantTest {
     @Test fun `404A - KFZW write only modifies expected bytes`() = verifyKfzwWrite(VARIANTS[0])
     @Test fun `404E - KFZW write only modifies expected bytes`() = verifyKfzwWrite(VARIANTS[1])
     @Test fun `404G - KFZW write only modifies expected bytes`() = verifyKfzwWrite(VARIANTS[2])
-    @Test fun `404H - KFZW write only modifies expected bytes`() = verifyKfzwWrite(VARIANTS[3])
+    @Test fun `404H - KFZW has no GDI MAIN table to resolve`() = verifyKfzwWrite(VARIANTS[3])
     @Test fun `404J - KFZW write only modifies expected bytes`() = verifyKfzwWrite(VARIANTS[4])
-    @Test fun `404L - KFZW write only modifies expected bytes`() = verifyKfzwWrite(VARIANTS[5])
+    @Test fun `404L - KFZW has no GDI MAIN table to resolve`() = verifyKfzwWrite(VARIANTS[5])
 
     private fun verifyKfzwWrite(variant: Variant) {
         val loaded = loadVariant(variant)

@@ -1,5 +1,6 @@
 package domain.port
 
+import domain.model.logplotter.VehicleDynoProfile
 import data.logs.LogKind
 import data.model.EcuPlatform
 import data.parser.xdf.TableDefinition
@@ -8,6 +9,7 @@ import data.project.MapAssignment
 import domain.math.map.Map3d
 import domain.model.simulator.plant.BinComparisonResult
 import domain.model.simulator.plant.HeldOutAccuracy
+import domain.model.simulator.replay.ReplayReport
 import java.io.File
 
 /** Lightweight, parser-decoupled handle to a stored log file for closed-loop simulation. */
@@ -63,10 +65,8 @@ data class SimulationRunRequest(
     val revisionBins: Map<Int, SimulationBinChoice> = emptyMap(),
     /** The car's saved boost-control strategy choice; false is Bosch PID. */
     val feedForward: Boolean = false,
-    /** Display name of the open car, used as fallback when no explicit [dynoProfile] is persisted on the car. */
-    val openCarName: String? = null,
-    /** Persisted Virtual Dyno vehicle setup from `car.json`; overrides platform/name defaults when present. */
-    val dynoProfile: domain.model.logplotter.VehicleDynoProfile? = null
+    /** The car's own dyno setup; null is the platform's preset. */
+    val dynoProfile: VehicleDynoProfile? = null
 )
 
 /**
@@ -80,4 +80,11 @@ interface SimulationGateway {
      * before it, and compares with their logs. Null without two revisions with full-throttle pulls and a BIN.
      */
     fun heldOutAccuracy(request: SimulationRunRequest): HeldOutAccuracy?
+
+    /**
+     * [heldOutAccuracy] with each half of the simulator scored on its own beside it. [camAngleColumn] is the intake cam
+     * angle column Setup → Log Headers names.
+     */
+    fun replayReport(request: SimulationRunRequest, camAngleColumn: String): ReplayReport =
+        ReplayReport(heldOutAccuracy(request))
 }

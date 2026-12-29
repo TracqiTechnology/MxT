@@ -7,9 +7,11 @@ import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import data.diagnostics.DiagnosticCollector
+import data.model.EcuPlatform
 import data.parser.bin.EquationEvaluator
 import data.preferences.AppUiPreferences
 import data.preferences.UiPreferencesStore
+import data.project.Car
 import data.project.ProjectStore
 import data.repository.AppProjectController
 import di.LocalMxTKoin
@@ -25,7 +27,9 @@ import domain.port.RecordingCoordinator
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import ui.components.AwtFileChooser
+import ui.components.DefinitionMenuFeedback
 import ui.components.EulaDialog
+import ui.components.LocalDefinitionMenuFeedback
 import ui.components.LocalFileChooser
 import ui.components.WindowSizing
 import ui.navigation.MxTApp
@@ -168,12 +172,16 @@ fun main(args: Array<String>) {
             )
         ) {
             val windowChooser = remember(window) { AwtFileChooser { window } }
+            val definitionMenuFeedback = remember(car?.id) { DefinitionMenuFeedback() }
+            val definitionMenu = remember(workspaceRepo, definitionMenuFeedback) {
+                DefinitionMenuActions(workspaceRepo, definitionMenuFeedback)
+            }
             MenuBar {
                 Menu("File") {
                     Item("Open Bin...", enabled = carOpen) {
                         val file = openWithExtension(windowChooser, "Open Bin File", "bin", workspaceRepo.lastBinDirectory())
                         if (file != null) {
-                            workspaceRepo.selectBinFile(file)
+                            definitionMenu.openBin(file)
                         }
                     }
                 }
@@ -181,7 +189,7 @@ fun main(args: Array<String>) {
                     Item("Select XDF...", enabled = carOpen) {
                         val file = openWithExtension(windowChooser, "Select XDF File", "xdf", workspaceRepo.lastXdfDirectory())
                         if (file != null) {
-                            workspaceRepo.selectXdfFile(file)
+                            definitionMenu.selectXdf(file)
                         }
                     }
                 }
@@ -189,36 +197,30 @@ fun main(args: Array<String>) {
                     Item("Open KP File...", enabled = carOpen) {
                         val file = openWithExtension(windowChooser, "Open WinOLS KP File", "kp", workspaceRepo.lastKpDirectory())
                         if (file != null) {
-                            workspaceRepo.selectKpFile(file)
+                            definitionMenu.openKp(file)
                         }
                     }
-                    Item("Clear KP File", enabled = carOpen) {
-                        workspaceRepo.clearKpFile()
+                    Item("Clear KP File", enabled = definitionMenu.canClearKp(car)) {
+                        definitionMenu.clearKp()
                     }
                     Item("Open WinOLS CSV Export...", enabled = carOpen) {
                         val file = openWithExtension(windowChooser, "Open WinOLS CSV Export", "csv", workspaceRepo.lastCsvDirectory())
                         if (file != null) {
-                            workspaceRepo.selectCsvFile(file)
+                            definitionMenu.openCsv(file)
                         }
                     }
-                    Item("Clear CSV Export", enabled = carOpen) {
-                        workspaceRepo.clearCsvFile()
+                    Item("Clear CSV Export", enabled = definitionMenu.canClearCsv(car)) {
+                        definitionMenu.clearCsv()
                     }
                 }
                 Menu("Profiles") {
                     Item("Load Profile...", enabled = carOpen) {
                         val file = openWithExtension(windowChooser, "Load Profile", "mxtprofile.json", "")
                         if (file != null) {
-                            projectRepo.loadProfileFromFile(file).onSuccess { profile ->
-                                // A profile of another ECU family is refused: the car carries its ECU.
-                                val defs = calibrationRepo.state.value.tableDefinitions
-                                if (projectRepo.applyProfile(profile, defs) == null) {
-                                    projectRepo.addUserProfile(profile)
-                                }
-                            }
+                            definitionMenu.loadProfile(file)
                         }
                     }
-                    Item("Save Profile...") {
+                    Item("Save Profile...", enabled = definitionMenu.canSaveProfile(car)) {
                         javax.swing.SwingUtilities.invokeLater {
                             val name = javax.swing.JOptionPane.showInputDialog(
                                 window,
@@ -230,10 +232,7 @@ fun main(args: Array<String>) {
                                 val safeName = name.replace(Regex("[^a-zA-Z0-9_ -]"), "").trim().trimEnd('.').ifBlank { "profile" }
                                 val target = windowChooser.save("Save Profile", "$safeName.mxtprofile.json")
                                 if (target != null) {
-                                    runCatching {
-                                        val profile = projectRepo.exportOpenCarProfile(name, calibrationRepo.state.value.tables)
-                                        projectRepo.saveProfileToFile(profile, target)
-                                    }
+                                    definitionMenu.saveProfile(name, target)
                                 }
                             }
                         }
@@ -271,6 +270,7 @@ fun main(args: Array<String>) {
                 CompositionLocalProvider(
                     LocalMxTKoin provides appKoin,
                     LocalFileChooser provides windowChooser,
+                    LocalDefinitionMenuFeedback provides definitionMenuFeedback,
                 ) {
                     MxTApp()
                 }
@@ -316,6 +316,64 @@ internal class AppShutdownCoordinator(
 
     fun completeOffMainBlocking() {
         runBlocking { completeOffMain() }
+    }
+}
+
+internal class DefinitionMenuActions(
+    private val workspace: ProjectWorkspaceRepository,
+    private val feedback: DefinitionMenuFeedback,
+) {
+    fun selectXdf(file: File) = choose("use ${file.name}") { workspace.selectXdfFile(file) }
+    fun openKp(file: File) = choose("attach ${file.name}") { workspace.selectKpFile(file) }
+    fun openCsv(file: File) = choose("attach ${file.name}") { workspace.selectCsvFile(file) }
+    fun clearKp() = choose("clear the KP") { workspace.clearKpFile() }
+    fun clearCsv() = choose("clear the CSV") { workspace.clearCsvFile() }
+
+    fun openBin(file: File) = choose("open ${file.name}") {
+        // Read first: the car would keep the path of a file that cannot be read.
+        file.inputStream().use { it.read() }
+        workspace.selectBinFile(file)
+    }
+
+    fun loadProfile(file: File) = report("Failed to load profile") {
+        val profile = workspace.loadProfileFromFile(file).getOrThrow()
+        workspace.loadProfileIntoCar(profile)
+    }
+
+    fun canSaveProfile(car: Car?): Boolean = car != null
+
+    fun saveProfile(name: String, target: File) {
+        // The name is asked first, and the car can be closed meanwhile.
+        if (!workspace.state.value.hasOpenCar) return
+        report("Failed to save profile") {
+            workspace.saveProfileToFile(workspace.exportCurrentProfile(name), target).getOrThrow()
+            null
+        }
+    }
+
+    fun canClearKp(car: Car?): Boolean {
+        val definitions = car?.definitions ?: return false
+        return definitions.kp == null || definitions.copy(kp = null).normalized().hasDefinitionSource
+    }
+
+    fun canClearCsv(car: Car?): Boolean {
+        val definitions = car?.definitions ?: return false
+        return definitions.winOlsCsv == null || definitions.copy(winOlsCsv = null).normalized().hasDefinitionSource
+    }
+
+    private inline fun choose(what: String, action: () -> Unit) = report("Could not $what") {
+        action()
+        null
+    }
+
+    /** Reports what [action] refused with, or why it failed after [failed]; null clears an older reason. */
+    private inline fun report(failed: String, action: () -> String?) {
+        val outcome = try {
+            action()
+        } catch (e: Exception) {
+            "$failed: ${e.message ?: e.javaClass.simpleName}"
+        }
+        feedback.report(outcome)
     }
 }
 

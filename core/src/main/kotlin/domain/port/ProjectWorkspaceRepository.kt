@@ -43,7 +43,6 @@ data class WorkspaceOpenDraft(
  */
 data class ProjectWorkspaceState(
     val openCarId: String? = null,
-    val openCarName: String? = null,
     val openCarFamily: EcuPlatform? = null,
     val openCarVin: String? = null,
     /** 5120-hack mode of the BIN that is open; [hack5120For] has another revision's. */
@@ -78,8 +77,21 @@ data class ProjectWorkspaceState(
     val a2lLoaded: Boolean get() = a2lFile.exists() && a2lFile.isFile
     val kpLoaded: Boolean get() = kpFile.exists() && kpFile.isFile
     val csvLoaded: Boolean get() = csvFile.exists() && csvFile.isFile
-    val filesLoaded: Boolean get() = binLoaded && (xdfLoaded || a2lLoaded || kpLoaded)
+    val filesLoaded: Boolean get() = isSetUp()
 }
+
+/** ADR 0003: a BIN and any one definition source, on disk or already read. Setup's plates, the rail and the pages ask this. */
+fun ProjectWorkspaceState.isSetUp(
+    calibration: CalibrationState? = null,
+    hasBin: Boolean = binLoaded,
+): Boolean = hasBin && (
+    xdfLoaded || a2lLoaded || kpLoaded || csvLoaded ||
+        (calibration != null && (
+            calibration.a2lDefinitions.isNotEmpty() ||
+                calibration.kpDefinitions.isNotEmpty() ||
+                calibration.csvDefinitions.isNotEmpty()
+            ))
+    )
 
 /**
  * Domain port for open-car workspace state: definition/BIN files, car metadata, configuration
@@ -121,6 +133,16 @@ interface ProjectWorkspaceRepository {
 
     /** Apply [profile] to the active car; returns a refusal message if incompatible, or `null` on success. */
     fun applyProfileToCar(profile: ConfigurationProfile): String?
+
+    /**
+     * Saves [profile] to the user's profile list and applies it to the active car in one operation:
+     * both succeed or neither changes. Returns a refusal message if incompatible, or `null` on success.
+     */
+    fun loadProfileIntoCar(profile: ConfigurationProfile): String? {
+        val refusal = applyProfileToCar(profile)
+        if (refusal == null) addUserProfile(profile)
+        return refusal
+    }
 
     /** Apply [profile] automatically (when no maps are yet configured) and persist the project snapshot. */
     fun autoApplyProfile(profile: ConfigurationProfile)

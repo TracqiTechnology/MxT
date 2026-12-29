@@ -1,12 +1,14 @@
 name: Private MED17 test data
 description: >
-  Checks out only mxt-fixtures/med17-test-data from TracqiTechnology/me7-internal
-  at a pinned commit and points Gradle at it. The tests then require the data, so a
-  missing or changed file fails the run instead of skipping tests.
+  Checks out mxt-fixtures/med17-test-data from TracqiTechnology/me7-internal
+  at a pinned commit, optionally with the Git LFS A2L fixtures, and points Gradle at it.
 inputs:
   ssh-key:
     description: Deploy key for TracqiTechnology/me7-internal
     required: true
+  include-a2l:
+    description: Also check out the private A2L files with Git LFS
+    default: "false"
 runs:
   using: composite
   steps:
@@ -18,8 +20,10 @@ runs:
         ref: ee2b377ae915e235062dca010075417cc51d6cf0
         ssh-key: ${{ inputs.ssh-key }}
         persist-credentials: false
-        lfs: false
-        sparse-checkout: mxt-fixtures/med17-test-data
+        lfs: ${{ inputs.include-a2l == 'true' }}
+        sparse-checkout: |
+          mxt-fixtures/med17-test-data
+          ${{ inputs.include-a2l == 'true' && 'vag/a2l' || '' }}
         path: me7-internal
 
     - name: Require the private test data in Gradle runs

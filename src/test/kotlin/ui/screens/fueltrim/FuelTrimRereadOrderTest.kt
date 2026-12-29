@@ -71,8 +71,11 @@ class FuelTrimRereadOrderTest {
         val written = AtomicBoolean()
         val reread = AtomicReference<Thread>()
         val calibration = object : CalibrationRepository by stored {
-            override fun findMap(slot: CalibrationMapSlot): Pair<TableDefinition, Map3d>? {
-                if (written.compareAndSet(true, false)) {
+            override fun findMapByStorageKey(
+                storageKey: String,
+                tables: List<Pair<TableDefinition, Map3d>>,
+            ): Pair<TableDefinition, Map3d>? {
+                if (storageKey == CalibrationMapSlot.RKW.storageKey && written.compareAndSet(true, false)) {
                     val end = thread(name = "re-read") { stored.updateState { it.copy(readCommit = 1) } }
                     reread.set(end)
                     // It has shown the new calibration, or it waits for this rebuild to finish.
@@ -80,7 +83,7 @@ class FuelTrimRereadOrderTest {
                         end.state == Thread.State.TERMINATED || end.state == Thread.State.BLOCKED
                     }
                 }
-                return stored.findMap(slot)
+                return stored.findMapByStorageKey(storageKey, tables)
             }
         }
         val target = WriteTarget.ToDraft(Draft("car", 1, 0, draftBin, Instant.EPOCH))

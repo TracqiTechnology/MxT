@@ -62,7 +62,11 @@ data class EngineLogSample(
     val intakeCamFactor: Double = Double.NaN,  // MED17 fwnwe: 0 = reference position, 1 = desired
     val exhaustCamFactor: Double = Double.NaN, // MED17 fwnwa: 0 = reference position, 1 = desired
     val flapFactor: Double = Double.NaN,       // MED17 flb_w: 0 = charge-motion flap open, 1 = closed
-    val valveLiftState: Int = -1               // MED17 Ign_bVlvLExNxtIAs: 0 = first lift, else the special one
+    val valveLiftState: Int = -1,              // MED17 Ign_bVlvLExNxtIAs: 0 = first lift, else the special one
+    val camAngleDeg: Double = Double.NaN,      // ME7 wnwsrm_w / wnwi_w (°KW), what KFURL and KFPRG are read at
+    val knockFallback: Boolean? = null,        // ME7 B_kfzk: LDRXNZK and KFTARXZK are in force; null where not logged
+    /** What the log itself says, for scoring; the fields above merge channels and fill gaps for the fits. */
+    val observed: RawObservations = RawObservations()
 ) {
     val relativeBoostMbar: Double
         get() = if (actualMapMbar.isFinite() && baroMbar.isFinite()) actualMapMbar - baroMbar else Double.NaN
@@ -78,6 +82,30 @@ data class EngineLogSample(
     val throttleOpen: Boolean
         get() = throttlePct.isFinite() && throttlePct >= 75.0
 }
+
+/**
+ * A log's own readings under their own names, pressures in hPa absolute with the 5120 scale applied once. NaN where the
+ * log has no fresh value: nothing here is merged from another channel or filled in.
+ */
+data class RawObservations(
+    /** Before the throttle: ME7 pvdks_w, MED17 pvdg1_w. */
+    val prePressureMbar: Double = Double.NaN,
+    /** After the throttle: ME7 ps_w, MED17 psrg_w. */
+    val manifoldMbar: Double = Double.NaN,
+    /** ME7 plsol_w, MED17 pvds_w. */
+    val boostRequestMbar: Double = Double.NaN,
+    /** pssol_w. */
+    val manifoldRequestMbar: Double = Double.NaN,
+    /** rlsol_w. */
+    val requestedLoadPct: Double = Double.NaN,
+    /** rlmx_w: the most the ECU allows, which is not what the driver asks for. */
+    val limitLoadPct: Double = Double.NaN,
+    val platePct: Double = Double.NaN,
+    val portPulseMs: Double = Double.NaN,
+    val directPulseMs: Double = Double.NaN,
+    /** mshfm_w in g/s. */
+    val airflowGs: Double = Double.NaN
+)
 
 /** A continuous WOT pull segmented from an [EngineLogSample] stream. */
 data class LoggedWotPull(
@@ -109,12 +137,14 @@ object PlantLogLoader {
      * Unreadable or unrelated files are skipped cleanly.
      *
      * An ME7 log has no lambda of its own at full throttle: it takes the one of [widebands] recorded with it.
+     * [camAngleColumn] is the intake cam angle column Setup → Log Headers names; wnwsrm_w and wnwi_w are read too.
      */
     fun loadFiles(
         files: List<File>,
         platform: EcuPlatform,
         hack5120Fallback: Boolean = false,
-        widebands: List<WidebandLog> = emptyList()
+        widebands: List<WidebandLog> = emptyList(),
+        camAngleColumn: String? = null
     ): List<EngineLogSample> {
         val all = mutableListOf<EngineLogSample>()
         for (file in files) {
@@ -126,7 +156,7 @@ object PlantLogLoader {
             } else if (kind == LogKind.DS1_CSV || useDs1StyleParser) {
                 all += parseDs1Csv(file)
             } else {
-                all += WidebandPairing.withLambda(parseMe7Csv(file, hack5120Fallback), Me7LogParser.startClock(file), widebands)
+                all += WidebandPairing.withLambda(parseMe7Csv(file, hack5120Fallback, camAngleColumn), Me7LogParser.startClock(file), widebands)
             }
         }
         return all
@@ -200,7 +230,8 @@ object PlantLogLoader {
 
     // ── ME7Logger CSV ────────────────────────────────────────────────────
 
-    private fun parseMe7Csv(file: File, hack5120Fallback: Boolean = false): List<EngineLogSample> {
+    private fun parseMe7Csv(file: File, hack5120Fallback: Boolean, camAngleColumn: String?): List<EngineLogSample> {
+        val camColumns = listOfNotNull(camAngleColumn?.trim()?.lowercase(Locale.ROOT), "wnwsrm_w", "wnwi_w").toTypedArray()
         val result = mutableListOf<EngineLogSample>()
         try {
             val delimiter = detectCsvDelimiter(file)
@@ -331,7 +362,20 @@ object PlantLogLoader {
                         batteryVolts = vBat,
                         egtC = egt,
                         camFactor = rec.firstDouble(cm, delimiter, "fnwue", "fnwue_w"),
-                        manifoldMbar = if (cm.containsKey("pvdks_w")) rec.firstDouble(cm, delimiter, "ps_w") * pScale else Double.NaN
+                        camAngleDeg = rec.firstDouble(cm, delimiter, *camColumns),
+                        knockFallback = rec.firstDouble(cm, delimiter, "b_kfzk").takeIf { it.isFinite() }?.let { it >= 0.5 },
+                        manifoldMbar = if (cm.containsKey("pvdks_w")) rec.firstDouble(cm, delimiter, "ps_w") * pScale else Double.NaN,
+                        observed = RawObservations(
+                            prePressureMbar = rec.firstDouble(cm, delimiter, "pvdks_w", "pvdk_w") * pScale,
+                            manifoldMbar = rec.firstDouble(cm, delimiter, "ps_w") * pScale,
+                            boostRequestMbar = rec.firstDouble(cm, delimiter, "plsol_w", "plsol") * pScale,
+                            manifoldRequestMbar = rec.firstDouble(cm, delimiter, "pssol_w") * pScale,
+                            requestedLoadPct = rec.firstDouble(cm, delimiter, "rlsol_w"),
+                            limitLoadPct = rec.firstDouble(cm, delimiter, "rlmx_w"),
+                            platePct = rec.firstDouble(cm, delimiter, "wdkba"),
+                            portPulseMs = rec.firstDouble(cm, delimiter, "ti_b1", "ti_b1_w"),
+                            airflowGs = mafGs
+                        )
                     )
                 }
             }
@@ -359,6 +403,8 @@ object PlantLogLoader {
                 var lastTime = DoubleArray(0)
                 // For a row channel, a cell that is not a finite number ends the hold; a blank one does not.
                 var rowChannelCols: Set<Int> = emptySet()
+                /** What turns mshfm_w into g/s; NaN where its header names no unit. */
+                var airflowToGs = Double.NaN
 
                 for (rec in parser) {
                     if (colMap == null) {
@@ -394,6 +440,12 @@ object PlantLogLoader {
                             }
                         }
                         if (map.containsKey("nmot_w") || map.containsKey("nmot")) {
+                            val airflowHeader = map["mshfm_w"]?.let { rec.get(it).lowercase(Locale.ROOT) }.orEmpty()
+                            airflowToGs = when {
+                                "kg/h" in airflowHeader -> 1.0 / 3.6
+                                "g/s" in airflowHeader -> 1.0
+                                else -> Double.NaN
+                            }
                             colMap = map
                             colCount = rec.size()
                             knockCols = kr
@@ -436,7 +488,8 @@ object PlantLogLoader {
 
                     val tps = held(0.50, "wdkba", "wped_w")
                     val baro = held(60.0, "pu_w", "pus_w").let { if (it.isFinite() && it > 500.0) it else 1013.0 }
-                    val iat = held(30.0, "tans", "tanslin").let { if (it.isFinite()) it else 25.0 }
+                    val tans = held(30.0, "tans", "tanslin")
+                    val iat = if (tans.isFinite()) tans else 25.0
                     val clt = held(30.0, "tmot", "tmotlin").let { if (it.isFinite()) it else 90.0 }
                     val rlsol = held(0.50, "rlsol_w", "rlmds_w")
                     val rl = held(0.50, "rl_w", "rl")
@@ -487,7 +540,8 @@ object PlantLogLoader {
                         timingDeg = timing,
                         maxKnockRetardDeg = retards.maxOrNull() ?: 0.0,
                         meanKnockRetardDeg = if (retards.isEmpty()) 0.0 else retards.average(),
-                        knockLogged = knockCols.isNotEmpty(),
+                        knockLogged = retards.isNotEmpty(),
+                        iatLogged = tans.isFinite(),
                         gear = gear,
                         speedKmh = speed,
                         torqueNm = torque,
@@ -505,7 +559,19 @@ object PlantLogLoader {
                         exhaustCamFactor = held(0.50, "fwnwa"),
                         flapFactor = held(0.50, "flb_w", "flb"),
                         valveLiftState = held(0.50, "ign_bvlvlexnxtias")
-                            .let { if (it.isFinite()) Math.round(it).toInt() else -1 }
+                            .let { if (it.isFinite()) Math.round(it).toInt() else -1 },
+                        observed = RawObservations(
+                            prePressureMbar = held(0.50, "pvdg1_w", "pvdks_w"),
+                            manifoldMbar = held(0.50, "psrg_w", "ps_w"),
+                            boostRequestMbar = held(0.50, "pvds_w", "plsol_w"),
+                            manifoldRequestMbar = held(0.50, "pssol_w"),
+                            requestedLoadPct = held(0.50, "rlsol_w", "rlmds_w"),
+                            limitLoadPct = held(0.50, "rlmx_w"),
+                            platePct = held(0.50, "wdkba"),
+                            portPulseMs = held(0.50, "ti_b1_pfi"),
+                            directPulseMs = held(0.50, "ti_b1_gdi"),
+                            airflowGs = held(0.50, "mshfm_w") * airflowToGs
+                        )
                     )
                 }
             }

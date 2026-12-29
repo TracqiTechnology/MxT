@@ -2,7 +2,6 @@ package domain.port
 
 import data.project.CarHardware
 import domain.model.fueltrim.FuelTrimSettings
-import domain.model.logplotter.VehicleDynoProfile
 import kotlinx.coroutines.flow.StateFlow
 
 /**
@@ -61,6 +60,7 @@ data class PlsolSettings(
     val intakeAirTemperature: Double = 20.0,
     val kfurl: Double = 0.1037,
     val pbrints: Double = DEFAULT_PBRINTS_HPA,
+    val typedPbrints: Double? = null,
     val displacement: Double = 2.7,
     val rpm: Int = 6000
 ) {
@@ -149,12 +149,6 @@ interface CarSettingsRepository {
     /** Throws, changing nothing, when there is no car or the save fails. */
     fun recordMlhfmHousing(curveKey: String, diameterMm: Double)
 
-    /** Persisted Virtual Dyno vehicle setup for this car; `null` until configured by the tuner. */
-    val dynoProfile: StateFlow<VehicleDynoProfile?>
-
-    /** Saves [profile] (or clears it when `null`) to the car's `car.json`. */
-    fun saveDynoProfile(profile: VehicleDynoProfile?)
-
     val profileVersion: StateFlow<Int>
     /** ME7 5120-hack mode of the BIN that is open. Each revision has its own. */
     val hack5120: StateFlow<Boolean>
@@ -189,6 +183,9 @@ interface CarSettingsRepository {
 
     fun loadPlsolSettings(): PlsolSettings
     fun savePlsolSettings(settings: PlsolSettings)
+
+    fun loadManualPspvdkug(): String = ""
+    fun saveManualPspvdkug(value: String) {}
 
     fun loadPrimaryFuelingSettings(): PrimaryFuelingSettings
     fun savePrimaryFuelingSettings(settings: PrimaryFuelingSettings)

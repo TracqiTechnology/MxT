@@ -25,7 +25,9 @@ interface EcuSimulatorAdapter {
     /** ECU measured relative load (`rl_w`, %) and MAF scaling ratio for timing lookup. */
     data class MeasuredLoadResult(
         val rlEcu: Double,
-        val mlhfmRatio: Double = 1.0
+        val mlhfmRatio: Double = 1.0,
+        /** The load (%) the ECU meters fuel for: [rlEcu] where it measures load from pressure. */
+        val meteredLoadPct: Double = rlEcu
     )
 
     /** Target pre-throttle (`plsol`) and manifold (`pssol`) absolute pressures (hPa). */
@@ -34,6 +36,25 @@ interface EcuSimulatorAdapter {
         val pssol: Double,
         val ecuKfurl: Double
     )
+
+    /** What the ECU reads at one logged moment, for running its setpoint path with no engine model. */
+    data class SensorInputs(
+        val rpm: Double,
+        val baroMbar: Double,
+        val iatC: Double,
+        val coolantC: Double,
+        /** Logged pressure before the throttle (hPa abs); NaN where it is not logged. */
+        val pressureMbar: Double,
+        val camAngleDeg: Double? = null,
+        val knockFallback: Boolean = false,
+        /** MED17's live fupsrls_w and pbrints_w. */
+        val fupsrls: Double? = null,
+        val pbrintsMbar: Double? = null,
+        val gear: Int = 3
+    )
+
+    /** What the ECU asks for: load, and the pressures after and before the throttle (hPa abs). */
+    data class Setpoints(val requestedLoadPct: Double, val manifoldMbar: Double, val boostMbar: Double)
 
     /** Inputs for a single operating-point static 4-link chain evaluation (`mxt_simulate(mode="static")`). */
     data class StaticPointRequest(
@@ -116,6 +137,20 @@ interface EcuSimulatorAdapter {
         plant: EnginePlantModel,
         conditions: SimulationConditions
     ): TargetPressureResult
+
+    /**
+     * Links 1 and 2 from logged sensors alone. Null where the BIN holds no load target: nothing is taken from the engine
+     * model in its place.
+     */
+    fun setpointsFromSensors(
+        inputs: SensorInputs,
+        calibration: EcuCalibrationSnapshot,
+        referenceBase: EcuCalibrationSnapshot,
+        me7Cal: Me7Simulator.CalibrationSet
+    ): Setpoints? = null
+
+    /** The BIN's lambda target stands by itself; otherwise it is the earlier revision's logged target plus the BIN's change. */
+    val lambdaTargetFromBin: Boolean get() = false
 
     /**
      * Link 4: Compute the ECU's measured relative load (`rl_w`, %) at an operating point.

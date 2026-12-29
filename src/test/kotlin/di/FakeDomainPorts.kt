@@ -17,6 +17,9 @@ import data.logger.uds.UdsDidScanResult
 import data.logger.uds.UdsProbeResult
 import data.logs.ImportResult
 import data.logs.StoredLog
+import data.logs.LogFacts
+import data.logs.LogKind
+import data.logs.LogOrigin
 import data.model.EcuPlatform
 import data.parser.afrlog.AfrLogParser
 import data.parser.ecu.EcuFile
@@ -57,6 +60,7 @@ import domain.model.simulator.plant.ClosedLoopEngineSimulator
 import domain.model.simulator.plant.EcuCalibrationSnapshot
 import domain.model.simulator.plant.EnginePlantCalibrator
 import domain.model.simulator.plant.HeldOutAccuracy
+import domain.model.simulator.replay.ReplayReport
 import data.adapter.DefaultA2lToolsGateway
 import data.adapter.DefaultCalibrationExportGateway
 import data.adapter.DefaultRamSnifferGateway
@@ -121,7 +125,6 @@ import org.koin.core.parameter.parametersOf
 import org.koin.dsl.module
 import org.koin.dsl.onClose
 import ui.screens.torquetiming.TorqueTimingViewModel
-import ui.screens.closedloop.ClosedLoopViewModel
 import ui.screens.configuration.ConfigurationViewModel
 import ui.screens.dualinjection.DualInjectionViewModel
 import ui.screens.fueling.FuelingViewModel
@@ -132,6 +135,7 @@ import ui.screens.kfvpdksd.KfvpdksdViewModel
 import ui.screens.kfzw.KfzwViewModel
 import ui.screens.kfzwop.KfzwopViewModel
 import ui.screens.krkte.KrkteViewModel
+import ui.screens.lambdatarget.LambdaTargetViewModel
 import ui.screens.ldrpid.LdrpidViewModel
 import ui.screens.ldrpid.PidGainsViewModel
 import ui.screens.logger.LoggerConnections
@@ -140,7 +144,7 @@ import ui.screens.logger.LoggerViewModel
 import ui.screens.me7maps.Me7ProtectionViewModel
 import ui.screens.mlhfm.MlhfmViewModel
 import ui.screens.fueling.MlhfmWrites
-import ui.screens.openloop.OpenLoopViewModel
+import ui.screens.maf.MafViewModel
 import ui.screens.signalchain.SignalChainViewModel
 import ui.screens.plotter.LogPlotterViewModel
 import ui.screens.plsol.PlsolSessionState
@@ -400,7 +404,6 @@ class FakeCarSettingsRepository(
     initialWdkugdnHeaders: WdkugdnLogHeaders = WdkugdnLogHeaders(),
     initialFeedForward: Boolean = false,
     initialHardware: CarHardware = CarHardware(),
-    initialDynoProfile: domain.model.logplotter.VehicleDynoProfile? = null,
 ) : CarSettingsRepository {
 
     private val _hardware = MutableStateFlow(initialHardware)
@@ -431,12 +434,6 @@ class FakeCarSettingsRepository(
     private val _feedForward = MutableStateFlow(initialFeedForward)
     override val feedForward: StateFlow<Boolean> = _feedForward.asStateFlow()
     override fun setFeedForward(enabled: Boolean) { _feedForward.value = enabled }
-
-    private val _dynoProfile = MutableStateFlow(initialDynoProfile?.sanitized())
-    override val dynoProfile: StateFlow<domain.model.logplotter.VehicleDynoProfile?> = _dynoProfile.asStateFlow()
-    override fun saveDynoProfile(profile: domain.model.logplotter.VehicleDynoProfile?) {
-        _dynoProfile.value = profile?.sanitized()
-    }
 
     private val _profileVersion = MutableStateFlow(0)
     override val profileVersion: StateFlow<Int> = _profileVersion.asStateFlow()
@@ -1004,6 +1001,12 @@ class FakeSimulationGateway(
 
     override fun heldOutAccuracy(request: SimulationRunRequest): HeldOutAccuracy? = accuracy(request)
 
+    /** The two replay halves a check finds; none unless a test sets them. */
+    var replayErrors: Pair<Map<String, Double>, Map<String, Double>> = emptyMap<String, Double>() to emptyMap()
+
+    override fun replayReport(request: SimulationRunRequest, camAngleColumn: String) =
+        ReplayReport(heldOutAccuracy(request), ecu = replayErrors.first, engine = replayErrors.second)
+
     companion object {
         fun defaultComparison(request: SimulationRunRequest): BinComparisonResult {
             val baseSnap = EcuCalibrationSnapshot(
@@ -1424,7 +1427,7 @@ fun fakeMxTModule(
     settings: FakeCarSettingsRepository = FakeCarSettingsRepository(),
     sharedAxes: FakeSharedAxisWorkspace = FakeSharedAxisWorkspace(),
     workspace: FakeProjectWorkspaceRepository = FakeProjectWorkspaceRepository(),
-    simulator: FakeSimulationGateway = FakeSimulationGateway(),
+    simulator: domain.port.SimulationGateway = FakeSimulationGateway(),
     plotter: FakeLogPlotterRepository = FakeLogPlotterRepository(),
     loggerGateway: FakeLoggerGateway = FakeLoggerGateway(),
     exporter: CalibrationExportGateway = FakeCalibrationExportGateway(),
@@ -1474,10 +1477,7 @@ fun fakeMxTModule(
         // A written MLHFM waits for its reread with the open car, not with the page that wrote it.
         scoped { (_: CarContext) -> MlhfmWrites() }
         factory { (carContext: CarContext) ->
-            ClosedLoopViewModel(session = get { parametersOf(carContext) }, writes = get { parametersOf(carContext) })
-        }
-        factory { (carContext: CarContext) ->
-            OpenLoopViewModel(session = get { parametersOf(carContext) }, writes = get { parametersOf(carContext) })
+            MafViewModel(session = get { parametersOf(carContext) }, writes = get { parametersOf(carContext) })
         }
         factory { (carContext: CarContext) ->
             FuelTrimViewModel(session = get { parametersOf(carContext) })
@@ -1520,6 +1520,9 @@ fun fakeMxTModule(
         factory { (carContext: CarContext) ->
             FuelingViewModel(session = get { parametersOf(carContext) })
         }
+        scoped { (carContext: CarContext) ->
+            LambdaTargetViewModel(session = get { parametersOf(carContext) })
+        } onClose { it?.close() }
         factory { (carContext: CarContext) ->
             DualInjectionViewModel(session = get { parametersOf(carContext) })
         }
@@ -1575,6 +1578,11 @@ fun fakeMxTModule(
         } onClose { it?.close() }
     }
 }
+
+/** A picked ME7 log of revision [revision], as the tool-logs bar hands it to a page. */
+internal fun pickedLog(file: File, revision: Int = 0, carId: String = "car-1") = StoredLog(
+    carId, revision, file, LogOrigin.IMPORTED, file.name, null, file.name, LogFacts(LogKind.ME7LOGGER_CSV)
+)
 
 internal fun fakeTableDef(
     name: String,

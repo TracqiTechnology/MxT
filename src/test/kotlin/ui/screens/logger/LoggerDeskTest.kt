@@ -31,6 +31,7 @@ import org.koin.core.KoinApplication
 import org.koin.core.parameter.parametersOf
 import org.koin.core.scope.Scope
 import org.koin.dsl.module
+import support.OldStyleA2l
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -115,6 +116,75 @@ class LoggerDeskTest {
         return Rig(koin, sniffer, gateway, CarContext.forCar(car))
     }
 
+    private fun a2lFile(name: String, text: String) = File(dir, name).apply { writeText(text) }
+
+    @Test
+    fun `an A2L with measurements and no address MxT reads says so, and one with none says nothing`() = runTest {
+        val rig = rig()
+        try {
+            val scope = rig.openCar()
+            val desk = rig.desk(scope)
+            desk.chooseA2l(a2lFile("blocks.a2l", OldStyleA2l.noReadableAddress))
+            advanceUntilIdle()
+            assertEquals("No addresses MxT can read", desk.a2l.value.error)
+            assertTrue(desk.a2l.value.entries.isEmpty())
+
+            desk.chooseA2l(a2lFile("empty.a2l", OldStyleA2l.noMeasurements))
+            advanceUntilIdle()
+            assertNull(desk.a2l.value.error)
+
+            desk.chooseA2l(a2lFile("line.a2l", OldStyleA2l.lineForm))
+            advanceUntilIdle()
+            assertNull(desk.a2l.value.error)
+            assertEquals(listOf("ext_word" to 0x381234L), desk.a2l.value.entries.map { it.name to it.address })
+            scope.close()
+        } finally {
+            rig.koin.close()
+        }
+    }
+
+    @Test
+    fun `an A2L reference with no address MxT reads is not built, and says why`() = runTest {
+        val rig = rig()
+        try {
+            val scope = rig.openCar()
+            val desk = rig.desk(scope)
+            desk.chooseReferenceBin(File(dir, "stock.bin"))
+            desk.chooseReference(a2lFile("blocks.a2l", OldStyleA2l.noReadableAddress))
+            advanceUntilIdle()
+            assertEquals("No addresses MxT can read", desk.snifferWork.value.error)
+            assertFalse(desk.snifferWork.value.building)
+            assertTrue(rig.sniffer.builds.isEmpty(), "built ${rig.sniffer.builds.keys}")
+
+            desk.chooseReference(a2lFile("line.a2l", OldStyleA2l.lineForm))
+            advanceUntilIdle()
+            assertEquals(setOf("line.a2l"), rig.sniffer.builds.keys)
+            assertNull(desk.snifferWork.value.error)
+            scope.close()
+        } finally {
+            rig.koin.close()
+        }
+    }
+
+    @Test
+    fun `an A2L still being read when another reference was chosen says nothing`() = runTest {
+        val rig = rig()
+        try {
+            val scope = rig.openCar()
+            val desk = rig.desk(scope)
+            desk.chooseReferenceBin(File(dir, "stock.bin"))
+            desk.chooseReference(a2lFile("blocks.a2l", OldStyleA2l.noReadableAddress))
+            desk.chooseReference(a2lFile("line.a2l", OldStyleA2l.lineForm))
+            advanceUntilIdle()
+
+            assertEquals(setOf("line.a2l"), rig.sniffer.builds.keys)
+            assertNull(desk.snifferWork.value.error)
+            scope.close()
+        } finally {
+            rig.koin.close()
+        }
+    }
+
     @Test
     fun `the next view model of the same car finds the mode, the files and the place as they were left`() = runTest {
         val ecu = File(dir, "551M.ecu").apply { writeText("") }
@@ -172,7 +242,7 @@ class LoggerDeskTest {
             desk.chooseReferenceBin(File(dir, "stock.bin"))
             desk.chooseReference(File(dir, "slow.dam"))
             advanceUntilIdle()
-            desk.chooseReference(File(dir, "quick.a2l"))
+            desk.chooseReference(a2lFile("quick.a2l", OldStyleA2l.lineForm))
             advanceUntilIdle()
             rig.sniffer.builds.getValue("quick.a2l").complete(database("quick"))
             advanceUntilIdle()

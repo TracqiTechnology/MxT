@@ -31,7 +31,7 @@ package data.parser.csv
  * binary address in the reference ECU (8D0907551M), and optionally
  * `(RS4 HEXADDR)` for other variants.
  *
- * See [documentation/me7-kp-format.md] for the full analysis.
+ * See [technical/me7/me7-kp-format.md] for the full analysis.
  */
 data class WinOlsCsvMapDefinition(
     /** WinOLS map identifier, e.g. "KFPBRK". May be "-" for unnamed axis tables. */
@@ -46,7 +46,7 @@ data class WinOlsCsvMapDefinition(
     val columns: Int,
     /** Number of rows in the data table */
     val rows: Int,
-    /** Element bit width: 8, 16, or 32 */
+    /** Bit width of one value: 8, 16, or 32. The axes have their own, [xSizeBits] and [ySizeBits]. */
     val sizeBits: Int,
     /** Byte order: true = little-endian (LoHi), false = big-endian */
     val lsbFirst: Boolean,
@@ -73,7 +73,15 @@ data class WinOlsCsvMapDefinition(
     /** Physical maximum value */
     val valueMax: Double,
     /** Cross-references to values in other KP variants (other ECU part numbers) */
-    val crossRefs: Map<String, String> = emptyMap()
+    val crossRefs: Map<String, String> = emptyMap(),
+    /** Raw unsigned bit pattern for [valueMin] (column 16 `Value min*1`), or null when absent/unparseable. */
+    val rawMin: Long? = null,
+    /** Raw unsigned bit pattern for [valueMax] (column 17 `Value max*1`), or null when absent/unparseable. */
+    val rawMax: Long? = null,
+    /** Width of one X breakpoint, or null when the export does not settle it ([WinOlsCsvAxisWidths]). */
+    val xSizeBits: Int? = sizeBits,
+    /** Width of one Y breakpoint, or null when the export does not settle it. */
+    val ySizeBits: Int? = sizeBits,
 ) {
     /** True when the map has a valid binary address */
     val hasAddress: Boolean get() = address > 0

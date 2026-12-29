@@ -8,6 +8,7 @@ import data.contract.LogHeaderConfig
 import data.contract.Me7LogFileContract
 import data.logs.RevisionLogStore
 import data.model.EcuPlatform
+import data.parser.csv.WithheldCsvMap
 import data.parser.me7log.Me7LogParser
 import data.parser.med17log.Med17LogParser
 import data.parser.xdf.TableDefinition
@@ -62,7 +63,7 @@ class MxTAgentEngine(
     internal val store: ProjectStore by lazy { ProjectStore(storeRoot) }
     internal val activeCarIdFlow = MutableStateFlow<String?>(null)
     internal val openBinFlow = MutableStateFlow(File(""))
-    private val draftProjectsLazy = lazy { StoreBackedDraftProjects(store, activeCarIdFlow) }
+    private val draftProjectsLazy = lazy { StoreBackedDraftProjects(store, activeCarIdFlow, ::useDefinition) }
     internal val draftProjects: StoreBackedDraftProjects by draftProjectsLazy
     private val draftServiceLazy = lazy { DraftService(draftProjects, openBinFlow) }
     internal val draftService: DraftService by draftServiceLazy
@@ -138,6 +139,8 @@ class MxTAgentEngine(
     /** As in [domain.port.CalibrationState.axisFamilies]. */
     internal var axisFamilies: AxisFamilies = AxisFamilies.NONE
     internal var mapList: List<Pair<TableDefinition, Map3d>> = emptyList()
+    /** The CSV maps the definitions in use leave out, as no definition gives their temperature offset. */
+    internal var withheldMaps: List<WithheldCsvMap> = emptyList()
 
     /** Loaded log file paths in the current session (reused across Plotter, Calibrators, Optimizer & Plant Sim). */
     internal var loadedLogFiles: MutableList<File> = mutableListOf()
@@ -146,16 +149,8 @@ class MxTAgentEngine(
     internal var cachedMe7LogMap: Map<Me7LogFileContract.Header, List<Double>>? = null
     internal var cachedMed17LogMap: Map<data.contract.Med17LogFileContract.Header, List<Double>>? = null
 
-    /** Standalone Virtual Dyno profile (used only when no project car is open; open cars read `car.json`). */
-    internal var standaloneDynoProfile: VehicleDynoProfile = VehicleDynoProfile.B5_S4
-
-    /** Authoritative Virtual Dyno profile: `ProjectStore` (`car.json`) when a project car is open, else [standaloneDynoProfile]. */
-    internal fun currentDynoProfile(reloadStore: Boolean = false): VehicleDynoProfile {
-        val id = activeCarId ?: return standaloneDynoProfile
-        if (reloadStore) store.reload()
-        val car = store.cars.value.firstOrNull { it.id == id } ?: return standaloneDynoProfile
-        return car.setup.dynoProfile?.sanitized() ?: VehicleDynoProfile.defaultFor(car.family, car.name)
-    }
+    /** Virtual Dyno profile & custom ET specs (persisted across turns in the session). */
+    internal var dynoProfile: VehicleDynoProfile = VehicleDynoProfile.B5_S4
     internal var pullFilter: PullFilterConfig = PullFilterConfig()
     internal var etRanges: MutableList<EtRangeSpec> = EtRangeSpec.DEFAULTS.toMutableList()
 
@@ -166,6 +161,19 @@ class MxTAgentEngine(
     /** Cached calibrated 50 Hz plant model (invalidated when base BIN, switch, or logs change). */
     internal var cachedPlant: EnginePlantModel? = null
     internal var cachedPlantKey: String? = null
+
+    /** As the app does for a draft: puts [definitionId] in use on car [carId], with its map assignments. */
+    private fun useDefinition(carId: String, definitionId: String?) {
+        store.updateCar(carId) { car ->
+            val entry = car.effectiveLibrary().firstOrNull { it.id == definitionId }
+                ?.takeIf { it.definitions.normalized() != car.definitions.normalized() }
+                ?: return@updateCar car
+            car.copy(
+                definitions = entry.definitions,
+                setup = car.setup.copy(maps = entry.maps, kfzwSwitchMaps = entry.kfzwSwitchMaps),
+            )
+        }
+    }
 
     // ── Public Tool Entrypoint (Dispatched by both MCP & CLI) ─────────────
 
@@ -227,19 +235,18 @@ class MxTAgentEngine(
         put("logs_loaded", loadedLogFiles.size)
         put("afr_logs_loaded", loadedAfrFiles.size)
         put("pending_proposals", JsonArray(pendingProposals.keys.map { JsonPrimitive(it) }))
-        val dp = currentDynoProfile(reloadStore = activeCarId != null)
         putJsonObject("dyno_profile") {
-            put("name", dp.name)
-            put("curb_weight_lb", num(dp.curbWeightLb, 1))
-            put("occupant_lb", num(dp.occupantCargoLb, 1))
-            put("drag_cd", num(dp.dragCoefficientCd, 3))
-            put("frontal_area_m2", num(dp.frontalAreaM2, 3))
-            put("tire_size", dp.tireSizeSpec)
-            put("tire_diameter_mm", num(dp.tireDiameterMm, 1))
-            put("final_drive", num(dp.finalDriveRatio, 3))
-            put("drivetrain_loss_pct", num(dp.drivetrainLossPct, 1))
-            put("correction_standard", dp.correctionStandard.name)
-            put("require_logged_data_for_sae", dp.requireLoggedDataForSae)
+            put("name", dynoProfile.name)
+            put("curb_weight_lb", num(dynoProfile.curbWeightLb, 1))
+            put("occupant_lb", num(dynoProfile.occupantCargoLb, 1))
+            put("drag_cd", num(dynoProfile.dragCoefficientCd, 3))
+            put("frontal_area_m2", num(dynoProfile.frontalAreaM2, 3))
+            put("tire_size", dynoProfile.tireSizeSpec)
+            put("tire_diameter_mm", num(dynoProfile.tireDiameterMm, 1))
+            put("final_drive", num(dynoProfile.finalDriveRatio, 3))
+            put("drivetrain_loss_pct", num(dynoProfile.drivetrainLossPct, 1))
+            put("correction_standard", dynoProfile.correctionStandard.name)
+            put("require_logged_data_for_sae", dynoProfile.requireLoggedDataForSae)
         }
     }
 
@@ -311,10 +318,25 @@ class MxTAgentEngine(
             hack5120 = hack5120
         )?.let { return it }
 
-        return pickPreferred(primary.filter { it.first.tableName == name })
-            ?: pickPreferred(primary.filter { it.first.tableName.equals(name, ignoreCase = true) })
-            ?: pickPreferred(primary.filter { it.first.tableDescription.trim().equals(name, ignoreCase = true) })
-            ?: pickPreferred(primary.filter {
+        pickPreferred(primary.filter { it.first.tableName == name })
+            ?.let { return it }
+        pickPreferred(primary.filter { it.first.tableName.equals(name, ignoreCase = true) })
+            ?.let { return it }
+        pickPreferred(primary.filter { it.first.tableDescription.trim().equals(name, ignoreCase = true) })
+            ?.let { return it }
+
+        // A name left out of a CSV is answered only by a map that carries it, never by one that merely contains it.
+        withheldMap(name)?.let { withheld ->
+            val symbol = Regex.escape(withheld.name)
+            val label = Regex("""^\s*$symbol\s*($|[(\[:]|-\s)""", RegexOption.IGNORE_CASE)
+            val inParentheses = Regex("""\(\s*$symbol\s*\)""", RegexOption.IGNORE_CASE)
+            return pickPreferred(primary.filter { (d, _) ->
+                label.containsMatchIn(d.tableName) || inParentheses.containsMatchIn(d.tableName) ||
+                    label.containsMatchIn(d.tableDescription)
+            })
+        }
+
+        return pickPreferred(primary.filter {
                 val desc = it.first.tableDescription.trimStart()
                 desc.startsWith(name, ignoreCase = true) &&
                     (desc.length == name.length || (!desc[name.length].isLetterOrDigit() && desc[name.length] != '_'))
@@ -323,6 +345,18 @@ class MxTAgentEngine(
             ?: pickPreferred(primary.filter { it.first.tableDescription.contains(name, ignoreCase = true) })
             ?: pickPreferred(mapList.filter { it.first.tableName == name })
             ?: pickPreferred(mapList.filter { it.first.tableName.equals(name, ignoreCase = true) })
+    }
+
+    /** Maps were read, or all of them were left out and a lookup can still say why. */
+    internal val hasDefinitionsLoaded get() = mapList.isNotEmpty() || withheldMaps.isNotEmpty()
+
+    private fun withheldMap(name: String) = withheldMaps.firstOrNull { it.name.equals(name.trim(), ignoreCase = true) }
+
+    /** The answer for a map [findMap] does not find, with the reason if it was left out of a CSV. */
+    internal fun mapNotFound(name: String): IllegalArgumentException {
+        val withheld = withheldMap(name)
+        val what = withheld?.let { "${it.name} (${it.reason})" } ?: name
+        return IllegalArgumentException("Map not found: $what")
     }
 
     internal fun currentLogHeaderConfig(): LogHeaderConfig {
@@ -380,6 +414,7 @@ class MxTAgentEngine(
         joinedDefinitions = emptySet()
         axisFamilies = AxisFamilies.NONE
         mapList = emptyList()
+        withheldMaps = emptyList()
         loadedLogFiles.clear()
         loadedAfrFiles.clear()
         loadedLogTables = emptyList()

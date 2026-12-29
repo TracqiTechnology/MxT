@@ -59,26 +59,18 @@ object RevisionLogsInteractions {
     private fun ComposeUiTest.importResultTexts(prefix: String): List<String> =
         onAllNodes(hasTestTag("$prefix-import-result"), useUnmergedTree = true).fetchSemanticsNodes().map { it.allText() }
 
-    /** True when [results] has one line per file and names each of them (every kind of import result names its file). */
-    private fun namesEach(results: List<String>, files: List<File>): Boolean =
-        results.size == files.size && files.all { f -> results.any { f.name in it } }
-
     /**
-     * Presses "Import logs into R<revision>…" on the open tool, answers the dialog with [files], and returns
+     * Presses "Import logs into Rev. <revision>…" on the open tool, answers the dialog with [files], and returns
      * the result lines the screen shows for them. The dialog's title is asserted.
      *
-     * The import's lines replace the previous import's some time after the click, off the UI thread's idle
-     * point, so [waitForIdle] is no proof that the lines on screen are this import's (#283): this waits until the
-     * dialog was opened and there is one line per file, each naming its file. Importing a file again answers with
-     * another line ("<name> is already in R0"), so lines that were already accepted as an import's are not
-     * taken for the next one's when that import left a file imported.
+     * `ToolLogsBar`'s click handler opens the file dialog, imports the picked files and sets `importMessages` in one
+     * event-thread call (`ToolLogs.kt`), which `performClick()` waits for before returning. So once the click has
+     * opened the dialog and the screen is idle, the result lines on screen are this import's answer (#341).
      */
     fun ComposeUiTest.importOnTool(
         chooser: FakeFileChooser, files: List<File>, revision: Int = 0, prefix: String = "tool-logs"
     ): List<String> {
         val titlesBefore = chooser.openTitles.size
-        val before = importResultTexts(prefix)
-        val beforeNamedThese = files.isNotEmpty() && namesEach(before, files)
         chooser.queueOpenMultiple(files)
         val importNode = onNodeWithTag("$prefix-import")
         runCatching { importNode.performScrollTo() }
@@ -91,21 +83,13 @@ object RevisionLogsInteractions {
             importNode.performClick()
             waitForIdle()
         }
-        var results = emptyList<String>()
-        try {
-            waitUntil(timeoutMillis = 30_000) {
-                results = importResultTexts(prefix)
-                chooser.openTitles.size > titlesBefore &&
-                    (files.isEmpty() || (namesEach(results, files) && !(beforeNamedThese && results == before && results.any { it.startsWith("Imported ") })))
-            }
-        } catch (e: Throwable) {
-            throw AssertionError(
-                "the import of ${files.map { it.name }} never showed its own results; the lines before it were $before, " +
-                    "now $results (dialogs opened: ${chooser.openTitles.size - titlesBefore})", e
-            )
-        }
+        assertTrue(
+            chooser.openTitles.size > titlesBefore,
+            "the import of ${files.map { it.name }} never opened the file dialog " +
+                "(dialogs opened: ${chooser.openTitles.size - titlesBefore})",
+        )
         assertEquals("Import logs into Rev. $revision", chooser.openTitles.last(), "the dialog the import link opens")
-        return results
+        return importResultTexts(prefix)
     }
 
     /** Reads the revision's logs of the open tool again. */
@@ -254,9 +238,9 @@ object RevisionLogsInteractions {
     }
 
     private fun ComposeUiTest.openChangeLogs() {
-        // Some tools scroll, and an analysis result can move the link while loading (#365).
+        // Stationary ToolLogsBar (#370): Change logs stays put while analysis runs, so wait for the node without waiting for loading to end.
+        waitUntil(timeoutMillis = CHANGE_LOGS_WAIT_MS) { tagExists("tool-logs-change") }
         runCatching { onNodeWithTag("tool-logs-change").performScrollTo() }
-        awaitSettledControl("tool-logs-change", noProgress = tagExists("signalchain-screen"))
         onNodeWithTag("tool-logs-change").performClick()
         waitForIdle()
         waitUntil(timeoutMillis = CHANGE_LOGS_WAIT_MS) { tagExists("change-logs-apply") }

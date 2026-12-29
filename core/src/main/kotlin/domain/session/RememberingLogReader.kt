@@ -10,6 +10,7 @@ import ecu.api.EcuModule
 import java.io.File
 import java.io.IOException
 import java.lang.ref.SoftReference
+import java.nio.ByteBuffer
 import java.nio.channels.SeekableByteChannel
 import java.nio.file.Files
 
@@ -85,21 +86,26 @@ class RememberingLogReader(
 }
 
 /**
- * Runs [read] while [files] are held open, and tells it whether all of them could be opened. A parser leaves out a file
- * that another program has locked, and not every one says so: only a read with all files open may be kept. Holding
- * them open keeps such a lock away until the read is done.
+ * Runs [read] while [files] are held open, and tells it whether all of them could be opened and read. A parser leaves
+ * out a file that another program has locked, and not every one says so: only a read with all files open may be kept.
+ * Holding them open keeps such a lock away until the read is done. A byte is read because a Windows byte-range lock
+ * lets a file be opened.
  */
 internal inline fun <T> holdingOpen(files: List<File>, read: (allOpened: Boolean) -> T): T {
     val opened = mutableListOf<SeekableByteChannel>()
     try {
+        var readable = 0
         for (file in files) {
             try {
-                opened += Files.newByteChannel(file.toPath())
+                val channel = Files.newByteChannel(file.toPath())
+                opened += channel
+                channel.read(ByteBuffer.allocate(1))
+                readable++
             } catch (_: IOException) {
                 break
             }
         }
-        return read(opened.size == files.size)
+        return read(readable == files.size)
     } finally {
         opened.forEach { it.close() }
     }

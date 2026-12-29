@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.dp
 import data.contract.Med17LogFileContract
 import di.rememberFuelTrimViewModel
 import domain.model.fueltrim.CellReason
+import domain.model.range.RangeQuantity
 import domain.port.BinWriteOutcome
 import kotlinx.coroutines.delay
 import ui.components.BinWriteStatus
@@ -29,20 +30,20 @@ import ui.components.MapTable
 import ui.components.PageWithWriteBand
 import ui.components.WriteBand
 import ui.components.rememberWriteTarget
-import ui.components.tq.TqPicker
 import ui.components.tq.Plate
 import ui.components.tq.StatusDot
 import ui.components.tq.StatusKind
 import ui.components.tq.TqButtonSize
-import ui.components.tq.TqLink
 import ui.components.tq.TqOutlineButton
 import ui.components.tq.TqViewPills
+import ui.components.tq.spec
 import ui.screens.dualinjection.DialogField
 import ui.screens.dualinjection.MissingDefinitionPlate
 import ui.screens.dualinjection.ToolDialog
 import ui.screens.logs.LogTool
 import ui.screens.logs.ToolLogsBar
 import ui.screens.logs.rememberToolLogs
+import ui.theme.MxtDimens
 import ui.theme.TqTheme
 
 private const val WAITING_FOR_REREAD = "Waiting for the BIN to re-read"
@@ -65,7 +66,6 @@ private fun BinWriteOutcome?.toWriteStatus(): BinWriteStatus = when (this) {
 fun FuelTrimScreen(
     viewModel: FuelTrimViewModel? = null,
     onOpenSetup: (() -> Unit)? = null,
-    onOpenRange: (() -> Unit)? = null,
 ) {
     val vm = viewModel ?: rememberFuelTrimViewModel()
     val state by vm.uiState.collectAsState()
@@ -107,6 +107,17 @@ fun FuelTrimScreen(
         FuelTrimFilterDialog(state = state, vm = vm, onDismiss = { filterOpen = false })
     }
 
+    var writeTablesOpen by remember { mutableStateOf(false) }
+    if (writeTablesOpen && state.writeNames.isNotEmpty()) {
+        ToolDialog(title = "Tables to write", onDismiss = { writeTablesOpen = false }, tag = "fuel-trim-write-tables") {
+            SelectionContainer {
+                Column {
+                    state.writeNames.forEach { name -> Text(name, style = TqTheme.typography.bodySmall) }
+                }
+            }
+        }
+    }
+
     PageWithWriteBand(
         modifier = Modifier.testTag("fuel-trim-page"),
         scrollState = scrollState,
@@ -125,24 +136,29 @@ fun FuelTrimScreen(
                         state.showProgress || toolLogs?.readingFiles == true,
                     writeRefused = state.baseProblem != null || (state.binLoaded && state.rkwPair == null) ||
                         state.logStatus?.startsWith("Error: ") == true,
-                    reason = WAITING_FOR_REREAD.takeIf { state.binLoaded && state.rereadPending }
-                        ?: "The selected tables are erased flash".takeIf { tables == 0 && state.selectedTables.isNotEmpty() && state.baseProblem == null && state.trimResult != null },
+                    reason = WAITING_FOR_REREAD.takeIf { state.binLoaded && state.rereadPending },
                     status = state.writeOutcome.toWriteStatus(),
                     modifier = Modifier.testTag("fuel-trim-write-band"),
-                    controls = { state.loadAxisTheLogsRunPast?.let { if (onOpenRange != null) AxisEndNote(it, onOpenRange) } },
+                    controls = {
+                        state.loadAxisTheLogsRunPast?.let { AxisEndNote(it) }
+                        state.constantNote?.let {
+                            Text(it, style = TqTheme.typography.bodySmall, color = colors.warn)
+                        }
+                        state.writeNotes.forEach {
+                            Text(it, style = TqTheme.typography.bodySmall, color = colors.warn, modifier = Modifier.testTag("fuel-trim-write-note"))
+                        }
+                        if (state.writeNames.isNotEmpty()) {
+                            TqOutlineButton(
+                                text = "View tables", onClick = { writeTablesOpen = true }, size = TqButtonSize.SMALL,
+                                modifier = Modifier.testTag("fuel-trim-view-write-tables"),
+                            )
+                        }
+                    },
                     options = {
                         ChangedCells(state)
                         if (state.bulkApplyRunning) {
                             CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
                         }
-                        MapSwitchPicker(
-                            switches = state.switches,
-                            selected = state.selectedSwitch,
-                            all = !state.selectActiveSwitchOnly,
-                            onSelect = vm::selectMapSwitch,
-                            onAll = { vm.setSelectActiveSwitchOnly(!it) },
-                            allLabel = "All ${state.availableRkwTables.size} tables",
-                        )
                     },
                 )
             }
@@ -152,7 +168,6 @@ fun FuelTrimScreen(
             modifier = Modifier.fillMaxWidth().padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            val baseLabel = state.baseLabel
             val currentLabel = shownRevisionLabel(writeTarget)
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
@@ -179,13 +194,6 @@ fun FuelTrimScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    state.settings.targetMapSwitch?.let { only ->
-                        Text(
-                            "Map switch $only rows only",
-                            style = TqTheme.typography.bodySmall, color = colors.warn,
-                            modifier = Modifier.testTag("fuel-trim-log-switch-only"),
-                        )
-                    }
                     // Always laid out: it went with each log read, and the grid moved with it (#251).
                     TqOutlineButton(
                         text = "Clear",
@@ -197,20 +205,6 @@ fun FuelTrimScreen(
                 }
             }
 
-            val logNotice = when {
-                toolLogs == null || state.showProgress -> null
-                toolLogs.sameEcuAvailable.values.flatten().isEmpty() -> "No logs yet"
-                toolLogs.files.isEmpty() -> "No logs selected"
-                else -> null
-            }
-            if (logNotice != null) {
-                Text(
-                    logNotice,
-                    style = TqTheme.typography.bodyMedium, color = colors.text2,
-                    modifier = Modifier.testTag("fuel-trim-no-logs"),
-                )
-            }
-
             state.baseProblem?.let {
                 Text(
                     it,
@@ -219,9 +213,19 @@ fun FuelTrimScreen(
                 )
             }
 
+            FuelTrimAxisRows(state, vm)
+            MapSwitchPicker(
+                switches = state.switches,
+                selected = state.selectedSwitches,
+                all = state.allSwitches,
+                onSelect = vm::selectMapSwitches,
+                onAll = vm::setAllMapSwitches,
+                allLabel = "All map switches",
+            )
+
             // The grid stays above every line that comes and goes with a log read, so it does not move (#251).
             val gridData = state.gridData
-            if (gridData != null && baseLabel != null) {
+            if (gridData != null) {
                 BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
                     val gridContent: @Composable () -> Unit = {
                         Plate(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(12.dp)) {
@@ -257,7 +261,7 @@ fun FuelTrimScreen(
                         Plate(modifier = mod.testTag("fuel-trim-inspector"), contentPadding = PaddingValues(16.dp)) {
                             FuelTrimInspectorBody(
                                 cell = state.inspection,
-                                parentLabel = baseLabel,
+                                parentLabel = state.baseLabel ?: currentLabel,
                                 draftLabel = (writeTarget as? data.project.draft.WriteTarget.ToDraft)?.label,
                                 onKeep = { vm.keepSelectedCell() },
                                 onUndoKeep = { vm.undoKeepSelectedCell() },
@@ -289,23 +293,70 @@ fun FuelTrimScreen(
     }
 }
 
-/** The rk_w load axis ends below what the logs reached; Range stretches it. */
+/** The load axis this proposal leaves in the file ends below what the logs reached. */
 private val FuelTrimUiState.loadAxisTheLogsRunPast: Double?
     get() {
-        val top = rkwPair?.second?.xAxis?.lastOrNull() ?: return null
+        val top = plannedLoadTop ?: return null
         val logged = loadedLogData?.get(Med17LogFileContract.Header.ENGINE_LOAD_HEADER).orEmpty()
         return top.takeIf { logged.any { it > top } }
     }
 
 @Composable
-private fun AxisEndNote(top: Double, onOpenRange: () -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-            "Load axis ends at ${CellReason.plain(top)} %",
-            style = TqTheme.typography.bodySmall, color = TqTheme.colors.warn,
-            modifier = Modifier.testTag("fuel-trim-axis-end"),
-        )
-        TqLink("Open Range", onClick = onOpenRange, modifier = Modifier.testTag("fuel-trim-open-range"))
+private fun AxisEndNote(top: Double) {
+    Text(
+        "Load axis ends at ${CellReason.plain(top)} %",
+        style = TqTheme.typography.bodySmall, color = TqTheme.colors.warn,
+        modifier = Modifier.testTag("fuel-trim-axis-end"),
+    )
+}
+
+@Composable
+private fun FuelTrimAxisRows(state: FuelTrimUiState, vm: FuelTrimViewModel) {
+    if (state.axisRows.isEmpty()) return
+    val colors = TqTheme.colors
+    val typography = TqTheme.typography
+    Plate(modifier = Modifier.fillMaxWidth().testTag("fuel-trim-axes")) {
+        Column(verticalArrangement = Arrangement.spacedBy(MxtDimens.space2)) {
+            state.axisRows.forEachIndexed { index, row ->
+                key(row.key) {
+                    val load = row.key.quantity == RangeQuantity.LOAD
+                    val label = if (load) "Load axis · %" else "RPM axis · rpm"
+                    val id = if (load) "load" else "rpm"
+                    val suffix = if (state.axisRows.take(index).none { it.key.quantity == row.key.quantity }) "" else "-$index"
+                    val typed = row.values.indices.count { row.values[it] != row.proposed[it] }
+                    Row(
+                        modifier = Modifier.heightIn(min = TqButtonSize.SMALL.spec().height),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(MxtDimens.space2),
+                    ) {
+                        Text(label, style = typography.bodyMedium, color = colors.text)
+                        if (typed > 0) {
+                            Text("$typed by hand", style = typography.bodySmall, color = colors.warn)
+                            TqOutlineButton(
+                                "Reset", onClick = { vm.resetAxis(row.key) }, size = TqButtonSize.SMALL,
+                                enabled = !state.bulkApplyRunning,
+                                modifier = Modifier.testTag("fuel-trim-axis-reset-$id$suffix"),
+                            )
+                        }
+                    }
+                    val map = remember(row.values) { axisMap(row.values) }
+                    MapTable(
+                        map = map,
+                        editable = !state.bulkApplyRunning,
+                        onMapChanged = { vm.setAxisBreakpoints(row.key, it.zAxis.single().toList()) },
+                        typed = { _, col -> row.values[col] != row.proposed[col] },
+                        ringed = { _, col -> row.values[col] != row.key.original[col] },
+                        testTagPrefix = "fuel-trim-axis-$id$suffix",
+                        rowLabels = listOf(if (load) "%" else "rpm"),
+                    )
+                    row.problem?.let {
+                        val message = it.substringAfter("': ").replaceFirstChar { c -> c.uppercaseChar() }
+                        Text(message, style = typography.bodySmall, color = colors.warn)
+                    }
+                }
+            }
+            state.axisProblem?.let { Text(it, style = typography.bodySmall, color = colors.warn) }
+        }
     }
 }
 
@@ -455,24 +506,6 @@ private fun FuelTrimFilterDialog(state: FuelTrimUiState, vm: FuelTrimViewModel, 
         ) {
             Checkbox(checked = state.settings.includeWotWideband, onCheckedChange = null, modifier = Modifier.padding(12.dp))
             Text("Include WOT wideband", style = type.bodySmall, color = colors.text)
-        }
-        val detected = state.diagnosticResult?.detectedMapSwitches.orEmpty()
-        if (detected.size > 1 || state.settings.targetMapSwitch != null) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("Log rows from", style = type.bodySmall, color = colors.text2)
-                TqPicker(
-                    options = listOf<Int?>(null) + detected,
-                    selected = state.settings.targetMapSwitch,
-                    onSelect = vm::selectMapSwitchFilter,
-                    label = { sw -> sw?.let { "Map $it" } ?: "All (${detected.joinToString(",")})" },
-                    size = TqButtonSize.SMALL,
-                    modifier = Modifier.testTag("fuel-trim-switch-filter"),
-                    optionTag = { "fuel-trim-switch-filter-${it ?: "all"}" },
-                )
-            }
         }
         state.settingsError?.let { Text(it, style = type.bodySmall, color = colors.coral) }
         TqOutlineButton(

@@ -47,13 +47,16 @@ import domain.session.FlowLogSelection
 import domain.session.FlowLogs
 import domain.session.RememberingLogReader
 import domain.session.CarSession
+import domain.session.MafTypedCells
+import domain.session.draftChangesFkkvs
+import data.project.draft.DraftCar
 import org.koin.core.module.Module
 import org.koin.core.parameter.parametersOf
 import org.koin.dsl.ScopeDSL
 import org.koin.dsl.module
 import org.koin.dsl.onClose
 import ui.screens.axisrescaler.AxisRescalerViewModel
-import ui.screens.closedloop.ClosedLoopViewModel
+import ui.screens.maf.MafViewModel
 import ui.screens.configuration.ConfigurationViewModel
 import ui.screens.dualinjection.DualInjectionViewModel
 import ui.screens.fueling.FuelingViewModel
@@ -65,6 +68,7 @@ import ui.screens.kfvpdksd.KfvpdksdViewModel
 import ui.screens.kfzw.KfzwViewModel
 import ui.screens.kfzwop.KfzwopViewModel
 import ui.screens.krkte.KrkteViewModel
+import ui.screens.lambdatarget.LambdaTargetViewModel
 import ui.screens.ldrpid.LdrpidViewModel
 import ui.screens.ldrpid.PidGainsViewModel
 import ui.screens.logs.LogTool
@@ -81,7 +85,6 @@ import ui.screens.enginespeed.IdleViewModel
 import ui.screens.enginespeed.RevLimitViewModel
 import ui.screens.mlhfm.MlhfmViewModel
 import ui.screens.fueling.MlhfmWrites
-import ui.screens.openloop.OpenLoopViewModel
 import ui.screens.plotter.LogPlotterViewModel
 import ui.screens.plsol.PlsolSessionState
 import ui.screens.plsol.PlsolViewModel
@@ -92,6 +95,7 @@ import ui.screens.torquetiming.TorqueTimingViewModel
 import ui.screens.vemodel.VeModelViewModel
 import ui.screens.vemodel.VeModelWrites
 import ui.screens.wdkugdn.WdkugdnViewModel
+import ui.screens.displacement.DisplacementViewModel
 
 /** Marker type for Koin's per-open-car scope (`AppScope -> CarScope`). */
 class CarScopeOwner
@@ -100,11 +104,11 @@ private fun ScopeDSL.registerCarViewModels() {
     // A written MLHFM waits for its reread with the open car, not with the page that wrote it.
     scoped { (_: CarContext) -> MlhfmWrites() }
     factory { (carContext: CarContext) ->
-        ClosedLoopViewModel(session = get { parametersOf(carContext) }, writes = get { parametersOf(carContext) })
+        MafViewModel(session = get { parametersOf(carContext) }, writes = get { parametersOf(carContext) }, typed = get())
     }
-    factory { (carContext: CarContext) ->
-        OpenLoopViewModel(session = get { parametersOf(carContext) }, writes = get { parametersOf(carContext) })
-    }
+    scoped { (carContext: CarContext) ->
+        LambdaTargetViewModel(session = get { parametersOf(carContext) })
+    } onClose { it?.close() }
     factory { (carContext: CarContext) ->
         FuelTrimViewModel(session = get { parametersOf(carContext) })
     }
@@ -187,6 +191,9 @@ private fun ScopeDSL.registerCarViewModels() {
     factory { (carContext: CarContext) ->
         WdkugdnViewModel(session = get { parametersOf(carContext) })
     }
+    factory { (carContext: CarContext) ->
+        DisplacementViewModel(session = get { parametersOf(carContext) })
+    }
     scoped { (carContext: CarContext) ->
         LdrpidViewModel(session = get { parametersOf(carContext) }, projects = get())
     } onClose { it?.close() }
@@ -200,7 +207,7 @@ private fun ScopeDSL.registerCarViewModels() {
         ConfigurationViewModel(session = get { parametersOf(carContext) })
     }
     factory { (carContext: CarContext) ->
-        SimulatorViewModel(session = get { parametersOf(carContext) })
+        SimulatorViewModel(session = get { parametersOf(carContext) }, cars = get<AppProjectRepository>().cars)
     }
     factory { (carContext: CarContext) ->
         SignalChainViewModel(
@@ -396,18 +403,28 @@ fun mxTStoreAppModule(
                 dispatchers = get()
             )
         }
+        // What was typed on the MAF page and written, for its page and its status dot.
+        scoped { MafTypedCells() }
         scoped {
             val session = get<CarSession>()
             val library = get<CarLogLibraryRepository>()
             val reader = carLogReader(session.dispatchers, session.workspace)
+            val projects = get<AppProjectRepository>()
+            val drafts = get<DraftRepository>()
             val service = CarFlowService(
                 session = session,
-                projects = get(),
-                drafts = get(),
+                projects = projects,
+                drafts = drafts,
                 logLibrary = library,
+                mafTyped = get(),
                 logSelection = FlowLogSelection { car, key ->
                     val tool = LogTool.entries.firstOrNull { it.key == key }
-                    val selection = tool?.let { resolveToolLogs(car, it, library) }
+                    val selection = tool?.let {
+                        val draftCar = DraftCar(car.id, projects.carDir(car.id))
+                        val draftChanged = it == LogTool.MAF &&
+                            draftChangesFkkvs(drafts, draftCar, session.calibration.state.value.definitionsInBin)
+                        resolveToolLogs(car, it, library, draftFuelDiffers = draftChanged)
+                    }
                     FlowLogs(
                         logs = selection?.logs.orEmpty().map { FlowLog(it.id, it.revision, it.file) },
                         referenceRevision = selection?.referenceRevision,
@@ -417,6 +434,7 @@ fun mxTStoreAppModule(
                         availableRevisions = selection?.available.orEmpty().filterValues { it.isNotEmpty() }.keys,
                         matchingCorrectionParent = selection?.matchingCorrectionParent,
                         pidOptimizerBlocked = selection?.pidOptimizerBlock != null,
+                        customised = selection?.customised == true,
                     )
                 },
                 scanLogs = RememberingLogReader(reader, session.workspace),

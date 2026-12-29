@@ -64,18 +64,17 @@ internal object AgentSimulationAndExportService {
                     }
                 } else emptyList()
 
-                val activeDynoProfile = engine.currentDynoProfile(reloadStore = true)
                 val plantCacheKey = buildString {
                     append(baseBin.canonicalPath).append('|').append(baseBin.lastModified()).append('|').append(baseBin.length())
                     append('|').append(engine.platform.name).append('|').append(engine.hack5120Of(baseBin)).append('|').append(mapSwitch)
-                    append('|').append(activeDynoProfile.hashCode())
+                    append('|').append(engine.dynoProfile.hashCode())
                     for (lf in engine.loadedLogFiles + engine.loadedAfrFiles) {
                         append(';').append(lf.canonicalPath).append(':').append(lf.lastModified()).append(':').append(lf.length())
                         append(':').append(engine.hack5120Of(lf))
                     }
                 }
                 val plant = engine.cachedPlant?.takeIf { engine.cachedPlantKey == plantCacheKey }
-                    ?: EnginePlantCalibrator.calibrate(samples, baseSnap, dynoProfile = activeDynoProfile).also {
+                    ?: EnginePlantCalibrator.calibrate(samples, baseSnap, dynoProfile = engine.dynoProfile).also {
                         engine.cachedPlant = it
                         engine.cachedPlantKey = plantCacheKey
                     }
@@ -244,8 +243,8 @@ internal object AgentSimulationAndExportService {
 
         return when (kind) {
             "map_csv" -> {
-                val (def, map) = engine.findMap(args.reqStr("map_name"))
-                    ?: throw IllegalArgumentException("Map not found: ${args.str("map_name")}")
+                val name = args.reqStr("map_name")
+                val (def, map) = engine.findMap(name) ?: throw engine.mapNotFound(name)
                 val sb = StringBuilder()
                 sb.append("Y\\X")
                 map.xAxis.forEach { sb.append(",${fmtCsv(it)}") }
@@ -265,9 +264,8 @@ internal object AgentSimulationAndExportService {
             }
 
             "dyno_csv" -> {
-                val activeDynoProfile = engine.currentDynoProfile(reloadStore = true)
                 val pulls = engine.loadedLogTables.flatMap { t ->
-                    VirtualDynoCalculator.segmentAndAnalyzePulls(t, activeDynoProfile, engine.pullFilter, engine.etRanges)
+                    VirtualDynoCalculator.segmentAndAnalyzePulls(t, engine.dynoProfile, engine.pullFilter, engine.etRanges)
                 }
                 require(pulls.isNotEmpty()) { "No WOT pulls available to export." }
                 val units = if (args.str("units")?.equals("metric", ignoreCase = true) == true) PlotterUnits.METRIC else PlotterUnits.IMPERIAL

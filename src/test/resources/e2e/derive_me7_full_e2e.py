@@ -145,7 +145,8 @@ def main():
     print(f"[Step 2] CL MLHFM sha256={sha256(bytes(img[0x14254:0x14254 + 1024]))}")
     print(f"         CL spots (100,110,120): {[(i, mlhfm_stock_raw[i], mlhfm_cl_raw[i]) for i in (100,110,120)]}")
 
-    # ── Step 3: Open Loop MLHFM on top of Step 2 ──────────────────────────
+    # ── Step 3: Open Loop MLHFM on the draft parent's (stock) curve ───────
+    # One MAF write calculates from the parent's curve, so this replaces Step 2's words rather than building on them.
     ol = parse_me7_csv(OL_LOG)
     pulls, pairing = measured_pulls(OL_LOG, AFR_LOG, ol["TimeStamp"], ol["nmot"], ol["wdkba"], ol["B_lr"])
     print(f"[Step 3] pairing: {pairing}")
@@ -183,11 +184,11 @@ def main():
     for i in range(3, len(ol_tmp) - 2):
         ol_err[i] = sum(ol_tmp[i - 2:i + 3]) / 5.0
 
-    mlhfm_ol_raw = [math.trunc(max(0.0, (mlhfm_cl_raw[i] * 0.1) * (ol_err[i] + 1.0)) / 0.1 + 1e-9) for i in range(512)]
+    mlhfm_ol_raw = [math.trunc(max(0.0, mlhfm_stock[i] * (ol_err[i] + 1.0)) / 0.1 + 1e-9) for i in range(512)]
     for i, r in enumerate(mlhfm_ol_raw):
         put_u16(img, 0x14254 + 2 * i, r)
     print(f"[Step 3] OL MLHFM sha256={sha256(bytes(img[0x14254:0x14254 + 1024]))}")
-    print(f"         OL spots (100,250,300,350,400,450): {[(i, mlhfm_cl_raw[i], mlhfm_ol_raw[i]) for i in (100,250,300,350,400,450)]}")
+    print(f"         OL spots (100,250,300,350,400,450): {[(i, mlhfm_stock_raw[i], mlhfm_ol_raw[i]) for i in (100,250,300,350,400,450)]}")
 
     # ── Step 12: Optimizer KFLDIMX chained AFTER LDRPID writes KFLDIMX x-axis ──
     # After LDRPID writes KFLDIMX (with Edit(12,8,"31.62")), KFLDIMX x-axis @ 0x12B26 holds:

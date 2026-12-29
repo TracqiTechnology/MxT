@@ -1,5 +1,13 @@
 package domain.model.simulator.plant
 
+import domain.model.logplotter.VehicleDynoProfile
+import domain.model.simulator.coverage.LoggedInputs
+import domain.model.simulator.coverage.SimulatedEcu
+import domain.model.simulator.coverage.SimulatedFigure
+import domain.model.simulator.fuel.InjectionReplayError
+import domain.model.simulator.replay.EcuReplay
+import domain.model.simulator.replay.EngineReplay
+import ecu.registry.EcuModules
 import java.util.stream.Stream
 import kotlin.math.abs
 import kotlin.math.min
@@ -23,7 +31,9 @@ data class BacktestReport(
     val loggedPeakBoostMbar: Double,
     val predictedPeakBoostMbar: Double,
     val loggedDurationSec: Double,
-    val predictedDurationSec: Double
+    val predictedDurationSec: Double,
+    /** How far the replay is from the pull's logged injection time and MAF voltage. */
+    val injectionError: InjectionReplayError? = null
 )
 
 /** How far the simulator was off on revisions it had not seen, each predicted from the ones before it. */
@@ -35,7 +45,12 @@ data class HeldOutAccuracy(
     /** The same for a prediction that every revision drives like the one before it. */
     val unchangedBoostErrorMbar: Double,
     val loadErrorPct: Double,
-    val unchangedLoadErrorPct: Double
+    val unchangedLoadErrorPct: Double,
+    val wgdcErrorPct: Double? = null,
+    val stftErrorPct: Double? = null,
+    val lambdaError: Double? = null,
+    val ignitionErrorDeg: Double? = null,
+    val pullTimeErrorSec: Double? = null
 )
 
 /**
@@ -102,28 +117,15 @@ object PlantBacktestValidator {
                 loadSq += e * e
                 loadN++
             }
-            if (actual.stftFactor.isFinite() && actual.stftFactor in 0.7..1.3 &&
-                (actual.closedLoopActive == true || (actual.closedLoopActive == null && abs(actual.stftFactor - 1.0) > 1e-4))
-            ) {
-                val actualStftPct = (actual.stftFactor - 1.0) * 100.0
+            val actualStftPct = loggedStftPct(actual)
+            if (actualStftPct.isFinite()) {
                 val e = sim.predictedStftPct - actualStftPct
                 stftSq += e * e
                 stftN++
             }
         }
 
-        // Also run full dynamic pull to compare pull duration
-        val first = testPull.samples.first()
-        val dynCond = SimulationConditions(
-            startRpm = testPull.startRpm,
-            endRpm = testPull.peakRpm,
-            baroMbar = first.baroMbar,
-            iatC = first.iatC,
-            coolantC = first.coolantC,
-            gear = if (testPull.gear in 1..7) testPull.gear else plant.dyno.calibratedGear,
-            initialPressureMbar = if (first.actualMapMbar.isFinite()) first.actualMapMbar else null
-        )
-        val dynSim = ClosedLoopEngineSimulator.simulatePull(plant, testCalibration, dynCond, plant.baseCalibration)
+        val dynSim = dynamicPull(plant, testCalibration, testPull)
 
         val loggedPeakBoost = testPull.samples.map { it.relativeBoostMbar }.filter { it.isFinite() }.maxOrNull() ?: 0.0
         val predictedPeakBoost = replayed.steps.maxOfOrNull { it.relativeBoostMbar } ?: 0.0
@@ -141,23 +143,49 @@ object PlantBacktestValidator {
             loggedPeakBoostMbar = loggedPeakBoost,
             predictedPeakBoostMbar = predictedPeakBoost,
             loggedDurationSec = testPull.durationSec,
-            predictedDurationSec = dynSim.steps.lastOrNull()?.timeSec ?: 0.0
+            predictedDurationSec = dynSim.steps.lastOrNull()?.timeSec ?: 0.0,
+            injectionError = replayed.injectionError
         )
     }
 
+    private fun dynamicPull(
+        plant: EnginePlantModel, calibration: EcuCalibrationSnapshot, testPull: LoggedWotPull,
+        referenceBase: EcuCalibrationSnapshot = plant.baseCalibration
+    ): PullSimulationResult {
+        val first = testPull.samples.first()
+        val dynCond = SimulationConditions(
+            startRpm = testPull.startRpm,
+            endRpm = testPull.peakRpm,
+            baroMbar = first.baroMbar,
+            iatC = first.iatC,
+            coolantC = first.coolantC,
+            gear = if (testPull.gear in 1..7) testPull.gear else plant.dyno.calibratedGear,
+            initialPressureMbar = if (first.actualMapMbar.isFinite()) first.actualMapMbar else null
+        )
+        return ClosedLoopEngineSimulator.simulatePull(plant, calibration, dynCond, referenceBase)
+    }
+
     /** What one held-out pull shows. NaN where the pull or the revision before it does not cover the speeds. */
-    data class HeldOutPull(val revision: Int, val pull: LoggedWotPull, val replay: PullSimulationResult,
-        val boostError: Double, val unchangedBoostError: Double, val loadError: Double, val unchangedLoadError: Double)
+    data class HeldOutPull(
+        val revision: Int, val pull: LoggedWotPull, val replay: PullSimulationResult,
+        val boostError: Double, val unchangedBoostError: Double, val loadError: Double, val unchangedLoadError: Double,
+        val wgdcError: Double = Double.NaN,
+        val stftError: Double = Double.NaN,
+        val lambdaError: Double = Double.NaN,
+        val ignitionError: Double = Double.NaN,
+        val pullTimeError: Double = Double.NaN,
+        /** The ECU half alone and the engine half alone, by signal. */
+        val ecuErrors: Map<String, Double> = emptyMap(),
+        val engineErrors: Map<String, Double> = emptyMap(),
+        val ecuDefaultedFigures: Set<SimulatedFigure> = emptySet()
+    )
 
     /**
      * Predicts the pulls of the newest [count] of [runs] (newest first), each from the revision before it and the history
      * before that, with the BIN it ran.
      */
     fun heldOut(
-        runs: List<RevisionPulls>,
-        count: Int,
-        dynoProfile: domain.model.logplotter.VehicleDynoProfile? = null,
-        calibrationOf: (Int) -> EcuCalibrationSnapshot?
+        runs: List<RevisionPulls>, count: Int, dynoProfile: VehicleDynoProfile? = null, calibrationOf: (Int) -> EcuCalibrationSnapshot?
     ): List<HeldOutPull> =
         (0 until min(count, runs.size - 1)).toList().parallelStream().flatMap { i ->
             val before = runs[i + 1]
@@ -165,11 +193,11 @@ object PlantBacktestValidator {
             val testCal = calibrationOf(runs[i].revision)
             if (trainCal == null || testCal == null) return@flatMap Stream.empty<HeldOutPull>()
             val (base, candidate) = trainCal.reconcilePairForComparison(testCal)
-            val effectiveDyno = dynoProfile?.sanitized()
-                ?: domain.model.logplotter.VehicleDynoProfile.defaultFor(base.platform)
-            val plant = EnginePlantCalibrator.calibrate(before.pulls.flatMap { it.samples }, base, runs.drop(i + 2), effectiveDyno)
+            val plant = EnginePlantCalibrator.calibrate(before.pulls.flatMap { it.samples }, base, runs.drop(i + 2), dynoProfile)
+            val ecu = EcuModules.forPlatform(candidate.platform).simulator as SimulatedEcu
             val boostBefore = curve(before.pulls) { it.relativeBoostMbar }
             val loadBefore = curve(before.pulls) { it.actualLoadPct }
+            val targetBefore = curve(before.pulls) { it.targetLambda }
             runs[i].pulls.stream().map { pull ->
                 val replay = ClosedLoopEngineSimulator.replayPullOverLoggedRpm(plant, candidate, pull, base)
                 fun error(logged: (EngineLogSample) -> Double, predicted: (Int, EngineLogSample) -> Double): Double {
@@ -177,12 +205,38 @@ object PlantBacktestValidator {
                         .map { k -> (predicted(k, pull.samples[k]) - logged(pull.samples[k])).let { it * it } }.filter { it.isFinite() }
                     return if (squares.size >= 5) sqrt(squares.average()) else Double.NaN
                 }
+                // A pull run in another map slot than the revision's snapshot says nothing about either half.
+                val slot = candidate.ds1MapSwitchLabel
+                val ofThisSlot = slot == null || detectDs1MapSwitchLabel(listOf(pull.samples), slot) == slot
+                val samples = pull.samples
+                val ecuDefaultedFigures = if (ofThisSlot) {
+                    val inputs = LoggedInputs(
+                        camAngle = samples.any { it.camAngleDeg.isFinite() },
+                        camFactor = samples.any { it.camFactor.isFinite() },
+                        knockFallback = samples.any { it.knockFallback == true },
+                        exhaustTemperature = samples.any { it.egtC.isFinite() },
+                        fupsrls = samples.any { it.fupsrls.isFinite() && it.fupsrls > 0.01 },
+                        pbrints = samples.any { it.pbrintsMbar.isFinite() }
+                    )
+                    ecu.coverage(candidate, inputs).defaultedFigures()
+                } else emptySet()
                 HeldOutPull(
                     runs[i].revision, pull, replay,
                     boostError = error({ it.relativeBoostMbar }) { k, s -> replay.steps[k].pvdksMbar - s.baroMbar },
                     unchangedBoostError = error({ it.relativeBoostMbar }) { _, s -> boostBefore(s.rpm) },
                     loadError = error({ it.actualLoadPct }) { k, _ -> replay.steps[k].rlTruePct },
-                    unchangedLoadError = error({ it.actualLoadPct }) { _, s -> loadBefore(s.rpm) }
+                    unchangedLoadError = error({ it.actualLoadPct }) { _, s -> loadBefore(s.rpm) },
+                    wgdcError = error({ it.wgdcPct }) { k, _ -> replay.steps[k].wgdcPct },
+                    stftError = error(::loggedStftPct) { k, _ -> replay.steps[k].predictedStftPct },
+                    lambdaError = error({ it.actualLambda }) { k, _ -> replay.steps[k].predictedLambda },
+                    ignitionError = error({ it.timingDeg }) { k, _ -> replay.steps[k].actualTimingDeg },
+                    pullTimeError = dynamicPull(plant, candidate, pull, base).steps.lastOrNull()
+                        ?.let { abs(it.timeSec - pull.durationSec) } ?: Double.NaN,
+                    ecuErrors = if (!ofThisSlot) emptyMap()
+                    else EcuReplay.errors(pull, EcuReplay.run(pull, candidate, base, targetBefore)),
+                    engineErrors = if (!ofThisSlot) emptyMap()
+                    else EngineReplay.errors(pull, EngineReplay.run(pull, plant, candidate, base)),
+                    ecuDefaultedFigures = ecuDefaultedFigures
                 )
             }
         }.toList()
@@ -195,9 +249,19 @@ object PlantBacktestValidator {
         }
         return HeldOutAccuracy(
             both.map { it.revision }.distinct().sorted(), both.size,
-            median { it.boostError }, median { it.unchangedBoostError }, median { it.loadError }, median { it.unchangedLoadError }
+            median { it.boostError }, median { it.unchangedBoostError }, median { it.loadError }, median { it.unchangedLoadError },
+            wgdcErrorPct = median { it.wgdcError }.takeIf { it.isFinite() },
+            stftErrorPct = median { it.stftError }.takeIf { it.isFinite() },
+            lambdaError = median { it.lambdaError }.takeIf { it.isFinite() },
+            ignitionErrorDeg = median { it.ignitionError }.takeIf { it.isFinite() },
+            pullTimeErrorSec = median { it.pullTimeError }.takeIf { it.isFinite() }
         )
     }
+
+    private fun loggedStftPct(sample: EngineLogSample): Double =
+        if (sample.stftFactor in 0.7..1.3 &&
+            (sample.closedLoopActive == true || (sample.closedLoopActive == null && abs(sample.stftFactor - 1.0) > 1e-4))
+        ) (sample.stftFactor - 1.0) * 100.0 else Double.NaN
 
     /** The median of [value] over engine speed in [pulls]; NaN where they do not reach. */
     private fun curve(pulls: List<LoggedWotPull>, value: (EngineLogSample) -> Double): (Double) -> Double {

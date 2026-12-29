@@ -2,20 +2,26 @@ package support
 
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.InternalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.unit.Density
+import java.lang.reflect.InvocationTargetException
+import java.util.concurrent.atomic.AtomicReference
 import javax.swing.SwingUtilities
 import kotlin.math.roundToInt
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestResult
 import org.jetbrains.skia.Color
 import org.jetbrains.skia.Rect
 import org.jetbrains.skia.Surface
+
+private val APP_WORK_TIMEOUT = 2.minutes
 
 /**
  * Runs a replay's Compose test the way the app runs its UI: every write a `collectAsState` makes
@@ -32,6 +38,12 @@ import org.jetbrains.skia.Surface
  *
  * `waitForIdle`, and with it every look at the screen, also waits for the app's background work ([AppDispatchers]).
  *
+ * A drawing error on a later frame ends `SkikoComposeUiTest`'s render loop and would otherwise be
+ * reported only once before subsequent `waitForIdle` calls spin forever (#444). This runner records
+ * the first uncaught Compose error for the rest of the test, rethrows the same instance on every
+ * later `waitForIdle`, `awaitIdle`, `waitUntil`, and at the end of the run if the test block
+ * swallowed it, and bounds any non-idle spin in `waitForIdle` to [APP_WORK_TIMEOUT].
+ *
  * The harness paints the whole window in software after every step, which took two thirds of a
  * replay's time although almost none looks at the picture. So Skia gets an empty area to paint:
  * composition, layout, semantics and all drawing code run as before, only no pixel is written.
@@ -45,7 +57,23 @@ fun runReplayUiTest(
     testTimeout: Duration = Duration.INFINITE,
     paint: Boolean = false,
     block: suspend SkikoComposeUiTest.() -> Unit,
-): TestResult = ReplayComposeUiTest(size, density, testTimeout).apply { if (!paint) paintNothing() }.runTest(block)
+): TestResult = runReplayUiTestWithIdleTimeout(size, density, testTimeout, paint, APP_WORK_TIMEOUT, block)
+
+@OptIn(ExperimentalTestApi::class, InternalTestApi::class, InternalComposeUiApi::class)
+internal fun runReplayUiTestWithIdleTimeout(
+    size: Size = Size(1024f, 768f),
+    density: Density = Density(1f),
+    testTimeout: Duration = Duration.INFINITE,
+    paint: Boolean = false,
+    idleTimeout: Duration = APP_WORK_TIMEOUT,
+    block: suspend SkikoComposeUiTest.() -> Unit,
+): TestResult {
+    val runner = ReplayComposeUiTest(size, density, testTimeout, idleTimeout).apply { if (!paint) paintNothing() }
+    return runner.runTest {
+        block()
+        runner.rethrowRecordedError()
+    }
+}
 
 /**
  * Compose's own starters by name, but queued like [runReplayUiTest] and painted. A page test imports these. With
@@ -75,7 +103,12 @@ fun runSkikoComposeUiTest(
 ): TestResult = runReplayUiTest(size, density, testTimeout, paint = true, block = block)
 
 @OptIn(ExperimentalTestApi::class, InternalTestApi::class, InternalComposeUiApi::class)
-private class ReplayComposeUiTest(size: Size, density: Density, testTimeout: Duration) : SkikoComposeUiTest(
+private class ReplayComposeUiTest(
+    size: Size,
+    density: Density,
+    testTimeout: Duration,
+    private val idleTimeout: Duration = APP_WORK_TIMEOUT,
+) : SkikoComposeUiTest(
     width = size.width.roundToInt(),
     height = size.height.roundToInt(),
     density = density,
@@ -83,22 +116,115 @@ private class ReplayComposeUiTest(size: Size, density: Density, testTimeout: Dur
     semanticsOwnerListener = null,
     coroutineDispatcher = StandardTestDispatcher(),
 ) {
+    /** Reached by reflection because `SkikoComposeUiTest` keeps it private: a Compose without it fails here. */
+    private val uncaughtHandler: Any = SkikoComposeUiTest::class.java
+        .getDeclaredField("uncaughtExceptionHandler")
+        .apply { isAccessible = true }
+        .get(this)!!
+    private val throwUncaughtMethod = uncaughtHandler.javaClass
+        .getDeclaredMethod("throwUncaught")
+        .apply { isAccessible = true }
+
+    private val firstUncaught = AtomicReference<Throwable?>(null)
+
+    @Volatile
+    private var idleSpinDeadlineNanos: Long = Long.MAX_VALUE
+
+    /**
+     * Throws the first uncaught Compose error recorded for this test, polling the harness's handler
+     * first so a dead render loop's error is caught even inside `waitUntil` or after a helper
+     * swallowed its first report (#444).
+     */
+    fun rethrowRecordedError() {
+        firstUncaught.get()?.let { throw it }
+        val uncaught = try {
+            throwUncaughtMethod.invoke(uncaughtHandler)
+            null
+        } catch (e: InvocationTargetException) {
+            e.targetException ?: e
+        }
+        if (uncaught != null) {
+            firstUncaught.compareAndSet(null, uncaught)
+            throw firstUncaught.get()!!
+        }
+    }
+
     /** Idle twice in a row: the app's work changes the screen, and a change on the screen starts work. */
     override fun waitForIdle() {
-        if (SwingUtilities.isEventDispatchThread()) return super.waitForIdle()
-        val deadline = System.nanoTime() + APP_WORK_TIMEOUT.inWholeNanoseconds
+        val deadline = System.nanoTime() + idleTimeout.inWholeNanoseconds
+        if (SwingUtilities.isEventDispatchThread()) {
+            waitForComposeIdle(deadline)
+            return
+        }
         var calm = 0
         while (calm < 2) {
-            super.waitForIdle()
+            waitForComposeIdle(deadline)
             if (AppDispatchers.areIdle()) calm++ else {
                 calm = 0
-                check(System.nanoTime() < deadline) { "the app's background work did not end within $APP_WORK_TIMEOUT" }
+                check(System.nanoTime() < deadline) { "the app's background work did not end within $idleTimeout" }
                 Thread.sleep(1)
             }
         }
     }
 
-    private companion object { val APP_WORK_TIMEOUT = 2.minutes }
+    override suspend fun awaitIdle() {
+        val deadline = System.nanoTime() + idleTimeout.inWholeNanoseconds
+        rethrowRecordedError()
+        val previousDeadline = idleSpinDeadlineNanos
+        idleSpinDeadlineNanos = deadline
+        try {
+            super.awaitIdle()
+        } catch (t: Throwable) {
+            if (t !is IdleSpinTimeoutException && t !is CancellationException && t !is InterruptedException) {
+                firstUncaught.compareAndSet(null, t)
+            }
+            throw firstUncaught.get() ?: t
+        } finally {
+            idleSpinDeadlineNanos = previousDeadline
+        }
+        rethrowRecordedError()
+    }
+
+    override fun waitUntil(conditionDescription: String?, timeoutMillis: Long, condition: () -> Boolean) {
+        rethrowRecordedError()
+        try {
+            super.waitUntil(conditionDescription, timeoutMillis) {
+                rethrowRecordedError()
+                condition()
+            }
+        } catch (e: ComposeTimeoutException) {
+            rethrowRecordedError()
+            throw e
+        }
+        rethrowRecordedError()
+    }
+
+    override fun areAllResourcesIdle(): Boolean {
+        rethrowRecordedError()
+        if (System.nanoTime() >= idleSpinDeadlineNanos) {
+            throw IdleSpinTimeoutException("the screen never became idle within $idleTimeout")
+        }
+        return super.areAllResourcesIdle()
+    }
+
+    private fun waitForComposeIdle(deadline: Long) {
+        rethrowRecordedError()
+        val previousDeadline = idleSpinDeadlineNanos
+        idleSpinDeadlineNanos = deadline
+        try {
+            super.waitForIdle()
+        } catch (t: Throwable) {
+            if (t !is IdleSpinTimeoutException && t !is CancellationException && t !is InterruptedException) {
+                firstUncaught.compareAndSet(null, t)
+            }
+            throw firstUncaught.get() ?: t
+        } finally {
+            idleSpinDeadlineNanos = previousDeadline
+        }
+        rethrowRecordedError()
+    }
+
+    private class IdleSpinTimeoutException(message: String) : IllegalStateException(message)
 }
 
 /** Frames go through the harness's own canvas, which it doesn't offer: a Compose without this field fails here. */

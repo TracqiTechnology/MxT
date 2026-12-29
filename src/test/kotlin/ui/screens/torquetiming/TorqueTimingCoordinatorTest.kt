@@ -90,6 +90,7 @@ class TorqueTimingCoordinatorTest {
         writeTarget: WriteTarget? = null,
         includeMonitors: Boolean = true,
         sharedKfzwopWithKfmiop: Boolean = true,
+        extraTables: List<Pair<TableDefinition, Map3d>> = emptyList(),
         logs: FakeLogSessionRepository = FakeLogSessionRepository(),
         block: TestScope.(TorqueTimingViewModel, FakeBinWriteGateway, FakeCalibrationRepository, FakeSharedAxisWorkspace) -> Unit
     ) = runTest {
@@ -107,6 +108,7 @@ class TorqueTimingCoordinatorTest {
                 add(me7KfmiUm())
                 add(me7KfzwUm())
             }
+            addAll(extraTables)
         }
         val cal = FakeCalibrationRepository(
             CalibrationState(
@@ -232,6 +234,44 @@ class TorqueTimingCoordinatorTest {
 
             ttVm.updateDesiredMaxBoostPressure("3000")
             assertNotEquals(205.0, zw.uiState.value.outputKfzw!!.xAxis.last(), "a new target is followed again")
+        }
+
+    /**
+     * After a write the file is read again on a worker while the click still works out the page. What the click took
+     * before the new map arrived must not end up on the page last.
+     */
+    @Test
+    fun `a map read again while the page is being worked out stays on the page`(@TempDir tmp: File) =
+        me7Setup(tmp = tmp) { ttVm, writer, cal, _ ->
+            val (definition, old) = assertNotNull(cal.findMap(CalibrationMapSlot.KFZW))
+            val reread = definition to Map3d(old.xAxis.copyOf().also { it[it.lastIndex] = 170.0 }, old.yAxis, old.zAxis)
+            val worker = Thread {
+                cal.slotMaps[CalibrationMapSlot.KFZW] = reread
+                cal.updateState { state ->
+                    state.copy(tables = state.tables.map { if (it.first == definition) reread else it }, readCommit = state.readCommit + 1)
+                }
+            }
+            val click = Thread.currentThread()
+            writer.storedValueResolver = { _, value ->
+                // The first value the click compares: it has taken the maps by then.
+                if (Thread.currentThread() === click && worker.state == Thread.State.NEW) {
+                    worker.start()
+                    // Until the worker has published the map, or waits for the click to be done.
+                    val deadline = System.nanoTime() + 30_000_000_000
+                    while (worker.state != Thread.State.TERMINATED && worker.state != Thread.State.BLOCKED) {
+                        check(System.nanoTime() < deadline) { "the worker is ${worker.state}" }
+                        Thread.sleep(1)
+                    }
+                }
+                value
+            }
+
+            ttVm.selectPill(TorqueTimingPill.KFZW)
+            worker.join(30_000)
+
+            assertEquals(Thread.State.TERMINATED, worker.state)
+            assertEquals(170.0, ttVm.kfzw!!.uiState.value.originalKfzw?.xAxis?.last(), "the map as KFZW has it")
+            assertEquals(170.0, ttVm.uiState.value.kfzwState.originalKfzw?.xAxis?.last(), "the map as the page shows it")
         }
 
     /** Knock of 3 degrees in the last load column of [map]'s third row. */
@@ -567,4 +607,33 @@ class TorqueTimingCoordinatorTest {
             assertEquals(1, ttVm.uiState.value.batchSummary.logicalCount)
             assertEquals(0, writer.writtenBatches.size)
         }
+
+    @Test
+    fun `ME7 new target does not list KFMDS, KFZWOP or KFZWOP2 again as other shared-axis maps`(@TempDir tmp: File) {
+        val mdnorm = fakeTableDef("MDNORM", "MDNORM", "Nm", rows = 1, cols = 1, xAddress = 0, yAddress = 0, zAddress = 0x9000) to
+            Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(400.0)))
+        val kfmds = fakeTableDef("KFMDS", "KFMDS", "%", rows = rpm.size, cols = load.size, xAddress = 0x1000, yAddress = 0x2000, zAddress = 0x9100, xUnit = "%", yUnit = "rpm") to
+            Map3d(load.copyOf(), rpm.copyOf(), Array(rpm.size) { Array(load.size) { 25.0 } })
+        val kfzwop2 = fakeTableDef("KFZWOP2", "KFZWOP2", "deg", rows = rpm.size, cols = load.size, xAddress = 0x1000, yAddress = 0x2000, zAddress = 0x9200, xUnit = "%", yUnit = "rpm") to
+            Map3d(load.copyOf(), rpm.copyOf(), Array(rpm.size) { r -> Array(load.size) { c -> 28.0 + r * 2.0 - c * 3.0 } })
+        val otherSharer = fakeTableDef("KFX_OTHER", "Other map on shared load axis", "%", rows = rpm.size, cols = load.size, xAddress = 0x1000, yAddress = 0x2000, zAddress = 0x9300, xUnit = "%", yUnit = "rpm") to
+            Map3d(load.copyOf(), rpm.copyOf(), Array(rpm.size) { Array(load.size) { 50.0 } })
+
+        me7Setup(tmp = tmp, extraTables = listOf(mdnorm, kfmds, kfzwop2, otherSharer)) { ttVm, writer, _, _ ->
+            ttVm.updateDesiredMaxMapPressure("3500")
+            ttVm.updateDesiredMaxBoostPressure("2800")
+            ttVm.requestWrite()
+
+            val pending = assertNotNull(ttVm.uiState.value.pendingWrite)
+            assertTrue("KFMDS" in pending.baseText && "KFZWOP" in pending.baseText && "KFZWOP2" in pending.baseText, pending.baseText)
+            assertEquals(
+                listOf("KFX_OTHER"),
+                pending.plan.listEntries,
+                "KFMDS, KFZWOP and KFZWOP2 are already named in baseText and must not be listed again as other maps",
+            )
+            assertEquals(BinWriteOutcome.Success, ttVm.confirmWrite())
+            val writtenNames = writer.writtenBatches.single().second.map { it.first.tableName }.toSet()
+            assertTrue(setOf("KFMIOP", "KFMDS", "KFZWOP", "KFZWOP2", "KFX_OTHER").all { it in writtenNames }, "written=$writtenNames")
+        }
+    }
 }

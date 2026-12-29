@@ -2,6 +2,7 @@ package data.project
 
 import data.model.EcuPlatform
 import data.profile.ConfigurationProfile
+import data.profile.ProfileCatalog
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -189,6 +190,7 @@ class ProjectStore(val root: File) {
     ): Car = locked {
         val id = newCarId(customerId, name)
         val now = Instant.now().toString()
+        val own = setup.ownProfile(family, profileName, profileSource)
         try {
             copyVerified(stockBin, revisionBin(id, 0))
             revisionBin(id, 0).setReadOnly()
@@ -207,7 +209,7 @@ class ProjectStore(val root: File) {
                 workingBin = (if (workingBinIsR0) revisionBin(id, 0) else workingBin).absolutePath,
                 definitions = definitions, profileName = profileName,
                     profileSource = profileSource.takeIf { !profileName.isNullOrEmpty() },
-                partNumber = partNumber, setup = setup.forNewCar(family, profileName, stockBin), createdAt = now, copyNoticePending = copyNoticePending,
+                partNumber = partNumber, setup = setup.forNewCar(family, profileName, stockBin, profileSource, own), createdAt = now, copyNoticePending = copyNoticePending,
                 revisions = listOf(
                     Revision(
                         0, r0Name, null, "R0.bin", stockBin.name, null, false, now,
@@ -216,7 +218,7 @@ class ProjectStore(val root: File) {
                 ),
                 definitionLibrary = listOfNotNull(initialDef),
             )
-            persistNewCar(car)
+            persistNewCar(car, own)
         } catch (e: Exception) {
             discardCarDir(id)
             throw e
@@ -236,6 +238,7 @@ class ProjectStore(val root: File) {
         profileSource: String? = null,
     ): Car = locked {
         val id = newCarId(customerId, name)
+        val own = setup.ownProfile(family, profileName, profileSource)
         try {
             val initialDef = if (definitions.hasDefinitionSource) {
                 DefinitionEntry(
@@ -251,9 +254,10 @@ class ProjectStore(val root: File) {
                     id = id, customerId = customerId, name = name.trim(), family = family,
                     workingBin = workingBin, definitions = definitions, profileName = profileName,
                     profileSource = profileSource.takeIf { !profileName.isNullOrEmpty() },
-                    partNumber = partNumber, setup = setup.forNewCar(family, profileName), createdAt = Instant.now().toString(),
+                    partNumber = partNumber, setup = setup.forNewCar(family, profileName, profileSource = profileSource, own = own), createdAt = Instant.now().toString(),
                     definitionLibrary = listOfNotNull(initialDef),
-                )
+                ),
+                own,
             )
         } catch (e: Exception) {
             discardCarDir(id)
@@ -349,7 +353,7 @@ class ProjectStore(val root: File) {
         maps: Map<String, MapAssignment> = emptyMap(),
         kfzwSwitchMaps: List<data.profile.MapDefinitionRef> = emptyList(),
     ): DefinitionEntry = locked {
-        require(definitions.hasDefinitionSource) { "A definition entry needs an XDF, KP or A2L file" }
+        require(definitions.hasDefinitionSource) { "A definition entry needs an XDF, KP, A2L or WinOLS CSV file" }
         val normalized = definitions.normalized()
         var car = ensureLibrarySeeded(requireCar(carId))
         car.definitionLibrary.firstOrNull { it.definitions.normalized() == normalized }?.let { return@locked it }
@@ -445,6 +449,62 @@ class ProjectStore(val root: File) {
         require(name.isNotEmpty()) { "A profile needs a name" }
         val file = File(profilesDir, userProfileFileName(name))
         writeAtomic(file, json.encodeToString(ConfigurationProfile.serializer(), profile))
+    }
+
+    /**
+     * Persists [profile] under `<root>/profiles/` and updates [carId] in one operation: stages both `.tmp`
+     * files (and a backup when replacing an existing profile) before moving either into place, and restores
+     * the profile file if moving `car.json` fails. A backup that cannot be put back stays, and the failure names it.
+     */
+    fun saveUserProfileAndUpdateCar(
+        profile: ConfigurationProfile,
+        carId: String,
+        mutate: (Car) -> Car,
+    ): Car = locked {
+        val name = profile.name.trim()
+        require(name.isNotEmpty()) { "A profile needs a name" }
+        val current = requireCar(carId)
+        val updated = mutate(current).withHardwareInSettings()
+        val profileFile = File(profilesDir, userProfileFileName(name))
+        val carFile = File(carDir(carId), CAR_FILE)
+        val profileText = json.encodeToString(ConfigurationProfile.serializer(), profile)
+        val carText = json.encodeToString(Car.serializer(), updated)
+        val profileTmp = File(profileFile.absoluteFile.parentFile, profileFile.name + ".tmp")
+        val carTmp = File(carFile.absoluteFile.parentFile, carFile.name + ".tmp")
+        var profileBackup: File? = null
+        var profileMoved = false
+        try {
+            Files.createDirectories(profileFile.absoluteFile.parentFile.toPath())
+            Files.createDirectories(carFile.absoluteFile.parentFile.toPath())
+            profileTmp.writeText(profileText, Charsets.UTF_8)
+            carTmp.writeText(carText, Charsets.UTF_8)
+            if (profileFile.isFile) {
+                val backup = File(profileFile.absoluteFile.parentFile, profileFile.name + ".bak")
+                Files.copy(profileFile.toPath(), backup.toPath(), StandardCopyOption.REPLACE_EXISTING)
+                profileBackup = backup
+            }
+            moveOver(profileTmp, profileFile)
+            profileMoved = true
+            moveOver(carTmp, carFile)
+            profileBackup?.delete()
+            published.value = published.value.map { if (it.id == carId) updated else it }
+            updated
+        } catch (e: Exception) {
+            val backup = profileBackup
+            val restored = !profileMoved || runCatching {
+                if (backup != null && backup.isFile) {
+                    runCatching { moveOver(backup, profileFile) }
+                        .getOrElse { defaultAtomicMove(backup.toPath(), profileFile.toPath()) }
+                } else {
+                    profileFile.delete()
+                }
+            }.isSuccess
+            profileTmp.delete()
+            carTmp.delete()
+            if (restored) backup?.delete()
+            else if (backup != null) throw IOException("${e.message}; the earlier profile is kept as '${backup.name}'", e)
+            throw e
+        }
     }
 
     /** Loads all readable persisted user profiles from `<root>/profiles/`, skipping malformed files. */
@@ -646,8 +706,17 @@ class ProjectStore(val root: File) {
         return copy(setup = setup.copy(hardware = ProjectMigration.hardwareFrom(family, settings))).withHardwareInSettings()
     }
 
-    private fun persistNewCar(new: Car): Car {
-        val car = new.withImportedHardware()
+    /** The tuner's own profile that a new MED17 car takes its settings from; null when it brings its own or has another. */
+    private fun CarSetup.ownProfile(family: EcuPlatform, name: String?, source: String?): ConfigurationProfile? {
+        if (family != EcuPlatform.MED17 || settings != null || name.isNullOrBlank() || source == Car.BUNDLED_PROFILE) return null
+        fun List<ConfigurationProfile>.chosen() = firstOrNull { it.name == name && it.ecuPlatform == family.name }
+        if (source == null && ProfileCatalog.loadBundledProfiles().chosen() != null) return null
+        return loadUserProfiles().chosen()
+    }
+
+    /** The injector sizes in [own] are the profile's, not what somebody said is fitted: the next profile may bring others. */
+    private fun persistNewCar(new: Car, own: ConfigurationProfile?): Car {
+        val car = if (own != null) new.withHardwareInSettings() else new.withImportedHardware()
         writeAtomic(File(carDir(car.id), CAR_FILE), json.encodeToString(Car.serializer(), car))
         published.value = published.value + car
         return car

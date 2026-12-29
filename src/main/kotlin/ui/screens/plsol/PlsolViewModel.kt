@@ -115,6 +115,7 @@ data class PlsolUiState(
     val showProgress: Boolean = false,
     val logDirName: String = "No Directory Selected",
     val logProblem: String? = null,
+    val skippedNote: String? = null,
     val parseDiagnostics: PlsolLogDiagnostics? = null,
     val kfurlEditedByUser: Boolean = false,
     /** What the page would write; null on a family whose limits it does not write. */
@@ -416,7 +417,7 @@ class PlsolViewModel(
         val currentPrefs = session.settings.plsolSettings.value
         val parsed = value.parseDecimalOrNull()
         val nextPrefs = if (parsed != null) {
-            currentPrefs.copy(pbrints = parsed).also { session.settings.savePlsolSettings(it) }
+            currentPrefs.copy(pbrints = parsed, typedPbrints = parsed).also { session.settings.savePlsolSettings(it) }
         } else currentPrefs
         _uiState.update { state ->
             recomputeChart(
@@ -459,6 +460,7 @@ class PlsolViewModel(
                 loggedPointsMbar = emptyList(),
                 loggedWotRpmPoints = emptyList(),
                 logProblem = null,
+                skippedNote = null,
                 parseDiagnostics = null,
                 logDirName = "No Directory Selected",
                 showProgress = false
@@ -481,6 +483,7 @@ class PlsolViewModel(
             it.copy(
                 logDirName = label,
                 logProblem = null,
+                skippedNote = null,
                 hasLogs = false,
                 loggedPoints = emptyList(),
                 loggedPointsMbar = emptyList(),
@@ -608,13 +611,16 @@ class PlsolViewModel(
                             val meanPbrints = wotPbrints.average()
                             if (meanPbrints.isFinite()) {
                                 nextPbrints = "%.1f".format(Locale.ROOT, meanPbrints)
-                                nextPrefs = nextPrefs.copy(pbrints = nextPbrints.toDouble())
+                                nextPrefs = nextPrefs.copy(pbrints = nextPbrints.toDouble(), typedPbrints = null)
                                 prefsDirty = true
                                 nextPbrintsSource = PbrintsSource.LOGGED
                                 sessionState.pbrintsTypedInSession = false
                                 sessionState.typedPbrintsText = null
                             }
-                        } else if (sessionState.pbrintsTypedInSession || nextPbrintsSource == PbrintsSource.TYPED) {
+                        } else if (sessionState.pbrintsTypedInSession ||
+                            (nextPrefs.typedPbrints != null && nextPrefs.typedPbrints == nextPrefs.pbrints) ||
+                            nextPbrintsSource == PbrintsSource.TYPED
+                        ) {
                             nextPbrintsSource = PbrintsSource.TYPED
                         } else {
                             nextPbrintsSource = PlsolUiMapper.unloggedPbrintsSource(
@@ -638,6 +644,7 @@ class PlsolViewModel(
                         pbrintsSource = nextPbrintsSource,
                         parseDiagnostics = mappedDiagnostics,
                         logProblem = parsed.problem,
+                        skippedNote = if (parsed.problem == null) parsed.skippedNote else null,
                         hasLogs = loadedOk,
                         loggedPoints = if (parsed.problem == null) wotPoints else emptyList(),
                         loggedPointsMbar = if (parsed.problem == null) wotPointsMbar else emptyList(),
@@ -661,6 +668,7 @@ class PlsolViewModel(
                             loggedPointsMbar = emptyList(),
                             loggedWotRpmPoints = emptyList(),
                             logProblem = e.message ?: e::class.simpleName ?: "Failed to read logs",
+                            skippedNote = null,
                             showProgress = false
                         )
                     }
@@ -681,7 +689,11 @@ class PlsolViewModel(
     private fun stateFromSettings(prefs: PlsolSettings, base: PlsolUiState): PlsolUiState {
         // The typed value stands only while it is still the saved one: a profile may have set another since.
         val typed = sessionState.typedPbrintsText?.parseDecimalOrNull()
-        val keepTyped = usesAdaptiveVe && sessionState.pbrintsTypedInSession && (typed == null || typed == prefs.pbrints)
+        val persistedTyped = prefs.typedPbrints != null && prefs.typedPbrints == prefs.pbrints
+        val keepTyped = usesAdaptiveVe && (
+            persistedTyped ||
+                (sessionState.pbrintsTypedInSession && (typed == null || typed == prefs.pbrints))
+            )
         val restoredPbrintsSource = if (keepTyped) {
             PbrintsSource.TYPED
         } else {

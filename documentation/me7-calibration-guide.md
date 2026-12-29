@@ -14,13 +14,13 @@ The calibration tools in this guide are tabs of **Calibration** on a car's rail.
 
 The tools share the same car, draft and logs:
 
-* **Setup holds the car.** Its name, customer, BIN and definitions are on **Setup**. **In use** marks the definition the tools read, **Use** switches, and **Add definition** registers another and puts it in use. The choice stays with what is open, the draft or the revision being viewed, and changes no other one. MxT reads the definition and BIN separately for stock or 5120 pressure scale. The definition picker names a mismatch beside the file, and a definition with both views uses the scale of the BIN. **Attach KP / A2L…** adds a file on top of the XDF. The map each tool reads and writes is assigned under **Maps in the definition** (**Choose** where it says **Not found**, **Change** otherwise), and the log column names under **Log Headers**. A profile under **Profiles** applies its assignments; a profile loaded from a file is kept for the next start.
+* **Setup holds the car.** Its name, customer, BIN and definitions are on **Setup**. **In use** marks the definition the tools read, **Use** switches, and **Add definition** registers another and puts it in use. The choice stays with what is open, the draft or the revision being viewed, and changes no other one. MxT reads the definition and BIN separately for stock or 5120 pressure scale. The definition picker names a mismatch beside the file, and a definition with both views uses the scale of the BIN. **Attach KP / A2L / CSV…** adds a file on top of the XDF. The map each tool reads and writes is assigned under **Maps in the definition** (**Choose** where it says **Not found**, **Change** otherwise), and the log column names under **Log Headers**. A profile under **Profiles** applies its assignments; a profile loaded from a file is kept for the next start.
 * **Tools write only into a draft.** The stock BIN is Rev. 0 and stays locked. The first write starts a draft from the revision on screen. From stock, the button reads **Write KRKTE to Rev. 1**. The changes picker in the bar lists changed maps and lets you discard the draft. MxT updates supported ME7 checksums on each write. The draft bar at the top of the window shows their state: **Checksums OK**, **2 of 68 checksums to fix · Fix**, or **Checksums not updated · run ME7Sum before flashing**.
-* **Logs are filed on the revision that was on the car when they were recorded.** VE Model, Closed Loop, Open Loop MAF, Knock and PID gains start with the logs from that revision. Boost Control, Boost Request, Throttle Handoff and Intake Temp pool logs from revisions whose measured full-throttle boost agrees with the revision on the car. Fuel Trim starts with revisions whose fueling agrees.
+* **Logs are filed on the revision that was on the car when they were recorded.** VE Model, MAF, Knock and PID gains start with the logs from that revision. Boost Control, Boost Request, Throttle Handoff and Intake Temp pool logs from revisions whose measured full-throttle boost agrees with the revision on the car. Fuel Trim starts with revisions whose fueling agrees.
 
 When no revision is marked **On the car**, the correction tools start with the open revision. If it has no compatible logs, VE Model and PID gains can use the newest revision with compatible logs unless the recorded boost shows a disagreement. The import button files new logs under the open revision.
 
-Closed Loop, Open Loop MAF, Knock and VE Model start with the source revision’s logs unchecked when the relevant fueling, ignition or VE maps differ from the open revision. Tick a log in **Change logs** to use it.
+MAF, Knock and VE Model start with the source revision’s logs unchecked when the relevant fueling, ignition or VE maps differ from the open revision. Tick a log in **Change logs** to use it.
 
 PID gains uses the logs from the revision on the car even when they fall outside the Boost Control pool’s dates. A selection applied in **Change logs** is shared by both views. Reset the selection in the picker to restore each view’s automatic logs. If the on-car revision has different dynamic gain maps from the open revision, PID gains keeps the logs for tracking and shows **Gains differ**. Pick logs by hand to use them in the optimizer.
 
@@ -53,7 +53,7 @@ To record with them in MxT, open the car's **Logger**: choose the `.ecu` under *
 
 The `.ecu` doubles the pressure factors, because the 5120-hack stores half the pressure. The logs hold real pressures, and MxT leaves them as they are. Do not use it with a BIN without the hack.
 
-`dwkrz_0` to `dwkrz_5` are cylinders 1, 4, 3, 6, 2 and 5, the firing order. This ECU has no wideband signal, so tools that need a measured lambda, such as Open Loop MLHFM, still need a separate wideband log.
+`dwkrz_0` to `dwkrz_5` are cylinders 1, 4, 3, 6, 2 and 5, the firing order. This ECU has no wideband signal, so tools that need a measured lambda, such as the open-loop half of MAF, still need a separate wideband log.
 
 ---
 
@@ -120,16 +120,17 @@ By the groups and steps of the car's rail.
 
 **Fueling**
 
-1. Injectors: [Fueling (KRKTE & Injector Scaling)](#fueling-krkte--injector-scaling)
-2. Closed Loop: [Closed Loop MLHFM](#closed-loop-mlhfm)
-3. Open Loop: [Open Loop MLHFM](#open-loop-mlhfm)
+1. Injectors: [Injectors](#injectors)
+2. MAF: [MAF (MLHFM)](#maf-mlhfm)
+3. [Lambda Target](#lambda-target)
 
 **Air Model**
 
 4. MAP Sensor: [Limits & MAP](#limits--map)
 5. [VE Model](#ve-model)
 6. Alpha-N: [WDKUGDN (Throttle Body Choke Point)](#wdkugdn-throttle-body-choke-point)
-7. [Alpha-N Calibration & Diagnostic Tool](#alpha-n-calibration--diagnostic-tool)
+   - [Alpha-N Calibration & Diagnostic Tool](#alpha-n-calibration--diagnostic-tool)
+7. [Displacement](#displacement)
 
 **Torque & Timing**
 
@@ -161,11 +162,13 @@ By the groups and steps of the car's rail.
 
 ## Fueling
 
-### Fueling (KRKTE & Injector Scaling)
+<a id="fueling-krkte--injector-scaling"></a>
 
-The **Injectors** step consolidates fuel-injector calibration into three views: **KRKTE**, **Injector Scaling** and **FKKVS**. **KRKTE** writes directly from the pinned write band (`In Rev. n <bin> → Calculated <calc> ms/% <change>`); when a value is not in the file it shows only the calculated side. On **Injector Scaling**, **TVUB** and **TEMIN** stay in view together, so each keeps its own write button inside its own panel. On **FKKVS**, the original and editable, paste-able calculated table appear side by side with a pinned write band.
+### Injectors
 
-**What is on the car is said once, in Setup.** *On the car* holds the injector size, the MAF housing and the MAP sensor range in mbar absolute. KRKTE, the *New* flow rate of Injector Scaling and the Open Loop filter start from that injector size, and a size typed on KRKTE, as the *New* flow rate or in the Open Loop filter is the same value. *New car* asks for the injectors. A part left *Unspecified* leaves each page on its own default. Changing a part never writes to the BIN.
+**KRKTE**, **TVUB**, **TEMIN**, and **FKKVS** each have a pinned write band. The available views follow the open definition. The write button stays in place when the table is unchanged. A disabled button shows the reason in the band.
+
+The injector size is shared with *On the car* in Setup. Enter the new flow on **KRKTE** or in Setup, then review the draft write on **KRKTE**.
 
 #### KRKTE (Primary Fueling)
 
@@ -185,73 +188,41 @@ Note that the decision to use a fuel density of 0.7135 g/cc (versus 0.755 g/cc) 
 
 The KRKTE tab will help you calculate a value for KRKTE. Fill in the constants with the appropriate values and let it do the math.
 
-<img src="/documentation/images/krkte.png" alt="Fueling, KRKTE: the calculated injector constant for a 2.7 L V6 with 550 cc/min injectors" width="800">
+When the definition includes **KVB**, the band shows the consumption display before and after. KVB follows the injector flow at operating pressure, independently of the KRKTE offset. When both constants change, **Write 2 maps to Rev. N** writes them together. If the flow exceeds KVB's storage range, the band shows its limit and the write updates KRKTE alone. FKVA remains the display's conversion factor.
 
-#### Injector Scaling (KRKTE / TVUB)
+<img src="/documentation/images/krkte.png" alt="KRKTE and KVB write band for a 2.7 L V6 with 585 cc/min injectors" width="800">
 
-Swapping fuel injectors? Two things need updating in the BIN:
+#### TVUB (Dead Time)
 
-##### KRKTE — Injector Constant (Scalar)
+The 14 V field opens on the file's curve. Enter the injector's **Dead time at 14 V (ms)** to fill the curve with `t(V) = t(14 V) × 14 / V` at the file's voltage breakpoints. The voltage breakpoints must increase and span 14 V for the fill to be available. Type data-sheet values over individual cells. Entering another 14 V value fills the curve again and clears those edits.
 
-KRKTE is a scalar constant [ms/%] that converts relative fuel mass to injection pulse width. The ME7 injection time formula (me7-raw.txt line 257427) is:
+<img src="/documentation/images/tvub.png" alt="TVUB with the original dead-time curve and the proposed 14 V fill" width="800">
 
-```
-te = rk_w × KRKTE + TVUB(ubat)
-```
+#### TEMIN (Minimum Pulse Width)
 
-**ME7 does NOT have a 2D injection time map** — there is no "KFTI". The fueling math uses the scalar KRKTE multiplied by the fuel mass request. When you change injectors, KRKTE scales by the flow ratio:
+TEMIN is the minimum effective injection time. The view estimates the pulse at idle from idle load and the open file's KRKTE. Review the recommendation and enter the **Target TEMIN**. With **Also update TEMINVA** selected, the write includes TEMINVA when the definition has it and the value differs.
 
-```
-KRKTE_new = KRKTE_old × (old_flow / new_flow) × √(P_new / P_old)
-```
+<img src="/documentation/images/temin.png" alt="TEMIN showing the idle pulse estimate and the TEMIN and TEMINVA write" width="800">
 
-Where:
-- `old_flow / new_flow` = ratio of old to new injector flow rate (cc/min)
-- `√(P_new / P_old)` = fuel pressure correction via Bernoulli's principle (= 1.0 if same pressure)
+#### KFLF clarification
 
-The KRKTE tab computes the absolute value from first principles. The Injector Scaling tab provides a quick ratio-based cross-check.
+KFLF (Lambdakennfeld bei Teillast — "Lambda map at partial load") is **misnamed**. Despite the name, it is NOT a lambda target map. It is a multiplicative injection correction factor (1.0 = no correction, >1.0 = richer, <1.0 = leaner). The function description says to avoid using KFLF for mixture intervention. Use KFPU for relative charge alignment instead. There is no "KFLFW" injector linearization in ME7. ME7 handles minimum pulse width via the TEMIN constant.
 
-##### TVUB — Dead Time Table
-
-TVUB is a 1D Kennlinie: battery voltage (V) → dead time (ms). Dead time (Ventilverzugszeit) is the electrical opening delay of the injector solenoid — it does NOT scale with flow rate. Each injector model has a unique dead time curve from the manufacturer's data sheet. If you only have the dead time at 14V, the calculator estimates the full curve using 1/V scaling.
-
-##### TEMIN / TEMINVA — Minimum Pulse Width
-
-The ECU never opens an injector for less than TEMIN. Bigger injectors need shorter pulses at idle, so when TEMIN is longer than the pulse idle needs, idle runs rich all the time.
-
-##### KFLF Clarification
-
-KFLF (Lambdakennfeld bei Teillast — "Lambda map at partial load") is **misnamed**. Despite the name, it is NOT a lambda target map. It is a multiplicative injection correction factor (1.0 = no correction, >1.0 = richer, <1.0 = leaner). The FR explicitly states: "Das Kennfeld KFLF sollte nicht zu Gemischeingriffen verwendet werden" — KFLF should not be used for mixture intervention. Use KFPU for relative charge alignment instead. There is no "KFLFW" injector linearization in ME7. ME7 handles minimum pulse width via the TEMIN constant.
-
-##### Usage
-
-1. Open the **Fueling** tab → **Injector Scaling** sub-tab
-2. Under **Stock Injector**, enter the flow rate, the fuel pressure it is rated at, and the dead time at 14 V. If the rail runs at another pressure, enter it under **Operating Rail**
-3. Under **New Injector**, enter the same for the new injector
-4. Optionally provide a TVUB voltage table (voltage:deadtime pairs) from the injector data sheet
-5. Click **Calculate** to get the KRKTE scale factor and TVUB table
-6. Write the results into the draft. Each result has its own write button, and each one names the draft
-
-<img src="/documentation/images/injector_scaling.png" alt="Injector Scaling: stock and new injector, the KRKTE scale factor and the TVUB table" width="800">
-
-##### Important Notes
-
-- **Changing injectors does NOT require alpha-n (msdk_w) recalibration** — injectors affect fueling, not air measurement
-- **Always update KRKTE** (via the KRKTE sub-tab) when changing injectors — KRKTE encodes the injector constant
-- **Always reset ECU adaptations** after flashing new injector calibration, then drive with the MAF connected to re-learn fuel trim adaptations
-- If the new injectors shift lambda enough to trigger O2 adaptation (KFKHFM), the MAF reading changes, which affects the msndko_w/fkmsdk_w learning — **verify alpha-n accuracy** with [MAF vs throttle model](#alpha-n-calibration--diagnostic-tool) on **Air Model → Alpha-N** after re-learning
+Review closed-loop trims on a fresh drive after flashing and resetting the ECU's adaptations. If the MAF reading shifts, recheck [MAF vs throttle model](#alpha-n-calibration--diagnostic-tool) after the ECU re-learns.
 
 #### FKKVS
 
 FKKVS is the correction factor for the fuel supply system: a 16×16 map over injection time (`ti_b1`) and RPM that multiplies the effective injection time. It absorbs what KRKTE, TVUB and MLHFM cannot: rail pulsation on a returnless system and the non-linear region of an injector at short pulse widths. Come back to this sub-tab after the injector constant, the dead time and the MAF are calibrated, because it corrects whatever trim is left.
 
-The **FKKVS** sub-tab bins the closed-loop trims of the revision's logs (`fr_w` × `fra_w`) onto the BIN's own FKKVS grid. A combined trim above 1.0 in a cell means the ECU had to add fuel there, so the cell is raised: FKKVS_new = FKKVS_old × trim. Each correction is the median of the cell's samples, damped, and only cells with enough samples and a trim outside the threshold are touched.
+The **FKKVS** view bins the closed-loop trims of the selected logs (`fr_w` × `fra_w`) onto the BIN's own FKKVS grid. A combined trim above 1.0 in a cell means the ECU had to add fuel there, so the cell is raised: FKKVS_new = FKKVS_old × trim. Each correction is the median of the cell's samples, damped, and only cells with enough samples and a trim outside the threshold are touched.
 
-1. Import closed-loop logs that carry `nmot`, `ti_b1` and `fr_w` (and `fra_w` when you log it). The logs for [Closed Loop MLHFM](#closed-loop-mlhfm) do, as long as injector on-time is logged too
-2. Open the **Fueling** tab → **FKKVS** sub-tab
+1. Import closed-loop logs that carry `nmot`, `ti_b1` and `fr_w` (and `fra_w` when you log it). The logs for [MAF (MLHFM)](#maf-mlhfm) do, as long as injector on-time is logged too
+2. Open **Fueling → Injectors → FKKVS**. Automatic selection follows the revision on the car. **Fueling differs** marks logs left out after a change to the fueling tables. You can pick those logs explicitly in **Change logs**.
 3. Adjust **Min Samples/Cell**, **Threshold (±%)** and **Damping** if the defaults do not suit your data
 4. Compare **FKKVS (Original)** with **FKKVS (Calculated, Editable)**. The calculated table appears once the logs have been read; changing a setting reads them again and drops edits made by hand
-5. Write the changed cells with **Write FKKVS (… cells) to Rev. 1**. The axes are left as they are
+5. Write the changed cells with **Write FKKVS to Rev. N**. The write updates Z values on the file's axes.
+
+On a draft, FKKVS calculates from the parent revision's table. Re-reading the same logs after writing FKKVS keeps the same correction. Changes to other fueling tables in the draft also exclude automatic log picks.
 
 Some definitions list the injection-time axis with a rounded 0.004 ms per count. The ECU counts in steps of 1/375 ms, so MxT bins the logs on the times the ECU uses, and the axis on this tab reads a third lower than the definition says.
 
@@ -261,13 +232,28 @@ Some definitions list the injection-time axis with a rounded 0.004 ms per count.
 
 ---
 
-### Closed Loop MLHFM
+### MAF (MLHFM)
 
-Your MAF sensor is a liar. Not intentionally — it's a hot-wire anemometer trying to measure chaotic airflow through a tube, and it has 512 voltage bins to do it with. Over time, contamination, housing changes, and thermal drift all conspire to make the linearization curve (MLHFM) inaccurate. Closed loop correction fixes this by using the narrowband O2 sensors and fuel trims to figure out where the MAF is lying and by how much.
+Your MAF sensor is a liar. Not intentionally — it's a hot-wire anemometer trying to measure chaotic airflow through a tube, and it has 512 voltage bins to do it with. Over time, contamination, housing changes, and thermal drift all conspire to make the linearization curve (MLHFM) inaccurate.
+
+**Fueling → MAF** corrects it from the fuel trims (closed loop) and from a wideband (open loop), and takes the factor map and the two airflow limits that go with it in the same write:
+
+| Map | What the page does with it |
+|---|---|
+| `MLHFM` | One corrected curve from both loops |
+| `KFKHFM` | What the trims still ask for once the new MLHFM is applied, by load and RPM on the map's own grid |
+| `KFMLDMX` | A cell is lifted where logged airflow comes within a tenth of it |
+| `MLMAX` | Raised to the highest airflow logged |
+
+A definition that lacks `KFKHFM`, `KFMLDMX` or `MLMAX` still opens the page and writes the others.
+
+#### One curve from two loops
+
+Both corrections are read from the same logs. At a voltage both of them cover, the page takes the average of the two; where only one covers it, that one. Closed loop needs no wideband, so without a Zeitronix log the curve is the closed-loop one.
+
+##### Closed loop
 
 This algorithm is roughly based on [mafscaling](https://github.com/vimsh/mafscaling/wiki/How-To-Use).
-
-#### Algorithm
 
 The LTFT and STFT corrections at each voltage for MLHFM are calculated and then applied to the transformation.
 
@@ -277,13 +263,35 @@ When the log also carries the relative fuel mass `rk_w` and the additive idle ad
 
 Optional sample-quality filters apply when (and only when) the log carries the channel — a missing channel is reported as "not applied": canister purge shut (`B_te` = 0), no full-load enrichment (`B_vl` = 0), no catalyst heating (`B_kh` = 0), no transient fuelling compensation (`rkukg_w` = 0), and a 2 s settle time after a fuel cut (`B_sa`). The screen reports how many samples each filter removed.
 
-The open-loop correction applies one of these filters too: samples with non-zero transient fuelling compensation (`rkukg_w`, tip-in wall-film compensation at the start of a pull) are dropped when the channel is logged, with the removed count shown on the Open Loop screen; a missing channel is reported as not applied. Open loop separates `rka_w` with the same formula, always using the logged `lamsbg_w` (never an assumed 1). A sample with `rka_w` ≠ 0 cannot be inverted while the purge is active (`B_te`) or without a usable `lamsbg_w`; such samples are excluded from the correction (keeping STFT × LTFT would bias the bin by the missing `rka_w` share) and the Open Loop screen reports how many were excluded.
+The open-loop correction applies one of these filters too: samples with non-zero transient fuelling compensation (`rkukg_w`, tip-in wall-film compensation at the start of a pull) are dropped when the channel is logged, with the removed count shown on the page; a missing channel is reported as not applied. Open loop separates `rka_w` with the same formula, always using the logged `lamsbg_w` (never an assumed 1). A sample with `rka_w` ≠ 0 cannot be inverted while the purge is active (`B_te`) or without a usable `lamsbg_w`; such samples are excluded from the correction (keeping STFT × LTFT would bias the bin by the missing `rka_w` share) and the page reports how many were excluded.
 
 The Total Correction is the average of the mean and mode of the Correction Errors at each measured voltage for MLHFM.
 
 A 5-point moving average is applied to smooth the corrections before the optional polynomial fit.
 
 The corrected kg/hr transformation for MLHFM is calculated as **current_kg/hr * (tot_corr + 1)**.
+
+##### Open loop
+
+Closed loop gets you accurate at part throttle. Open loop gets you accurate at WOT — which is where the MAF error actually matters for power and safety. If your AFR is 12.5:1 when ME7 thinks it's requesting 11.5:1, you have a fueling problem, and the narrowband O2 sensors that closed loop relies on can't see it. You need a wideband, **pre-cat**: a tail sniffer reads the AFR after the catalytic converter and is not sufficient.
+
+The error from estimated airflow based on measured AFR + STFT + LTFT at each voltage for MLHFM are calculated and then applied to the transformation.
+
+The raw AFR is calculated as wideband **AFR / ((100 - (LTFT + STFT)) / 100)**.
+
+The AFR % error is calculated as **(raw AFR - interpolated AFR) / interpolated AFR * 100)**, where interpolated AFR is interpolated from **(raw AFR - ECU Target AFR) / ECU Target AFR * 100)**.
+
+The corrected kg/hr transformation for MLHFM is calculated as current_kg/hr * ((AFRerror% / 100) + 1).
+
+#### KFKHFM
+
+`KFKHFM` is a factor on the MAF reading after MLHFM, by load and RPM, so the trims are learned with both. Once the new curve is known, the page takes what each closed-loop row still asks for, averages it in the map's own cells and multiplies the cell the log was recorded with by it. A cell with fewer than 5 rows keeps the value in the file. Moved cells are ringed and any cell can be typed over. A typed cell, in `MLHFM` or `KFKHFM`, stays once it is written: the page does not offer the calculation over it until the logs, the filters or the draft change. MxT remembers this while the car is open; after a restart the calculated value is offered again, and nothing changes until you write it.
+
+#### KFMLDMX and MLMAX
+
+`KFMLDMX` is the airflow limit by throttle angle and RPM, and `MLMAX` the highest airflow the ECU accepts. Where the logs' airflow comes within a tenth of a `KFMLDMX` cell, the cell is lifted to leave that tenth above it. `MLMAX` goes to the highest airflow logged. Neither is ever lowered. The **MAF limits** card shows both, and the write band names each only when it moves.
+
+`KFMLDMX` is also the source of the substitute airflow the ECU compares the sensor with at idle: a higher idle cell raises the ceiling of that substitute.
 
 #### A new MAF housing
 
@@ -295,23 +303,21 @@ new kg/h = (kg/h in the file - MLOFS) × (D on car / D in file)² + MLOFS
 
 `MLOFS` is the offset set in *Configure Filter* (0 for a definition that already subtracts it); values at or below it are not scaled.
 
-1. Pick the housing on the car in Setup, or under *MAF housing* below the MLHFM chart. For a housing that is not listed, choose **Other** and type its inner diameter in mm.
+1. Pick the housing on the car in Setup, or under *MAF housing* on the MAF page. For a housing that is not listed, choose **Other** and type its inner diameter in mm.
 2. Under *MAF housing*, say which housing the curve **In the file** was made for. MxT asks once for each curve; it cannot read it from the BIN. Until you do, nothing is written from that curve.
-3. Check the starting curve beside the file's and write it from the Closed Loop write band.
+3. Check the starting curve beside the file's and write it from the write band.
 4. Drive, log, and correct the written curve as usual.
 
-With logs already selected, the page still opens on the **Starting curve**. **Log correction** shows the starting curve corrected by those logs, and is what the band writes while it is chosen. Trims recorded while the ECU ran the file's curve on the new housing already contain the housing's error, so correcting the starting curve with them counts it twice: after a housing change, write the starting curve and take new logs. A written curve is saved as the car's housing and is never scaled a second time. A curve MxT did not write (another tool, a paste into the BIN) is unknown until you say which housing it is for.
+With a housing to scale for, the starting curve is what the page writes. Logs recorded before it drive no correction: their trims were learned with the old housing on a curve that was not made for it, so correcting the starting curve with them would count the housing's error twice. Write the starting curve, then take new logs. A written curve is saved as the car's housing and is never scaled a second time. A curve MxT did not write (another tool, a paste into the BIN) is unknown until you say which housing it is for.
 
 **The area ratio holds only for the same sensor.** It moves one sensor's curve to another bore. A different sensor has its own curve, so take its flow data from its maker instead of scaling the stock one:
 
 * The PMAS HPX has its own flow table and a 6-pin connector ([MS4X sensor data](https://www.ms4x.net/index.php?title=Aftermarket_Upgrade_Sensor_Data)). It is not in the list.
 * The listed **85 mm Hitachi** housing takes a Hitachi sensor; 034Motorsport sells a [separate 85 mm housing for the Bosch sensor](https://store.034motorsport.com/maf-housing-b5-audi-s4-rs4-2-7t-with-bosch-sensor-85mm-id.html). Scale to the Hitachi only from a curve made for a Hitachi sensor. For the Bosch one, choose **Other** and type 85.
 
-#### Usage
+#### Logs
 
-The key to closed loop correction is data volume. Narrowband O2 sensors are noisy, slow, and only accurate near stoichiometry — so the algorithm depends on averaging hundreds of samples per voltage bin to estimate the real correction. More data, better results. There are no shortcuts here.
-
-The Closed Loop parser is designed to process multiple log files at once, so you can accumulate logs over days or weeks. The only rule: your tune and hardware cannot change between logs. It also helps to log in consistent weather — temperature and humidity affect air density, and you don't want that showing up as a MAF error.
+The closed-loop parser is designed to process multiple log files at once, so you can accumulate logs over days or weeks. The only rule: your tune and hardware cannot change between logs. It also helps to log in consistent weather — temperature and humidity affect air density, and you don't want that showing up as a MAF error. Before correcting the MAF, set KRKTE and the injector dead time.
 
 * Get [ME7Logger](http://nefariousmotorsports.com/forum/index.php/topic,837.0title,.html)
 
@@ -337,67 +343,9 @@ Log the following parameters:
 
 * You don't have to stop and start logging between driving styles — MxT filters the data for you. But you still want as much steady-state data as possible. The more consistent your throttle position at any given moment, the better.
 
-Import the log into the revision it was recorded on (along with other closed-loop logs from the same tune if desired).
+Import the log into the revision it was recorded on (along with other logs from the same tune if desired).
 
-##### In MxT
-
-Navigate to the **Closed Loop** calibration step. Its views are **MLHFM** (default), **Correction**, and **Logs**.
-
-The header stays stationary while logs load: pick or import logs from the revision log bar (**Import logs into Rev. 0…** or **Change logs**), and click **Configure Filter** to adjust minimum throttle angle, minimum RPM, and maximum derivative (start with 1).
-
-On the **MLHFM** view, the chart plots `In Rev. <n>` against the corrected and fitted curves above the original table beside the editable, paste-able calculated table. The pinned write band holds the polynomial degree stepper, **Monotone**, **Fit MLHFM**, and **Write MLHFM to Rev. 1**.
-
-<img src="/documentation/images/closed_loop_mlhfm_corrected.png" alt="Closed Loop, MLHFM: the current MLHFM and the corrected one" width="800">
-
-<img src="/documentation/images/closed_loop_mlhfm_filter.png" alt="Closed Loop: the Configure Filter dialog" width="800">
-
-The **Correction** view holds the **AFR Correction %** and **dMAFv/dt** sub-views.
-
-**AFR Correction %** shows the raw point cloud of Correction Errors with the Mean, Mode, and Final AFR correction plotted on top. Individual Correction Errors are noisy, which is why you need so much data: the averaging does the work. **dMAFv/dt** shows the derivative of the filtered data used to calculate corrections. Smaller derivatives are better: the MAF was changing slowly, so the reading is more stable.
-
-<img src="/documentation/images/closed_loop_mlhfm_corrected_percentage.png" alt="Closed Loop, Correction: correction error per voltage with mean, mode and final correction" width="800">
-
-<img src="/documentation/images/closed_loop_mlhfm_derivative.png" alt="Closed Loop, Correction: the derivative of the filtered samples" width="800">
-
-The **Logs** view shows the `dMAFv/dt` included/excluded scatter plot (green included, red excluded) and the loaded revision log summary rows.
-
-<img src="/documentation/images/workflow/me7-closed-loop.png" alt="Closed Loop, Logs: the derivative of MAF voltage, included samples green and excluded samples red" width="800">
-
-##### Iterate
-
-Write the corrected MLHFM into the draft, **Finish** the draft, export it and flash it. Mark the new revision as flashed so that the next logs are filed on it, drive another set of logs, then write from that revision to open the next draft. Repeat until your STFT/LTFT look clean at idle and part throttle.
-
-If you notice MLHFM getting "bumpy" after several iterations — peaks and valleys that don't correspond to real airflow non-linearities — that's accumulated noise. MxT has a polynomial fit option for exactly this. In the **MLHFM** write band, click **Fit MLHFM** with a reasonable degree (6th degree works well in practice) to smooth the curve while preserving the overall shape.
-
-<img src="/documentation/images/closed_loop_mlhfm_corrected_best_fit.png" alt="Closed Loop: the corrected MLHFM after a sixth-degree polynomial fit" width="800">
-
----
-
-### Open Loop MLHFM
-
-Closed loop gets you accurate at part throttle. Open loop gets you accurate at WOT — which is where the MAF error actually matters for power and safety. If your AFR is 12.5:1 when ME7 thinks it's requesting 11.5:1, you have a fueling problem, and the narrowband O2 sensors that closed loop relies on can't see it. You need a wideband.
-
-Before attempting open loop correction, you **need** KRKTE (primary fueling) and closed loop fueling nailed down. Garbage in, garbage out — if your part-throttle MAF curve is wrong, your open-loop corrections will be compensating for the wrong thing.
-
-You also need a wideband O2 sensor that is pre-cat. A tail sniffer is not sufficient — the catalytic converter changes the AFR reading.
-
-MxT is designed to work with Zeitronix logs, but logs from any wideband can be modified to use the expected headers. Open an issue with an example log file if you'd like other formats supported.
-
-#### Algorithm
-
-This algorithm is roughly based on [mafscaling](https://github.com/vimsh/mafscaling/wiki/How-To-Use).
-
-The error from estimated airflow based on measured AFR + STFT + LTFT at each voltage for MLHFM are calculated and then applied to the transformation.
-
-The raw AFR is calculated as wideband **AFR / ((100 - (LTFT + STFT)) / 100)**.
-
-The AFR % error is calculated as **(raw AFR - interpolated AFR) / interpolated AFR * 100)**, where interpolated AFR is interpolated from **(raw AFR - ECU Target AFR) / ECU Target AFR * 100)**.
-
-The corrected kg/hr transformation for MLHFM is calculated as current_kg/hr * ((AFRerror% / 100) + 1).
-
-With a new MAF housing, Open Loop starts from the same starting curve as Closed Loop (see [A new MAF housing](#a-new-maf-housing)): the wideband corrects the curve for the housing on the car. Without a paired wideband log Open Loop only shows the starting curve; write it from Closed Loop.
-
-#### Usage
+##### Wideband logs for open loop
 
 Open loop reads two logs of the same drive: one from ME7Logger, one from the Zeitronix. Record both on the same computer, so that their clocks agree. MxT finds the open-loop pulls in each ME7 log, finds the Zeitronix log recorded with it, and reads the AFR at the moment of each ME7 sample.
 
@@ -405,9 +353,7 @@ The clocks only have to agree to within a few seconds, and a Zeitronix export ma
 
 **A pair that doesn't match is refused**, and no AFR is read from it. Logs of two different drives never correct your MAF curve.
 
-* Get [ME7Logger](http://nefariousmotorsports.com/forum/index.php/topic,837.0title,.html)
-
-Log the following parameters:
+The ME7 log for open loop holds:
 
 * RPM - 'nmot'
 * STFT - 'fr_w'
@@ -420,49 +366,69 @@ Log the following parameters:
 * Requested Lambda - 'lamsbg_w'
 * Fuel Injector On-Time - 'ti_bl'
 
-##### Logging Instructions
-
 Start both ME7Logger and the Zeitronix Logger. Do as many WOT pulls as possible — 2nd and 3rd gear from 2000 RPM gives the best RPM sweep. More pulls means more data points across the voltage range, and more data means better corrections. Stop both loggers when finished.
 
 Import both logs into the revision they were recorded on. The Zeitronix logs of every revision are compared, so an export filed on another revision is found too.
 
-##### In MxT
+#### In MxT
 
-Navigate to the **Open Loop** calibration step. Its views are **MLHFM** (default), **Correction**, and **Logs**.
+Open **Fueling → MAF**. Its views are **MLHFM** (default), **Correction**, and **Logs**.
 
-The stationary header holds both log bars (ME7 and Zeitronix) and **Configure Filter** (minimum throttle angle, minimum RPM, minimum points per pull for ME7Logger and Zeitronix, and maximum AFR). Note that Zeitronix logs at 40Hz while ME7Logger typically runs at 20Hz, so adjust your point thresholds accordingly.
+The header holds both log bars (ME7 and Zeitronix; pick or import with **Import logs into Rev. 0…** or **Change logs**) and the two filters: **Closed loop filter** (minimum throttle angle, minimum RPM, maximum derivative — start with 1) and **Open loop filter** (minimum throttle angle, minimum RPM, minimum points per pull for ME7Logger and Zeitronix, and maximum AFR). Zeitronix logs at 40Hz while ME7Logger typically runs at 20Hz, so adjust your point thresholds accordingly.
 
-The **MLHFM** view shows the chart (`In Rev. <n>`, corrected, and fitted curves) above the original table beside the editable, paste-able calculated table. The pinned write band holds the polynomial degree stepper, **Monotone**, **Fit MLHFM**, and **Write MLHFM to Rev. 1**. Missing-column warnings appear above the view body immediately on the default view.
+The **MLHFM** view shows the chart (`In Rev. <n>`, corrected and fitted curves), the original table beside the editable, paste-able calculated table, the **Correction** card with what each loop asked for, the polynomial degree stepper, **Monotone** and **Fit MLHFM**, the **MAF limits** card and `KFKHFM`. **Reset** beside the calculated table drops typed points and the fit, also one already written, and goes back to the corrected curve. The pinned write band holds the write, which names the maps that change.
 
-Every ME7 log of the revision on the car is read, together with every Zeitronix log of the car. For each ME7 log, MxT shows how many open-loop pulls it holds and which Zeitronix log measured them, or why none did. The correction uses every measured pull. Import both kinds with **Import logs into Rev. 0…**; **Change logs** limits which logs are read.
+<img src="/documentation/images/maf.png" alt="MAF: the current MLHFM and the corrected one, the two loops' corrections, the airflow limits and KFKHFM" width="800">
 
-<img src="/documentation/images/open_loop_mlhfm_correction.png" alt="Open Loop, MLHFM: the current MLHFM and the corrected one" width="800">
+<img src="/documentation/images/maf_closed_loop_filter.png" alt="MAF: the closed loop filter dialog" width="800">
 
-The **Correction** view shows the **AFR Correction %** scatter plot and Mean/Mode/Final correction lines.
+<img src="/documentation/images/maf_open_loop_filter.png" alt="MAF: the open loop filter dialog" width="800">
 
-<img src="/documentation/images/open_loop_mlhfm_correction_percentage.png" alt="Open Loop, Correction: correction error with mean, mode and final correction" width="800">
+The **Correction** view holds **Closed loop**, **dMAFv/dt** and **Open loop**. The point cloud of Correction Errors carries the mean, mode and final correction. Individual errors are noisy, which is why you need so much data: the averaging does the work. **dMAFv/dt** shows the derivative of the filtered data; smaller is better, because the MAF was changing slowly.
 
-The **Logs** view holds the **Fueling**, **Airflow**, and **Alignment** sub-views and the per-log pull-match lines:
+<img src="/documentation/images/maf_correction.png" alt="MAF, Correction: the closed loop correction error per voltage with mean, mode and final correction" width="800">
+
+<img src="/documentation/images/maf_derivative.png" alt="MAF, Correction: the derivative of the filtered samples" width="800">
+
+<img src="/documentation/images/maf_correction_open_loop.png" alt="MAF, Correction: the open loop correction error" width="800">
+
+The **Logs** view lists the loaded logs and, for each ME7 log, how many open-loop pulls it holds and which Zeitronix log measured them, or why none did. Its sub-views are:
 
 - **Fueling**: requested AFR from ME7 against actual AFR from Zeitronix.
 - **Airflow**: MAF-measured airflow against airflow estimated from AFR.
 - **Alignment**: engine speed of both logs on one time axis, with **ME7 log** / **Zeitronix log** pickers, **Shift Zeitronix by**, and **Automatic**.
+- **Derivative**: the `dMAFv/dt` included and excluded samples.
 
-*If the requested AFR doesn't match the actual AFR, the MAF scaling is incorrect.* That is what this step fixes. Measured and estimated airflow should overlap; the gap between them is the error you're correcting.
+*If the requested AFR doesn't match the actual AFR, the MAF scaling is incorrect.* Measured and estimated airflow should overlap; the gap between them is the error you're correcting.
 
 If MxT refused a pair that belongs together, or a pull looks shifted, move the Zeitronix log with **Shift Zeitronix by** until the two engine speed lines lie on top of each other. A shift of 0 is where the two clocks agree, or where both logs start if the clocks put them apart. **Automatic** goes back to the offset MxT found. A shift that doesn't make the engine speeds agree is refused as well. Shifts are kept until you close the car.
 
-<img src="/documentation/images/open_loop_mlhfm.png" alt="Open Loop, Logs: requested AFR from ME7 against actual AFR from the wideband" width="800">
+<img src="/documentation/images/maf_fueling.png" alt="MAF, Logs: requested AFR from ME7 against actual AFR from the wideband" width="800">
 
-<img src="/documentation/images/open_loop_mlhfm_airflow.png" alt="Open Loop, Airflow: airflow measured by the MAF against airflow estimated from AFR" width="800">
+<img src="/documentation/images/maf_airflow.png" alt="MAF, Airflow: airflow measured by the MAF against airflow estimated from AFR" width="800">
 
-<img src="/documentation/images/open_loop_mlhfm_alignment.png" alt="Open Loop, Alignment: the engine speed of the ME7 log and of the Zeitronix log on one time axis" width="800">
+<img src="/documentation/images/maf_alignment.png" alt="MAF, Alignment: the engine speed of the ME7 log and of the Zeitronix log on one time axis" width="800">
 
 ##### Iterate
 
-Write the corrected MLHFM into the draft, **Finish** the draft, export it and flash it. Mark the new revision as flashed so that the next logs are filed on it, drive another set of logs, then write from that revision to open the next draft. Repeat until your WOT AFR matches what ME7 is requesting. Same polynomial fit option as closed loop — use it if the curve gets noisy after multiple iterations.
+Write into the draft, **Finish** the draft, export it and flash it. Mark the new revision as flashed so that the next logs are filed on it, drive another set of logs, then write from that revision to open the next draft. Repeat until your trims look clean and your WOT AFR matches what ME7 is requesting. Every proposal starts from the maps the logs were recorded on, so writing twice into one draft adds nothing.
 
-<img src="/documentation/images/open_loop_mlhfm_correction_best_fit.png" alt="Open Loop: the corrected MLHFM after a polynomial fit" width="800">
+If MLHFM gets "bumpy" after several iterations — peaks and valleys that don't correspond to real airflow non-linearities — that's accumulated noise. **Fit MLHFM** with a reasonable degree (6th degree works well in practice) smooths the curve while preserving its shape.
+
+<img src="/documentation/images/maf_best_fit.png" alt="MAF: the corrected MLHFM after a sixth-degree polynomial fit" width="800">
+
+<a id="lambda-target"></a>
+
+### Lambda Target
+
+**Fueling → Lambda Target** edits `LAMFA` (driver-requested lambda) from a single full-load lambda target while keeping cruise and part-throttle cells intact.
+
+- **Boost-onset ramp**: MxT reads `LDRXN` (using the running maximum across any falling high-RPM tail) to weight each cell from `100 %` to `min(150 %, peak LDRXN)` load and from `70 %` to `90 %` requested torque. Cells with zero weight stay byte-identical to the file; transitional cells interpolate from each RPM row's last zero-weight cell toward the target.
+- **Direct cell edits**: Any cell can be edited or pasted directly in the table. Cells changed relative to the open file are ringed; hand overrides are bolded, counted, and can be cleared with **Reset**.
+- **Full-throttle trace**: The chart plots the file's highest-request trace (dashed) against the proposed trace (solid), with optional full-throttle wideband samples (`lamsoni_w`) overlaid when logs are selected. Logs are never required.
+- **No clamping**: A value `LAMFA` cannot encode is refused before anything is written.
+
+<img src="/documentation/images/me7_lambda_target.png" alt="ME7 Lambda Target: LAMFA full-throttle trace and editable lambda table" width="800">
 
 ---
 
@@ -470,14 +436,17 @@ Write the corrected MLHFM into the draft, **Finish** the draft, export it and fl
 
 ### Limits & MAP
 
-Open **Air Model → MAP Sensor** on an ME7 car with a draft to linearize `DSLGRAD` and `DSLOFS`
-from two datasheet voltage/pressure points (`Stock`, `2.5 bar`, `3.0 bar`, `4.0 bar`, or custom
-coordinates) and compare the proposed curve against the open file and the ECU's `5,120 hPa` limit
-before writing both scalars atomically.
+Open **Air Model → MAP Sensor** on an ME7 car. The page shows the sensor at three levels, and each can be typed over:
 
-Enter the sensor range under **Setup → On the car → MAP sensor range**. Entering 2500, 3000, 4000 or 5000 mbar saves the matching preset's datasheet points. For other ranges, enter the points on the MAP Sensor page. With no points saved, the page opens on the sensor it reads from the BIN. Use the write band to put the points into the draft.
+- the range in mbar. MxT knows the data sheet points of 2500, 3000, 4000 and 5000 mbar sensors
+- the two data sheet points, `V1`/`P1` and `V2`/`P2`
+- the constants the ECU keeps, `DSLGRAD` and `DSLOFS`
 
-<img src="/documentation/images/me7_limits_and_map.png" alt="ME7 MAP Sensor on draft Rev. 1, comparing the open file curve against the proposed sensor and 5,120 hPa limit">
+A known range fills the points, and the points give the constants. A change higher up resets what is below it, and **Reset** takes typed constants back. For a range MxT does not know, type the two points. The chart compares the proposed sensor with the open file and the ECU's `5,120 hPa` limit. The write puts the constants that changed into the draft.
+
+The range is the car's, the same value as **Setup → On the car → MAP sensor range**. With nothing saved the page opens on the sensor it reads from the BIN.
+
+<img src="/documentation/images/me7_limits_and_map.png" alt="ME7 MAP Sensor on draft Rev. 1 with a 3000 mbar range typed: its two points, DSLGRAD and DSLOFS, the chart against the file and the write band">
 
 #### Limit Maps
 
@@ -485,7 +454,7 @@ Raw boost/protection and WOT fueling table editors live under **Tools → Limit 
 
 - **Boost & Protection** exposes `KFDLULS`, `LDRQ0DY`, `LDRQ1DY`, `LDRQ1ST`, `LDRQ0S`, and `KFLDRQ2`.
   `LDRXN`, `LDRXNZK` and `KFLDHBN` are written on **Boost → [Boost Request](#writing-the-boost-request)**.
-- **WOT Fueling** exposes `LAMFA`, `KFLBTS`, and `TABGBTS`.
+- **WOT Fueling** exposes `KFLBTS` and `TABGBTS`. `LAMFA` is calibrated on **Fueling → [Lambda Target](#lambda-target)**.
 - `DSLGRAD` and `DSLOFS` are calibrated on **Air Model → MAP Sensor**, `KFTARX` on **Boost →
   Intake Temp**, and `KFMIZUFIL` on **Torque & Timing**.
 
@@ -502,8 +471,11 @@ Raw boost/protection and WOT fueling table editors live under **Tools → Limit 
 - KFPRG keeps the file's offsets between cam rows. Where that would put a cell below 0 hPa, KFPRG is not offered. Nothing is clamped: a cell the table cannot hold is refused at the write
 - KFURL is always the open file's. Without one there is no fit and no line on the chart
 - VE Model keeps its own choice of logs, apart from Signal Chain's
+- A selection can mix setpoint logs and Alpha-N-only logs. MxT reads and normalizes each file independently
 - KFPRG is fitted to what is left after KFURL's shape over engine speed, and KFPBRK to what is left after the KFURL and KFPRG the write holds, so one write does not correct the same error twice. When boost tracks `pssol_w` within 30 mbar, only the matching samples correct KFPBRK and each map row within 2% of the file stays as it is. With no matching samples or no `pssol_w`, every sample is used and the whole map stays as it is if all corrections are within 2%
 - Maps written from a set of logs are not offered again from the same logs. Log the car again for a further correction. Hand edits appear in amber, the table counts them, and **Reset** restores the calculation. Editing a written map makes it available for another write
+- Pasting a map's file values over the suggestion leaves it out of the write. After readback it stays out while its suggestion still encodes the same values. Choosing other logs or resetting that map restores its suggestion
+- A VE Model write makes Alpha-N ready when the recalculated WDKUGDN differs from the draft
 - A fit needs 20 usable samples
 - MxT normalizes each log using its barometric pressure and uses the revision's scale when the samples are inconclusive.
 - When KFURL has stock and 5120 views at the same address, MxT uses the BIN's corresponding view. For different KFURL maps, choose the map in Setup.
@@ -516,9 +488,7 @@ Raw boost/protection and WOT fueling table editors live under **Tools → Limit 
 
 WDKUGDN is a 1D Kennlinie (`RPM → throttle angle °`) that defines the **choked flow point** of the throttle body at each RPM. It tells the ECU at what throttle angle airflow transitions from **throttled** (restricted by the plate) to **unthrottled** (the throttle body is no longer the bottleneck — airflow is limited only by the turbo and engine).
 
-This is a physical property of the throttle body. Not a tuning parameter. Not an alpha-n adjustment. Not something you change because a forum post told you to.
-
-> **Warning: WDKUGDN is NOT an alpha-n calibration map.** It defines a physical property of the throttle body — the angle at which the throttle body stops restricting airflow. Adjusting WDKUGDN to "fix alpha-n" is a common misconception. **Only change WDKUGDN if you physically change the throttle body diameter or engine displacement.** See the [Alpha-N Calibration](#alpha-n-calibration--diagnostic-tool) section below for the correct maps to modify.
+The choke point follows the throttle body's flow characteristic and the engine's load model. Recalculate WDKUGDN after changing the flow maps, writing a new VE fit or scaling the intake constants for a displacement change. Use the [Alpha-N diagnostic](#alpha-n-calibration--diagnostic-tool) to investigate errors between measured and modeled airflow.
 
 #### What WDKUGDN Controls
 
@@ -542,7 +512,7 @@ WDKUGDN defines *when* the throttle chokes — it does **not** define *how much 
 | Problem | Correct Solution | **Wrong** Solution |
 |---------|------------------|--------------------|
 | msdk_w ≠ mshfm_w (alpha-n inaccuracy) | Calibrate BGSRM VE model (KFURL/KFPBRK/KFPRG), KFMSNWDK | Adjusting WDKUGDN |
-| Throttle body physically changed | Recalculate WDKUGDN for new bore diameter | Adjusting KFMSNWDK |
+| Throttle body physically changed | Use its matching flow maps and recalculate WDKUGDN | Reusing the old choke angle |
 
 When you change WDKUGDN to "fix" an msdk_w vs mshfm_w discrepancy, here is exactly what goes wrong:
 
@@ -560,7 +530,7 @@ The correct fix is always to calibrate the maps that actually model airflow — 
 
 #### Algorithm
 
-MxT calculates WDKUGDN the way the Funktionsrahmen defines it (#161): `wdkugd` is the throttle angle at the pressure ratio `pspvdk = PSPVDKUG = 0.95` ("Oberhalb des Druckverhältnisses pspvdk=0.95 ... wdkugd (Drosselklappenwinkel bei pspvdk=0.95)", me7-raw.txt l.52965, l.130412-130418). At that ratio the engine takes a known mass flow (the load model KFURL/KFPRG/KUMSRL), the throttle passes `KLAF(0.95)` of its choked flow, and KFWDKMSN turns the resulting normalised mass flow into an angle. For each WDKUGDN rpm breakpoint `n`, at the FR's reference state (pvdk 1013 hPa, 0 °C, so the pressure and temperature factors are 1):
+MxT calculates WDKUGDN the way the Funktionsrahmen defines it (#161): `wdkugd` is the throttle angle at the pressure ratio `pspvdk = PSPVDKUG = 0.95` (me7-raw.txt l.52965, l.130412-130418). At that ratio the engine takes a known mass flow (the load model KFURL/KFPRG/KUMSRL), the throttle passes `KLAF(0.95)` of its choked flow, and KFWDKMSN turns the resulting normalised mass flow into an angle. For each WDKUGDN rpm breakpoint `n`, at the FR's reference state (pvdk 1013 hPa, 0 °C, so the pressure and temperature factors are 1):
 
 ```
 rl     = KFURL(cam, n) × (0.95 × 1013 − KFPRG(cam, n))     [%]        FR l.52943: rl = ms / (KUMSRL × nmot)
@@ -591,10 +561,12 @@ The stock 0002 holds 50.2 % at 6000 rpm: that map was tuned empirically, and MxT
 * Open **Air Model → Alpha-N** with the car's logs imported (full-throttle pulls that carry `nmot`, `wdkba` and the cam angle column set in Setup → Log Headers, `wnwsrm_w` by default)
 * If the definitions hold KFURL or KFPRG twice, choose the one this car uses
 * Where the definition has no KFURL, KFPRG, KUMSRL or KFWDKMSN, the file's WDKUGDN is shown read-only and nothing is calculated
-* The file's WDKUGDN stands beside the calculated one. Ringed cells differ from the file. Typing or pasting over the calculation marks the edited cells in amber and adds them to the **by hand** count. **Reset** puts the calculation back
+* The file and calculated WDKUGDN are both read-only. Ringed cells differ from the file
 * Read the sources the page names (KLAF, KUMSRL, cam angles), then **Write WDKUGDN to Rev. 1**
 
-**KFMSNWDK and KFWDKMSN.** The same page shows the throttle flow map and its inverse, each only when the definition has it. Both are read-only: MxT has no calculator for the pair, and writing one without recomputing the other would leave the throttle model and the throttle command disagreeing.
+**KFMSNWDK and KFWDKMSN stay as the file has them.** The Funktionsrahmen derives normalized throttle flow from measured mass flow divided by `(pvdk / 1013) × sqrt(273 / (tans + 273)) × KLAF(ps / pvdk)` (me7-raw.txt l.52995-53010). To place a steady, throttled sample in KFMSNWDK you need RPM, throttle angle, measured airflow, upstream pressure and temperature, and the outflow factor at the pressure ratio. Below a ratio of 0.528, KLAF is 1 and downstream pressure does not affect the estimate.
+
+The 12 public ME7 logs contain 105,461 rows, including 32,122 steady, throttled rows. They supply at least ten samples for only 21 of the 551M's 96 cells, all at 1,000–4,000 rpm and at or below 27% throttle. Estimates for the 12% throttle cell at 2,000 rpm vary from 32 to 65 kg/h. The table describes the throttle body's own flow characteristic (me7-raw.txt l.53016-53025). MxT shows both flow maps when defined and writes only the calculated WDKUGDN.
 
 On Motronic the first view is named after KFTLWS. A definition that names the map only KFTLWS is shown read-only.
 
@@ -717,6 +689,16 @@ Log these channels simultaneously across various RPM and load conditions (idle, 
 - **Error type:** additive, multiplicative, RPM-dependent or mixed (table above)
 - **Per-RPM table:** the error in each RPM bin
 - **Estimated corrections:** the multiplicative factor or additive offset
+
+---
+
+### Displacement
+
+On ME7, open **Air Model → Displacement** and enter the engine's total swept volume in litres. The same setting drives **Injectors → KRKTE**. MxT scales the open file's KUMSRL and KISRM by the new displacement divided by the file displacement. It uses the KUMSRL load-conversion constant once, even when a definition also shows it in litres. MxT remembers the file displacement against the stored intake constants so reopening an older revision uses its own baseline.
+
+The scaling for KISRM assumes the intake manifold volume and cylinder count are unchanged (me7-raw.txt l.54370-54388). Type a different constant in **Intake model** to override the calculated value, or use **Reset** to restore the calculation. The write band lists the constants whose stored values change and writes them together to the draft. Alpha-N and KRKTE become ready when their new proposals differ from the draft.
+
+<img src="/documentation/images/displacement.png" alt="Displacement showing engine litres, the scaled KUMSRL and KISRM, and their shared draft write" width="800">
 
 ---
 
@@ -1019,7 +1001,7 @@ The [README](../README.md#how-signal-chain-works) gives the method in short.
 Before using Signal Chain, you should have already:
 
 1. **Calibrated KRKTE and TVUB** (Fuel) so the ECU knows the correct injector constant and dead times
-2. **Scaled MLHFM** (MAF sensor) using Closed Loop and Open Loop so that fuel trims are near 0% and actual AFR matches requested AFR
+2. **Scaled MLHFM** (MAF sensor) on the MAF page so that fuel trims are near 0% and actual AFR matches requested AFR
 3. **Defined KFMIRL/KFMIOP** (load and torque tables) scaled for your MAP sensor limits
 4. **Calibrated Boost Control** (KFLDRL) with at least a rough baseline
 
@@ -1070,7 +1052,53 @@ Each map comes from its step page's own calculation, described in that page's se
 3. MAP Tolerance, KFLDIMX Overhead and Min Throttle Angle are on **Setup**, under **Signal Chain Parameters**
 4. In the write band, tick the steps to write and press **Write**. The confirmation names every map and carries the
    warnings of the pages. All of it goes into the draft in one write, or nothing does
-5. Preview the draft on **Simulate**, which shows the predicted boost and load against their targets
+5. Preview the draft on **Simulate**, which shows the predicted boost and load against their targets. **Simulator inputs**
+   counts what it read from each BIN, and **Show list** names each map or constant with its address, or the default used in
+   its place, or that it is not modelled. A figure marked **default** rests on such a default in one of the two BINs.
+   Where a run stays over the KFDLULS overboost limit long enough, the pull chart marks those steps and says from which
+   speed the cut starts; the run does not react to it. The intake cam angle is read under the column named on
+   **Setup → Log Headers**
+
+   **Calibration diff** shows all maps that changed between the two files. **Checks over 60 conditions** runs the
+   candidate at the reference intake temperature and at 0, −15 and 45 °C, at the reference pressure and at 850 and
+   1040 mbar, in each of the five offered gears. Select a check to open its worst case on the relevant tab. Select it
+   again to restore your previous view. The diamond marks a case outside the logged conditions. Writes and exports
+   are available regardless of the check results.
+
+   **Torque monitor** checks the candidate's torque margin across the pedal range using the BIN. With logs it also
+   checks the load and ignition the simulated pulls reach. Without logs it still checks the steady-pedal margin.
+   The candidate trace carries a band for each signal the past-revision check measured. **Beyond the logs** shades
+   the engine speeds where a model used inputs outside its recorded coverage.
+
+   The public 551M example on an Apple M3 Ultra Mac Studio took 5.39 s for the 60 cases once fitted and 5.49 s
+   including fit, each the median of five runs.
+
+   <img src="/documentation/images/workflow/me7-simulate.png" alt="ME7 Simulate showing 60 conditions with the I-term case open and measured error bands below">
+
+   The run takes from the car's logs:
+
+   | What | From the logs | Without them |
+   |------|---------------|--------------|
+   | Wastegate | The boost this revision's pulls held at each engine speed and duty; past the duties logged, a straight line carries on | A straight line over duty |
+   | Intake temperature | **IAT (°C)** is the start of the pull, and it climbs as in your logged pulls (four or more) | It stays at **IAT (°C)** |
+   | Knock | The retard your pulls expect at each point comes off the torque | No retard |
+   | Exhaust temperature | KFLBTS switches on the logged `tabgm_w` | An estimate from load and speed |
+
+   **Show list** names what fell back to the right-hand column
+
+   Under the title, **ECU** and **Engine** score each half of the simulator on its own over the same past revisions.
+   **ECU** runs each revision's BIN on what its logged sensors read, and compares what the functions ask for with what
+   the log says the ECU asked for. **Engine** gives the engine model, fitted on earlier revisions, what the ECU
+   commanded, and compares what the engine did. Each figure is the error of the median pull; a signal the logs do not
+   carry has none. A large **ECU** figure means the BIN is not the one the log was taken on, or that a function behind
+   that signal is not modelled.
+
+   **Open this run in the Plotter** puts the simulated base and candidate beside the car's logged pulls. Their channels
+   carry the names your log files use, so the panes, **Channels** and the virtual dyno read them as they read a log.
+   Each side has a tick under **Simulated run**. The run is not saved with the car: open **Plotter** again from the
+   sidebar and it is gone.
+
+   <img src="/documentation/images/workflow/me7-simulate-plotter.png" alt="ME7 Plotter showing a logged pull with the simulated base and candidate pulls in power, boost and ignition panes">
 6. Flash, log again, and work on the next link
 
 **Collect WOT logs** with `nmot`, `wdkba`, `ldtvm`, `pus_w`, `pvdks_w`, `pssol_w`, `rlsol_w` and `rl_w`, across the full
@@ -1339,7 +1367,8 @@ The maps that follow, each with its own view of what is in the file beside what 
    the file. Cells you edit or paste over are amber and included in the **by hand** count. **Reset** restores that table's
    calculated values. If **FWFTBRTA** has changed cells, write **FWFTBRTA** first so **KFTARX** recalculates against it; then
    write each remaining map panel you want to apply to the active draft revision.
-6. Open **Simulate**, set **IAT (°C)** to the cold day and look for the note about the throttle closing.
+6. Open **Simulate** and select the **Throttle** check to see where the throttle closes. Set **IAT (°C)**, barometer
+   and gear to inspect another condition.
 7. Flash it, log the first cold pulls and check knock before a hard one.
 
 <img src="/documentation/images/me7_intake_temp_limits.png" alt="Intake Temp, Limits view: load and boost at 20 °C, in the coldest air now and as proposed, with the limit of each cell" width="800">
@@ -1372,7 +1401,7 @@ engine is held at **Launch at** (`NMAX`). That holds for any standstill, in gear
 (`ITNMXH`) to 0 and the coolant threshold (`TMOTNMX`) to its lowest, so it works on a cold engine. The timer counts
 while you are moving and above the launch speed: after 10:55 of that, the limit ramps down to the launch speed and
 stays there until the revs drop below it. Switching launch control off makes the two limits equal again and leaves the
-rest as it is. A definition without `NMAXOG` cannot have launch control: the bundled 2019 KP alone does not have it.
+rest as it is. A definition without `NMAXOG` cannot have launch control.
 
 **Cut by Ignition** moves the last two engine speeds of the dwell map `KFTSRL` to 40 rpm below the limit and to the
 limit. The row below the limit gets the dwell the map had at that speed, the row at the limit gets none, and the minimum
@@ -1397,7 +1426,7 @@ revision that had dwell there.
 every cell you have not typed. The temperature axis is shared with other maps and is never edited. The second set of
 curves (`NLL2M`, `NFS2M`), which the ECU takes under a diagnostic condition, is left as it is.
 
-With a WinOLS CSV and no XDF the temperatures read 48 °C too high, because the export leaves out the sensor's offset.
+With a WinOLS CSV and no XDF, `NLLM` and `NFSM` are withheld and named as not found with the reason, because the export does not carry the offset for their temperature axis; attach an XDF or KP alongside the CSV to provide it. Scalar temperature values (such as `TMOTNMX` on **Rev Limit**) derive their offset from the export's min/max columns.
 
 ---
 

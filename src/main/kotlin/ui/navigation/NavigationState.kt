@@ -1,5 +1,6 @@
 package ui.navigation
 
+import domain.model.logplotter.PlotterRun
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -50,7 +51,7 @@ sealed interface CarSection {
 
     data object Revisions : CarSection { override val railItem = CarRailItem.REVISIONS }
     data object Logger : CarSection { override val railItem = CarRailItem.LOGGER }
-    data class Plotter(val initialLogId: String? = null) : CarSection { override val railItem = CarRailItem.PLOTTER }
+    data class Plotter(val initialLogId: String? = null, val run: PlotterRun? = null) : CarSection { override val railItem = CarRailItem.PLOTTER }
     data class Calibration(val group: CalibrationGroupId) : CarSection { override val railItem = group.railItem }
     data object Simulate : CarSection { override val railItem = CarRailItem.SIMULATE }
     data object Tools : CarSection { override val railItem = CarRailItem.TOOLS }
@@ -177,12 +178,10 @@ class NavigationState(
         private set
 
     // Sub-tab state (used by screenshot harness; screens read for initial values)
-    var closedLoopTab by mutableStateOf(0)
-    var closedLoopCorrectionSubTab by mutableStateOf(0)
+    var mafTab by mutableStateOf(0)
+    var mafCorrectionSubTab by mutableStateOf(0)
+    var mafLogSubTab by mutableStateOf(0)
     var autoFitDegree: Int? by mutableStateOf(null)
-    var openLoopTab by mutableStateOf(0)
-    var openLoopLogSubTab by mutableStateOf(0)
-    var openLoopCorrectionSubTab by mutableStateOf(0)
     var plsolTab by mutableStateOf(0)
     var dualInjectionTab by mutableStateOf(0)
     var dualInjectionKrktePfi: String? = null
@@ -268,7 +267,8 @@ class NavigationState(
 
     fun navigateToSimulate() = openCarSection(CarSection.Simulate)
 
-    fun navigateToPlotter(initialLogId: String? = null) = openCarSection(CarSection.Plotter(initialLogId))
+    fun navigateToPlotter(initialLogId: String? = null, run: PlotterRun? = null) =
+        openCarSection(CarSection.Plotter(initialLogId, run))
 
     fun navigateToTools(tab: ToolsTab = toolsTab) {
         toolsTab = tab

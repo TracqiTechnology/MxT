@@ -34,7 +34,8 @@ object PrivateTestData {
 
     /** Skips the current test (or fails it when the data is required) because [what] is missing. */
     fun missing(what: String): Nothing {
-        val message = "Private MED17 test data is not installed: $what. $HOW_TO_INSTALL"
+        val a2lHint = if (what.startsWith("technical/vag/a2l/")) " Fetch vag/a2l with Git LFS." else ""
+        val message = "Private MED17 test data is not installed: $what. $HOW_TO_INSTALL$a2lHint"
         if (required) throw AssertionError(message)
         throw TestAbortedException(message)
     }

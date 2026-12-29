@@ -4,7 +4,6 @@ import data.logs.LogKind
 import data.model.EcuPlatform
 import data.project.revLabel
 import domain.model.optimizer.PullSegmenter
-import kotlinx.serialization.Serializable
 import java.io.File
 
 /**
@@ -25,7 +24,6 @@ enum class PlotterUnits(val label: String) {
 }
 
 /** Atmospheric correction standard applied to Virtual Dyno wheel power & torque. */
-@Serializable
 enum class DynoCorrectionStandard(val label: String) {
     UNCORRECTED("Uncorrected"),
     SAE_J1349("SAE J1349"),
@@ -48,7 +46,6 @@ enum class SaeDataAvailability(val label: String) {
 }
 
 /** Source of road speed used by the Virtual Dyno road-load equation. */
-@Serializable
 enum class DynoSpeedSource(val label: String) {
     AUTO_GEAR_OR_VSS("Auto (Gearing ↔ VSS)"),
     RPM_AND_GEARING("RPM + Gearing"),
@@ -207,7 +204,8 @@ data class LogTable(
     val id: String,
     val label: String,
     val revision: Int?,
-    val sourceFile: File,
+    /** Null for a table no file holds: a simulated pull. */
+    val sourceFile: File?,
     val kind: LogKind,
     val timeSec: DoubleArray,
     val channels: List<LogChannel>,
@@ -231,7 +229,6 @@ data class LogTable(
  * estimation. Stores **individual transmission gear ratios** AND **final drive ratio(s)** separately
  * so tuners can enter exact gearbox & diff specs (including dual-final-drive DSG boxes like DQ500).
  */
-@Serializable
 data class VehicleDynoProfile(
     val name: String,
     val curbWeightKg: Double,
@@ -287,45 +284,6 @@ data class VehicleDynoProfile(
     /** Convenience map of overall ratios for all defined gears. */
     val totalGearRatios: Map<Int, Double>
         get() = gearRatios.mapValues { (g, r) -> r * finalDriveForGear(g) }
-
-    /** Guards persisted JSON or user/MCP inputs against non-finite or out-of-domain physical values. */
-    fun sanitized(): VehicleDynoProfile {
-        val cleanCurb = if (curbWeightKg.isFinite() && curbWeightKg in 300.0..6000.0) curbWeightKg else 1630.0
-        val cleanOcc = if (occupantCargoKg.isFinite() && occupantCargoKg in 0.0..2000.0) occupantCargoKg else 90.0
-        val cleanCd = if (dragCoefficientCd.isFinite() && dragCoefficientCd in 0.10..1.50) dragCoefficientCd else 0.32
-        val cleanArea = if (frontalAreaM2.isFinite() && frontalAreaM2 in 0.50..6.00) frontalAreaM2 else 2.10
-        val cleanCrr = if (rollingResistanceCrr.isFinite() && rollingResistanceCrr in 0.0..0.10) rollingResistanceCrr else 0.015
-        val cleanTireMm = if (tireDiameterMm.isFinite() && tireDiameterMm in 400.0..1100.0) tireDiameterMm else 634.3
-        val cleanFd = if (finalDriveRatio.isFinite() && finalDriveRatio in 1.0..10.0) finalDriveRatio else 4.111
-        val cleanSecFd = secondaryFinalDriveRatio?.takeIf { it.isFinite() && it in 1.0..10.0 }
-        val cleanGears = gearRatios.filter { (g, r) -> g in 1..10 && r.isFinite() && r in 0.20..8.0 }
-            .ifEmpty { B5_S4.gearRatios }
-        val cleanDefaultGear = defaultGear.coerceIn(1, 10)
-        val cleanLoss = if (drivetrainLossPct.isFinite()) drivetrainLossPct.coerceIn(0.0, 45.0) else 20.0
-        val cleanRot = if (rotatingInertiaFactor.isFinite() && rotatingInertiaFactor in 1.0..1.35) rotatingInertiaFactor else 1.06
-        val cleanGrade = if (roadGradePct.isFinite()) roadGradePct.coerceIn(-25.0, 25.0) else 0.0
-        val cleanTemp = if (ambientTempC.isFinite()) ambientTempC.coerceIn(-50.0, 70.0) else 20.0
-        val cleanBaro = if (baroMbar.isFinite() && baroMbar in 500.0..1150.0) baroMbar else 1013.25
-        val cleanSmooth = smoothingLevel.coerceIn(0, 7)
-        return copy(
-            curbWeightKg = cleanCurb,
-            occupantCargoKg = cleanOcc,
-            dragCoefficientCd = cleanCd,
-            frontalAreaM2 = cleanArea,
-            rollingResistanceCrr = cleanCrr,
-            tireDiameterMm = cleanTireMm,
-            gearRatios = cleanGears,
-            finalDriveRatio = cleanFd,
-            secondaryFinalDriveRatio = cleanSecFd,
-            defaultGear = cleanDefaultGear,
-            drivetrainLossPct = cleanLoss,
-            rotatingInertiaFactor = cleanRot,
-            roadGradePct = cleanGrade,
-            ambientTempC = cleanTemp,
-            baroMbar = cleanBaro,
-            smoothingLevel = cleanSmooth,
-        )
-    }
 
     companion object {
         const val KG_TO_LB = 2.20462262185
@@ -573,8 +531,17 @@ data class PlotterWotPull(
     val dyno: DynoCurveResult,
     val metrics: PullPerformanceMetrics,
 ) {
+    /** Which side of a simulated run this pull is, so that it cannot be taken for a logged one; null for a logged pull. */
+    val runSide: String?
+        get() = when (logId) {
+            PlotterRun.BASE_ID -> "Sim base"
+            PlotterRun.CANDIDATE_ID -> "Sim candidate"
+            else -> null
+        }
+
     val shortLabel: String
         get() {
+            runSide?.let { return "$it (G$gear)" }
             val revPart = revision?.let { "${revLabel(it)} · " } ?: ""
             val gearPart = if (gear > 0) "G$gear" else "G?"
             return "${revPart}P$pullNumber ($gearPart)"

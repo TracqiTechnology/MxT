@@ -27,20 +27,25 @@ internal fun OriginalAndCalculated(
     onReset: (() -> Unit)?,
     tag: String,
     modifier: Modifier = Modifier,
+    decimals: Int = 2,
     onMapPasted: ((Map3d) -> String?)? = null,
     cellColorProvider: ((row: Int, col: Int) -> Color?)? = null,
     ringed: ((row: Int, col: Int) -> Boolean)? = null,
     edits: CellEdits? = null,
+    onTyping: ((UnenteredText<Map3d>?) -> Unit)? = null,
 ) = TwoTables(
     "$name (Original)", original, "$tag-original", "$name (Calculated, Editable)", calculated, modifier,
+    decimals = decimals,
     action = {
         if (edits != null || onReset != null) TypedCellActions(edits?.count ?: 0, tag, onReset)
     }
 ) {
     MapTable(
         map = it, editable = true, onMapChanged = onEdited, onMapPasted = onMapPasted,
-        testTagPrefix = "$tag-calculated", cellColorProvider = cellColorProvider, ringed = ringed,
+        testTagPrefix = "$tag-calculated", decimals = decimals,
+        cellColorProvider = cellColorProvider, ringed = ringed,
         typed = edits?.let { it::isTyped },
+        onTyping = onTyping,
     )
 }
 
@@ -87,12 +92,13 @@ private fun TwoTables(
     rightTitle: String,
     right: Map3d?,
     modifier: Modifier,
+    decimals: Int = 2,
     action: @Composable () -> Unit = {},
     rightTable: @Composable (Map3d) -> Unit
 ) = Row(modifier, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
     Column(Modifier.weight(1f).fillMaxHeight()) {
         TableTitle(leftTitle, MaterialTheme.colorScheme.onSurfaceVariant)
-        if (left != null) MapTable(map = left, editable = false, testTagPrefix = leftTag) else Text("No map loaded")
+        if (left != null) MapTable(map = left, editable = false, testTagPrefix = leftTag, decimals = decimals) else Text("No map loaded")
     }
     Column(Modifier.weight(1f).fillMaxHeight()) {
         TableTitle(rightTitle, MaterialTheme.colorScheme.primary, action)

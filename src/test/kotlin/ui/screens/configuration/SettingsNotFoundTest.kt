@@ -47,20 +47,28 @@ class SettingsNotFoundTest {
         onAllNodes(hasText(name) and hasAnyAncestor(hasTestTag("config-settings-not-found")))
             .fetchSemanticsNodes().isNotEmpty()
 
+    private fun ComposeUiTest.listedWithDetail(name: String, detail: String): Boolean =
+        onAllNodes(hasText(detail) and hasAnyAncestor(hasTestTag("config-not-found-row-$name")))
+            .fetchSemanticsNodes().isNotEmpty()
+
     @Test
     fun `the list follows the open car's definition`() = runDesktopComposeUiTest(width = 1200, height = 1600, testTimeout = 5.minutes) {
-        // The WinOLS export lacks CWNMAXMD, CWGGVFZG, and NVQUOT1O..6U, and holds every other settings constant.
+        // The WinOLS export lacks CWNMAXMD, CWGGVFZG, and NVQUOT1O..6U, and withholds maps whose temperature axis
+        // offset is absent from the CSV (NLLM, NFSM, KFNLLNST, ...), naming them with the reason.
         open("export", csv = File("example/me7/kp/8D0907551M-20190711.csv"))
         setContent { MxTTheme { fixture.ProvideKoin { ConfigurationScreen(NavigationState()) } } }
-        waitUntil(timeoutMillis = 30_000) { listed("CWNMAXMD") && listed("NVQUOT1O") && listed("CWGGVFZG") }
+        waitUntil(timeoutMillis = 30_000) { listed("CWNMAXMD") && listed("NVQUOT1O") && listed("CWGGVFZG") && listed("NLLM") }
+        assertTrue(listedWithDetail("NLLM", "no CSV temperature axis offset"))
+        assertTrue(listedWithDetail("NFSM", "no CSV temperature axis offset"))
+        assertTrue(listedWithDetail("KFNLLNST", "no CSV temperature axis offset"))
         assertFalse(listed("NMAXOG"))
-        assertFalse(listed("NLLM"))
         assertFalse(listed("VMAXNB"))
 
-        // The KP alone lacks NMAXOG too.
+        // The KP alone now offers NMAXOG's first word and has counted temperature axes for NLLM/NFSM.
         open("kp-only", xdf = null, csv = null)
         fixture.workspace.selectKpFile(File("example/me7/kp/8D0907551M-20190711.kp"))
-        waitUntil(timeoutMillis = 30_000) { listed("NMAXOG") }
+        waitUntil(timeoutMillis = 30_000) { listed("CWNMAXMD") && listed("NVQUOT1O") && !listed("NLLM") }
+        assertFalse(listed("NMAXOG"))
         assertTrue(listed("CWNMAXMD"))
         assertTrue(listed("NVQUOT1O"))
 
@@ -93,8 +101,8 @@ class SettingsNotFoundTest {
                 carName = "before-bin",
             )
             setContent { MxTTheme { fixture.ProvideKoin { ConfigurationScreen(NavigationState()) } } }
-            waitUntil(timeoutMillis = 30_000) { listed("NMAXOG") }
-            assertTrue(listed("CWNMAXMD"))
+            waitUntil(timeoutMillis = 30_000) { listed("CWNMAXMD") }
+            assertFalse(listed("NMAXOG"))
             assertFalse(listed("NMAX"))
             assertFalse(listed("NLLM"))
         }

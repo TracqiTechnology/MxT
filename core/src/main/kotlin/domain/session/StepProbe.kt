@@ -30,6 +30,8 @@ data class FlowLogs(
     val availableRevisions: Set<Int> = emptySet(),
     val matchingCorrectionParent: Int? = null,
     val pidOptimizerBlocked: Boolean = false,
+    /** The user ticked these logs by hand, so the page calculates from them whatever revision they are of. */
+    val customised: Boolean = false,
 )
 
 fun interface FlowLogSelection {
@@ -61,7 +63,21 @@ class StepInputs internal constructor(
     fun map(slot: CalibrationMapSlot): FlowTable? =
         session.calibration.findMapByStorageKey(slot.storageKey, tables)
 
+    private var requested: MutableSet<File>? = null
+
     fun logs(tool: String): FlowLogs = selections.getOrPut(tool) { logSelection.select(car, tool) }
+        .also { selection -> requested?.addAll(selection.logs.map { it.file }) }
+
+    /** [block]'s result, and the files of every log it asked for. */
+    internal fun <T> withRequestedFiles(block: () -> T): Pair<T, List<File>> {
+        val files = linkedSetOf<File>()
+        requested = files
+        return try {
+            block() to files.toList()
+        } finally {
+            requested = null
+        }
+    }
 
     fun revisionBin(revision: Int): File? = session.calibration.findRevisionBin(car.id, revision)
 }

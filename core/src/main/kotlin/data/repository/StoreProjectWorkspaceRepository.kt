@@ -206,6 +206,11 @@ class StoreProjectWorkspaceRepository(
         return controller.applyProfileForCar(carId, profile, calibration.state.value.tableDefinitions)
     }
 
+    override fun loadProfileIntoCar(profile: ConfigurationProfile): String? {
+        val carId = targetCarId() ?: return null
+        return controller.loadProfileForCar(carId, profile, calibration.state.value.tableDefinitions)
+    }
+
     override fun autoApplyProfile(profile: ConfigurationProfile) {
         val carId = targetCarId() ?: return
         controller.autoApplyProfileForCar(carId, profile, calibration.state.value.tableDefinitions)
@@ -278,7 +283,6 @@ class StoreProjectWorkspaceRepository(
         val settings = car?.setup?.settings
         return ProjectWorkspaceState(
             openCarId = car?.id,
-            openCarName = car?.name,
             openCarFamily = car?.family,
             openCarVin = car?.vin,
             openCarHack5120 = car?.family == EcuPlatform.ME7 && (platform?.hack5120 ?: car.hack5120),

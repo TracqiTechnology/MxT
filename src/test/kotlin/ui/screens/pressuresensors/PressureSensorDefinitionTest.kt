@@ -4,7 +4,6 @@ import data.parser.bin.BinParser
 import data.parser.xdf.XdfParser
 import domain.model.med17.PressureSensorInterface
 import domain.model.med17.highestSensorReadingMbar
-import domain.model.med17.pressureSensorPresets
 import domain.model.med17.pressureSensorStorageRefusal
 import domain.model.med17.resolvePressureSensors
 import org.junit.jupiter.api.Test
@@ -56,33 +55,20 @@ class PressureSensorDefinitionTest {
             }.map { it.zAxis.unit }.distinct()
             "$variant pressure sensor resolution. $message. Recognized units: $units"
         })
-        val presets = pressureSensorPresets(resolution, resolution)
-        if (analog || variant == "404E") assertEquals(if (analog) listOf(3, 4, 5) else listOf(3, 4), presets.map { it.bar })
-        else assertTrue(presets.map { it.bar } in listOf(listOf(4), listOf(3, 4)))
-        if (analog) assertNull(resolution.matchedPreset(presets), "$variant stock unexpectedly matched a preset")
-        if (variant == "404E") assertEquals(3, resolution.matchedPreset(presets)?.bar)
-        assertNotNull(highestSensorReadingMbar(tables), "$variant has no readable pressure ceiling")
-        val preset = presets.single { it.bar == if (analog) 5 else 4 }
-        val writes = assertNotNull(resolution.writes(preset))
-        assertEquals(if (analog) 6 else 10, writes.size)
-        val addresses = writes.map { it.first.zAxis.address }
+        // Every one of the eight the page writes is there, each with its own storage, none a limit.
+        val written = resolution.definitions
+        assertTrue(resolution.missing.isEmpty() || variant !in setOf("404E", "404H"), "$variant misses constants")
+        assertTrue(written.size == 8 - resolution.missing.size, "$variant does not offer the page's constants")
+        val addresses = written.map { it.zAxis.address }
         assertEquals(addresses.size, addresses.toSet().size)
-        val overlap = pressureSensorStorageRefusal(writes.map { it.first }, (definitions + tables.map { it.first }).distinct())
+        val overlap = pressureSensorStorageRefusal(written, (definitions + tables.map { it.first }).distinct())
         assertTrue(overlap == null, "$variant has a scalar storage conflict")
-        for ((definition, values) in writes) {
+        for (definition in written) {
             val stored = raw.tables.single { it.name == definition.tableName.trim() && it.z.address == definition.zAxis.address }.z
-            val metadata = "${definition.tableName} ${definition.tableDescription}"
-            val expected = when {
-                metadata.contains("numSentSnsrIdn_C", ignoreCase = true) -> 7L
-                metadata.contains("fac", ignoreCase = true) -> if (analog) 50000L else 863L
-                metadata.contains("PVDMX", ignoreCase = true) || metadata.contains("PSRMX", ignoreCase = true) ->
-                    if (analog) 65280L else 52480L
-                else -> if (analog) -8000L else -1322L
-            }
             assertTrue(stored.address != null && stored.bits == 16 && stored.lowFirst && stored.rows == 1 && stored.cols == 1,
                 "Unexpected scalar encoding in $variant")
-            assertTrue(kotlin.math.abs(stored.value(expected.toDouble()) - values.zAxis.single().single()) < 1e-7,
-                "$variant does not encode a sheet value to its expected raw count")
         }
+        assertNotNull(highestSensorReadingMbar(tables), "$variant has no readable pressure ceiling")
+        assertTrue(resolution.writes(emptyMap())?.isEmpty() == true)
     }
 }

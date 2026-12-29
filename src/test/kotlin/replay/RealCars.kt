@@ -53,6 +53,8 @@ object RealCars {
         "404M_DTC.xdf" to "no 404M BIN", "404M_big.xdf" to "no 404M BIN", "8J0907404M.xdf" to "no 404M BIN",
         "Audi_RS3vlmspec_Gv004.xdf" to "a gearbox definition",
         "06A906018R.kp" to "no 06A906018R BIN",
+        "pcmflash_4G0906014C__0006.bin" to "4G0906014C, MED17.1.1 4.0T: no definition",
+        "pcmflash_4G0906014C__0009.bin" to "4G0906014C, MED17.1.1 4.0T: no definition",
         "AM29F200BB@SOP44.BIN" to "06A906018ED, Motronic 5.9.2: no definition",
         "Audi A3 1.8T AGU 150HP 06A906018AQ 0261204678 350010.ori" to "06A906018AQ: no definition",
         "8D0907551M-0002-wdkugdn-klaf.xdf" to "two maps for a unit test, not a car's definition",
@@ -169,10 +171,10 @@ object RealCars {
         // The map switch's copies, and the fuel trims: 404H and 404L have three rk_w tables, the others 63.
         val switched = listOf("KFZW load axis x 20", "KFZW x 20")
         // Each injector's constant with its ten gasoline and ten ethanol slots; the big definitions have the constant alone.
-        val injectors = (if (isBig(pair)) 1 else 21).let { listOf("KRKATEPFI x $it", "KRKATE x $it") }
-        val trims = if (pair.label.startsWith("404H") || pair.label.startsWith("404L")) "rk_w x 3" else "rk_w x 63"
+        val injectors = (if (isBig(pair)) 1 else 20).let { listOf("KRKATEPFI x $it", "KRKATE x $it") }
+        val trims = "rk_w homogeneous"
         val nativeTrims = if (isBig(pair) && tune == Tune.MORE) {
-            listOf(if (pair.label.startsWith("404H")) "rk_w x 8" else "rk_w x 7")
+            listOf(trims)
         } else emptyList()
         return when (pair.platform) {
             // The small S4 files hold a handful of maps, the boost sensor's at best. The KPs' MLHFM is one WinOLS computes the
@@ -194,7 +196,7 @@ object RealCars {
                 nativeTrims
             "MED9" -> listOf("KRKTE") + boost - setOf("KFLDRL", "KFLDIMX") + simulator - // its logs hold too little boost data for LDRPID
                 (if ("first definition" in pair.label) setOf("KFZWOP") else emptySet())
-            "Motronic" -> listOf(if (pair.isKp) "FGAT0 factor (not writable)" else "MLHFM") // each 06A906018CG definition has one of the two
+            "Motronic" -> listOf(if (pair.isKp) "FGAT0 read-only" else "MLHFM") // each 06A906018CG definition has one of the two
             else -> error("no required maps for ${pair.platform}")
         }
     }

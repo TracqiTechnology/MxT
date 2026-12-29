@@ -28,10 +28,92 @@ class ProductionPaths(unittest.TestCase):
         for root in ("", "core/", "ecu-med17/", "ecu-me7/", "ecu-motronic/", "ecu-med9/"):
             with self.subTest(root=root):
                 self.assertTrue(vtcb.is_production(root + "src/main/kotlin/Target.kt"))
+                self.assertTrue(vtcb.is_production(root + "src/main/resources/profiles/p.mxtprofile.json"))
                 self.assertFalse(vtcb.is_production(root + "src/test/kotlin/TargetTest.kt"))
                 self.assertFalse(vtcb.is_production(root + "build.gradle.kts"))
+        self.assertTrue(vtcb.is_production("example/motronic/06A906018CG.xdf"))
+        self.assertTrue(vtcb.is_production("example/me7/kp/8D0907551M-20190711.kp"))
+        self.assertTrue(vtcb.is_production("example/me7/kp/8D0907551M-20190711.csv"))
+        self.assertFalse(vtcb.is_production("example/me7/logs/me7/me7logger.csv"))
+        self.assertFalse(vtcb.is_production("example/me7/logs/README.md"))
+        self.assertFalse(vtcb.is_production("example/me7/bin/8D0907551M-0002.bin"))
         self.assertFalse(vtcb.is_production("tools/src/main/example.kt"))
 
+    def test_reverts_example_definition_fix_so_test_reads_caught(self):
+        with tempfile.TemporaryDirectory() as temp:
+            repo = Path(temp)
+            xdf = Path("example/motronic/xdf/demo.xdf")
+            test = Path("src/test/kotlin/XdfFixTest.kt")
+
+            def git(*args):
+                return vtcb.git(*args, cwd=repo).strip()
+
+            git("init", "-q")
+            git("config", "user.name", "Verifier Test")
+            git("config", "user.email", "verifier@example.invalid")
+            git("config", "commit.gpgsign", "false")
+            (repo / xdf).parent.mkdir(parents=True)
+            (repo / xdf).write_text("<XDF>buggy</XDF>\n")
+            git("add", str(xdf))
+            git("commit", "-qm", "Baseline XDF")
+            base = git("rev-parse", "HEAD")
+
+            (repo / xdf).write_text("<XDF>fixed</XDF>\n")
+            (repo / test).parent.mkdir(parents=True)
+            (repo / test).write_text("class XdfFixTest {\n    @Test\n    fun rejectsBuggyXdf() {}\n}\n")
+            git("add", str(xdf), str(test))
+            git("commit", "-qm", "Fix XDF")
+
+            def run_tests(worktree, tests, label, *args, **kwargs):
+                text = (worktree / xdf).read_text()
+                outcome = "Passed" if "fixed" in text else "Failed"
+                return vtcb.Run(results={item.key: outcome for item in tests})
+
+            with mock.patch.object(vtcb.Path, "cwd", return_value=repo), mock.patch.object(
+                vtcb, "run_tests", side_effect=run_tests
+            ), mock.patch.object(sys, "argv", ["verify-test-catches-bug", "--base", base]):
+                self.assertEqual(0, vtcb.main())
+
+    def test_example_files_a_test_reads_are_not_reverted(self):
+        with tempfile.TemporaryDirectory() as temp:
+            repo = Path(temp)
+            source = Path("src/main/kotlin/Fix.kt")
+            inputs = [Path("example/me7/logs/new.csv"), Path("example/me7/xdf/new.xdf")]
+            test = Path("src/test/kotlin/FixTest.kt")
+
+            def git(*args):
+                return vtcb.git(*args, cwd=repo).strip()
+
+            git("init", "-q")
+            git("config", "user.name", "Verifier Test")
+            git("config", "user.email", "verifier@example.invalid")
+            git("config", "commit.gpgsign", "false")
+            (repo / source).parent.mkdir(parents=True)
+            (repo / source).write_text("buggy\n")
+            git("add", str(source))
+            git("commit", "-qm", "Baseline")
+            base = git("rev-parse", "HEAD")
+
+            (repo / source).write_text("fixed\n")
+            for path in (*inputs, test):
+                (repo / path).parent.mkdir(parents=True, exist_ok=True)
+                (repo / path).write_text("class FixTest {\n    @Test\n    fun readsTheNewFiles() {}\n}\n")
+                git("add", str(path))
+            git("add", str(source))
+            git("commit", "-qm", "Fix")
+            seen = {}
+
+            def run_tests(worktree, tests, label, *args, **kwargs):
+                seen[label] = [(worktree / path).is_file() for path in inputs]
+                outcome = "Passed" if "fixed" in (worktree / source).read_text() else "Failed"
+                return vtcb.Run(results={item.key: outcome for item in tests})
+
+            with mock.patch.object(vtcb.Path, "cwd", return_value=repo), mock.patch.object(
+                vtcb, "run_tests", side_effect=run_tests
+            ), mock.patch.object(sys, "argv", ["verify-test-catches-bug", "--base", base]):
+                self.assertEqual(0, vtcb.main())
+            self.assertTrue(seen)
+            self.assertTrue(all(all(there) for there in seen.values()), seen)
 
     def test_restores_source_when_production_moves_between_modules(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -466,7 +548,7 @@ while i < len(args):
     i += 1
 failed = False
 Path("gradle-args.json").write_text(json.dumps(args))
-for task in [t for t in ("test", "replayTest", "internalFixtureTest") if t in requested]:
+for task in [t for t in ("test", "replayTest", "internalFixtureTest", "privateA2lTest") if t in requested]:
     if task == "internalFixtureTest" and not any(a.startswith("-PmxtInternalFixtures=") for a in args):
         print("> Task :internalFixtureTest FAILED (Private fixture root does not exist)")
         failed = True
@@ -700,6 +782,210 @@ class TunedBinE2ETest : CorpusTestBase() {
                 (root / rel).parent.mkdir(parents=True, exist_ok=True)
                 (root / rel).write_bytes(b"\x00")
             self.assertEqual(root.resolve(), vtcb.find_corpus_root(Path("/nonexistent/repo"), tmp))
+
+@unittest.skipIf(os.name == "nt", "the fake gradlew is a POSIX script")
+class PrivateA2lRouting(unittest.TestCase):
+    """@Tag("private-a2l") tests run in privateA2lTest (`test` excludes the tag) when the
+    private A2L files are installed, and are INCONCLUSIVE (never BROKEN) when not."""
+    UNIT = vtcb.ChangedTest(task="test", file="src/test/kotlin/pkg/UnitTest.kt",
+                            class_fqn="pkg.UnitTest", name="unit fails without the fix")
+    A2L = vtcb.ChangedTest(task="privateA2lTest", file="src/test/kotlin/data/PrivateA2lCaseTest.kt",
+                           class_fqn="data.PrivateA2lCaseTest", name="reads the private file")
+    FILES = {"me7/first.A2L": 2048, "med9/second.A2L": 4096}
+
+    def fresh(self):
+        return [vtcb.ChangedTest(**{k: getattr(t, k) for k in ("task", "file", "class_fqn", "name")})
+                for t in (self.UNIT, self.A2L)]
+
+    def run_both(self, a2l_root, corpus_root=None):
+        plan = lambda outcome: {"test": [[self.UNIT.class_fqn, self.UNIT.name, outcome]],
+                                "privateA2lTest": [[self.A2L.class_fqn, self.A2L.name, outcome]]}
+        tests = self.fresh()
+        runnable, gradle_args = vtcb.plan_runs(tests, corpus_root, a2l_root=a2l_root)
+        with tempfile.TemporaryDirectory() as tmp:
+            worktree, logs = Path(tmp) / "repo", Path(tmp) / "logs"
+            worktree.mkdir()
+            logs.mkdir()
+            gradlew = worktree / "gradlew"
+            gradlew.write_text(FAKE_GRADLEW)
+            gradlew.chmod(0o755)
+            runs = []
+            for label, outcome in (("without-fix", "Failed"), ("with-fix", "Passed")):
+                (worktree / "outcomes.json").write_text(json.dumps(plan(outcome)))
+                runs.append(vtcb.run_tests(worktree, runnable, label, logs,
+                                           allow_dropping=label == "without-fix", gradle_args=gradle_args))
+            sent = json.loads((worktree / "gradle-args.json").read_text())
+        verdicts = vtcb.classify(tests, runs[0], runs[1], set())
+        return {v: {t.key: t for t in items} for v, items in verdicts.items()}, sent
+
+    def write_repo(self, repo: Path):
+        manifest = repo / "tools/private-test-data/med17-test-data-v1.json"
+        manifest.parent.mkdir(parents=True)
+        manifest.write_text(json.dumps({
+            "source": "mxt-fixtures/med17-test-data", "files": [],
+            "a2l": {"source": "vag/a2l", "target": "technical/vag/a2l",
+                    "files": [{"path": path, "sha256": "0" * 64, "size": size}
+                              for path, size in self.FILES.items()]},
+        }))
+
+    def write_a2l_files(self, root: Path, sizes: dict):
+        for path, size in sizes.items():
+            file = root / "vag/a2l" / path
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_bytes(b"a" * size)
+
+    def test_class_tag_routes_to_private_a2l_task(self):
+        tests = tests_in("src/test/kotlin/data/parser/a2l/WholeFileTest.kt", """\
+package data.parser.a2l
+/** Reads the private files. */
+@Tag("private-a2l")
+class WholeFileTest {
+    @Test fun `every private A2L parses`() {}
+}
+""")
+        self.assertEqual("privateA2lTest", tests[0].task)
+
+    def test_method_tag_routes_only_that_method(self):
+        tests = tests_in("src/test/kotlin/data/parser/a2l/MixedTest.kt", """\
+package data.parser.a2l
+class MixedTest {
+    @Test
+    @Tag("private-a2l")
+    fun `reads the private file`() {}
+
+    @Test
+    fun `reads a hand-written string`() {}
+
+    @Tags(Tag("slow"), Tag("private-a2l"))
+    @Test fun `reads another private file`() {}
+}
+""")
+        self.assertEqual({"reads the private file": "privateA2lTest",
+                          "reads a hand-written string": "test",
+                          "reads another private file": "privateA2lTest"},
+                         {t.name: t.task for t in tests})
+
+    def test_tag_inherited_from_a_supertype_under_src_test_routes_to_private_a2l_task(self):
+        index = vtcb.build_class_index({"src/test/kotlin/support/PrivateA2lBase.kt": """\
+package support
+@Tag("private-a2l")
+abstract class PrivateA2lBase {
+}
+""".splitlines()})
+        lines = """\
+package data
+import support.PrivateA2lBase
+class BoraTest : PrivateA2lBase() {
+    @Test
+    fun `bora reads`() {}
+}
+""".splitlines()
+        tests = vtcb.collect_tests("src/test/kotlin/data/BoraTest.kt", lines, [],
+                                   set(range(1, len(lines) + 1)), index)
+        self.assertEqual("privateA2lTest", tests[0].task)
+
+    def test_precedence_when_a_test_carries_two_routing_tags(self):
+        tests = tests_in("src/test/kotlin/data/TwoTagsTest.kt", """\
+package data
+@Tag("private-a2l")
+class TwoTagsTest {
+    @Test
+    @Tag("internal-fixture")
+    fun `needs the corpus and the A2Ls`() {}
+
+    @Test
+    @Tag("replay")
+    fun `replays with the A2Ls`() {}
+}
+""")
+        self.assertEqual({"needs the corpus and the A2Ls": "internalFixtureTest",
+                          "replays with the A2Ls": "privateA2lTest"},
+                         {t.name: t.task for t in tests})
+
+    def test_inherited_private_a2l_tag_wins_over_a_replay_tag_on_the_method(self):
+        index = vtcb.build_class_index({"src/test/kotlin/support/PrivateA2lBase.kt": """\
+package support
+@Tag("private-a2l")
+abstract class PrivateA2lBase {
+}
+""".splitlines()})
+        lines = """\
+package data
+import support.PrivateA2lBase
+class BoraReplayTest : PrivateA2lBase() {
+    @Test
+    @Tag("replay")
+    fun `replays the bora`() {}
+}
+""".splitlines()
+        tests = vtcb.collect_tests("src/test/kotlin/data/BoraReplayTest.kt", lines, [],
+                                   set(range(1, len(lines) + 1)), index)
+        self.assertEqual("privateA2lTest", tests[0].task)
+
+    def test_without_the_a2l_files_it_is_inconclusive_not_broken(self):
+        verdicts, sent = self.run_both(None)
+        self.assertEqual({self.UNIT.key}, set(verdicts["CAUGHT"]))
+        self.assertEqual({self.A2L.key}, set(verdicts["INCONCLUSIVE"]))
+        self.assertEqual(set(), set(verdicts["BROKEN"]))
+        self.assertEqual("private-a2l test: private A2L files not installed here",
+                         verdicts["INCONCLUSIVE"][self.A2L.key].outcome_without)
+        self.assertNotIn("privateA2lTest", sent)
+
+    def test_with_the_a2l_files_it_runs_in_private_a2l_task(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, root = Path(tmp) / "repo", Path(tmp) / "internal"
+            self.write_repo(repo)
+            self.write_a2l_files(root, self.FILES)
+            found = vtcb.find_a2l_root(repo, str(root))
+            self.assertEqual(root.resolve(), found)
+            verdicts, sent = self.run_both(found)
+        self.assertEqual({self.UNIT.key, self.A2L.key}, set(verdicts["CAUGHT"]))
+        self.assertIn("privateA2lTest", sent)
+        self.assertEqual([f"-PmxtInternalFixtures={found}"],
+                         [a for a in sent if a.startswith("-PmxtInternalFixtures")])
+
+    def test_the_root_is_passed_once_when_the_corpus_uses_it_too(self):
+        corpus = vtcb.ChangedTest(task="internalFixtureTest", file="src/test/kotlin/data/CorpusTest.kt",
+                                  class_fqn="data.CorpusTest", name="corpus")
+        root = Path("/somewhere/internal")
+        _, gradle_args = vtcb.plan_runs([*self.fresh(), corpus], root, a2l_root=root)
+        self.assertEqual([f"-PmxtInternalFixtures={root}"], gradle_args)
+
+    def test_a_missing_or_short_file_is_no_a2l_root(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, root = Path(tmp) / "repo", Path(tmp) / "internal"
+            self.write_repo(repo)
+            self.assertIsNone(vtcb.find_a2l_root(repo, str(root)))
+            self.write_a2l_files(root, {"me7/first.A2L": 2048})
+            self.assertIsNone(vtcb.find_a2l_root(repo, str(root)))
+            # A Git LFS pointer is a small text file where the A2L should be.
+            self.write_a2l_files(root, {"med9/second.A2L": 130})
+            self.assertIsNone(vtcb.find_a2l_root(repo, str(root)))
+            self.write_a2l_files(root, {"med9/second.A2L": 4096})
+            self.assertEqual(root.resolve(), vtcb.find_a2l_root(repo, str(root)))
+
+    def test_a_repo_without_an_a2l_group_has_no_a2l_root(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, root = Path(tmp) / "repo", Path(tmp) / "internal"
+            self.write_a2l_files(root, self.FILES)
+            self.assertIsNone(vtcb.find_a2l_root(repo, str(root)))
+            manifest = repo / "tools/private-test-data/med17-test-data-v1.json"
+            manifest.parent.mkdir(parents=True)
+            manifest.write_text('{"source": "x", "files": []}')
+            self.assertIsNone(vtcb.find_a2l_root(repo, str(root)))
+
+    def test_the_root_comes_from_the_gradle_property_or_the_sibling_checkout(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, sibling, other = Path(tmp) / "mxt", Path(tmp) / "me7-internal", Path(tmp) / "other"
+            self.write_repo(repo)
+            self.write_a2l_files(sibling, self.FILES)
+            self.write_a2l_files(other, self.FILES)
+            with mock.patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("ORG_GRADLE_PROJECT_mxtInternalFixtures", None)
+                self.assertEqual(sibling.resolve(), vtcb.find_a2l_root(repo))
+                os.environ["ORG_GRADLE_PROJECT_mxtInternalFixtures"] = str(other)
+                self.assertEqual(other.resolve(), vtcb.find_a2l_root(repo))
+
 
 @unittest.skipIf(os.name == "nt", "the fake gradlew is a POSIX script")
 class ContributedFixtureRouting(unittest.TestCase):

@@ -15,6 +15,8 @@ interface A2lToolsGateway {
         val compuMethodCount: Int,
         val measurementCount: Int,
         val entries: List<EcuEntry>,
+        /** MEASUREMENTs left out of [measurementCount] because no address of theirs could be read. */
+        val measurementsWithoutAddress: Int = 0,
     )
 
     fun parseA2lForEcu(file: File): A2lEcuBuildResult

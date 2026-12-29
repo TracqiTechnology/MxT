@@ -34,6 +34,12 @@ import java.util.Collections
 import java.util.Locale
 import java.util.WeakHashMap
 
+private const val NO_A2L_ADDRESSES = "No addresses MxT can read"
+
+/** The A2L has MEASUREMENTs, and not one address among them could be read. */
+private val A2lToolsGateway.A2lEcuBuildResult.hasNoReadableAddress: Boolean
+    get() = measurementCount == 0 && measurementsWithoutAddress > 0
+
 /** The pages the Variables tab shows: the table, or one of the two ways of making an `.ecu` file. */
 enum class VariablesPage { TABLE, A2L, SNIFFER }
 
@@ -205,6 +211,7 @@ class LoggerDesk(
                         entries = built.entries,
                         compuMethodCount = built.compuMethodCount,
                         measurementCount = built.measurementCount,
+                        error = NO_A2L_ADDRESSES.takeIf { built.hasNoReadableAddress },
                     )
                 }
             } catch (e: CancellationException) {
@@ -298,6 +305,13 @@ class LoggerDesk(
         _sniffer.update { it.copy(building = true) }
         scope.launch {
             try {
+                val unreadable = extension == "a2l" &&
+                    withContext(session.dispatchers.io) { a2lTools.parseA2lForEcu(reference) }.hasNoReadableAddress
+                if (generation != buildGeneration) return@launch
+                if (unreadable) {
+                    _sniffer.update { it.copy(building = false, error = NO_A2L_ADDRESSES) }
+                    return@launch
+                }
                 val database = builder()
                 if (generation != buildGeneration) return@launch
                 _sniffer.update { it.copy(database = database, building = false) }

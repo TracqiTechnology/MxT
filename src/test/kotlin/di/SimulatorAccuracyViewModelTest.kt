@@ -2,6 +2,7 @@ package di
 
 import data.logs.LogKind
 import data.model.EcuPlatform
+import domain.model.logplotter.PlotterRun
 import data.project.CarContext
 import domain.model.simulator.plant.HeldOutAccuracy
 import domain.port.ProjectWorkspaceState
@@ -22,6 +23,7 @@ import ui.screens.simulator.SimulatorViewModel
 import java.io.File
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 
 /** The check of the simulator on past revisions, as [SimulatorViewModel] asks for it and shows it. */
@@ -103,6 +105,52 @@ class SimulatorAccuracyViewModelTest {
             advanceUntilIdle()
             assertEquals("no plant", vm.uiState.value.errorMessage)
             assertEquals(AccuracyCheck.NotPossible, vm.uiState.value.accuracy)
+        }
+    }
+
+    @Test
+    fun `both replay halves are published with the check and dropped with a comparison they were not found for`(@TempDir tmp: File) = runTest {
+        withSimulator(tmp) { vm, gateway ->
+            gateway.accuracy = { measured }
+            gateway.replayErrors = mapOf("wastegateDuty_pts" to 4.5) to mapOf("boost_mbar" to 88.0)
+            vm.onToolLogsChanged(logs(listOf(ecu(tmp, 1)), false, ecu(tmp, 1), ecu(tmp, 0)))
+            advanceUntilIdle()
+            assertEquals(mapOf("wastegateDuty_pts" to 4.5), vm.uiState.value.replay?.ecu)
+            assertEquals(mapOf("boost_mbar" to 88.0), vm.uiState.value.replay?.engine)
+
+            gateway.accuracy = {
+                assertEquals(null, vm.uiState.value.replay, "the last comparison's errors while this one is checked")
+                error("R1.bin cannot be read")
+            }
+            vm.onIatTextChanged("30")
+            advanceUntilIdle()
+            assertEquals(AccuracyCheck.Failed("R1.bin cannot be read"), vm.uiState.value.accuracy)
+            assertEquals(null, vm.uiState.value.replay)
+            assertNotNull(vm.uiState.value.comparison)
+        }
+    }
+
+    @Test
+    fun `the run offered to the Plotter is the comparison on screen`(@TempDir tmp: File) = runTest {
+        withSimulator(tmp) { vm, gateway ->
+            assertEquals(null, vm.plotterRun())
+            vm.onToolLogsChanged(logs(listOf(ecu(tmp, 1)), false, ecu(tmp, 1), ecu(tmp, 0)))
+            advanceUntilIdle()
+            val run = assertNotNull(vm.plotterRun())
+            val comparison = assertNotNull(vm.uiState.value.comparison)
+            assertEquals("car", run.carId)
+            assertEquals(comparison.baseResult.steps.size, run.base.rowCount)
+            assertEquals(comparison.candidateResult.steps.size, run.candidate.rowCount)
+            assertEquals(listOf(PlotterRun.BASE_ID, PlotterRun.CANDIDATE_ID), run.tables.map { it.id })
+            assertEquals(comparison.baseResult.conditions.gear.toDouble(), run.base.channel("gangi")?.values?.distinct()?.single())
+            assertNotEquals(run.runId, vm.plotterRun()?.runId)
+
+            // A run that fails leaves the comparison on screen, and that is still the one to open.
+            gateway.nextFailure = IllegalStateException("no plant")
+            vm.onIatTextChanged("30")
+            advanceUntilIdle()
+            assertNotNull(vm.uiState.value.comparison)
+            assertEquals(comparison.baseResult.steps.size, vm.plotterRun()?.base?.rowCount)
         }
     }
 

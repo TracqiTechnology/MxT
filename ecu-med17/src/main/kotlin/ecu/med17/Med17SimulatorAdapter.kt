@@ -5,6 +5,12 @@ import domain.model.plsol.Plsol
 import domain.model.rlsol.Rlsol
 import domain.model.simulator.Me7Simulator
 import domain.model.simulator.PidSimulator
+import domain.model.simulator.coverage.IgnitionAngles
+import domain.model.simulator.coverage.IgnitionRequest
+import domain.model.simulator.coverage.SimulatedEcu
+import domain.model.simulator.coverage.SimulatorDefaults
+import domain.model.simulator.coverage.SimulatorInput
+import domain.model.simulator.coverage.SimulatorInput.*
 import domain.model.simulator.plant.EcuCalibrationSnapshot
 import domain.model.simulator.plant.EnginePlantModel
 import domain.model.simulator.plant.PullSimulationResult
@@ -24,11 +30,52 @@ import kotlin.math.min
  * native `psrs_w = rl / fupsrls_w + pbrints_w` + DS1 direct boost targets + `KFVNTUXS`/`KFVVTVATU`/`PVDSRXABS`,
  * speed-density `rl_w` estimation, 100% max WGDC, and wideband closed-loop WOT lambda.
  */
-object Med17SimulatorAdapter : EcuSimulatorAdapter {
+object Med17SimulatorAdapter : EcuSimulatorAdapter, SimulatedEcu {
+
+    override val boostControllerCycleMs: Double = 50.0
+
+    override fun inputs(): List<SimulatorInput> = listOf(
+            LDRXN, KFMIRL, KFMIOP, KLMDMXNMOT, KFMDRLMXNMOT, KFRLXTSRN, MDNORM,
+            KFLDHBN, KFVNTUXS, KFVVTVATU, PVDSRXABS, DS1_BOOST_TARGET, KFURL, KFPRG, KFPBRK, FUPSRLS, PBRINTS, CAM_ANGLE,
+            KFLDRL, KFLDIMX, LDIATA, KFLDIOPU, LDDIMXN, LDDIMNN, TVLDMX, LIMIT_ADAPTATION,
+            UMDYLDR, KFLDRQ0, KFLDRQ1, KFLDRQ2, LDRQ0S, LDRQ1ST,
+            KRKTE, TVUB, RKW, PFI_SPLIT, INJECTION_TIME, LAMFA, KFLBTS, TABGBTS, EXHAUST_TEMPERATURE,
+            KFZW, KFZW2, KFZWOP, KFZWOP2, TORQUE_INTERVENTIONS, LATE_LIMIT, EGR_LAMBDA_TIMING, BANK2_OFFSET, CONTINUOUS_CAM
+        )
+
+    /**
+     * The quasi-stationary gains stay coupled to the dynamic ones, ignition is one KFZW lookup, and what KFLDIOPU holds
+     * depends on the codeword CWLDIMX (MED17.1.62 FR, LDRPID), so it is not added to the I-term limit.
+     */
+    override fun unread(): Set<SimulatorInput> =
+        setOf(SimulatorInput.LDRQ0S, SimulatorInput.LDRQ1ST, SimulatorInput.KFZW2, SimulatorInput.KFZWOP2, SimulatorInput.KFLDIOPU)
+
+    override fun nameOf(input: SimulatorInput): String = when (input) {
+        SimulatorInput.KFMIRL -> "KFLMIRL"
+        SimulatorInput.KFMIOP -> "KFLMIOP"
+        SimulatorInput.LDIATA -> "BstCtl_rIntglLimAmbT_M"
+        SimulatorInput.LDRQ0S -> "LDRQ0ST"
+        // The port side is modelled from KRKATE; the direct side is not.
+        SimulatorInput.INJECTION_TIME -> "injection time (direct)"
+        else -> input.boschName
+    }
+
+    override fun defaultTextOf(input: SimulatorInput): String? = when (input) {
+        SimulatorInput.KFLDIMX, SimulatorInput.TVLDMX -> "${SimulatorDefaults.MED17_MAX_WGDC_PCT} %"
+        SimulatorInput.KFLDRQ0 -> "${SimulatorDefaults.MED17_Q0} %/100 hPa"
+        SimulatorInput.KFLDRQ1 -> "${SimulatorDefaults.MED17_Q1} %/100 hPa"
+        SimulatorInput.KFLDRQ2 -> "${SimulatorDefaults.MED17_Q2} %/100 hPa"
+        else -> input.defaultText
+    }
+
+    override fun ignition(request: IgnitionRequest): IgnitionAngles {
+        val base = request.calibration.kfzwAt(request.rpm, request.loadPct) ?: SimulatorDefaults.KFZW_DEG
+        return IgnitionAngles(base, SimulatorDefaults.WARM_UP_DEG, base, request.calibration.kfzwopAt(request.rpm, request.loadPct))
+    }
 
     override val supported: Boolean = true
     override val wotWidebandClosedLoop: Boolean = true
-    override val maxWgdcPct: Double = 100.0
+    override val maxWgdcPct: Double = SimulatorDefaults.MED17_MAX_WGDC_PCT
     override val defaultProfileResourcePath: String = "/profiles/MED17_162_RS3_TTRS_2_5T.mxtprofile.json"
     override val defaultLogPlotterPreset: VehicleDynoProfile = VehicleDynoProfile.RS3_8V
 
@@ -56,18 +103,31 @@ object Med17SimulatorAdapter : EcuSimulatorAdapter {
         referenceBase: EcuCalibrationSnapshot,
         plant: EnginePlantModel,
         conditions: SimulationConditions
+    ): EcuSimulatorAdapter.TargetLoadResult = loadCeiling(
+        rpm, iatC, calibration, referenceBase, conditions.gear, conditions.targetLoadOverridePct,
+        if (plant.airflow.hasLoggedWotRlsol) plant.airflow.baselineWotLoadAt(rpm) else null
+    )
+
+    private fun loadCeiling(
+        rpm: Double,
+        iatC: Double,
+        calibration: EcuCalibrationSnapshot,
+        referenceBase: EcuCalibrationSnapshot,
+        gear: Int,
+        overridePct: Double?,
+        loggedBaselineLoad: Double?
     ): EcuSimulatorAdapter.TargetLoadResult {
         val candLdrxn = calibration.ldrxnAt(rpm)
         val baseIrlMax = referenceBase.kfmirlMaxLoadAt(rpm)
         val candIrlMax = calibration.kfmirlMaxLoadAt(rpm)
-        val med17TqLimPct = calibration.med17MaxTorquePctAt(rpm, conditions.gear)
+        val med17TqLimPct = calibration.med17MaxTorquePctAt(rpm, gear)
         val med17RlFromTorque = if (med17TqLimPct != null) {
             calibration.kfmirlAt(rpm, med17TqLimPct) ?: candIrlMax
         } else null
         val med17RlFromTemp = calibration.kfrlxtsrnAt(rpm, iatC)
 
         var torqueCapped = false
-        val overrideLoad = conditions.targetLoadOverridePct
+        val overrideLoad = overridePct
         var rlsol = when {
             overrideLoad != null -> overrideLoad
             med17RlFromTorque != null || med17RlFromTemp != null -> {
@@ -79,15 +139,14 @@ object Med17SimulatorAdapter : EcuSimulatorAdapter {
                 min(tqRl, tempRl)
             }
             candLdrxn != null -> candLdrxn
-            plant.airflow.hasLoggedWotRlsol -> {
-                val baseWot = plant.airflow.baselineWotLoadAt(rpm)
+            loggedBaselineLoad != null -> {
                 val irlScale = if (baseIrlMax != null && candIrlMax != null && baseIrlMax > 20.0) {
                     (candIrlMax / baseIrlMax).coerceIn(0.6, 1.8)
                 } else 1.0
-                baseWot * irlScale
+                loggedBaselineLoad * irlScale
             }
             candIrlMax != null -> candIrlMax
-            else -> 185.0
+            else -> SimulatorDefaults.TARGET_LOAD_PCT
         }.coerceIn(40.0, 480.0)
 
         val uncappedTarget = rlsol
@@ -152,13 +211,33 @@ object Med17SimulatorAdapter : EcuSimulatorAdapter {
         plant: EnginePlantModel,
         conditions: SimulationConditions
     ): EcuSimulatorAdapter.TargetPressureResult {
-        val med17Fups = plant.airflow.med17FupsrlsAt(rpm)
-        val med17Pbrints = plant.airflow.med17PbrintsAt(rpm) ?: 0.0
         val veScale = interpolateGrid(plant.airflow.rpmGrid, plant.airflow.veScaleByRpm, rpm).coerceIn(0.50, 1.85)
-        val ecuKfurl = me7Cal.kfurlAt(rpm) * veScale
+        return pressures(
+            rpm, rlsol, pvdksIn, baroMbar, iatC, cltC, calibration, me7Cal, plant.airflow.camAngleAt(rpm), veScale,
+            plant.airflow.med17FupsrlsAt(rpm), plant.airflow.med17PbrintsAt(rpm) ?: 0.0,
+            conditions.targetLoadOverridePct == null
+        )
+    }
+
+    private fun pressures(
+        rpm: Double,
+        rlsol: Double,
+        pvdksIn: Double,
+        baroMbar: Double,
+        iatC: Double,
+        cltC: Double,
+        calibration: EcuCalibrationSnapshot,
+        me7Cal: Me7Simulator.CalibrationSet,
+        camDeg: Double?,
+        veScale: Double,
+        med17Fups: Double?,
+        med17Pbrints: Double,
+        asCalibrated: Boolean
+    ): EcuSimulatorAdapter.TargetPressureResult {
+        val ecuKfurl = me7Cal.kfurlAt(rpm, camDeg) * veScale
 
         var plsol = if (med17Fups != null) {
-            val ds1Direct = if (conditions.targetLoadOverridePct == null) calibration.ds1BoostTargetAt(rpm) else null
+            val ds1Direct = if (asCalibrated) calibration.ds1BoostTargetAt(rpm) else null
             val rawMed17Ps = (rlsol / med17Fups + med17Pbrints).coerceIn(baroMbar, 5500.0)
             (ds1Direct ?: rawMed17Ps).coerceIn(baroMbar, 5500.0)
         } else {
@@ -169,16 +248,36 @@ object Med17SimulatorAdapter : EcuSimulatorAdapter {
                 tmot = cltC,
                 kfurl = ecuKfurl,
                 rlsol = rlsol,
-                kfprg = me7Cal.kfprgAt(rpm),
+                kfprg = me7Cal.kfprgAt(rpm, camDeg),
                 fpbrkds = me7Cal.kfpbrkAt(rlsol.coerceIn(0.0, 480.0), rpm)
             ).coerceIn(baroMbar, 5500.0)
         }
 
-        if (conditions.targetLoadOverridePct == null) {
+        if (asCalibrated) {
             plsol = applyPressureCeilings(calibration, rpm, baroMbar, iatC, plsol)
         }
 
         return EcuSimulatorAdapter.TargetPressureResult(plsol = plsol, pssol = plsol, ecuKfurl = ecuKfurl)
+    }
+
+    override val lambdaTargetFromBin: Boolean = true
+
+    override fun setpointsFromSensors(
+        inputs: EcuSimulatorAdapter.SensorInputs,
+        calibration: EcuCalibrationSnapshot,
+        referenceBase: EcuCalibrationSnapshot,
+        me7Cal: Me7Simulator.CalibrationSet
+    ): EcuSimulatorAdapter.Setpoints? {
+        val rpm = inputs.rpm
+        val inTheBin = calibration.ldrxnAt(rpm) != null || calibration.kfrlxtsrnAt(rpm, inputs.iatC) != null ||
+            calibration.med17MaxTorquePctAt(rpm, inputs.gear)?.let { calibration.kfmirlAt(rpm, it) } != null
+        if (!inTheBin) return null
+        val load = loadCeiling(rpm, inputs.iatC, calibration, referenceBase, inputs.gear, null, null).rlsol
+        val pressure = pressures(
+            rpm, load, inputs.pressureMbar, inputs.baroMbar, inputs.iatC, inputs.coolantC, calibration, me7Cal,
+            inputs.camAngleDeg, 1.0, inputs.fupsrls, inputs.pbrintsMbar ?: 0.0, true
+        )
+        return EcuSimulatorAdapter.Setpoints(load, pressure.pssol, pressure.plsol)
     }
 
     override fun computeEcuMeasuredLoad(
@@ -207,7 +306,7 @@ object Med17SimulatorAdapter : EcuSimulatorAdapter {
                 tmot = cltC,
                 kfurl = ecuKfurl,
                 plsol = actualPressureMbar.coerceAtLeast(100.0),
-                kfprg = me7Cal.kfprgAt(rpm),
+                kfprg = me7Cal.kfprgAt(rpm, plant.airflow.camAngleAt(rpm)),
                 fpbrkds = me7Cal.kfpbrkAt(trueLoadPct.coerceIn(0.0, 480.0), rpm)
             ).coerceIn(5.0, 500.0)
         }
@@ -231,13 +330,13 @@ object Med17SimulatorAdapter : EcuSimulatorAdapter {
         // parallel step) with T0 = 50 ms integration period; KFLDRQ2 stays unsaturated in native units.
         val maxGain = Med17PhysicsModel.defaultMaxPidGain
         val q0Native = BoschPidLaws.normalizePidGain(
-            calibration.pidGainAt(calibration.kfldrq0, rpm, lde), default = 5.5, maxGain = maxGain
+            calibration.pidGainAt(calibration.kfldrq0, rpm, lde), default = SimulatorDefaults.MED17_Q0, maxGain = maxGain
         )
         val q1Native = BoschPidLaws.normalizePidGain(
-            calibration.pidGainAt(calibration.kfldrq1, rpm, lde), default = 4.5, maxGain = maxGain
+            calibration.pidGainAt(calibration.kfldrq1, rpm, lde), default = SimulatorDefaults.MED17_Q1, maxGain = maxGain
         )
         val q2Native = BoschPidLaws.normalizePidGain(
-            calibration.pidGainAt(calibration.kfldrq2, rpm, lde), default = 6.0, maxGain = maxGain
+            calibration.pidGainAt(calibration.kfldrq2, rpm, lde), default = SimulatorDefaults.MED17_Q2, maxGain = maxGain
         )
         return physics.computePidStep(
             mode = pidMode,
@@ -247,10 +346,10 @@ object Med17SimulatorAdapter : EcuSimulatorAdapter {
             q0 = q0Native * 10.0,
             q1 = q1Native * 10.0,
             q2 = q2Native,
-            ldrq0s = q0Native * 3.5,
-            ldrq1st = q1Native * 3.5,
+            ldrq0s = q0Native * SimulatorDefaults.MED17_STATIONARY_FACTOR,
+            ldrq1st = q1Native * SimulatorDefaults.MED17_STATIONARY_FACTOR,
             dtMs = dtSec * 1000.0,
-            referenceCycleMs = 50.0
+            referenceCycleMs = boostControllerCycleMs
         )
     }
 

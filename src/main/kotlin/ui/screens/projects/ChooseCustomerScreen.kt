@@ -73,7 +73,7 @@ internal fun customerMatches(customer: Customer, cars: List<Car>, query: String)
     fun hit(text: String?) = text != null && text.contains(q, ignoreCase = true)
     return hit(customer.name) || cars.any { car ->
         hit(car.name) || hit(car.partNumber) || hit(car.vin) ||
-            listOf(car.workingBin, car.definitions.xdf, car.definitions.kp, car.definitions.a2l)
+            listOf(car.workingBin, car.definitions.xdf, car.definitions.kp, car.definitions.a2l, car.definitions.winOlsCsv)
                 .any { it != null && hit(File(it).name) }
     }
 }

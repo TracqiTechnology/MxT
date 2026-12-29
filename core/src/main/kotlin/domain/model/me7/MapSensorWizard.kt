@@ -1,6 +1,7 @@
 package domain.model.me7
 
 import data.parser.xdf.TableDefinition
+import data.project.MapSensorPoints
 import data.writer.BinWriter
 import domain.math.map.Map3d
 import java.util.Locale
@@ -44,26 +45,10 @@ data class MapSensorScalingResult(
 object MapSensorWizard {
 
     /**
-     * Top-bar preset pills for the ME7 MAP Sensor page.
-     *
-     * [STOCK] matches the OEM 8D0907551M factory raw words (`34624` / `-420` native, `17312` / `-210` in 5120 mode:
-     * `541.000 hPa/V`, `-16.40625 hPa`) so opening a stock BIN shows zero spurious diff. The bar presets use
-     * real Bosch datasheet calibration points from [PRESETS].
+     * The points of the OEM 8D0907551M factory raw words (`34624` / `-420` native, `17312` / `-210` in 5120 mode:
+     * `541.000 hPa/V`, `-16.40625 hPa`), so that a stock BIN shows its own line with nothing to write.
      */
-    enum class MapSensorPill(
-        val label: String,
-        val tagSuffix: String,
-        val v1: Double,
-        val p1Hpa: Double,
-        val v2: Double,
-        val p2Hpa: Double,
-        val partNumber: String
-    ) {
-        STOCK("Stock", "stock", 0.40, 199.99, 4.65, 2499.24, "Bosch 0 261 230 013 (OEM 551M)"),
-        BAR_2_5("2.5 bar", "2_5", 0.40, 200.0, 4.65, 2500.0, "Bosch 0 261 230 013"),
-        BAR_3_0("3.0 bar", "3_0", 0.40, 200.0, 4.65, 3000.0, "Bosch 0 281 002 401"),
-        BAR_4_0("4.0 bar", "4_0", 0.40, 200.0, 4.65, 4000.0, "Bosch 0 281 002 456")
-    }
+    val STOCK_FILE_POINTS = MapSensorPoints(0.40, 199.99, 4.65, 2499.24)
 
     val PRESETS: List<MapSensorPreset> = listOf(
         MapSensorPreset(
@@ -120,10 +105,15 @@ object MapSensorWizard {
         }
 
         val realSlope = (p2Hpa - p1Hpa) / (v2 - v1)
-        val realOffset = p1Hpa - realSlope * v1
         val scale = if (hack5120) 0.5 else 1.0
-        val ecuSlope = realSlope * scale
-        val ecuOffset = realOffset * scale
+        return ofEcuConstants(realSlope * scale, (p1Hpa - realSlope * v1) * scale, hack5120)
+    }
+
+    /** The line the ECU's own `DSLGRAD` and `DSLOFS` stand for. */
+    fun ofEcuConstants(ecuSlope: Double, ecuOffset: Double, hack5120: Boolean): MapSensorScalingResult {
+        val physical = if (hack5120) 2.0 else 1.0
+        val realSlope = ecuSlope * physical
+        val realOffset = ecuOffset * physical
         val p0 = realOffset
         val p5 = realSlope * 5.0 + realOffset
 
@@ -195,23 +185,22 @@ object MapSensorWizard {
     }
 
     /**
-     * Returns the [MapSensorPill] whose ECU `DSLGRAD`/`DSLOFS` matches the open BIN within ~1 raw 16-bit count
-     * (native resolution: `0.015625` hPa/V for `DSLGRAD`, `0.0390625` hPa for `DSLOFS`), or `null` if the BIN
-     * holds a custom sensor (e.g., 5.0 bar or hand-tuned datasheet values).
+     * The points of the known sensor whose ECU `DSLGRAD`/`DSLOFS` matches the open BIN within ~1 raw 16-bit count
+     * (native resolution: `0.015625` hPa/V for `DSLGRAD`, `0.0390625` hPa for `DSLOFS`), or `null` for another.
      */
-    fun matchingPill(
+    fun matchingPoints(
         gradPair: Pair<TableDefinition, Map3d>,
         ofsPair: Pair<TableDefinition, Map3d>,
         hack5120: Boolean
-    ): MapSensorPill? {
+    ): MapSensorPoints? {
         val curGrad = ecuDslgrad(gradPair)
         val curOfs = ecuDslofs(ofsPair)
         val gradTol = 0.015625 * 1.5
         val ofsTol = 0.0390625 * 1.5
-        return MapSensorPill.entries.firstOrNull { pill ->
-            val calc = calculate(pill.v1, pill.p1Hpa, pill.v2, pill.p2Hpa, hack5120)
-            abs(calc.ecuDslgradHpaPerV - curGrad) <= gradTol &&
-                abs(calc.ecuDslofsHpa - curOfs) <= ofsTol
+        val known = listOf(STOCK_FILE_POINTS) + PRESETS.map { MapSensorPoints(it.v1, it.p1Hpa, it.v2, it.p2Hpa) }
+        return known.firstOrNull {
+            val calc = calculate(it.v1, it.p1Hpa, it.v2, it.p2Hpa, hack5120)
+            abs(calc.ecuDslgradHpaPerV - curGrad) <= gradTol && abs(calc.ecuDslofsHpa - curOfs) <= ofsTol
         }
     }
 
@@ -226,10 +215,15 @@ object MapSensorWizard {
         gradDef: TableDefinition,
         ofsDef: TableDefinition
     ): Pair<Double, Double> {
-        val gradWriteVal = result.ecuDslgradHpaPerV * (if (is5120ScaledDslgrad(gradDef)) 2.0 else 1.0)
-        val ofsWriteVal = result.ecuDslofsHpa * (if (is5120ScaledDslofs(ofsDef)) 2.0 else 1.0)
-        return gradWriteVal to ofsWriteVal
+        return writeDslgrad(result, gradDef) to writeDslofs(result, ofsDef)
     }
+
+    /** [writeValuesForDefinitions] for one of the two, for a definition that lacks the other. */
+    fun writeDslgrad(result: MapSensorScalingResult, gradDef: TableDefinition): Double =
+        result.ecuDslgradHpaPerV * (if (is5120ScaledDslgrad(gradDef)) 2.0 else 1.0)
+
+    fun writeDslofs(result: MapSensorScalingResult, ofsDef: TableDefinition): Double =
+        result.ecuDslofsHpa * (if (is5120ScaledDslofs(ofsDef)) 2.0 else 1.0)
 
     /**
      * Resolve the standard (non-`1/2`) `DSLGRAD` and `DSLOFS` scalar definitions from [mapList].
