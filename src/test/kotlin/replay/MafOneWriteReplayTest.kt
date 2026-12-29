@@ -139,24 +139,26 @@ class MafOneWriteReplayTest : ReplayTestBase() {
         }
 
     @Test
-    fun `a typed value KFKHFM cannot store refuses the whole write`() = MafPublicCar.install().use { car ->
-        val stock = MafPublicCar.bin.readBytes()
-        MafPublicCar.import(car, MafPublicCar.log(File(car.root, "pull.csv"), curveRuns(1.1)))
+    fun `a typed value KFKHFM cannot store refuses the whole write`() {
+        MafPublicCar.install().use { car ->
+            val stock = MafPublicCar.bin.readBytes()
+            MafPublicCar.import(car, MafPublicCar.log(File(car.root, "pull.csv"), curveRuns(1.1)))
 
-        MafPublicCar.Page(car).use { page ->
-            page.readPickedLogs()
-            val state = page.await("the proposal is made") { it.proposal.kfkhfm != null && !it.calculating && !it.readingLogs }
-            val shown = checkNotNull(state.shownKfkhfm)
-            val typed = domain.math.map.Map3d(shown).also { it.zAxis[0][0] = 2.5 }
-            page.vm.editKfkhfm(typed)
+            MafPublicCar.Page(car).use { page ->
+                page.readPickedLogs()
+                val state = page.await("the proposal is made") { it.proposal.kfkhfm != null && !it.calculating && !it.readingLogs }
+                val shown = checkNotNull(state.shownKfkhfm)
+                val typed = domain.math.map.Map3d(shown).also { it.zAxis[0][0] = 2.5 }
+                page.vm.editKfkhfm(typed)
 
-            val outcome = assertIs<BinWriteOutcome.Error>(page.vm.write())
+                val outcome = assertIs<BinWriteOutcome.Error>(page.vm.write())
 
-            assertTrue("KFKHFM" in outcome.message, outcome.message)
+                assertTrue("KFKHFM" in outcome.message, outcome.message)
+            }
+
+            assertContentEquals(stock, car.fixture.store.revisionBin(car.id, 0).readBytes())
+            MafPublicCar.draft(car)?.let { assertContentEquals(stock, it.readBytes()) }
         }
-
-        assertContentEquals(stock, car.fixture.store.revisionBin(car.id, 0).readBytes())
-        MafPublicCar.draft(car)?.let { assertContentEquals(stock, it.readBytes()) }
     }
 
     @Test
