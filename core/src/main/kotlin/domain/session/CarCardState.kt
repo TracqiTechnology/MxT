@@ -45,9 +45,11 @@ data class CarCardMetadata private constructor(
     companion object {
         fun read(car: Car, draft: DraftState, logs: CarLogListing): CarCardMetadata {
             val latest = car.latestRevision?.number
+            // A log that could not be read is a log all the same: its revision does not wait for one.
+            val notRead = logs.unread + logs.unreadable
             val waiting = latest?.takeIf { revision ->
                 draft == DraftState.None && logs.byRevision[revision].isNullOrEmpty() &&
-                    logs.unread.none { it.parentFile?.parentFile?.name == "R$revision" }
+                    notRead.none { it.parentFile?.parentFile?.name == "R$revision" }
             }
             val known = logs.byRevision.values.flatten()
             val files = buildList {
@@ -56,7 +58,7 @@ data class CarCardMetadata private constructor(
                 val sources = car.definitions
                 listOfNotNull(sources.xdf, sources.kp, sources.a2l, sources.winOlsCsv).mapTo(this, ::File)
                 addAll(known.map { it.file })
-                addAll(logs.unread)
+                addAll(notRead)
             }.associate { it.absolutePath to FileStamp(it.length(), it.lastModified()) }
             return CarCardMetadata(draft, waiting, files, known.associate { it.id to it.revision })
         }
