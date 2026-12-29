@@ -359,44 +359,64 @@ class FuelingInjectorsLayoutTest {
     }
 
     @Test
-    fun `bundled WinOLS CSV TVUB refuses a 14 V fill on its misread voltage axis`(@TempDir dir: File) {
+    fun `bundled WinOLS CSV TVUB fills every breakpoint from the 14 V input`(@TempDir dir: File) {
         val bin = File("example/me7/bin/8D0907551M-0002.bin").copyTo(File(dir, "stock.bin"))
         val csv = File("example/me7/kp/8D0907551M-20190711.csv").copyTo(File(dir, "551M.csv"))
         TestCarFixture.unconfined(File(dir, "store")).use { fixture ->
-            val opened = fixture.openCar(EcuPlatform.ME7, bin, winOlsCsv = csv, openDraft = true)
-            val draft = checkNotNull(opened.draft).binFile
-            val before = draft.readBytes()
+            fixture.openCar(EcuPlatform.ME7, bin, winOlsCsv = csv, openDraft = true)
             runDesktopComposeUiTest(width = 1100, height = 800) {
                 setContent { fixture.ProvideKoin { MxTTheme(darkTheme = false) { FuelingScreen() } } }
                 onNodeWithTag("fueling-tab-tvub").performClick()
                 val input = onNodeWithTag("fueling-tvub-input")
-                val initial = input.fetchSemanticsNode().config[SemanticsProperties.EditableText].text
+                // The stock words 300 and 264 at 12.0384 and 14.08 V interpolate to 0.708 ms at 14 V.
+                assertEquals("0.708", input.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
                 input.performTextReplacement("0.700")
-                onNode(hasText("Write TVUB to Rev. 1") and hasClickAction()).assertIsNotEnabled().performClick()
-                onNodeWithTag("write-target-reason").assertTextEquals("TVUB needs a valid voltage axis.")
-                onNodeWithTag("write-confirm-yes").assertDoesNotExist()
-                assertContentEquals(before, draft.readBytes())
-                assertEquals("", initial)
+                // 0x14EE9 holds 100, 143, 171, 200, 254 as bytes. At 0.0704 V/count these give
+                // 7.04, 10.0672, 12.0384, 14.08 and 17.8816 V. Divide 0.700 × 14 by each voltage.
+                for ((column, expected) in listOf("1.392", "0.973", "0.814", "0.696", "0.548").withIndex()) {
+                    tvubCell("calculated", expected, column).assertExists()
+                }
+                onNode(hasText("Write TVUB to Rev. 1") and hasClickAction()).assertIsEnabled()
+                onNodeWithTag("write-target-reason").assertDoesNotExist()
+            }
+        }
+    }
+
+    @Test
+    fun `TVUB refuses a 14 V fill if its axis is not rising or stops below 14 V`(@TempDir dir: File) {
+        val csv = File("example/me7/kp/8D0907551M-20190711.csv").copyTo(File(dir, "551M.csv"))
+        val stock = File("example/me7/bin/8D0907551M-0002.bin").readBytes()
+        val invalidAxes = mapOf(
+            "not-rising" to byteArrayOf(100, 120, 110, 127, 240.toByte()),
+            "below-14v" to byteArrayOf(100, 110, 120, 125, 127),
+        )
+        for ((scenario, axis) in invalidAxes) {
+            val bin = File(dir, "$scenario.bin").apply {
+                writeBytes(stock.copyOf().also { axis.copyInto(it, destinationOffset = 0x14EE9) })
+            }
+            TestCarFixture.unconfined(File(dir, "$scenario-store")).use { fixture ->
+                val opened = fixture.openCar(EcuPlatform.ME7, bin, winOlsCsv = csv, openDraft = true)
+                val draft = checkNotNull(opened.draft).binFile
+                val before = draft.readBytes()
+                runDesktopComposeUiTest(width = 1100, height = 800) {
+                    setContent { fixture.ProvideKoin { MxTTheme(darkTheme = false) { FuelingScreen() } } }
+                    onNodeWithTag("fueling-tab-tvub").performClick()
+                    val input = onNodeWithTag("fueling-tvub-input")
+                    assertEquals("", input.fetchSemanticsNode().config[SemanticsProperties.EditableText].text, scenario)
+                    input.performTextReplacement("0.700")
+                    onNode(hasText("Write TVUB to Rev. 1") and hasClickAction()).assertIsNotEnabled().performClick()
+                    onNodeWithTag("write-target-reason").assertTextEquals("TVUB needs a valid voltage axis.")
+                    onNodeWithTag("write-confirm-yes").assertDoesNotExist()
+                    assertContentEquals(before, draft.readBytes(), scenario)
+                }
             }
         }
     }
 
     @Test
     fun `WinOLS CSV TVUB distinguishes values less than a hundredth of a millisecond apart`(@TempDir dir: File) {
-        val axisAddress = 0x14EC0
-        val bin = File(dir, "stock.bin").apply {
-            val image = File("example/me7/bin/8D0907551M-0002.bin").readBytes()
-            // This CSV-only fixture has matching 16-bit X and Z storage. The voltage counts
-            // are the same five counts as the XDF fixture's 8-bit axis at 0x14EE9.
-            for ((i, count) in listOf(100, 143, 171, 200, 254).withIndex()) {
-                image[axisAddress + i * 2] = count.toByte()
-                image[axisAddress + i * 2 + 1] = 0
-            }
-            writeBytes(image)
-        }
-        val export = File("example/me7/kp/8D0907551M-20190711.csv").readLines()
-        val tvub = export.single { it.startsWith("\"TVUB\",") }.replace("0x14ee9", "0x14ec0")
-        val csv = File(dir, "551M.csv").apply { writeText(export.first() + "\n" + tvub + "\n") }
+        val bin = File("example/me7/bin/8D0907551M-0002.bin").copyTo(File(dir, "stock.bin"))
+        val csv = File("example/me7/kp/8D0907551M-20190711.csv").copyTo(File(dir, "551M.csv"))
         TestCarFixture.unconfined(File(dir, "store")).use { fixture ->
             fixture.openCar(EcuPlatform.ME7, bin, winOlsCsv = csv, openDraft = true)
             runDesktopComposeUiTest(width = 1100, height = 800) {
@@ -409,8 +429,8 @@ class FuelingInjectorsLayoutTest {
         }
     }
 
-    private fun androidx.compose.ui.test.SkikoComposeUiTest.tvubCell(table: String, shown: String) =
-        onNode(hasTestTag("tvub-$table-cell-0-3") and hasAnyDescendant(hasText(shown)), useUnmergedTree = true)
+    private fun androidx.compose.ui.test.SkikoComposeUiTest.tvubCell(table: String, shown: String, column: Int = 3) =
+        onNode(hasTestTag("tvub-$table-cell-0-$column") and hasAnyDescendant(hasText(shown)), useUnmergedTree = true)
 
     @Test
     fun `TVUB validates unentered text and writes a valid open cell`(@TempDir dir: File) {
