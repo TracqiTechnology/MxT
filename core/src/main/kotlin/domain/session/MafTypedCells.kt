@@ -3,6 +3,8 @@ package domain.session
 import data.parser.xdf.TableDefinition
 import data.project.draft.Draft
 import domain.math.map.Map3d
+import domain.model.maf.MafCorrection
+import domain.model.mlhfm.MlhfmFitter
 import domain.model.openloopfueling.align.LogPairKey
 import domain.port.ClosedLoopFilterSettings
 import domain.port.OpenLoopFilterSettings
@@ -31,25 +33,39 @@ data class MafProposalSource(
 /** A cell typed over a proposal and written, with the value the map took. */
 data class MafTypedCell(val address: Int, val row: Int, val column: Int, val stored: Double)
 
-data class MafTypedRecord(val source: MafProposalSource, val cells: List<MafTypedCell>)
+/** A polynomial fit asked for on the page. Without one the logs' own curve is proposed. */
+data class MafFit(val degree: Int, val monotone: Boolean, val mlofsKgH: Double) {
+    /** Throws an [IllegalArgumentException] where the curve cannot be fitted. */
+    fun of(correction: MafCorrection): MafCorrection = correction.copy(
+        fitMlhfm = MlhfmFitter.fitMlhfm(correction.correctedMlhfm, degree, enforceMonotone = monotone, mlofsKgH = mlofsKgH)
+    )
+}
+
+data class MafTypedRecord(val source: MafProposalSource, val cells: List<MafTypedCell>, val fit: MafFit? = null)
 
 /**
- * The cells typed over the MAF page's proposal and written, for as long as the car is open. The page and its status
- * dot both ask here, so neither offers the calculation over what was typed. It is not saved: after a restart the
- * calculation is offered again.
+ * The cells typed over the MAF page's proposal and the fit of its curve, once written, for as long as the car is open.
+ * The page and its status dot both ask here, so neither offers the plain calculation over what was written. It is not
+ * saved: after a restart the calculation is offered again.
  */
 class MafTypedCells {
     private val _record = MutableStateFlow<MafTypedRecord?>(null)
     val record: StateFlow<MafTypedRecord?> = _record.asStateFlow()
 
-    /** [cells] were typed and written into a proposal from [source]; those written earlier from it stay. */
-    fun written(source: MafProposalSource, cells: List<MafTypedCell>) {
-        if (cells.isEmpty()) return
+    /**
+     * A proposal from [source] was written with [fit], null for the logs' own curve, and with [cells] typed over it;
+     * cells written earlier from the same source stay.
+     */
+    fun written(source: MafProposalSource, cells: List<MafTypedCell>, fit: MafFit?) {
+        val before = _record.value?.takeIf { it.source == source }
+        if (cells.isEmpty() && fit == before?.fit) return
         val places = cells.mapTo(HashSet()) { Triple(it.address, it.row, it.column) }
-        val earlier = _record.value?.takeIf { it.source == source }?.cells.orEmpty()
-            .filterNot { Triple(it.address, it.row, it.column) in places }
-        _record.value = MafTypedRecord(source, earlier + cells)
+        val earlier = before?.cells.orEmpty().filterNot { Triple(it.address, it.row, it.column) in places }
+        _record.value = MafTypedRecord(source, earlier + cells, fit)
     }
+
+    /** The fit written last from [source]; null when it was the logs' own curve, or nothing was written from it. */
+    fun fit(source: MafProposalSource?): MafFit? = _record.value?.takeIf { it.source == source }?.fit
 
     /**
      * [proposed] with the typed cells of [definition] left as [file] has them, for as long as the proposal comes from
