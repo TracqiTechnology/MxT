@@ -958,7 +958,7 @@ class SimulatorRealWorkflowFixesTest {
     }
 
     @Test
-    fun `MED9 closed-loop PID uses isolated parallel-per-1000 step at 20ms without MED17 or ME7 scaling leakage`() {
+    fun `MED9 closed-loop PID scales gains in pct per 100 hPa at 50ms reference cycle per A2L`() {
         // Direct BoschPidLaws.normalizePidGain boundary checks (negative -> default, NaN -> default, > maxGain -> maxGain)
         assertEquals(4.5, BoschPidLaws.normalizePidGain(-5.0, default = 4.5, maxGain = 60.0), 1e-6, "Negative gain must fall back to default")
         assertEquals(4.5, BoschPidLaws.normalizePidGain(Double.NaN, default = 4.5, maxGain = 60.0), 1e-6, "NaN gain must fall back to default")
@@ -973,18 +973,28 @@ class SimulatorRealWorkflowFixesTest {
             kfldrq1 = Map3d(ldes, rpms, Array(rpms.size) { arrayOf(0.5, 0.5, 0.5) }),
             kfldrq2 = Map3d(ldes, rpms, Array(rpms.size) { arrayOf(0.4, 0.4, 0.4) })
         )
-        val step = med9Mod.simulator.computeClosedLoopPidStep(
+        // MED9 A2L (D915A_N43J050.A2L): KFLDRQ0/1/2 use rel_uw_b3276p75 (%/100 hPa) and TLDIAN/TLDIAPN step at 50 ms.
+        // At dt=50 ms (T0=50 ms): P = 0.8 * 100 / 100 = 0.8, I = 0.5 * 80 / 100 = 0.4, D = 0.4 * 20 / 100 = 0.08.
+        val step50 = med9Mod.simulator.computeClosedLoopPidStep(
+            pidMode = PidSimulator.PidMode.DYNAMIC, timeSec = 0.05, dtSec = 0.05,
+            rpm = 4500.0, lde = 100.0, prevLde = 80.0, dynamicThreshold = 50.0,
+            calibration = smallMed9, physics = med9Mod.physics
+        )
+        assertEquals(0.8, step50.ldptv, 1e-5, "MED9 Q0=0.8 %/100 hPa must produce 0.8% at 100 hPa error")
+        assertEquals(0.4, step50.deltaLditv, 1e-5, "MED9 Q1=0.5 %/100 hPa must integrate 0.4% per 50 ms step")
+        assertEquals(0.08, step50.ldrdtv, 1e-5, "MED9 Q2=0.4 %/100 hPa must produce 0.08% derivative per 50 ms step")
+
+        // At dt=20 ms with T0=50 ms: I scales by 20/50 = 0.4 -> 0.16, D scales by 50/20 = 2.5 -> 0.20.
+        val step20 = med9Mod.simulator.computeClosedLoopPidStep(
             pidMode = PidSimulator.PidMode.DYNAMIC, timeSec = 0.02, dtSec = 0.02,
             rpm = 4500.0, lde = 100.0, prevLde = 80.0, dynamicThreshold = 50.0,
             calibration = smallMed9, physics = med9Mod.physics
         )
-        // parallelPer1000Step at T0=20ms without <1.0 scaling or MED17 ×10:
-        // P = 0.8 * 100 / 1000 = 0.08, I = 0.5 * 80 * (20/20) / 1000 = 0.04, D = 0.4 * (100-80) * (20/20) / 1000 = 0.008
-        assertEquals(0.08, step.ldptv, 1e-5, "MED9 Q0=0.8 must not be 100x- or 10x-scaled")
-        assertEquals(0.04, step.deltaLditv, 1e-5, "MED9 Q1=0.5 must integrate at T0=20ms without scaling leakage")
-        assertEquals(0.008, step.ldrdtv, 1e-5, "MED9 Q2=0.4 must compute exact parallel/1000 derivative at T0=20ms")
+        assertEquals(0.8, step20.ldptv, 1e-5, "P term is independent of dt")
+        assertEquals(0.16, step20.deltaLditv, 1e-5, "I term scales by dt/50ms (20/50)")
+        assertEquals(0.20, step20.ldrdtv, 1e-5, "D term scales by 50ms/dt (50/20)")
 
-        // High-gain & q2 > 0.6*q0 isolation: MED9 allows up to maxGain=200 (above ME7 60/40/60) and uses /1000.0 (not ME7 velocity-form /100.0)
+        // High-gain & q2 > 0.6*q0 isolation: MED9 allows up to maxGain=200 %/100 hPa and uses parallel form (never subtracts Q2 from Q0).
         val highGainMed9 = EcuCalibrationSnapshot(
             label = "MED9-High", platform = EcuPlatform.MED9,
             kfldrq0 = Map3d(ldes, rpms, Array(rpms.size) { arrayOf(150.0, 150.0, 150.0) }),
@@ -992,13 +1002,13 @@ class SimulatorRealWorkflowFixesTest {
             kfldrq2 = Map3d(ldes, rpms, Array(rpms.size) { arrayOf(120.0, 120.0, 120.0) })
         )
         val highStep = med9Mod.simulator.computeClosedLoopPidStep(
-            pidMode = PidSimulator.PidMode.DYNAMIC, timeSec = 0.02, dtSec = 0.02,
+            pidMode = PidSimulator.PidMode.DYNAMIC, timeSec = 0.05, dtSec = 0.05,
             rpm = 4500.0, lde = 100.0, prevLde = 80.0, dynamicThreshold = 50.0,
             calibration = highGainMed9, physics = med9Mod.physics
         )
-        assertEquals(15.0, highStep.ldptv, 1e-4, "MED9 Q0=150 must stay unsaturated above ME7 60 cap")
-        assertEquals(6.4, highStep.deltaLditv, 1e-4, "MED9 Q1=80 must stay unsaturated above ME7 40 cap")
-        assertEquals(2.4, highStep.ldrdtv, 1e-4, "MED9 Q2=120 (>0.6*Q0) must use parallel/1000 (2.4%), not ME7 velocity-form /100 (24.0%)")
+        assertEquals(150.0, highStep.ldptv, 1e-4, "MED9 Q0=150 %/100 hPa must stay unsaturated above ME7 60 cap")
+        assertEquals(64.0, highStep.deltaLditv, 1e-4, "MED9 Q1=80 %/100 hPa must stay unsaturated above ME7 40 cap")
+        assertEquals(24.0, highStep.ldrdtv, 1e-4, "MED9 Q2=120 (>0.6*Q0) must use parallel form (24.0%)")
 
         val clampedMed9 = EcuCalibrationSnapshot(
             label = "MED9-Clamp", platform = EcuPlatform.MED9,
@@ -1007,24 +1017,24 @@ class SimulatorRealWorkflowFixesTest {
             kfldrq2 = Map3d(ldes, rpms, Array(rpms.size) { arrayOf(250.0, 250.0, 250.0) })
         )
         val clampStep = med9Mod.simulator.computeClosedLoopPidStep(
-            pidMode = PidSimulator.PidMode.DYNAMIC, timeSec = 0.02, dtSec = 0.02,
+            pidMode = PidSimulator.PidMode.DYNAMIC, timeSec = 0.05, dtSec = 0.05,
             rpm = 4500.0, lde = 100.0, prevLde = 80.0, dynamicThreshold = 50.0,
             calibration = clampedMed9, physics = med9Mod.physics
         )
-        assertEquals(20.0, clampStep.ldptv, 1e-4, "MED9 Q0=250 must clamp to maxGain=200 (20.0%)")
-        assertEquals(16.0, clampStep.deltaLditv, 1e-4, "MED9 Q1=250 must clamp to maxGain=200 (16.0%)")
-        assertEquals(4.0, clampStep.ldrdtv, 1e-4, "MED9 Q2=250 must clamp to maxGain=200 (4.0%)")
+        assertEquals(200.0, clampStep.ldptv, 1e-4, "MED9 Q0=250 must clamp to maxGain=200 %/100 hPa (200.0%)")
+        assertEquals(160.0, clampStep.deltaLditv, 1e-4, "MED9 Q1=250 must clamp to maxGain=200 %/100 hPa (160.0%)")
+        assertEquals(40.0, clampStep.ldrdtv, 1e-4, "MED9 Q2=250 must clamp to maxGain=200 %/100 hPa (40.0%)")
 
         val defaultMed9 = EcuCalibrationSnapshot(label = "MED9-Defaults", platform = EcuPlatform.MED9)
         val defStep = med9Mod.simulator.computeClosedLoopPidStep(
-            pidMode = PidSimulator.PidMode.DYNAMIC, timeSec = 0.02, dtSec = 0.02,
+            pidMode = PidSimulator.PidMode.DYNAMIC, timeSec = 0.05, dtSec = 0.05,
             rpm = 4500.0, lde = 100.0, prevLde = 80.0, dynamicThreshold = 50.0,
             calibration = defaultMed9, physics = med9Mod.physics
         )
-        // MED9 defaults: Q0=40, Q1=15, Q2=6 -> P=4.0, I=1.2, D=0.12 (ME7 defaults would be 5.5/4.5/0.6)
-        assertEquals(4.0, defStep.ldptv, 1e-4, "MED9 null-map default Q0 must be 40.0 (4.0%)")
-        assertEquals(1.2, defStep.deltaLditv, 1e-4, "MED9 null-map default Q1 must be 15.0 (1.2%)")
-        assertEquals(0.12, defStep.ldrdtv, 1e-4, "MED9 null-map default Q2 must be 6.0 (0.12%)")
+        // MED9 defaults in %/100 hPa: Q0=4.0, Q1=1.5, Q2=0.6 -> P=4.0%, I=1.2%, D=0.12% at dt=50ms.
+        assertEquals(4.0, defStep.ldptv, 1e-4, "MED9 null-map default Q0 must be 4.0 %/100 hPa (4.0%)")
+        assertEquals(1.2, defStep.deltaLditv, 1e-4, "MED9 null-map default Q1 must be 1.5 %/100 hPa (1.2%)")
+        assertEquals(0.12, defStep.ldrdtv, 1e-4, "MED9 null-map default Q2 must be 0.6 %/100 hPa (0.12%)")
     }
 
     @Test

@@ -62,21 +62,24 @@ object Med9Module : EcuModule {
             calibration: EcuCalibrationSnapshot,
             physics: EcuPhysicsModel
         ): EcuPhysicsModel.PidStepResult {
-            val q0 = BoschPidLaws.normalizePidGain(calibration.pidGainAt(calibration.kfldrq0, rpm, lde), default = 40.0, maxGain = 200.0)
-            val q1 = BoschPidLaws.normalizePidGain(calibration.pidGainAt(calibration.kfldrq1, rpm, lde), default = 15.0, maxGain = 200.0)
-            val q2 = BoschPidLaws.normalizePidGain(calibration.pidGainAt(calibration.kfldrq2, rpm, lde), default = 6.0, maxGain = 200.0)
+            // Bosch MED9 A2L (D915A_N43J050.A2L): KFLDRQ0, KFLDRQ1, and KFLDRQ2 use rel_uw_b3276p75
+            // (%/100 hPa, 0.05/count), and LDRPID timers (TLDIAN/TLDIAPN) step at 50 ms (t50msxs_ub_b12p75).
+            // Scale native %/100 hPa gains by 10 into Med9PhysicsModel's /1000 parallel step at T0 = 50 ms.
+            val q0Native = BoschPidLaws.normalizePidGain(calibration.pidGainAt(calibration.kfldrq0, rpm, lde), default = 4.0, maxGain = 200.0)
+            val q1Native = BoschPidLaws.normalizePidGain(calibration.pidGainAt(calibration.kfldrq1, rpm, lde), default = 1.5, maxGain = 200.0)
+            val q2Native = BoschPidLaws.normalizePidGain(calibration.pidGainAt(calibration.kfldrq2, rpm, lde), default = 0.6, maxGain = 200.0)
             return physics.computePidStep(
                 mode = pidMode,
                 stepIndex = if (timeSec > 0.0) 1 else 0,
                 lde = lde,
                 previousLde = if (timeSec > 0.0) prevLde else lde,
-                q0 = q0,
-                q1 = q1,
-                q2 = q2,
-                ldrq0s = q0 * 0.35,
-                ldrq1st = q1 * 0.35,
+                q0 = q0Native * 10.0,
+                q1 = q1Native * 10.0,
+                q2 = q2Native * 10.0,
+                ldrq0s = q0Native * 3.5,
+                ldrq1st = q1Native * 3.5,
                 dtMs = dtSec * 1000.0,
-                referenceCycleMs = 20.0
+                referenceCycleMs = 50.0
             )
         }
     }
