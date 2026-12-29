@@ -100,6 +100,18 @@ class ThrottleHandoffTest {
     }
 
     @Test
+    fun `with a duty ceiling tip-ins above it shape neither map`() {
+        // Held at 0 % duty, every tip-in row (part plate) at 60 %.
+        val throttle = logs.getValue(Header.THROTTLE_PLATE_ANGLE_HEADER)
+        val boosted = logs + (Header.WASTEGATE_DUTY_CYCLE_HEADER to throttle.map { if (it > 80.0) 0.0 else 60.0 })
+        val maps = ThrottleHandoff.calculate(
+            table("KFVPDKSD", 0x140, 4), table("KFVPDKSE", 0x240, 4), boosted, 5.0, 0.5, missing, false, writer,
+        )
+        assertMap(maps.steady!!.map.zAxis.map { it.toList() }, maps.primary.map)
+        assertEquals("No tip-ins in these logs", maps.tipInRows!!.note)
+    }
+
+    @Test
     fun `without a steady map the picked one gets the dynamic calculation`() {
         val maps = calculate(0.5, steady = false)
         assertNull(maps.steady)

@@ -70,6 +70,16 @@ class Me7LogParser(
         const val NO_REQUEST = -1.0
 
         /**
+         * The KFVPDKSD request column also shows where each log begins in the joined columns: a file's first row holds
+         * its pssol_w below [NO_REQUEST]. [requestOf] reads the value back, also of any other row.
+         */
+        fun asFirstRequest(request: Double): Double = if (request < 0) NO_REQUEST else NO_REQUEST - 1.0 - request
+
+        fun isFirstRequest(stored: Double): Boolean = stored < NO_REQUEST
+
+        fun requestOf(stored: Double): Double = if (isFirstRequest(stored)) NO_REQUEST - 1.0 - stored else stored
+
+        /**
          * Short note for a load that other files fed (#307): names each skipped file and the configured
          * columns it lacks, or null when every file had all required columns.
          */
@@ -347,13 +357,14 @@ class Me7LogParser(
                                     val wgdc = if (wastegateDutyCycleIndex != -1 && wastegateDutyCycleIndex < record.size()) {
                                         parseLogDouble(record.get(wastegateDutyCycleIndex), currentDelimiter) ?: Double.NaN
                                     } else Double.NaN
-                                    // Optional, row-aligned pssol_w for the tip-ins: [NO_REQUEST] where the log has none, and
-                                    // on a file's first row, so the joined columns show where the next log begins.
-                                    val rows = map[Me7LogFileContract.Header.TIME_STAMP_COLUMN_HEADER]!!.size
-                                    val request = if (rows != firstRow && requestedPressureIndex != -1 && requestedPressureIndex < record.size()) {
+                                    // Optional, row-aligned pssol_w for the tip-ins: [NO_REQUEST] where the log has none. A
+                                    // file's first row is marked as one, see [asFirstRequest].
+                                    val logged = if (requestedPressureIndex != -1 && requestedPressureIndex < record.size()) {
                                         parseLogDouble(record.get(requestedPressureIndex), currentDelimiter)
                                             ?.takeIf { it.isFinite() && it >= 0 } ?: NO_REQUEST
                                     } else NO_REQUEST
+                                    val rows = map[Me7LogFileContract.Header.TIME_STAMP_COLUMN_HEADER]!!.size
+                                    val request = if (rows == firstRow) asFirstRequest(logged) else logged
 
                                     map[Me7LogFileContract.Header.TIME_STAMP_COLUMN_HEADER]!!.add(time)
                                     map[Me7LogFileContract.Header.RPM_COLUMN_HEADER]!!.add(rpm)

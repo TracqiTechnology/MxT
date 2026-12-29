@@ -117,6 +117,39 @@ class TipInsTest {
         assertEquals(0.2, TipIns.find(joined, 0.5).single().startTime, 1e-9)
     }
 
+    /** The crossing can lie between a log's first two samples, also where another log comes before it. */
+    @Test
+    fun `a tip-in that starts on a log's second sample is found`(@TempDir directory: Path) {
+        val early = csv(directory, "early.csv", tipIn { i -> if (i < 1) 900.0 else 2000.0 })
+        val before = csv(directory, "before.csv", List(10) { Row(it * 0.1, 900.0, 1000.0) })
+        fun found(vararg files: File) = TipIns.find(
+            Me7LogParser().parseLogFiles(Me7LogParser.LogType.KFVPDKSD, files.toList()) { _, _ -> }, 0.5,
+        ).single()
+
+        // Asked at 0.1 s, so read at 0.6 s: 1400 hPa over 1000 hPa.
+        val alone = found(early)
+        assertEquals(0.1, alone.startTime, 1e-9)
+        assertEquals(1.4, alone.ratio, 1e-9)
+        assertEquals(0.1, found(before, early).startTime, 1e-9)
+    }
+
+    /** "Base-spring only" leaves out the rows above its duty: a tip-in that reads one is not measured. */
+    @Test
+    fun `with a duty ceiling a tip-in that reads a row above it is thrown out`() {
+        // Asked at 0.2 s: the rows from 0.1 s to 0.7 s are read.
+        fun found(high: Int, duty: Double = 60.0, ceiling: Double? = 5.0) = TipIns.find(
+            log(tipIn()) + (Header.WASTEGATE_DUTY_CYCLE_HEADER to List(14) { if (it == high) duty else 0.0 }),
+            0.5, ceiling,
+        ).size
+
+        for (row in listOf(1, 2, 4, 7)) assertEquals(0, found(row), "row $row")
+        assertEquals(1, found(0), "before the request")
+        assertEquals(1, found(8), "after the window")
+        assertEquals(1, found(4, duty = 5.0), "at the ceiling")
+        assertEquals(1, found(4, duty = Double.NaN), "a duty that cannot be read")
+        assertEquals(1, found(4, ceiling = null))
+    }
+
     @Test
     fun `a log without the pssol_w column still loads, beside one that has it`(@TempDir directory: Path) {
         val without = directory.resolve("plain.csv").toFile().apply {

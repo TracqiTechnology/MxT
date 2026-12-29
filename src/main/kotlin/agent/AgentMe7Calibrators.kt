@@ -226,7 +226,11 @@ internal object AgentMe7Calibrators {
             ?: throw engine.mapNotFound(mapName)
         val (def, baseMap) = pair
         Kfvpdksd.layoutProblem(def)?.let { return errorObj(it, code = "invalid_layout") }
-        val pspvdkug = Kfvpdksd.readPspvdkug(engine.mapList)
+        // As on the page: where the definitions do not name PSPVDKUG, the value typed for the car (#293).
+        val definitionPspvdkug = Kfvpdksd.readPspvdkug(engine.mapList)
+        val pspvdkug = if (definitionPspvdkug is Kfvpdksd.Companion.Pspvdkug.Missing) {
+            Kfvpdksd.parseManualPspvdkug(engine.activeCar()?.setup?.settings?.kfvpdksd?.manualPspvdkug.orEmpty())
+        } else definitionPspvdkug
         if (pspvdkug is Kfvpdksd.Companion.Pspvdkug.Unreadable) {
             return errorObj(pspvdkug.reason, code = "unreadable_pspvdkug")
         }

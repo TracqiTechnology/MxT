@@ -19,23 +19,31 @@ data class TipIn(
 )
 
 /**
- * Finds tip-ins: pssol_w passing pvdks_w from below. Rows are read in file order and never across files: the
- * parser gives the first row of each file no pssol_w ([Me7LogParser.NO_REQUEST]), and a gap or a time that runs backwards ends the
- * search's window too.
+ * Finds tip-ins: pssol_w passing pvdks_w from below. Rows are read in file order and never across files (the parser
+ * marks each file's first row, [Me7LogParser.isFirstRequest]), and a gap or a time that runs backwards ends the
+ * search's window too. With a wastegate duty ceiling ("Base-spring only") a tip-in that reads a row above it is
+ * thrown out.
  */
 object TipIns {
 
-    fun find(log: Map<Header, List<Double>>, windowSeconds: Double): List<TipIn> {
+    fun find(log: Map<Header, List<Double>>, windowSeconds: Double, maxWgdcPercent: Double? = null): List<TipIn> {
         val time = log[Header.TIME_STAMP_COLUMN_HEADER].orEmpty()
         val rpm = log[Header.RPM_COLUMN_HEADER].orEmpty()
         val baro = log[Header.BAROMETRIC_PRESSURE_HEADER].orEmpty()
         val boost = log[Header.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER].orEmpty()
-        val request = log[Header.REQUESTED_PRESSURE_HEADER].orEmpty()
+        val stored = log[Header.REQUESTED_PRESSURE_HEADER].orEmpty()
+        val request = stored.map(Me7LogParser::requestOf)
+        val wgdc = log[Header.WASTEGATE_DUTY_CYCLE_HEADER].orEmpty()
         val n = minOf(time.size, rpm.size, baro.size, boost.size, request.size)
         if (n < 2) return emptyList()
         val scale = if (Hack5120Mode.detectHintFromBaro(baro) != null) 2.0 else 1.0
 
+        fun aboveDuty(i: Int): Boolean =
+            maxWgdcPercent != null && i < wgdc.size && wgdc[i].isFinite() && wgdc[i] > maxWgdcPercent
+
+        /** Sample [i] follows the one before it in the same log. */
         fun continuous(i: Int): Boolean {
+            if (Me7LogParser.isFirstRequest(stored[i])) return false
             val step = time[i] - time[i - 1]
             return step >= 0.0 && step < CalibrationDefaults.TIP_IN_MAX_SAMPLE_GAP_SECONDS
         }
@@ -63,12 +71,16 @@ object TipIns {
             val end = time[i] + windowSeconds
             var j = i
             var highest = request[i]
-            var thrownOut = false
+            var thrownOut = aboveDuty(i - 1) || aboveDuty(i)
             // Walk to the first sample at or after the window's end.
-            while (time[j] < end - TIME_EPSILON) {
+            while (!thrownOut && time[j] < end - TIME_EPSILON) {
                 j++
                 if (j >= n || !continuous(j) || request[j] < 0) {
                     j-- // The stretch ends here: the hold-back below never walks on into the next one.
+                    thrownOut = true
+                    break
+                }
+                if (aboveDuty(j)) {
                     thrownOut = true
                     break
                 }

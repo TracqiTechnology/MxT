@@ -313,6 +313,121 @@ class ThrottleHandoffStoreTest {
         }
     }
 
+    /** The steady map has no window: typing one recalculates the dynamic map only. */
+    @Test
+    fun `a typed steady cell stays while the window is typed`(@TempDir directory: Path) {
+        open(directory.toFile(), openDraft = true).use { fixture ->
+            val draft = assertNotNull(fixture.drafts.draftOf(fixture.draftCar())).binFile
+            val vm = fixture.vm("handoff-typed-window")
+            vm.load()
+            val suggested = vm.uiState.value.steadyMap!!
+            vm.editSteadyMap(suggested.zAxis.map { it.copyOf() }.toTypedArray().also { it[5][11] = 95.0 }.asMap(suggested))
+            val dynamic = vm.uiState.value.outputMap!!
+            vm.editCalculatedMap(dynamic.zAxis.map { it.copyOf() }.toTypedArray().also { it[5][11] = 96.0 }.asMap(dynamic))
+
+            // An emptied field moves no window, so both typed cells stay.
+            vm.updateWindow("")
+            assertEquals(95.0, vm.uiState.value.steadyMap!!.zAxis[5][11])
+            assertEquals(96.0, vm.uiState.value.outputMap!!.zAxis[5][11])
+
+            vm.updateWindow("2.5")
+            assertEquals(95.0, vm.uiState.value.steadyMap!!.zAxis[5][11])
+            assertTrue(vm.uiState.value.isSteadyEdited)
+            // The dynamic map is calculated anew for the new window.
+            assertTrue(!vm.uiState.value.isOutputEdited)
+
+            assertEquals(BinWriteOutcome.Success, vm.write())
+            assertEquals(31116, rows(draft, KFVPDKSE)[5][11])
+            vm.close()
+        }
+    }
+
+    /**
+     * A third map on the ratio axis is resampled by the write, so the band names it. Here WDKPMXN, a sloped curve of
+     * 12 bytes at 0x10AC5, is given that axis in a copy of the definition.
+     */
+    @Test
+    fun `the band names every map the write changes`(@TempDir directory: Path) {
+        val xdf = directory.resolve("shared.xdf").toFile()
+        val source = XDF.readText(Charsets.ISO_8859_1)
+        val axis = source.indexOf("<title>WDKPMXN</title>").also { assertTrue(it > 0) }
+        val from = source.indexOf("<EMBEDDEDDATA", axis)
+        val to = source.indexOf("/>", from)
+        assertTrue("0x10AB9" in source.substring(from, to), source.substring(from, to))
+        val equation = source.indexOf("<MATH equation=\"", to)
+        val equationEnd = source.indexOf('"', equation + "<MATH equation=\"".length)
+        xdf.writeText(
+            source.substring(0, from) +
+                """<EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x12B42" mmedelementsizebits="16" mmedmajorstridebits="16" """ +
+                source.substring(to, equation) + """<MATH equation="0.000061 * X""" + source.substring(equationEnd),
+            Charsets.ISO_8859_1,
+        )
+        val fixture = TestCarFixture(root = directory.resolve("store").toFile(), dispatchers = dispatchers(), deleteRootOnClose = false)
+        fixture.openCar(EcuPlatform.ME7, bin = BIN, xdf = xdf, openDraft = true)
+        fixture.selectMaps()
+        fixture.use {
+            val draft = assertNotNull(it.drafts.draftOf(it.draftCar())).binFile
+            val before = draft.readBytes()
+            val vm = it.vm("handoff-third-map")
+            vm.load()
+            assertEquals(listOf("KFVPDKSD", "KFVPDKSE", "WDKPMXN"), vm.uiState.value.changedMaps)
+            assertEquals(BinWriteOutcome.Success, vm.write())
+
+            val after = draft.readBytes()
+            val curve = 0x10AC5 until 0x10AC5 + 12
+            assertTrue(curve.any { i -> before[i] != after[i] }, "WDKPMXN was not resampled")
+            val written = listOf(curve, X_AXIS until X_AXIS + 24, KFVPDKSD until KFVPDKSD + 288, KFVPDKSE until KFVPDKSE + 288)
+            val elsewhere = SweepOracles.nonChecksumChangedOffsets(before, after).filter { i -> written.none { i in it } }
+            assertEquals(emptyList(), elsewhere.take(20))
+            vm.close()
+        }
+    }
+
+    /** These definitions do not name PSPVDKUG: the one typed for the car limits the agent as it does the page (#293). */
+    @Test
+    fun `the agent keeps both lowest rows below the car's typed PSPVDKUG`(@TempDir directory: Path) {
+        val root = directory.toFile()
+        val car = open(root).use { fixture ->
+            fixture.settings.saveManualPspvdkug("0.88")
+            assertNotNull(fixture.openCar)
+        }
+        MxTAgentEngine(root).use { engine ->
+            fun call(tool: String, args: JsonObjectBuilder.() -> Unit): JsonObject =
+                engine.callTool(tool, buildJsonObject(args)).also { assertTrue(it["ok"]!!.jsonPrimitive.boolean, "$tool: $it") }
+            call("mxt_project") { put("action", "open_car"); put("car_name", car.name) }
+            val draft = File(call("mxt_project") { put("action", "create_draft") }["draft_bin"]!!.jsonPrimitive.content)
+            call("mxt_logs") { put("action", "load"); putJsonArray("paths") { LOGS.forEach { add(it.absolutePath) } } }
+            call("mxt_calibrate_me7") { put("calculator", "kfvpdksd"); put("apply_to_draft", true) }
+
+            // 0.88 is 28836 counts, and a throttled cell stays one below.
+            for (address in listOf(KFVPDKSD, KFVPDKSE)) {
+                assertEquals(List(12) { 28835 }, rows(draft, address)[0], "map at 0x${address.toString(16)}")
+            }
+        }
+    }
+
+    @Test
+    fun `the agent refuses a typed PSPVDKUG that is no pressure ratio below 1`(@TempDir directory: Path) {
+        val root = directory.toFile()
+        val car = open(root).use { fixture ->
+            fixture.settings.saveManualPspvdkug("1.2")
+            assertNotNull(fixture.openCar)
+        }
+        MxTAgentEngine(root).use { engine ->
+            fun call(tool: String, args: JsonObjectBuilder.() -> Unit): JsonObject =
+                engine.callTool(tool, buildJsonObject(args))
+            call("mxt_project") { put("action", "open_car"); put("car_name", car.name) }
+            val draft = File(call("mxt_project") { put("action", "create_draft") }["draft_bin"]!!.jsonPrimitive.content)
+            val before = draft.readBytes()
+            call("mxt_logs") { put("action", "load"); putJsonArray("paths") { LOGS.forEach { add(it.absolutePath) } } }
+            val refused = call("mxt_calibrate_me7") { put("calculator", "kfvpdksd"); put("apply_to_draft", true) }
+
+            assertEquals(false, refused["ok"]!!.jsonPrimitive.boolean, "$refused")
+            assertTrue("PSPVDKUG" in refused.toString(), "$refused")
+            assertContentEquals(before, draft.readBytes())
+        }
+    }
+
     @Test
     fun `the agent writes each map to its own table and keeps its window`(@TempDir directory: Path) {
         val root = directory.toFile()

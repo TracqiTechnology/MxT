@@ -195,6 +195,79 @@ class KfvpdksdScreenTest {
         }
     }
 
+    /**
+     * Held at 0 % duty, 1.5 / 1.7 / 1.8 at 2000 / 4000 / 6000 rpm; two tip-ins at 2000 rpm with 60 % duty have 1.25
+     * within 0.5 s. "Base-spring only" leaves their rows out of the dynamic map and of the "Within" line.
+     */
+    @Test
+    fun `base-spring only keeps tip-ins with duty out of the dynamic map and its line`(@TempDir tmp: Path) {
+        val bin = tmp.resolve("me7.bin").toFile().apply { writeBytes(ByteArray(1024)) }
+        val dynamic = makeDef("KFVPDKSD", 0x140)
+        val steady = makeDef("KFVPDKSE", 0x240)
+        val tables = listOf(dynamic to makeMap(), steady to makeMap())
+        val cal = FakeCalibrationRepository(
+            CalibrationState(tables = tables, tableDefinitions = listOf(dynamic, steady), binFile = bin, mapSource = bin)
+        ).apply { assignSlot(CalibrationMapSlot.KFVPDKSD, dynamic to makeMap()) }
+        val writer = FakeBinWriteGateway(WriteTarget.ToDraft(Draft("c1", 1, 0, bin, Instant.EPOCH)))
+
+        // Each row: time, rpm, plate, pssol_w, pvdks_w, ldtvm.
+        val rows = mutableListOf<List<Double>>()
+        fun held(at: Double, rpm: Double, boost: Double) = rows.add(listOf(at, rpm, 99.0, boost, boost, 0.0))
+        fun tipIn(at: Double) {
+            rows.add(listOf(at, 2000.0, 50.0, 900.0, 1000.0, 60.0))
+            repeat(8) { i -> rows.add(listOf(at + 0.1 * (i + 1), 2000.0, 50.0, 2500.0, 1000.0 + minOf(i, 5) * 50.0, 60.0)) }
+        }
+        held(0.0, 2000.0, 1500.0)
+        held(10.0, 4000.0, 1700.0)
+        held(20.0, 6000.0, 1800.0)
+        tipIn(30.0)
+        tipIn(40.0)
+        val logged = mapOf(
+            Header.TIME_STAMP_COLUMN_HEADER to rows.map { it[0] },
+            Header.RPM_COLUMN_HEADER to rows.map { it[1] },
+            Header.THROTTLE_PLATE_ANGLE_HEADER to rows.map { it[2] },
+            Header.REQUESTED_PRESSURE_HEADER to rows.map { it[3] },
+            Header.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER to rows.map { it[4] },
+            Header.WASTEGATE_DUTY_CYCLE_HEADER to rows.map { it[5] },
+            Header.BAROMETRIC_PRESSURE_HEADER to rows.map { 1000.0 },
+        )
+        val logs = FakeLogSessionRepository().apply { nextKfvpdksdOutcome = KfvpdksdLogOutcome.Loaded(logged) }
+        val koinApp = MxTKoin.createApplication(
+            listOf(fakeMxTModule(TestDispatcherProvider(Dispatchers.Unconfined), cal, writer, logsFactory = { logs }))
+        )
+        val ctx = CarContext.forPlatform(EcuPlatform.ME7)
+        val (scope, _) = MxTKoin.openCarScope(koinApp.koin, ctx, "kfvpdksd-duty")
+        try {
+            val vm = scope.get<KfvpdksdViewModel> { parametersOf(ctx) }
+            vm.loadLogFiles(listOf(File("duty.csv")), "Rev. 0")
+            runSkikoComposeUiTest(size = Size(1100f, 800f)) {
+                setContent {
+                    MxTTheme(darkTheme = false) {
+                        CompositionLocalProvider(LocalMxTKoin provides koinApp.koin) {
+                            KfvpdksdScreen(vm)
+                        }
+                    }
+                }
+                waitForIdle()
+                // 2000 rpm: 1500 hPa is held, 1250 hPa (250 hPa of boost) is there within the window.
+                val holds = vm.uiState.value.boostChartPoints.first().second
+                assertEquals(holds / 2, vm.uiState.value.withinChartPoints.first().second, 1e-9)
+                onNodeWithText("No tip-ins in these logs").assertDoesNotExist()
+
+                onNodeWithTag("kfvpdksd-filter-wgdc").performClick()
+                waitForIdle()
+                val state = vm.uiState.value
+                assertEquals(state.boostChartPoints, state.withinChartPoints)
+                assertEquals(state.steadyMap!!.zAxis.map { it.toList() }, state.outputMap!!.zAxis.map { it.toList() })
+                onNodeWithText("No tip-ins in these logs").assertExists()
+            }
+            vm.close()
+        } finally {
+            scope.close()
+            koinApp.close()
+        }
+    }
+
     @Test
     fun `unconfigured map shows not in this definition and Open Setup navigates to Setup`(@TempDir tmp: Path) {
         val bin = tmp.resolve("me7.bin").toFile().apply { writeBytes(ByteArray(256)) }

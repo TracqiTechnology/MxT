@@ -165,6 +165,7 @@ class KfvpdksdViewModel(
     private var editedOutputMap: Map3d? = null
     private var editedSteadyMap: Map3d? = null
     private var lastAutoSignature: Int = 0
+    private var lastSteadySignature: Int = 0
 
     private val _uiState = MutableStateFlow(KfvpdksdUiState(mapLabel = mapLabel))
     val uiState: StateFlow<KfvpdksdUiState> = _uiState.asStateFlow()
@@ -233,7 +234,7 @@ class KfvpdksdViewModel(
     fun updateWindow(text: String) {
         sessionState.windowText = text
         parseWindow(text)?.let { sessionState.typedWindowSeconds = it }
-        dropEdits()
+        // Typed cells go only where the window changes their map's calculation (the steady map has none).
         rebuildState()
     }
 
@@ -533,11 +534,17 @@ class KfvpdksdViewModel(
         val autoOutputMap = maps?.primary?.map
         val autoSteadyMap = maps?.steady?.map
 
-        val autoSig = ((kfvpdksdPair?.first?.hashCode() ?: 0) * 31 + (autoOutputMap?.hashCode() ?: 0)) * 31 +
-            (autoSteadyMap?.hashCode() ?: 0)
+        // A map's typed cells are dropped when its own suggestion changes.
+        val definitionSig = kfvpdksdPair?.first?.hashCode() ?: 0
+        val autoSig = definitionSig * 31 + (autoOutputMap?.hashCode() ?: 0)
         if (autoSig != lastAutoSignature) {
             lastAutoSignature = autoSig
-            dropEdits()
+            editedOutputMap = null
+        }
+        val steadySig = (definitionSig * 31 + (siblingPair?.first?.hashCode() ?: 0)) * 31 + (autoSteadyMap?.hashCode() ?: 0)
+        if (steadySig != lastSteadySignature) {
+            lastSteadySignature = steadySig
+            editedSteadyMap = null
         }
 
         val effectiveOutputMap = editedOutputMap ?: autoOutputMap ?: inputKfvpdksd
@@ -548,16 +555,17 @@ class KfvpdksdViewModel(
         )
 
         // #294: catch any encoding/range/overlap refusal BEFORE the Write button (never clamping, W5)
-        val writerRefusalReason = if (maps != null && logProblem == null && changedPairs.isNotEmpty()) {
-            validateProposalBeforeWrite(cal.binFile, changedPairs, cal.tables)
+        val proposal = if (maps != null && logProblem == null && changedPairs.isNotEmpty()) {
+            checkProposal(cal.binFile, changedPairs, cal.tables)
         } else null
+        val writerRefusalReason = proposal?.refusal
 
         val boostChartPoints: List<Pair<Double, Double>>
         val withinChartPoints: List<Pair<Double, Double>>
         if (maxPressure != null && chartRpmAxis != null) {
             boostChartPoints = chartRpmAxis.indices.map { i -> Pair(chartRpmAxis[i], maxPressure[i] * PSI_PER_HPA) }
             withinChartPoints = if (hasWindow) {
-                val byRow = ThrottleHandoff.tipInsByRow(TipIns.find(log!!, window), chartRpmAxis)
+                val byRow = ThrottleHandoff.tipInsByRow(TipIns.find(log!!, window, activeMaxWgdc), chartRpmAxis)
                 val within = ThrottleHandoff.within(chartRpmAxis, byRow, TipIn::boost, maxPressure)
                 chartRpmAxis.indices.map { i -> Pair(chartRpmAxis[i], within[i] * PSI_PER_HPA) }
             } else emptyList()
@@ -632,7 +640,7 @@ class KfvpdksdViewModel(
                 },
                 cwldrplsNote = if (isDiagnosticRatioTable) null else ThrottleHandoff.cwldrplsNote(ThrottleHandoff.readCwldrpls(cal.tables)),
                 lowestRowNote = lowestRowCells.takeIf { it > 0 }?.let { "Lowest rpm row reaches PSPVDKUG: $it" },
-                changedMaps = changedPairs.map { it.first.tableName },
+                changedMaps = proposal?.changedMaps ?: changedPairs.map { it.first.tableName },
                 writesWindowOnly = windowOnly,
                 isPspvdkugMissingFromDefinition = isPspvdkugMissing && !isDiagnosticRatioTable,
                 manualPspvdkugText = sessionState.manualPspvdkugText,
@@ -656,11 +664,43 @@ class KfvpdksdViewModel(
     private fun formatWindow(seconds: Double): String =
         DecimalFormat("0.0#", DecimalFormatSymbols(Locale.ROOT)).format(seconds)
 
-    private fun validateProposalBeforeWrite(
+    /**
+     * Why [writes] would be refused, or else the maps the write changes: those of [writes] and every other map on an
+     * axis they move, which is resampled with them.
+     */
+    private class Proposal(val refusal: String?, val changedMaps: List<String>)
+
+    private fun checkProposal(
         binFile: File?,
         writes: List<Pair<TableDefinition, Map3d>>,
         tables: List<Pair<TableDefinition, Map3d>>,
-    ): String? {
+    ): Proposal {
+        val own = writes.map { it.first.tableName }
+        cellRefusal(binFile, writes)?.let { return Proposal(it, own) }
+        if (binFile == null || !binFile.isFile) return Proposal(null, own)
+        val names = own.joinToString(", ")
+        val batch = runCatching {
+            val plan = batchPlan(writes)
+            // The confirmation dialog shows why a guessed KP layout cannot be resampled.
+            val written = writes.mapTo(HashSet()) { it.first.zAxis.address }
+            if (SharedAxisWritePlanner.siblingPairs(plan.impacts, tables)
+                    .any { it.first.kpAddressNote && it.first.zAxis.address !in written }
+            ) return Proposal(null, own)
+            val batch = plan.buildBatch().also { session.binWriter.checkBatch(binFile, it) }
+            val current = tables + plan.familyMaps.map { it.definition to it.map }
+            batch.filter { (definition, proposed) ->
+                val before = current.firstOrNull { it.first == definition }?.second
+                before == null || changesStoredCells(session.binWriter, definition, before, proposed)
+            }.map { it.first.tableName }
+        }
+        return batch.fold(
+            onSuccess = { Proposal(null, it) },
+            onFailure = { Proposal(it.message.orEmpty().ifBlank { "Refusing to write '$names'." }, own) },
+        )
+    }
+
+    /** Why a cell or axis of [writes] cannot be stored. */
+    private fun cellRefusal(binFile: File?, writes: List<Pair<TableDefinition, Map3d>>): String? {
         val fmt = DecimalFormat("0.####", DecimalFormatSymbols(Locale.ROOT))
         for ((tableDef, proposedMap) in writes) {
             val zRange = session.binWriter.encodableRange(tableDef.zAxis)
@@ -690,18 +730,7 @@ class KfvpdksdViewModel(
                 }
             }
         }
-        if (binFile == null || !binFile.isFile) return null
-        val names = writes.joinToString(", ") { it.first.tableName }
-        val batch = runCatching {
-            val plan = batchPlan(writes)
-            // The confirmation dialog shows why a guessed KP layout cannot be resampled.
-            val written = writes.mapTo(HashSet()) { it.first.zAxis.address }
-            if (SharedAxisWritePlanner.siblingPairs(plan.impacts, tables)
-                    .any { it.first.kpAddressNote && it.first.zAxis.address !in written }
-            ) return null
-            plan.buildBatch().also { session.binWriter.checkBatch(binFile, it) }
-        }
-        return batch.exceptionOrNull()?.let { it.message.orEmpty().ifBlank { "Refusing to write '$names'." } }
+        return null
     }
 
     override fun close() {

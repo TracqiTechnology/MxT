@@ -190,7 +190,7 @@ object ThrottleHandoff {
         val primaryAxis = axisOf(primary)
         var tipInRows: TipInRows? = null
         val primaryRatios = if (primaryIsSteady) primaryHeld.ratios else {
-            val found = TipIns.find(log, windowSeconds)
+            val found = TipIns.find(log, windowSeconds, maxWgdcPercent)
             val byRow = tipInsByRow(found, primary.second.yAxis)
             tipInRows = TipInRows(measuredRows(byRow).size, primary.second.yAxis.size, found.size)
             within(primary.second.yAxis, byRow, TipIn::ratio, primaryHeld.ratios)
