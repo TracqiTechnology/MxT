@@ -562,7 +562,7 @@ class MxTMcpServer(
            - Hardware & fueling foundation: `map_5120` (if upgraded MAP), `krkte`, `mlhfm` (closed-loop + open-loop w/ wideband).
            - Torque/load structure: `kfmiop` (auto-resamples shared `KFZWOP`/`KFZWOP2`/`KFMDS`) → `kfmirl` (exact inverse of `KFMIOP`).
            - Ignition & knock safety: `kfzw` (respect 8-bit 191.25% load ceiling unless 16-bit KFZW XDF is used; apply `apply_knock_retard=true` when logs show retard).
-           - Throttle & boost control: `kfvpdksd` (verify 0% WGDC base-spring warning!), `wdkugdn`, `ldrpid` (`KFLDRL`/`KFLDIMX`), and `mxt_optimize`.
+           - Throttle & boost control: `kfvpdksd`, `wdkugdn`, `ldrpid` (`KFLDRL`/`KFLDIMX`), and `mxt_optimize`.
         4. Simulate before finishing: call `mxt_simulate(mode='plant')` to compare Base vs Draft in the 50 Hz closed-loop digital twin and inspect `mxt_project(action='diff_draft')`.
         5. Present the exact diff, simulation delta, and safety checks to the user before calling `finish_draft`.
     """.trimIndent()

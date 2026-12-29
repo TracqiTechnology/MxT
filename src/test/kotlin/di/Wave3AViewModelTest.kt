@@ -366,23 +366,16 @@ class Wave3AViewModelTest {
             )
         )
         try {
-            // ME7 path: generates suggestion, shows WGDC warning, writes KFVPDKSD + shared sibling KFVPDKSE
+            // ME7 path: boosted logs (65-80 % duty) generate a suggestion at once; writes KFVPDKSD + shared sibling KFVPDKSE
             val me7Ctx = CarContext.forPlatform(EcuPlatform.ME7)
             val (me7Scope, _) = MxTKoin.openCarScope(koinApp.koin, me7Ctx, "kfvpdksd-me7")
             val me7Vm = me7Scope.get<KfvpdksdViewModel> { parametersOf(me7Ctx) }
 
             me7Vm.loadLogFiles(listOf(File("wot.csv")), "Rev. 1")
             advanceUntilIdle()
-            // Boosted runs only (65-80 % duty): no table until the tuner takes these logs.
-            assertTrue(me7Vm.uiState.value.needsBaseBoostRun)
-            assertFalse(me7Vm.uiState.value.canWrite)
-            me7Vm.useTheseLogs()
-            advanceUntilIdle()
-
             assertTrue(me7Vm.uiState.value.hasResult)
             assertTrue(me7Vm.uiState.value.canWrite)
             assertTrue(me7Vm.uiState.value.hasWgdcChannel)
-            assertNotNull(me7Vm.uiState.value.wgdcWarning)
 
             me7Vm.requestWrite()
             val pending = assertNotNull(me7Vm.uiState.value.pendingWrite)

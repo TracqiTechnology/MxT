@@ -62,8 +62,6 @@ internal fun throttleHandoffProbe() = StepProbe(
             } finally {
                 reader.clearKfvpdksdLogs()
             } ?: return@StepProposal null
-            val wgdc = Kfvpdksd.analyzeWgdcSafety(log)
-            if (wgdc.hasWgdcChannel && wgdc.totalWotSamples > 0 && wgdc.lowWgdcWotSamples == 0) return@StepProposal null
             val ratios = Kfvpdksd.parseRatio(log, map.yAxis, null)
             val writer = inputs.session.binWriter
             val ceiling = definition.xAxis?.let(writer::encodableRange)?.endInclusive

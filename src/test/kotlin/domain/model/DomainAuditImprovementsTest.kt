@@ -271,16 +271,16 @@ class DomainAuditImprovementsTest {
     }
 
     @Test
-    fun `Kfvpdksd WGDC safety detector warns when log is not a wastegate-spring pull`() {
+    fun `Kfvpdksd WGDC report counts the duty on full-throttle rows`() {
         val log = mapOf(
             Me7LogFileContract.Header.THROTTLE_PLATE_ANGLE_HEADER to List(20) { 100.0 },
             Me7LogFileContract.Header.BAROMETRIC_PRESSURE_HEADER to List(20) { 1013.0 },
             Me7LogFileContract.Header.WASTEGATE_DUTY_CYCLE_HEADER to List(20) { 65.0 }
         )
         val safety = Kfvpdksd.analyzeWgdcSafety(log)
-        assertTrue(safety.isActiveBoostLog, "65% WGDC at WOT must warn that log is not a base-spring pull")
+        assertEquals(20, safety.totalWotSamples)
+        assertEquals(0, safety.lowWgdcWotSamples)
         assertEquals(65.0, safety.maxWgdcAtWot, 1e-6)
-        assertNotNull(safety.warningMessage)
     }
 
     @Test

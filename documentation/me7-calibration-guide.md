@@ -1204,7 +1204,7 @@ Required Logged Parameters:
 
 In MxT (**Throttle Handoff**):
 
-* Import a base-spring (`0 %` WGDC) WOT log into the revision. When the logs hold no full-throttle row at or below 5 % duty, the page shows **Needs the 0 % run** with **Open Boost Control**. **Use these logs** calculates from the boosted logs anyway and keeps the active-duty warning; picking other logs brings the prompt back.
+* Import full-throttle logs into the revision. Logs of any wastegate duty calculate at once. **Base-spring only (WGDC ≤ 5%)** leaves out the rows above 5 % duty; it is off unless you tick it.
 * Wait for MxT to finish the parse and calculations. **Boost Chart** plots the maximum boost reached at each RPM. An RPM the logs never reached at full throttle is a gap in the line and a blank cell, not 0 psi.
 * The **KFVPDKSD** pill (and **KFVPDKSE** pill when present) shows the file's original table beside the editable, paste-able calculated table with changed cells ringed. When `PSPVDKUG` is absent from the definition, enter a custom `PSPVDKUG` ratio (`0 < v < 1.0`) or leave it blank to keep the Funktionsrahmen `0.95` default. The value stays for the car until it is closed.
 * Any out-of-range ratio axis or unencodable cell value is refused in the pinned write band before the Write button. **Write KFVPDKSD to Rev. 1** writes the atomic batch (including shared-axis `KFVPDKSE`) into the draft.

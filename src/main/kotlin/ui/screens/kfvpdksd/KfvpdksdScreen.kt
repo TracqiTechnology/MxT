@@ -32,7 +32,6 @@ import androidx.compose.ui.unit.dp
 import di.rememberKfvpdksdViewModel
 import domain.math.map.Map3d
 import domain.port.BinWriteOutcome
-import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 import kotlinx.coroutines.delay
 import ui.components.BinWriteStatus
 import ui.components.ChartSeries
@@ -49,11 +48,7 @@ import ui.components.isWritable
 import ui.components.rememberWriteTarget
 import ui.components.tq.Kicker
 import ui.components.tq.Plate
-import ui.components.tq.PlateVariant
-import ui.components.tq.StatusDot
-import ui.components.tq.StatusKind
 import ui.components.tq.TqButtonSize
-import ui.components.tq.TqLink
 import ui.components.tq.TqOutlineButton
 import ui.components.tq.TqPillField
 import ui.components.tq.TqPrimaryButton
@@ -107,11 +102,7 @@ fun KfvpdksdScreen(viewModel: KfvpdksdViewModel? = null) {
         if (!state.kfvpdksdConfigured || logs.logs.isEmpty()) {
             vm.clearLogs()
         } else {
-            vm.loadLogFiles(
-                logs.files,
-                logs.label,
-                selection = logs.logs.joinToString("|") { it.id + ":" + it.sha256 },
-            )
+            vm.loadLogFiles(logs.files, logs.label)
         }
     }
 
@@ -180,10 +171,12 @@ fun KfvpdksdScreen(viewModel: KfvpdksdViewModel? = null) {
     }
 
     val bandTitle = if (siblingLabel != null) "$primaryLabel · $siblingLabel" else primaryLabel
-    // The empty state says what is missing; the band only adds a refusal that no log would lift (MED9).
+    // Without logs the page says so itself; the band only adds a refusal that no log would lift (MED9).
+    val noLogs = state.kfvpdksdConfigured && !state.isLoading && !state.hasLogs &&
+        (toolLogs == null || (toolLogs.logs.isEmpty() && !toolLogs.readingFiles))
     val bandReason = when {
         !state.kfvpdksdConfigured -> null
-        state.needsBaseBoostRun -> state.problem
+        noLogs -> state.problem
         else -> state.writeBlockedReason
     }
     // The band drops its options while it shows a refusal: "Select Map" then sits in the top bar.
@@ -324,35 +317,7 @@ fun KfvpdksdScreen(viewModel: KfvpdksdViewModel? = null) {
                 return@Column
             }
 
-            // ── Active WGDC warning & controls strip ──────────────────────
-            state.wgdcWarning?.let { warning ->
-                Plate(
-                    modifier = Modifier.fillMaxWidth().testTag("kfvpdksd-wgdc-warning"),
-                    variant = PlateVariant.Amber,
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        StatusDot(StatusKind.Warn)
-                        Text(
-                            text = warning,
-                            style = TqTheme.typography.bodySmall,
-                            color = tq.text,
-                            modifier = Modifier.weight(1f),
-                        )
-                        if (navState != null) {
-                            TqLink(
-                                text = "Open Boost Control",
-                                onClick = { navState.openStep(CalibrationStepId.BOOST_CONTROL) },
-                            )
-                        }
-                    }
-                }
-            }
-
+            // ── Controls strip ────────────────────────────────────────────
             if (state.hasWgdcChannel || state.isPspvdkugMissingFromDefinition || state.hasResult) {
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
@@ -414,39 +379,13 @@ fun KfvpdksdScreen(viewModel: KfvpdksdViewModel? = null) {
                 )
             }
 
-            // ── "Needs the 0 % run" empty state (prototype spec) ──────────
-            if (state.needsBaseBoostRun) {
-                Plate(
-                    modifier = Modifier.fillMaxWidth().testTag("kfvpdksd-needs-base-run"),
-                    contentPadding = PaddingValues(24.dp),
-                ) {
-                    Text(
-                        text = "Needs the 0 % run",
-                        style = TqTheme.typography.titleMedium,
-                        color = tq.text,
-                    )
-                    Spacer(Modifier.height(14.dp))
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        itemVerticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        TqPrimaryButton(
-                            text = "Open Boost Control",
-                            onClick = { navState?.openStep(CalibrationStepId.BOOST_CONTROL) },
-                            size = TqButtonSize.MEDIUM,
-                            modifier = Modifier.testTag("kfvpdksd-open-boost-control"),
-                        )
-                        if (state.canUseBoostedLogs) {
-                            TqOutlineButton(
-                                text = "Use these logs",
-                                onClick = vm::useTheseLogs,
-                                size = TqButtonSize.MEDIUM,
-                                modifier = Modifier.testTag("kfvpdksd-use-these-logs"),
-                            )
-                        }
-                    }
-                }
+            if (noLogs) {
+                Text(
+                    text = if (toolLogs?.available?.values?.any { it.isNotEmpty() } == true) "No logs selected" else "No logs yet",
+                    style = TqTheme.typography.bodyMedium,
+                    color = tq.text2,
+                    modifier = Modifier.testTag("kfvpdksd-no-logs"),
+                )
             }
 
             // ── Active pill content ───────────────────────────────────────

@@ -76,7 +76,6 @@ class ThrottleW10ReplayTest {
         const val WDK_QUESTION = "Are you sure you want to write WDKUGDN to the binary?"
         const val SD_QUESTION = "Are you sure you want to write KFVPDKSD to the binary?"
         const val NO_SUGGESTION = "No data"
-        const val NEEDS_BASE_RUN = "Needs the 0 % run"
     }
 
     @Volatile
@@ -391,7 +390,7 @@ class ThrottleW10ReplayTest {
                     // Nothing imported: the revision has no log, the screen says so, offers nothing to write.
                     awaitScreen("the empty tool") { toolLogsLabel() == "No logs yet" }
                     assertEquals("No logs yet", toolLogsLabel(), "a revision without logs")
-                    assertTrue(textExists(NEEDS_BASE_RUN), "empty state must show '$NEEDS_BASE_RUN'")
+                    assertTrue(exists("kfvpdksd-no-logs"), "the page says it has no logs")
                     onNodeWithText("Write KFVPDKSD to Rev. 1").assertDoesNotExist()
 
                     // A Zeitronix export is a log of the car that KFVPDKSD does not read: the screen names the file,
@@ -401,7 +400,7 @@ class ThrottleW10ReplayTest {
                         "Throttle Handoff reads ME7Logger CSV, MxT Logger CSV."
                     awaitScreen("the reason for the Zeitronix log") { toolLogsLabel() == notRead }
                     assertEquals(notRead, toolLogsLabel(), "why the Zeitronix log is not read")
-                    assertTrue(textExists(NEEDS_BASE_RUN), "empty state must show '$NEEDS_BASE_RUN'")
+                    assertTrue(exists("kfvpdksd-no-logs"), "the page says it has no logs")
                     onNodeWithText("Write KFVPDKSD to Rev. 1").assertDoesNotExist()
 
                     // Good logs afterwards: a suggestion appears.
@@ -606,11 +605,11 @@ class ThrottleW10ReplayTest {
         }
     }
 
-    // ── the 0 % run ───────────────────────────────────────────────────────
+    // ── wastegate duty ────────────────────────────────────────────────────
 
     /** 131032 has 777 full-throttle rows and none at or below 5 % duty; all 800 of 101420 are at 0 %. */
     @Test
-    fun `KFVPDKSD logs without a base-boost run need the 0 percent run until Use these logs is taken`() {
+    fun `KFVPDKSD logs of any wastegate duty calculate at once`() {
         onPlatform(EcuPlatform.ME7) {
             val pair = ThrottleW10.me7InScope.first { it.xdfPath == ThrottleW10.ME7_XDF }
             val boosted = File("example/me7/logs/me7/log_typical_20180722_131032.csv")
@@ -624,38 +623,23 @@ class ThrottleW10ReplayTest {
                     onNodeWithTag("kfvpdksd-pill-primary").performClick()
                     waitForIdle()
                     importOnTool(chooser, listOf(File(logs, boosted.name)))
-                    awaitScreen("the end of the boosted log's load") { exists("kfvpdksd-use-these-logs") }
-                    assertTrue(textExists(NEEDS_BASE_RUN), "no base-boost run in the boosted log")
-                    assertTrue(!exists("kfvpdksd-calculated-cell-11-11"), "nothing is calculated yet")
-                    assertTrue(!exists("kfvpdksd-wgdc-warning"), "the warning comes with the calculation")
-                    onNodeWithText("Write KFVPDKSD to Rev. 1").assertDoesNotExist()
-
-                    onNodeWithTag("kfvpdksd-use-these-logs").performClick()
                     awaitScreen("the table from the boosted log") { exists("kfvpdksd-calculated-cell-11-11") }
-                    assertEquals(1, textsContaining("Active WGDC detected at WOT").size, "today's active-duty warning")
-                    assertTrue(!textExists(NEEDS_BASE_RUN), "the empty state is gone")
+                    assertTrue(!exists("kfvpdksd-wgdc-warning"), "no active-duty warning")
+                    assertEquals(emptyList(), textsContaining("Active WGDC"), "no active-duty warning")
+                    assertTrue(!textExists("Needs the 0 % run"), "no 0 % run is asked for")
                     onNodeWithText("Write KFVPDKSD to Rev. 1").assertIsEnabled()
 
-                    // Leaving the page keeps the choice for the same logs.
-                    openStep(CalibrationStepId.ALPHA_N)
-                    openStep(CalibrationStepId.THROTTLE_HANDOFF)
-                    onNodeWithTag("kfvpdksd-pill-primary").performClick()
+                    // Base-spring only still leaves the boosted rows out, and then there is nothing to calculate from.
+                    onNodeWithTag("kfvpdksd-filter-wgdc").performClick()
                     waitForIdle()
-                    awaitScreen("the table again after leaving the page") { exists("kfvpdksd-calculated-cell-11-11") }
-                    assertTrue(!textExists(NEEDS_BASE_RUN), "the choice stays")
+                    awaitScreen("the refusal with every row left out") { textsContaining(NO_SUGGESTION).isNotEmpty() }
+                    assertTrue(!exists("kfvpdksd-calculated-cell-11-11"), "nothing is calculated")
+                    onNodeWithText("Write KFVPDKSD to Rev. 1").assertIsNotEnabled()
 
-                    // A log that is 0 % duty throughout calculates on its own, with no warning.
+                    // A log that is 0 % duty throughout calculates with the tick on.
                     importOnTool(chooser, listOf(File(logs, base.name)))
                     keepOnly(base.name)
-                    awaitScreen("the table from the 0 % log") {
-                        exists("kfvpdksd-calculated-cell-11-11") && !exists("kfvpdksd-wgdc-warning")
-                    }
-                    assertTrue(!textExists(NEEDS_BASE_RUN), "the 0 % run is there")
-
-                    // Picking the boosted log again is a new selection: the earlier choice does not carry over.
-                    keepOnly(boosted.name)
-                    awaitScreen("the empty state for the new selection") { exists("kfvpdksd-use-these-logs") }
-                    assertTrue(!exists("kfvpdksd-calculated-cell-11-11"), "nothing is calculated again")
+                    awaitScreen("the table from the 0 % log") { exists("kfvpdksd-calculated-cell-11-11") }
                 }
                 assertContentEquals(stock, s.bytes(), "nothing was written")
             }

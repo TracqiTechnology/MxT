@@ -154,25 +154,14 @@ data class Kfvpdksd(val kfvpdksd: Array<Array<Double>>) {
             else -> FR_THROTTLED_COUNTS
         }
 
-        /** Safety report checking whether KFVPDKSD logs were recorded at base-spring (0% WGDC) or active boost. */
+        /** The wastegate duty (ldtvm) on a log's full-throttle rows. */
         data class WgdcSafetyReport(
             val hasWgdcChannel: Boolean,
             val totalWotSamples: Int,
             val lowWgdcWotSamples: Int,
             val maxWgdcAtWot: Double,
             val avgWgdcAtWot: Double
-        ) {
-            val isActiveBoostLog: Boolean
-                get() = hasWgdcChannel && totalWotSamples > 0 && avgWgdcAtWot > 10.0
-
-            val warningMessage: String?
-                get() = if (isActiveBoostLog) {
-                    "Active WGDC detected at WOT (avg ${String.format(java.util.Locale.ROOT, "%.0f", avgWgdcAtWot)}%, " +
-                        "max ${String.format(java.util.Locale.ROOT, "%.0f", maxWgdcAtWot)}%). " +
-                        "Per Bosch FR LDRPLS, KFVPDKSD/KFVPDKSE must be calibrated from 0% WGDC (base wastegate spring / N75 unplugged) pulls — " +
-                        "using boosted pulls shifts the throttling boundary upward and causes torque intervention / surge."
-                } else null
-        }
+        )
 
         /** Inspect whether WOT rows in [log] carry active wastegate duty cycle (ldtvm). */
         fun analyzeWgdcSafety(

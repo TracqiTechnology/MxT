@@ -66,9 +66,8 @@ data class KfvpdksdUiState(
     val isOutputEdited: Boolean = false,
     val isPspvdkugMissingFromDefinition: Boolean = false,
     val manualPspvdkugText: String = "",
-    val needsBaseBoostRun: Boolean = false,
-    /** The empty state holds logs with no base-boost run, which the tuner may calculate from anyway. */
-    val canUseBoostedLogs: Boolean = false,
+    /** Logs were read, or were refused: without either the page says it has none. */
+    val hasLogs: Boolean = false,
     val isLoading: Boolean = false,
     val binReading: Boolean = false,
     val loadProgress: Float = 0f,
@@ -77,7 +76,6 @@ data class KfvpdksdUiState(
     val writeBlockedReason: String? = null,
     val note: String? = null,
     val fillNote: String? = null,
-    val wgdcWarning: String? = null,
     val hasWgdcChannel: Boolean = false,
     val filterBaseSpringWgdc: Boolean = false,
     val smoothRamp: Boolean = false,
@@ -93,12 +91,10 @@ data class KfvpdksdUiState(
 
 /**
  * Per-open-car choices on Throttle Handoff (`CarScopeOwner`-scoped), so leaving the page and coming
- * back keeps them: the hand-typed `PSPVDKUG` (#293) and "Use these logs" for [logSelection].
+ * back keeps them: the hand-typed `PSPVDKUG` (#293).
  */
 class KfvpdksdSessionState {
     var manualPspvdkugText: String = ""
-    var logSelection: String? = null
-    var useBoostedLogs: Boolean = false
 }
 
 /**
@@ -167,22 +163,12 @@ class KfvpdksdViewModel(
 
     fun setFilterBaseSpringWgdc(enabled: Boolean) {
         filterBaseSpringWgdc = enabled
-        // Base-spring only leaves boosted logs with no rows: that is the empty state again.
-        if (enabled) sessionState.useBoostedLogs = false
         editedOutputMap = null
         rebuildState()
     }
 
     fun setSmoothRamp(enabled: Boolean) {
         smoothRamp = enabled
-        editedOutputMap = null
-        rebuildState()
-    }
-
-    /** Calculates from logs that hold no base-boost run, with the active-duty warning. */
-    fun useTheseLogs() {
-        sessionState.useBoostedLogs = true
-        filterBaseSpringWgdc = false
         editedOutputMap = null
         rebuildState()
     }
@@ -227,8 +213,6 @@ class KfvpdksdViewModel(
         loadJob?.cancel()
         loadJob = null
         session.logs.clearKfvpdksdLogs()
-        sessionState.logSelection = null
-        sessionState.useBoostedLogs = false
         lastLog = null
         logProblem = null
         logFilePath = "No Directory Selected"
@@ -238,19 +222,13 @@ class KfvpdksdViewModel(
         rebuildState()
     }
 
-    /** [selection] names the logs picked: a different one starts again without "Use these logs". */
     fun loadLogFiles(
         files: List<File>,
         label: String,
         holder: String = "it",
-        selection: String = files.joinToString("|") { it.path },
     ) {
         val runId = loadGeneration.incrementAndGet()
         loadJob?.cancel()
-        if (selection != sessionState.logSelection) {
-            sessionState.logSelection = selection
-            sessionState.useBoostedLogs = false
-        }
         // Clear stale suggestion while the new log selection parses so the table and Write
         // button never reflect an earlier selection during background loading.
         lastLog = null
@@ -381,22 +359,10 @@ class KfvpdksdViewModel(
         val wgdcSafety = log?.let { Kfvpdksd.analyzeWgdcSafety(it) }
         val activeMaxWgdc = if (filterBaseSpringWgdc) 5.0 else null
 
-        val boostedRunsOnly = wgdcSafety != null &&
-            wgdcSafety.hasWgdcChannel &&
-            wgdcSafety.totalWotSamples > 0 &&
-            wgdcSafety.lowWgdcWotSamples == 0
-
-        // MED9's KFVPDKLD is refused whatever the logs hold, but its boost chart waits for the 0 % run too.
-        val needsBaseBoostRun = kfvpdksdPair != null &&
-            (baseLayoutProblem == null || isDiagnosticRatioTable) &&
-            missingAxis == null &&
-            !isLoading &&
-            ((log == null && logProblem == null) || (boostedRunsOnly && !sessionState.useBoostedLogs))
-
         val maxPressure: Array<Double>?
         val achievedRatio: Array<Double>?
         val unsampledRows: List<Int>
-        if (log != null && inputKfvpdksd != null && missingAxis == null && !needsBaseBoostRun) {
+        if (log != null && inputKfvpdksd != null && missingAxis == null) {
             val rpmAxis = inputKfvpdksd.yAxis
             maxPressure = Kfvpdksd.parsePressure(log, rpmAxis, activeMaxWgdc)
             achievedRatio = Kfvpdksd.parseRatio(log, rpmAxis, activeMaxWgdc)
@@ -491,12 +457,9 @@ class KfvpdksdViewModel(
                 "Using entered PSPVDKUG (stored ${Kfvpdksd.throttledCounts(effectivePspvdkug)})."
             else -> null
         }
-        val wgdcWarning = if (!filterBaseSpringWgdc && !needsBaseBoostRun) wgdcSafety?.warningMessage else null
-
         val writeBlockedReason = when {
             kfvpdksdPair == null -> "$mapLabel is not in this definition"
             problem != null -> problem
-            needsBaseBoostRun -> "Needs the 0 % run"
             !cal.binLoaded -> "Load a BIN file to write."
             isLoading -> "Loading logs..."
             kfvpdksdResult == null || effectiveOutputMap == null -> "No suggestion calculated."
@@ -524,8 +487,7 @@ class KfvpdksdViewModel(
                 isOutputEdited = isOutputEdited,
                 isPspvdkugMissingFromDefinition = isPspvdkugMissing && !isDiagnosticRatioTable,
                 manualPspvdkugText = sessionState.manualPspvdkugText,
-                needsBaseBoostRun = needsBaseBoostRun,
-                canUseBoostedLogs = needsBaseBoostRun && log != null,
+                hasLogs = log != null || logProblem != null,
                 isLoading = isLoading,
                 binReading = binReading,
                 loadProgress = loadProgress,
@@ -534,7 +496,6 @@ class KfvpdksdViewModel(
                 writeBlockedReason = writeBlockedReason,
                 note = note,
                 fillNote = fillNote,
-                wgdcWarning = wgdcWarning,
                 hasWgdcChannel = wgdcSafety?.hasWgdcChannel == true,
                 filterBaseSpringWgdc = filterBaseSpringWgdc,
                 smoothRamp = smoothRamp,

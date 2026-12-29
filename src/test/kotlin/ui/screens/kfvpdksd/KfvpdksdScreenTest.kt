@@ -50,7 +50,7 @@ import kotlin.test.assertTrue
 
 /**
  * Compose UI tests for Throttle Handoff ([KfvpdksdScreen]):
- * - `"Needs the 0 % run"` empty state -> `"Open Boost Control"` navigation
+ * - no logs -> "No logs yet"; logs of any wastegate duty calculate at once, with no prompt and no warning
  * - `"KFVPDKSD is not in this definition"` -> `"Open Setup"` navigation
  * - #293 manual `PSPVDKUG` input when absent from definitions
  * - #294 pre-button storable-range refusal in `WriteBand.reason` (never clamping)
@@ -85,7 +85,7 @@ class KfvpdksdScreenTest {
     )
 
     @Test
-    fun `empty logs state shows Needs the 0 percent run and Open Boost Control navigates to BOOST_CONTROL`(@TempDir tmp: Path) {
+    fun `no logs shows the ordinary no-logs state and offers nothing to write`(@TempDir tmp: Path) {
         val bin = tmp.resolve("me7.bin").toFile().apply { writeBytes(ByteArray(256)) }
         val def = makeDef("KFVPDKSD", 0x140)
         val map = makeMap()
@@ -100,27 +100,73 @@ class KfvpdksdScreenTest {
         val (scope, _) = MxTKoin.openCarScope(koinApp.koin, ctx, "kfvpdksd-empty")
         try {
             val vm = scope.get<KfvpdksdViewModel> { parametersOf(ctx) }
-            val nav = NavigationState(initialEcuPlatform = EcuPlatform.ME7, initialCustomerOpen = true, initialCarOpen = true)
-            nav.openStep(CalibrationStepId.THROTTLE_HANDOFF)
-
             runSkikoComposeUiTest(size = Size(1100f, 800f)) {
                 setContent {
                     MxTTheme(darkTheme = true) {
-                        CompositionLocalProvider(LocalMxTKoin provides koinApp.koin, LocalNavigationState provides nav) {
+                        CompositionLocalProvider(LocalMxTKoin provides koinApp.koin) {
                             KfvpdksdScreen(vm)
                         }
                     }
                 }
                 waitForIdle()
-                onNodeWithTag("kfvpdksd-needs-base-run").assertExists()
-                onNodeWithText("Needs the 0 % run").assertExists()
-                onNodeWithTag("kfvpdksd-open-boost-control").performClick()
+                onNodeWithTag("kfvpdksd-no-logs").assertExists()
+                onNodeWithText("No logs yet").assertExists()
+                onNodeWithText("Needs the 0 % run").assertDoesNotExist()
+                onNodeWithTag("kfvpdksd-needs-base-run").assertDoesNotExist()
+                assertEquals(false, vm.uiState.value.canWrite)
+            }
+            vm.close()
+        } finally {
+            scope.close()
+            koinApp.close()
+        }
+    }
+
+    /** Every full-throttle row is at 65 to 80 % duty: the logs calculate as any other. */
+    @Test
+    fun `logs with duty on every full-throttle row give a suggestion and an enabled write`(@TempDir tmp: Path) {
+        val bin = tmp.resolve("me7.bin").toFile().apply { writeBytes(ByteArray(512)) }
+        val def = makeDef("KFVPDKSD", 0x140)
+        val cal = FakeCalibrationRepository(
+            CalibrationState(tables = listOf(def to makeMap()), tableDefinitions = listOf(def), binFile = bin, mapSource = bin)
+        ).apply { assignSlot(CalibrationMapSlot.KFVPDKSD, def to makeMap()) }
+        val writer = FakeBinWriteGateway(WriteTarget.ToDraft(Draft("c1", 1, 0, bin, Instant.EPOCH)))
+        val boosted = mapOf(
+            Header.TIME_STAMP_COLUMN_HEADER to listOf(0.1, 0.2, 0.3),
+            Header.RPM_COLUMN_HEADER to listOf(2000.0, 4000.0, 6000.0),
+            Header.THROTTLE_PLATE_ANGLE_HEADER to listOf(99.0, 99.0, 99.0),
+            Header.BAROMETRIC_PRESSURE_HEADER to listOf(1000.0, 1000.0, 1000.0),
+            Header.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER to listOf(1500.0, 2100.0, 2000.0),
+            Header.WASTEGATE_DUTY_CYCLE_HEADER to listOf(65.0, 72.0, 80.0),
+        )
+        val logs = FakeLogSessionRepository().apply { nextKfvpdksdOutcome = KfvpdksdLogOutcome.Loaded(boosted) }
+        val koinApp = MxTKoin.createApplication(
+            listOf(fakeMxTModule(TestDispatcherProvider(Dispatchers.Unconfined), cal, writer, logsFactory = { logs }))
+        )
+        val ctx = CarContext.forPlatform(EcuPlatform.ME7)
+        val (scope, _) = MxTKoin.openCarScope(koinApp.koin, ctx, "kfvpdksd-boosted")
+        try {
+            val vm = scope.get<KfvpdksdViewModel> { parametersOf(ctx) }
+            vm.loadLogFiles(listOf(File("boosted.csv")), "Rev. 0")
+            runSkikoComposeUiTest(size = Size(1100f, 800f)) {
+                setContent {
+                    MxTTheme(darkTheme = false) {
+                        CompositionLocalProvider(LocalMxTKoin provides koinApp.koin) {
+                            KfvpdksdScreen(vm)
+                        }
+                    }
+                }
                 waitForIdle()
-                assertEquals(
-                    CalibrationStepId.BOOST_CONTROL,
-                    nav.stepOf(ecu.api.EcuWorkflowDescriptor.CalibrationGroupId.BOOST),
-                    "Open Boost Control button must navigate to BOOST_CONTROL"
-                )
+                onNode(hasText("Write KFVPDKSD to Rev. 1") and hasClickAction()).assertIsEnabled()
+                onNodeWithText("Needs the 0 % run").assertDoesNotExist()
+                onNodeWithTag("kfvpdksd-wgdc-warning").assertDoesNotExist()
+                onNodeWithTag("kfvpdksd-no-logs").assertDoesNotExist()
+
+                // Base-spring only still leaves these rows out, and then nothing is left to calculate from.
+                onNodeWithTag("kfvpdksd-filter-wgdc").performClick()
+                waitForIdle()
+                assertEquals(false, vm.uiState.value.hasResult)
+                onNode(hasText("Write KFVPDKSD to Rev. 1") and hasClickAction()).assertIsNotEnabled()
             }
             vm.close()
         } finally {
@@ -165,9 +211,8 @@ class KfvpdksdScreenTest {
         }
     }
 
-    /** The stock MED9 definition's KFVPDKLD is refused as a layout, which must not leave the chart blank. */
     @Test
-    fun `MED9 with no logs needs the 0 percent run although its KFVPDKLD is refused`(@TempDir tmp: Path) {
+    fun `MED9 with no logs says so and still states why its KFVPDKLD is refused`(@TempDir tmp: Path) {
         val bin = File("example/med9/MED9_STOCK.bin").copyTo(tmp.resolve("R1.bin").toFile())
         val defs = File("example/med9/1K090711S.xdf").inputStream().use { XdfParser.parseToList(it) }.second
         val tables = bin.inputStream().use { BinParser.parseToList(it, defs) }
@@ -183,27 +228,20 @@ class KfvpdksdScreenTest {
         val (scope, _) = MxTKoin.openCarScope(koinApp.koin, ctx, "kfvpdkld-no-logs")
         try {
             val vm = scope.get<KfvpdksdViewModel> { parametersOf(ctx) }
-            val nav = NavigationState(initialEcuPlatform = EcuPlatform.MED9, initialCustomerOpen = true, initialCarOpen = true)
-            nav.openStep(CalibrationStepId.THROTTLE_HANDOFF)
             runSkikoComposeUiTest(size = Size(1100f, 800f)) {
                 setContent {
                     MxTTheme(darkTheme = true) {
-                        CompositionLocalProvider(LocalMxTKoin provides koinApp.koin, LocalNavigationState provides nav) {
+                        CompositionLocalProvider(LocalMxTKoin provides koinApp.koin) {
                             KfvpdksdScreen(vm)
                         }
                     }
                 }
                 waitForIdle()
-                onNodeWithText("Needs the 0 % run").assertExists()
+                onNodeWithText("No logs yet").assertExists()
                 onNode(hasText("Write KFVPDKLD to Rev. 1") and hasClickAction()).assertIsNotEnabled()
                 val refusal = vm.uiState.value.problem.orEmpty()
                 assertTrue("not a KFVPDKSD layout" in refusal, refusal)
-                onNodeWithTag("kfvpdksd-open-boost-control").performClick()
-                waitForIdle()
-                assertEquals(
-                    CalibrationStepId.BOOST_CONTROL,
-                    nav.stepOf(ecu.api.EcuWorkflowDescriptor.CalibrationGroupId.BOOST),
-                )
+                onNodeWithTag("write-target-reason").assertExists()
             }
             vm.close()
         } finally {

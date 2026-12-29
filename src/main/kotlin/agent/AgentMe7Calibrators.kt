@@ -262,7 +262,6 @@ internal object AgentMe7Calibrators {
             put("map", def.tableName)
             put("rescaled_ratio_axis", doubleArrayJson(rescaledX, 3))
             put("unsampled_rpm_rows", JsonArray(unsampled.map { JsonPrimitive(baseMap.yAxis[it].toInt()) }))
-            put("active_boost_log_warning", wgdcSafety.warningMessage)
             put("avg_wgdc_at_wot_pct", num(wgdcSafety.avgWgdcAtWot, 1))
             writeRes?.let { put("write_result", it) }
         }
