@@ -12,8 +12,8 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.assertIsEnabled
-import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
@@ -215,7 +215,7 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
                 assertFalse(selected(CalibrationMapSlot.KFMIRL).kpAddressNote, "counted KFMIRL clears kpAddressNote")
                 assertTrue(exists("kfmirl-left-out"), "the page says why KFMIRL is not written")
                 waitForIdle()
-                pageWriteButton().assertIsNotEnabled()
+                onNode(pageWriteMatcher and isEnabled()).assertDoesNotExist()
                 assertEquals(
                     "KFMIRL stays as it is: MxT reads this KP's KFMIOP only by guessing its layout (the KP stores no counted " +
                         "record for it), so its axes can't be trusted, and the KFMIRL it would write is " +
@@ -240,7 +240,7 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
                 assertTrue(selected(CalibrationMapSlot.KFMIRL).kpAddressNote, "legacy-scanned KFMIRL carries kpAddressNote")
                 assertTrue(exists("kfmirl-left-out"), "the page says why KFMIRL is not written")
                 waitForIdle()
-                pageWriteButton().assertIsNotEnabled()
+                onNode(pageWriteMatcher and isEnabled()).assertDoesNotExist()
                 assertEquals(
                     "KFMIRL stays as it is: MxT reads this KP's KFMIRL only by guessing its layout (the KP stores no counted " +
                         "record for it), so its axes can't be trusted, and the KFMIRL it would write is " +

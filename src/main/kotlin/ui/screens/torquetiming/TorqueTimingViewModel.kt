@@ -1319,7 +1319,9 @@ class TorqueTimingViewModel(
         }
 
         val withMonitor = includeTorqueMonitor && !signalChain
-        val kfmiUmPreview = if (caps.hasTorqueMonitor && iopState.normalizedKfmiop != null && !iopState.isScalar && iopState.kfmiopPair != null) {
+        val kfmiUmPreview = if (caps.hasTorqueMonitor && iopState.normalizedKfmiop != null && !iopState.isScalar &&
+            iopState.kfmiopPair != null && !iopState.kfmiopPair.first.kpAddressNote
+        ) {
             val original = iopState.normalizedKfmiop
             val definition = iopState.kfmiopPair.first
             val iopInBatch = plannedBatch.firstOrNull { it.first.zAxis.address == definition.zAxis.address } ?: kfmiopWrite

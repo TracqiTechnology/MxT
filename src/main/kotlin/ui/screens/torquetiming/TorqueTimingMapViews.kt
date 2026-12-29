@@ -53,7 +53,8 @@ internal fun TorqueTimingMapContent(
         TorqueTimingPill.KFMIRL -> state.kfmiopState.kfmirl.pair == null
         TorqueTimingPill.KFZWOP -> !state.kfzwopState.kfzwopMapConfigured
         TorqueTimingPill.KFZWOP2 -> state.kfzwopState.switched == null
-        TorqueTimingPill.KFZW -> !state.kfzwState.kfzwMapConfigured && !state.kfzwState.useMultiSwitchMode
+        TorqueTimingPill.KFZW -> !state.kfzwState.kfzwMapConfigured &&
+            (!state.kfzwState.useMultiSwitchMode || state.kfzwState.switchMaps.none { it.second != null })
         TorqueTimingPill.KFZW2 -> state.kfzwState.switched == null
         TorqueTimingPill.KNOCK, TorqueTimingPill.TORQUE_MONITOR -> false
     }
@@ -219,10 +220,10 @@ private fun KfmirlPillContent(state: TorqueTimingUiState, vm: TorqueTimingViewMo
     TorqueMapTable(
         name = "${state.kfmirlLabel} · % load",
         original = irl.original,
-        map = irl.output,
+        map = irl.output ?: irl.original,
         tag = "kfmirl",
         edits = irl.edits,
-        onCommitted = { vm.kfmiop?.commitKfmirlCells(it) },
+        onCommitted = if (irl.output == null) null else ({ vm.kfmiop?.commitKfmirlCells(it) }),
         onReset = if (irl.edits != null) ({ vm.kfmiop?.resetKfmirlLoads() }) else null,
     )
 }
@@ -359,6 +360,7 @@ private fun TorqueMapTable(
     if (map != null) {
         MapTable(
             map = map,
+            editable = onEdited != null || onCommitted != null || onMapPasted != null,
             onMapChanged = onEdited,
             onCellsCommitted = onCommitted,
             onMapPasted = onMapPasted,

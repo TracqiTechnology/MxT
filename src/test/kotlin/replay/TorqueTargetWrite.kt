@@ -64,7 +64,8 @@ internal fun ComposeUiTest.confirmTorqueWrite(
         assertEquals(ceiling, load.values(after).flatten().last(), load.oneCount(after) * 1.01, "${map.name}: top load, KFMIOP's")
         assertKeepsValues(map, before, after, coveredOnly = true)
     }
-    for (map in resampled) assertKeepsValues(map, before, after, coveredOnly = false)
+    val ignitionLoad = table(CalibrationMapSlot.KFZW)?.otherAxis(before)?.address
+    for (map in resampled) assertKeepsValues(map, before, after, coveredOnly = false, ignitionLoad = ignitionLoad)
 
     val own = (named + resampled).flatMap { listOfNotNull(it.z.bytes, it.x?.bytes, it.y?.bytes) }
     val outside = SweepOracles.nonChecksumChangedOffsets(before, after).filter { o -> own.none { o in it } }
@@ -80,7 +81,7 @@ internal fun ComposeUiTest.confirmTorqueWrite(
  * [map] on its new breakpoints holds what it gave there before: a straight line between the old ones, its edge held past
  * them. With [coveredOnly], only where it had values before. A table without two breakpoint arrays says nothing.
  */
-private fun assertKeepsValues(map: RawXdf.Table, before: ByteArray, after: ByteArray, coveredOnly: Boolean) {
+private fun assertKeepsValues(map: RawXdf.Table, before: ByteArray, after: ByteArray, coveredOnly: Boolean, ignitionLoad: Int? = null) {
     val x = map.x?.takeIf { it.address != null } ?: return
     val y = map.y?.takeIf { it.address != null } ?: return
     val old = map.z.values(before)
@@ -91,16 +92,31 @@ private fun assertKeepsValues(map: RawXdf.Table, before: ByteArray, after: ByteA
     val yNew = y.values(after).flatten()
     if (old.size != yOld.size || old[0].size != xOld.size) return
     if (xOld.zipWithNext().any { (a, b) -> b <= a } || yOld.zipWithNext().any { (a, b) -> b <= a }) return
-    fun place(axis: List<Double>, v: Double): Pair<Int, Double> {
-        val held = v.coerceIn(axis.first(), axis.last())
+    val extendsLoadX = x.address == ignitionLoad
+    val extendsLoadY = y.address == ignitionLoad
+    val timing = Regex("grad\\s*kw|°\\s*(crk|kw)", RegexOption.IGNORE_CASE).containsMatchIn(map.z.units)
+    fun place(axis: List<Double>, v: Double, extend: Boolean): Pair<Int, Double> {
+        val held = if (extend) v.coerceAtLeast(axis.first()) else v.coerceIn(axis.first(), axis.last())
         val i = axis.indexOfLast { it <= held }.coerceIn(0, maxOf(axis.size - 2, 0))
         return i to if (axis.size == 1) 0.0 else (held - axis[i]) / (axis[i + 1] - axis[i])
     }
     fun at(px: Double, py: Double): Double {
-        val (c, u) = place(xOld, px)
-        val (r, v) = place(yOld, py)
-        fun row(i: Int) = old[i][c] * (1 - u) + old[i][minOf(c + 1, xOld.size - 1)] * u
-        return row(r) * (1 - v) + row(minOf(r + 1, yOld.size - 1)) * v
+        val (c, u) = place(xOld, px, extendsLoadX)
+        val (r, v) = place(yOld, py, extendsLoadY)
+        val nextC = minOf(c + 1, xOld.size - 1)
+        val nextR = minOf(r + 1, yOld.size - 1)
+        fun row(i: Int): Double {
+            val value = old[i][c] * (1 - u) + old[i][nextC] * u
+            return if (timing && u > 1) maxOf(value, minOf(-13.5, old[i].min())) else value
+        }
+        if (timing && v > 1) {
+            fun col(i: Int): Double {
+                val value = old[r][i] * (1 - v) + old[nextR][i] * v
+                return maxOf(value, minOf(-13.5, old.minOf { it[i] }))
+            }
+            return col(c) * (1 - u) + col(nextC) * u
+        }
+        return row(r) * (1 - v) + row(nextR) * v
     }
     val dx = x.oneCount(after)
     val dy = y.oneCount(after)

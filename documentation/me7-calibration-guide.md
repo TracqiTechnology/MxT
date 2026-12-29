@@ -903,7 +903,7 @@ Inverts the input for the output. That's it. It's a matrix inversion, not a pers
 
 If you modified KFMIRL/KFMIOP, you need to extend the KFZWOP axis to cover the new load range. KFZWOP defines the ignition advance at which the engine produces maximum torque (MBT) for each load/RPM point. If your load axis doesn't reach your actual operating range, the ECU is flying blind on timing.
 
-<img src="/documentation/images/kfzwop.png" alt="KFZWOP: the original map beside the one rescaled to the new load axis" width="800">
+<img src="/documentation/images/kfzwop.png" alt="KFZWOP optimal timing on the selected load and RPM breakpoints" width="800">
 
 #### Algorithm
 

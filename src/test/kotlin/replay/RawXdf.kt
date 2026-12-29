@@ -22,7 +22,7 @@ class RawXdf(file: File, extra: List<Table> = emptyList(), private val sixDecima
 
     data class Axis(
         val address: Int?, val bits: Int, val rows: Int, val cols: Int, val signed: Boolean, val lowFirst: Boolean,
-        val byColumn: Boolean, val equation: String, val link: Int?, val labels: List<Double>,
+        val byColumn: Boolean, val equation: String, val link: Int?, val labels: List<Double>, val units: String = "",
     ) {
         val bytes: IntRange? get() = address?.let { it until it + rows * cols * (bits / 8) }
 
@@ -183,6 +183,7 @@ class RawXdf(file: File, extra: List<Table> = emptyList(), private val sixDecima
             equation = e.children("MATH").firstOrNull()?.getAttribute("equation")?.let(::scale) ?: "X",
             link = e.children("embedinfo").firstOrNull { it.getAttribute("type") == "3" }?.getAttribute("linkobjid")?.let(::number),
             labels = e.children("LABEL").mapNotNull { it.getAttribute("value").trim().toDoubleOrNull() },
+            units = e.words("units").trim(),
         )
     }
 

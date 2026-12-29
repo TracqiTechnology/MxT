@@ -7,9 +7,9 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.assertIsEnabled
-import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -368,7 +368,7 @@ class BinSwitchReplayTest : ReplayTestBase() {
             fail("'${chosen.name}' is the chosen BIN, but the KFZW tab still shows the previous file's $cell: ${tagText(cell)}")
         }
         onNodeWithText("No map loaded").assertExists()
-        pageWriteButton().assertIsNotEnabled()
+        onNode(pageWriteMatcher and isEnabled()).assertDoesNotExist()
     }
 
     /** Waits for work on the app's background threads to reach the screen. */

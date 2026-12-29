@@ -188,8 +188,9 @@ abstract class ProjectReplayTest : ReplayTestBase() {
         val fixture = projectFixture ?: ReplayHarness.currentFixture()
         val (definition, parsed) = requireNotNull(fixture.findMap(domain.port.CalibrationMapSlot.KFMIRL))
         val image = fixture.controller.openBinFlow.value.readBytes()
-        val table = fixture.openCar?.definitions?.xdf?.let { RawXdf(File(it)) }
-            ?.tables?.firstOrNull { it.z.address == definition.zAxis.address }
+        val candidates = fixture.openCar?.definitions?.xdf?.let { RawXdf(File(it)) }?.tables.orEmpty()
+            .filter { it.z.address == definition.zAxis.address }
+        val table = candidates.firstOrNull { it.title == definition.tableName } ?: candidates.firstOrNull()
         val file = if (table == null) {
             val physics = ecu.registry.EcuModules.forPlatform(fixture.openCar!!.family).physics
             physics.normalizeKfmirl(parsed, definition).zAxis.map { it.toList() }

@@ -236,9 +236,7 @@ class GuidedStepsReplayTest {
             val group = requireNotNull(EcuModules.forPlatform(EcuPlatform.ME7).workflow.groupOf(TORQUE_TIMING))
             val rail = "rail-sub-${group.label}"
             val step = "step-$TORQUE_TIMING"
-            awaitScan()
-            onNodeWithTag(rail).assert(ready).performClick()
-            onNodeWithTag(step).assert(ready).performClick()
+            follow(TORQUE_TIMING, "KFMIOP")
             onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("2500")
             editCell("kfmiop-output-y_cell_0_15", "7000")
             write("torque-timing-write-band", hasTestTag("write-confirm-yes")) { bytes ->

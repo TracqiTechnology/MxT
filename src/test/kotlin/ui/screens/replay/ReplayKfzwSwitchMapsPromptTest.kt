@@ -139,15 +139,17 @@ class ReplayKfzwSwitchMapsPromptTest : Med17RealWiringTestBase() {
         // After the app's own re-parse the sibling reads the new breakpoints with
         // the oracle's resample of its stock values (within one raw step).
         val reparsed = awaitParsedMap(sibling) { it.xAxis.isNotEmpty() && kotlin.math.abs(it.xAxis.last() - 300.0) < 1e-9 }
-        val expected = support.SharedAxisResampleOracle.expectedResampledValues(
-            siblingStock.xAxis.toDoubleArray(),
-            Array(siblingStock.zAxis.size) { r -> siblingStock.zAxis[r].toDoubleArray() },
-            reparsed.xAxis.toDoubleArray(),
-            // A shared-axis sibling gets no -13.5 ignition floor and holds its edge
-            // values past the old range (#136: SharedAxisBatch.build).
-            floor = Double.NEGATIVE_INFINITY,
-            holdEdges = true
-        )
+        val stockAxis = siblingStock.xAxis.toDoubleArray()
+        val expected = siblingStock.zAxis.map { row ->
+            reparsed.xAxis.map { x ->
+                val extends = x > stockAxis.last()
+                support.SharedAxisResampleOracle.interpolateRow(
+                    stockAxis, row.toDoubleArray(), x,
+                    floor = if (extends) minOf(-13.5, row.min()) else Double.NEGATIVE_INFINITY,
+                    holdEdges = !extends,
+                )
+            }
+        }
         fun rawStep(axis: data.parser.xdf.AxisDefinition): Double {
             val range = data.writer.BinWriter.encodableRange(axis)!!
             return (range.endInclusive - range.start) / ((1L shl axis.sizeBits) - 1)

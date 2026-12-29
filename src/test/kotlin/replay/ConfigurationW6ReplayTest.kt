@@ -11,11 +11,11 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
-import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
@@ -646,7 +646,7 @@ class ConfigurationW6ReplayTest : ReplayTestBase() {
         }
         plan.refusal?.let {
             onNodeWithText(it).assertExists()
-            pageWriteButton().assertIsNotEnabled()
+            onNode(pageWriteMatcher and isEnabled()).assertDoesNotExist()
         }
         if (plan.nyet) assertNyetKfmirl(plan)
         if (plan.platform == EcuPlatform.MOTRONIC) assertMotronicMlhfm(opened.session)
@@ -680,7 +680,7 @@ class ConfigurationW6ReplayTest : ReplayTestBase() {
             assertEquals(ConfigurationW6.NYET_KFMIRL_Y0, tagText("kfmirl-calculated-y-0"), "KFMIRL y[0]")
         }
         onNodeWithText(ConfigurationW6.NO_KFMIOP).assertExists()
-        pageWriteButton().assertIsNotEnabled()
+        onNode(pageWriteMatcher and isEnabled()).assertDoesNotExist()
     }
 
     /** No Motronic screen shows MLHFM without logs, so its values are read from the map list the screens use. */

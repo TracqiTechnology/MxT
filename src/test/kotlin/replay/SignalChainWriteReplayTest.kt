@@ -44,7 +44,9 @@ import domain.port.CalibrationMapSlot
 import domain.model.me7.Me7Checksum
 import domain.model.me7.withMapSensorRange
 import domain.port.CarLogLibraryRepository.ToolLogChoice
+import domain.session.CarFlow
 import domain.session.CarFlowService
+import domain.session.FlowStop
 import domain.session.StepStatus
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.SIGNAL_CHAIN
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.TORQUE_TIMING
@@ -237,16 +239,16 @@ class SignalChainWriteReplayTest {
         library.setChoice(car.id, "ve-model", ToolLogChoice(default, ids))
     }
 
-    private fun signalChainStatus(open: ReplaySession, app: App): StepStatus = scanStatus(open, app, SIGNAL_CHAIN)
+    private fun signalChainStatus(open: ReplaySession, app: App): StepStatus = scan(open, app).status(SIGNAL_CHAIN)
 
-    private fun scanStatus(open: ReplaySession, app: App, step: ecu.api.EcuWorkflowDescriptor.CalibrationStepId): StepStatus {
+    private fun scan(open: ReplaySession, app: App): CarFlow {
         val fixture = open.fixture
         val (scope, _) = MxTKoin.openCarScope(fixture.koin, CarContext.forCar(checkNotNull(fixture.openCar)))
         return try {
             val scanner = scope.get<CarFlowService>()
             scanner.start()
             app.ui.waitUntil(timeoutMillis = 60_000) { scanner.state.value.settled }
-            scanner.state.value.status(step)
+            scanner.state.value
         } finally {
             scope.close()
         }
@@ -821,7 +823,8 @@ class SignalChainWriteReplayTest {
             app.openTorqueDirectly()
             val torquePage = app.torque.uiState.value
             assertTrue(!torquePage.kfmiopState.mapSensorPending, "Sensor range was written but still pending")
-            assertEquals(StepStatus.DONE, scanStatus(open, app, TORQUE_TIMING), "waiting maps: ${torquePage.batchSummary.labels}")
+            val flow = scan(open, app)
+            assertEquals(StepStatus.DONE, flow.stops[FlowStop(TORQUE_TIMING, "KFMIOP")], "Torque & Timing scan: ${flow.stops}")
             // 551M 6000-rpm KFMIRL row. The one eligible log row gives factor 1.1243973262490359.
             // In raw counts the inverse linearly interpolates the KFMIOP load axis between
             // the scaled torque words. For example torque 6554 lies between 4968 and 7369,
