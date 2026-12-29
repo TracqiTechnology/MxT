@@ -130,7 +130,7 @@ Copy [`documentation/skills/mxt-ecu-tuner/SKILL.md`](skills/mxt-ecu-tuner/SKILL.
 
 Beside the figures of `base`, `candidate` and `delta`, the answer has:
 
-- `map_changes`: every map the two BINs differ in, also those the simulator does not read, with `changed_cells`, `total_cells`, `axis_changed`, `max_signed_delta` and `mean_signed_delta`. `changed_maps_count` is its length.
+- `map_changes`: every map the two BINs differ in, also those the simulator does not read, with `unit`, `changed_cells`, `total_cells`, `axis_changed`, `max_signed_delta` and `mean_signed_delta`; a settings block, or a map with nothing to measure, has `map` only. `changed_maps_count` is its length.
 - `coverage.base` and `coverage.candidate`: the maps read from the BIN (`from_bin`), those a default stands in for (`defaulted`, with `default_value`) and those left out (`not_modelled`), each with the `figures` that rest on it.
 - `defaulted_figures`: the figures that rest on at least one default in either BIN (e.g. `LAMBDA`, `BOOST`).
 

@@ -379,7 +379,8 @@ class MxTAgentEngine(
     internal fun currentLogHeaderConfig(): LogHeaderConfig {
         val car = activeCar()
         val settings = car?.setup?.settings
-        val profile = car?.profileFrom(bundledProfiles, store.loadUserProfiles())
+        // A car with no profile recorded reads its logs under its own headers alone, as before.
+        val profile = car?.takeIf { it.profileName != null }?.profileFrom(bundledProfiles, store.loadUserProfiles())
         return LogHeaderConfig.fromMaps(
             me7Overrides = profile?.logHeaders.orEmpty() + settings?.logHeaders.orEmpty(),
             med17Overrides = profile?.med17LogHeaders.orEmpty() + settings?.med17LogHeaders.orEmpty(),

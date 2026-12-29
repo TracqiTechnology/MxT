@@ -21,6 +21,7 @@ import java.io.File
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /** `mxt_simulate` answers as the Simulate page does (#594, #620). Expected values are read off the files. */
@@ -41,15 +42,24 @@ class SimulateAsThePageAgentTest {
     private fun names(list: kotlinx.serialization.json.JsonElement) =
         list.jsonArray.map { it.jsonObject["name"]!!.jsonPrimitive.content }
 
+    private fun named(list: kotlinx.serialization.json.JsonElement, name: String): JsonObject =
+        assertNotNull(list.jsonArray.map { it.jsonObject }.singleOrNull { it["name"]!!.jsonPrimitive.content == name }, "$name in ${names(list)}")
+
     private fun strings(list: kotlinx.serialization.json.JsonElement) = list.jsonArray.map { it.jsonPrimitive.content }
 
     @Test
     fun `a changed map that the simulator does not read counts and is named`(@TempDir dir: File) {
         val xdf = copy(dir, XDF)
         val bin = copy(dir, BIN, "base.bin")
-        // NLLM, the desired idle speed: six 8-bit cells at 0x19A7C, 10 rpm per count.
+        // NLLM, the desired idle speed, at 0x19A7C, which the simulator does not read; and the second of the 16 cells
+        // of LDRXN_1_A at 0x1DCF4, which can be measured.
         val candidate = File(dir, "candidate.bin")
-        candidate.writeBytes(bin.readBytes().also { it[0x19A7C] = (it[0x19A7C] + 1).toByte() })
+        candidate.writeBytes(
+            bin.readBytes().also {
+                it[0x19A7C] = (it[0x19A7C] + 1).toByte()
+                it[0x1DCF6] = (it[0x1DCF6] + 1).toByte()
+            }
+        )
         MxTAgentEngine(File(dir, "store")).use { engine ->
             engine.call("mxt_load_ecu", "definition_path" to xdf.absolutePath, "bin_path" to bin.absolutePath)
             fun simulate() = engine.call(
@@ -57,13 +67,14 @@ class SimulateAsThePageAgentTest {
             )
 
             val answer = simulate()
-            assertEquals(1, answer["changed_maps_count"]!!.jsonPrimitive.int)
-            val change = answer["map_changes"]!!.jsonArray.single().jsonObject
-            assertEquals("NLLM", change["map"]!!.jsonPrimitive.content)
-            assertEquals(1, change["changed_cells"]!!.jsonPrimitive.int)
-            assertEquals(6, change["total_cells"]!!.jsonPrimitive.int)
-            assertEquals(10.0, change["max_signed_delta"]!!.jsonPrimitive.double, 1e-9)
-            assertFalse(change["axis_changed"]!!.jsonPrimitive.boolean)
+            assertEquals(2, answer["changed_maps_count"]!!.jsonPrimitive.int)
+            val changes = answer["map_changes"]!!.jsonArray.map { it.jsonObject }.associateBy { it["map"]!!.jsonPrimitive.content }
+            // A settings block is named as the page names it, with no counts.
+            assertEquals(setOf("map"), assertNotNull(changes["Idle speed: NLLM"], "$changes").keys)
+            val ldrxn = assertNotNull(changes["LDRXN_1_A"], "$changes")
+            assertEquals(1, ldrxn["changed_cells"]!!.jsonPrimitive.int)
+            assertEquals(16, ldrxn["total_cells"]!!.jsonPrimitive.int)
+            assertFalse(ldrxn["axis_changed"]!!.jsonPrimitive.boolean)
 
             // Written back on disk, with nothing told to the session: the next answer reads the file again.
             candidate.writeBytes(bin.readBytes())
@@ -76,10 +87,11 @@ class SimulateAsThePageAgentTest {
     fun `the answer says which maps came from the BIN and which figures rest on a default`(@TempDir dir: File) {
         val xdf = copy(dir, XDF)
         val bin = copy(dir, BIN)
-        val withoutInjectorConstant = File(dir, "no-krkte.xdf").apply {
-            writeText(
-                xdf.readText().replace(Regex("""<XDFCONSTANT\b(?:(?!</XDFCONSTANT>).)*?<title>KRKTE</title>.*?</XDFCONSTANT>""", RegexOption.DOT_MATCHES_ALL), "")
-            )
+        // KRKTE has no stand-in and KFURL has one.
+        val without = File(dir, "without.xdf").apply {
+            fun String.drop(element: String, title: String) =
+                replace(Regex("""<$element\b(?:(?!</$element>).)*?<title>$title</title>.*?</$element>""", RegexOption.DOT_MATCHES_ALL), "")
+            writeText(xdf.readText().drop("XDFCONSTANT", "KRKTE").drop("XDFTABLE", "KFURL"))
         }
         MxTAgentEngine(File(dir, "store")).use { engine ->
             fun coverage(definition: File): JsonObject {
@@ -87,24 +99,24 @@ class SimulateAsThePageAgentTest {
                 return engine.call("mxt_simulate")
             }
 
-            val whole = coverage(xdf)["coverage"]!!.jsonObject
+            val whole = assertNotNull(coverage(xdf)["coverage"], "no coverage in the answer").jsonObject
             for (side in listOf("base", "candidate")) {
-                val read = whole[side]!!.jsonObject["from_bin"]!!.jsonArray.map { it.jsonObject }
-                    .single { it["name"]!!.jsonPrimitive.content == "KRKTE" }
+                val read = named(whole[side]!!.jsonObject["from_bin"]!!, "KRKTE")
                 assertEquals("KRKTE", read["definition_name"]!!.jsonPrimitive.content)
                 assertEquals("0x1c2bc", read["address_hex"]!!.jsonPrimitive.content.lowercase())
                 assertTrue("KRKTE" !in names(whole[side]!!.jsonObject["defaulted"]!!))
             }
 
-            val answer = coverage(withoutInjectorConstant)
-            val base = answer["coverage"]!!.jsonObject["base"]!!.jsonObject
-            val defaulted = base["defaulted"]!!.jsonArray.map { it.jsonObject }
-                .single { it["name"]!!.jsonPrimitive.content == "KRKTE" }
+            val answer = coverage(without)
+            val base = assertNotNull(answer["coverage"], "no coverage in the answer").jsonObject["base"]!!.jsonObject
+            assertTrue("LAMBDA" in strings(named(base["not_modelled"]!!, "KRKTE")["figures"]!!))
+            val defaulted = named(base["defaulted"]!!, "KFURL")
             assertTrue(defaulted["default_value"]!!.jsonPrimitive.content.isNotBlank())
-            assertTrue("LAMBDA" in strings(defaulted["figures"]!!), "$defaulted")
+            assertTrue("LOAD" in strings(defaulted["figures"]!!), "$defaulted")
             assertTrue("KRKTE" !in names(base["from_bin"]!!))
-            assertTrue("LAMBDA" in strings(base["defaulted_figures"]!!))
-            assertTrue("LAMBDA" in strings(answer["defaulted_figures"]!!))
+            assertTrue("KFURL" !in names(base["from_bin"]!!))
+            assertTrue("LOAD" in strings(base["defaulted_figures"]!!))
+            assertTrue("LOAD" in strings(answer["defaulted_figures"]!!))
             assertEquals(base["defaulted"]!!.jsonArray.size, base["defaulted_count"]!!.jsonPrimitive.int)
             assertEquals(base["from_bin"]!!.jsonArray.size, base["from_bin_count"]!!.jsonPrimitive.int)
             assertEquals(base["not_modelled"]!!.jsonArray.size, base["not_modelled_count"]!!.jsonPrimitive.int)
@@ -188,7 +200,7 @@ class SimulateAsThePageAgentTest {
         }
     }
 
-    /** Two switch slots with other injector constants, and a drive logged in slot Ethanol 2. */
+    /** Two switch slots, a candidate that changes only the Ethanol 2 injector constant, and a drive logged in that slot. */
     @Test
     fun `a DS1 slot that is not named comes from the logs, and a named one overrides them`(@TempDir dir: File) {
         fun constant(title: String, address: Int) = """
@@ -209,6 +221,9 @@ class SimulateAsThePageAgentTest {
                 word(0x102, 800)
             })
         }
+        val candidate = File(dir, "candidate.bin").apply {
+            writeBytes(bin.readBytes().also { it[0x102] = 0x00; it[0x103] = 0x05 })
+        }
         val log = File(dir, "drive.csv").apply {
             writeText(
                 "DS1 firmware:1651-test,WUAZZZTEST0000002,VAG MED17_1_62,Modified,Last flash:test.bin\n" +
@@ -219,8 +234,8 @@ class SimulateAsThePageAgentTest {
         MxTAgentEngine(File(dir, "store")).use { engine ->
             engine.call("mxt_load_ecu", "definition_path" to xdf.absolutePath, "bin_path" to bin.absolutePath, "platform" to "MED17")
             engine.call("mxt_logs", "action" to "load", "path" to log.absolutePath)
-            fun stft(vararg args: Pair<String, Any>) =
-                engine.call("mxt_simulate", *args)["base"]!!.jsonObject["mean_stft_pct"]!!.jsonPrimitive.double
+            fun stft(vararg args: Pair<String, Any>) = engine.call("mxt_simulate", "candidate_bin" to candidate.absolutePath, *args)
+                .getValue("candidate").jsonObject.getValue("mean_stft_pct").jsonPrimitive.double
 
             val ethanol = stft("map_switch" to "Ethanol 2")
             val gasoline = stft("map_switch" to "Gasoline 0")

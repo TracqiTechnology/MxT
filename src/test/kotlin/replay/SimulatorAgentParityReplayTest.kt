@@ -47,7 +47,7 @@ class SimulatorAgentParityReplayTest : ReplayTestBase() {
         val store = ProjectStore(root)
         fun copy(path: String, name: String = File(path).name) = ReplayFixtures.file(path).copyTo(File(dir, "$displacement-$name"))
 
-        val bundled = ProfileCatalog.loadBundledProfiles().single { "MBox" in it.name && it.ecuPlatform == "ME7" }
+        val bundled = ProfileCatalog.loadBundledProfiles().single { it.name == "Audi B5 S4 2.7T — MBox" }
         val profile = bundled.copy(primaryFueling = bundled.primaryFueling.copy(displacement = displacement))
         store.saveUserProfile(profile)
         val stock = copy("example/me7/bin/8D0907551M-0002.bin")
@@ -82,8 +82,8 @@ class SimulatorAgentParityReplayTest : ReplayTestBase() {
         return Car3(root, car.id)
     }
 
-    /** What the Simulate page shows for [car] as it opens: its logs as the screen hands them over. */
-    private fun page(car: Car3): BinComparisonResult {
+    /** What the Simulate page shows for [car] as it opens: its logs as the screen hands them over, or with [logs] off none. */
+    private fun page(car: Car3, logs: Boolean = true): BinComparisonResult {
         val fixture = TestCarFixture(root = car.root, deleteRootOnClose = false)
         fixture.controller.openCar(car.id)
         val open = assertNotNull(fixture.openCar)
@@ -93,14 +93,16 @@ class SimulatorAgentParityReplayTest : ReplayTestBase() {
             awaitFlow(fixture.calibration.state, "the BIN's maps") { state -> state.tables.any { it.first.tableName == "KFMIRL" } }
             val library = scope.get<CarLogLibraryRepository>()
             library.listCar(open)
-            val logs = resolveToolLogs(open, LogTool.SIMULATOR, library)
+            val read = resolveToolLogs(open, LogTool.SIMULATOR, library)
             fun refs(list: List<data.logs.StoredLog>) = list.map { SimulationLogRef(it.id, it.sha256, it.revision, it.file, kind = it.facts.kind) }
             return scope.get<SimulatorViewModel> { parametersOf(context) }.use { page ->
                 page.onToolLogsChanged(
-                    SimulatorToolLogsInput(logs.reloads, logs.customised, refs(logs.logs), logs.sameEcuAvailable.mapValues { refs(it.value) })
+                    if (!logs) SimulatorToolLogsInput(read.reloads, customised = true, emptyList(), emptyMap())
+                    else SimulatorToolLogsInput(read.reloads, read.customised, refs(read.logs), read.sameEcuAvailable.mapValues { refs(it.value) })
                 )
-                val state = awaitFlow(page.uiState, "Simulate comparison") {
-                    it.errorMessage != null || (!it.isRunning && (it.comparison?.plant?.summary?.totalSamples ?: 0) > 0)
+                val state = awaitFlow(page.uiState, "Simulate comparison") { state ->
+                    val samples = state.comparison?.plant?.summary?.totalSamples
+                    state.errorMessage != null || (!state.isRunning && samples != null && (samples > 0) == logs)
                 }
                 assertNotNull(state.comparison, state.errorMessage)
             }
@@ -110,23 +112,17 @@ class SimulatorAgentParityReplayTest : ReplayTestBase() {
         }
     }
 
-    private fun agent(car: Car3): JsonObject = MxTAgentEngine(storeRoot = car.root).use { engine ->
+    private fun agent(car: Car3, logs: Boolean = true): JsonObject = MxTAgentEngine(storeRoot = car.root).use { engine ->
         fun call(tool: String, args: Map<String, String>) =
             engine.callTool(tool, buildJsonObject { args.forEach { (k, v) -> put(k, v) } })
                 .also { kotlin.test.assertTrue(it["ok"]!!.jsonPrimitive.boolean, "$it") }
-        call("mxt_project", mapOf("action" to "open_car", "car_id" to car.id))
+        call("mxt_project", mapOf("action" to "open_car", "car_id" to car.id, "load_logs" to "$logs"))
         call("mxt_simulate", mapOf("mode" to "plant"))
     }
 
     private fun JsonObject.figure(side: String, key: String) = getValue(side).jsonObject.getValue(key).jsonPrimitive.double
 
-    @Test
-    fun `the agent gives the page's power, boost and lambda for a profile of another displacement`(@TempDir dir: File) {
-        val car = car(dir, 3.1)
-        val page = page(car)
-        assertEquals(3.1, page.plant.baseCalibration.displacementLiters, 1e-9)
-        val answer = agent(car)
-
+    private fun assertSameFigures(page: BinComparisonResult, answer: JsonObject) {
         for ((side, result) in listOf("base" to page.baseResult, "candidate" to page.candidateResult)) {
             fun same(key: String, expected: Double, decimals: Int) {
                 val actual = answer.figure(side, key)
@@ -135,21 +131,35 @@ class SimulatorAgentParityReplayTest : ReplayTestBase() {
             }
             same("peak_hp", result.metrics.peakPowerHp, 1)
             same("peak_boost_mbar", result.metrics.peakBoostMbar, 0)
+            same("pull_time_sec", result.metrics.pullTimeSec, 3)
             same("worst_lean_lambda_error", result.metrics.worstLeanLambdaError, 4)
             same("mean_stft_pct", result.metrics.meanStftPct, 2)
             same("predicted_lambda_at_peak_hp", result.steps.maxBy { it.powerHp }.predictedLambda, 3)
         }
-        assertEquals(
-            page.plant.summary.totalSamples, answer.getValue("calibrated_from_samples").jsonPrimitive.double.toInt(),
-        )
-        assertEquals(
-            page.mapChanges.map { it.mapName }.toSet(),
-            answer.getValue("map_changes").jsonArray.map { it.jsonObject.getValue("map").jsonPrimitive.content }.toSet(),
-        )
-        kotlin.test.assertTrue("NLLM" in page.mapChanges.map { it.mapName })
+        assertEquals(page.plant.summary.totalSamples, answer.getValue("calibrated_from_samples").jsonPrimitive.double.toInt())
+        val changed = page.mapChanges.map { it.mapName }
+        assertEquals(changed.toSet(), answer.getValue("map_changes").jsonArray.map { it.jsonObject.getValue("map").jsonPrimitive.content }.toSet())
+        kotlin.test.assertTrue(changed.any { it.endsWith("NLLM") }, "$changed")
+    }
 
+    @Test
+    fun `the agent gives the page's power, boost and lambda from the car's logs`(@TempDir dir: File) {
+        val car = car(dir, 3.1)
+        val page = page(car)
+        assertEquals(3.1, page.plant.baseCalibration.displacementLiters, 1e-9)
+
+        assertSameFigures(page, agent(car))
+    }
+
+    /** Fitted to logs, the engine's power hardly depends on its displacement; with none it rests on it. */
+    @Test
+    fun `without logs the agent gives the page's figures for a profile of another displacement`(@TempDir dir: File) {
+        val car = car(dir, 3.1)
+        val page = page(car, logs = false)
+        val answer = agent(car, logs = false)
+
+        assertSameFigures(page, answer)
         // The same car at the bundled profile's 2.7 L gives other figures, so the two cannot agree on the default.
-        val bundled = agent(car(dir, 2.7))
-        assertNotEquals(bundled.figure("base", "peak_hp"), answer.figure("base", "peak_hp"))
+        assertNotEquals(agent(car(dir, 2.7), logs = false).figure("base", "peak_hp"), answer.figure("base", "peak_hp"))
     }
 }

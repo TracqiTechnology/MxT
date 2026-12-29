@@ -371,6 +371,8 @@ internal object AgentSimulationAndExportService {
 
     private fun mapChangeJson(change: MapChangeSummary): JsonObject = buildJsonObject {
         put("map", change.mapName)
+        // A settings block, or a map with nothing to measure, is only named, as on the page.
+        if (change.totalCells == 0) return@buildJsonObject
         put("unit", change.unit)
         put("changed_cells", change.cellsChanged)
         put("total_cells", change.totalCells)

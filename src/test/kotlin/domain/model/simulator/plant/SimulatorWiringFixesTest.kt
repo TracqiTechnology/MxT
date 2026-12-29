@@ -332,12 +332,12 @@ class SimulatorWiringFixesTest {
                     assertEquals("true", answer["ok"]?.jsonPrimitive?.content, "simulate failed: $answer")
                     return answer
                 }
-                fun JsonObject.base(key: String) = getValue("base").jsonObject.getValue(key).jsonPrimitive.double
+                fun JsonObject.figure(side: String, key: String) = getValue(side).jsonObject.getValue(key).jsonPrimitive.double
 
                 val first = simulate()
                 assertEquals(first, simulate(), "The same files must give the same answer")
 
-                // KRKTE of the base BIN written on disk: the base runs on the new injector constant.
+                // KRKTE of the base BIN written on disk: the car is fitted to it, so the candidate's trim moves.
                 val krkteDef = engine.tableDefs.first { it.tableName.equals("KRKTE", ignoreCase = true) }
                 val bytes = baseBin.readBytes()
                 val addr = krkteDef.zAxis.address
@@ -345,7 +345,7 @@ class SimulatorWiringFixesTest {
                 baseBin.writeBytes(bytes)
                 baseBin.setLastModified(System.currentTimeMillis() + 2000L)
                 val rewritten = simulate()
-                assertNotEquals(first.base("mean_stft_pct"), rewritten.base("mean_stft_pct"), "A rewritten base BIN must give new figures")
+                assertNotEquals(first.figure("candidate", "mean_stft_pct"), rewritten.figure("candidate", "mean_stft_pct"), "A rewritten base BIN must give new figures")
                 assertEquals("KRKTE", rewritten["map_changes"]!!.jsonArray.single().jsonObject["map"]!!.jsonPrimitive.content)
 
                 // A loaded log written on disk is read again.
@@ -378,7 +378,7 @@ class SimulatorWiringFixesTest {
                 // The 5120-hack mode halves or doubles every pressure read, and another platform reads other maps.
                 val before = simulate()
                 engine.hack5120 = !engine.hack5120
-                assertNotEquals(before.base("peak_boost_mbar"), simulate().base("peak_boost_mbar"), "Toggling hack5120 must give new figures")
+                assertNotEquals(before.figure("base", "peak_boost_mbar"), simulate().figure("base", "peak_boost_mbar"), "Toggling hack5120 must give new figures")
                 engine.hack5120 = !engine.hack5120
                 engine.platform = EcuPlatform.MED9
                 assertEquals("MED9", simulate()["platform"]!!.jsonPrimitive.content)
@@ -511,6 +511,12 @@ class SimulatorWiringFixesTest {
         assertEquals(191.0, fallbackRes.ldrxnTarget, 0.5, "useNativeModel=false must fall back to ME7 static chain")
     }
 
+    /** Where the base BIN's injector constants were read, as `mxt_simulate` answers it. */
+    private fun injectorConstants(answer: JsonObject): List<String> =
+        answer.getValue("coverage").jsonObject.getValue("base").jsonObject.getValue("from_bin").jsonArray.map { it.jsonObject }
+            .filter { it.getValue("name").jsonPrimitive.content.startsWith("KRK") }
+            .map { "${it.getValue("definition_name").jsonPrimitive.content}@${it["address_hex"]?.jsonPrimitive?.content}" }
+
     @Test
     @RequiresPrivateTestData
     fun `agent mxt_simulate static mode on MED17 uses native psrs_w and KLMDMXNMOT instead of ME7 LDRXN 191`() {
@@ -582,7 +588,7 @@ class SimulatorWiringFixesTest {
                     }
                 )
                 assertEquals("true", plantG0["ok"]?.jsonPrimitive?.content)
-                val stftG0 = plantG0["base"]!!.jsonObject["mean_stft_pct"]!!.jsonPrimitive.double
+                val constantsG0 = injectorConstants(plantG0)
                 val plantE2 = engine.callTool(
                     "mxt_simulate",
                     buildJsonObject {
@@ -593,10 +599,10 @@ class SimulatorWiringFixesTest {
                     }
                 )
                 assertEquals("true", plantE2["ok"]?.jsonPrimitive?.content)
-                val stftE2 = plantE2["base"]!!.jsonObject["mean_stft_pct"]!!.jsonPrimitive.double
+                val constantsE2 = injectorConstants(plantE2)
                 assertTrue(
-                    stftE2 != stftG0,
-                    "Agent plant mode map_switch='Ethanol 2' must forward to MED17 snapshot: G0=$stftG0 E2=$stftE2"
+                    constantsE2.isNotEmpty() && constantsE2 != constantsG0,
+                    "Agent plant mode map_switch='Ethanol 2' must forward to MED17 snapshot: G0=$constantsG0 E2=$constantsE2"
                 )
             }
         } finally {
