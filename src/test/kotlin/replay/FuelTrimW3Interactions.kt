@@ -345,7 +345,10 @@ fun ComposeUiTest.writeFuelTrim(tables: Int, revision: String = "Rev. 1") {
     onNode(fuelTrimWriteButton(text)).performClick()
     waitForIdle()
     awaitTag("fuel-trim-bulk-status", 300_000) { it.startsWith("✓") || it.startsWith("⚠") }
-    kotlin.test.assertEquals("✓ Applied corrections to $tables table(s)", textOfTag("fuel-trim-bulk-status"))
+    kotlin.test.assertTrue(
+        textOfTag("fuel-trim-bulk-status") == "✓ Applied corrections to $tables table(s)",
+        "Fuel Trim must report a complete write of $tables tables",
+    )
 }
 
 /** Select these switches in the same multi-select control Fuel Trim and PFI Share use. */
@@ -410,7 +413,7 @@ fun ComposeUiTest.closeFuelTrimFilters() {
     showView("draft")
 }
 
-/** Writes every rk_w table of the draft and returns what the screen then says. */
+/** Writes all switches and returns the successful batch count text, which contains no map titles. */
 @OptIn(ExperimentalTestApi::class)
 fun ComposeUiTest.writeAllFuelTrimTables(): String {
     tickAllFuelTrimTables()
@@ -418,7 +421,11 @@ fun ComposeUiTest.writeAllFuelTrimTables(): String {
     onNode(fuelTrimWriteButton()).performClick()
     waitForIdle()
     awaitTag("fuel-trim-bulk-status", 300_000) { it.startsWith("✓") || it.startsWith("⚠") }
-    return textOfTag("fuel-trim-bulk-status")!!
+    val status = textOfTag("fuel-trim-bulk-status").orEmpty()
+    check(Regex("""✓ Applied corrections to \d+ table\(s\)""").matches(status)) {
+        "Fuel Trim did not report a complete batch"
+    }
+    return status
 }
 
 /** HO1..HO3, gasoline and ethanol, of map switch 0: what a write covers when the log names no switch. */
