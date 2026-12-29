@@ -1,5 +1,6 @@
 package replay
 
+import replay.ComposeInteractions.setMe7MapRange
 import replay.ClosedOpenLoopW8.hasMafCorrection
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 
@@ -205,7 +206,7 @@ class AdversarialUiBreakReplayTest : ProjectReplayTest() {
             openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
             waitForTag("kfmiop-output-y_cell_0_$rpmRowLast")
 
-            onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("3000")
+            setMe7MapRange("3000")
             onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("2500")
             waitForIdle()
             editCell("kfmiop-output-y_cell_0_$rpmRowLast", "9000")

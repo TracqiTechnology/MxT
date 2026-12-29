@@ -366,7 +366,7 @@ class TorqueTimingWriteProofTest {
             assertTrue(switchMaps.all { it.otherAxis(before).address == zwAxis }, "one load axis for all 20")
             val modes = listOf("", " BDE must be able to SRE", " BDE op", " SRE op").map { titled("Opt model ref ignition$it") }
             val zwLoad = oracle.follows(switchMaps, oracle.now(iop).load.last())
-            oracle.sharers(zwAxis, zwLoad)
+            oracle.sharers(zwAxis, zwLoad, extendLoad = true)
             // The reference ignition map on the page has a load axis of its own, so it is calculated onto it too; the three
             // other modes stand on the same one.
             val op = modes.first()
@@ -491,8 +491,8 @@ class TorqueTimingWriteProofTest {
             assertNull(ttVm.uiState.value.pendingWrite)
             assertEquals(before.toList(), draftBin.readBytes().toList(), "Refused KFMDOPT must change 0 bytes")
 
-            // (b) Keep KFMDOPT -> edit KFZWOPT and KFZW -> both write cleanly with exact hand-derived bytes
-            ttVm.setKeepKfmiop(true)
+            // (b) Reset the pressure target, then write only the timing maps with exact hand-derived bytes
+            ttVm.resetTargetToCurrent()
             ttVm.kfzwop!!.updateCalculated(Map3d(ttVm.kfzwop!!.uiState.value.outputKfzwop!!).also { it.zAxis[0][0] = 21.0 }) // (21+22.5)/0.75 = 58
             ttVm.kfzw!!.updateSingleCalculated(Map3d(ttVm.kfzw!!.uiState.value.outputKfzw!!).also { it.zAxis[1][1] = 13.5 }) // (13.5+22.5)/0.75 = 48
             ttVm.requestWrite()

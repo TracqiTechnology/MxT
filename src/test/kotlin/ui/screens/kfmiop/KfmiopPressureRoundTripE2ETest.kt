@@ -1,125 +1,52 @@
 package ui.screens.kfmiop
 
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.SemanticsMatcher
-import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
-import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertNotNull
-import kotlin.test.assertTrue
-import support.runComposeUiTest
+import domain.model.me7.withMapSensorRange
+import support.nodeText
 import support.runSkikoComposeUiTest
 import ui.screens.me7.Me7TestBase
 import ui.screens.med17.Med17ScreenTestBase
+import ui.screens.torquetiming.TorqueTimingPill
+import ui.screens.torquetiming.TorqueTimingScreen
 
-/**
- * Bug 14, end to end: the user types the same max pressure into "MAP Sensor Max" and
- * "Boost Pressure Max" on the KFMIOP screen and reads it back from the screen.
- *
- * Each test loads a real XDF and BIN through the shared test base, renders the real
- * [KfmiopScreen], types into its Target (Desired) fields, switches to the Boost tab in
- * mbar abs, and reads the rendered "Boost (Rescaled)" table cells. Nothing in the
- * conversion chain is copied into the test, so if the screen's pressure-to-load step or
- * the domain's load-to-pressure step drifts, these tests see it.
- *
- * The beta tester's December report showed 5186.58 mbar on 404E after typing 5200.
- */
+/** The pressure conversion is visible as the last load breakpoint of the editable grid. */
 @OptIn(ExperimentalTestApi::class)
-internal object KfmiopScreenRoundTrip {
-
-    const val TYPED_MBAR = 5200.0
-    const val TOLERANCE_MBAR = 1.0
-
-    private const val OUTPUT_CELL_TAG = "kfmiop-output-cell-"
-
-    /** The page's two Target pressures: MAP Sensor Max and Boost Pressure Max. */
-    fun ComposeUiTest.typeTargetPressures(mbar: String) {
-        onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement(mbar)
-        onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement(mbar)
-        waitForIdle()
-    }
-
-    /** Switch to the Charts view, mbar abs, and read every rendered cell of "Boost (Rescaled)". */
-    fun ComposeUiTest.readBoostRescaledMbar(): Map<Pair<Int, Int>, Double> {
-        onNodeWithTag("torque-timing-mode-charts").performClick()
-        waitForIdle()
-        onNodeWithText("mbar abs").performClick()
-        waitForIdle()
-        onNodeWithText("Boost (Rescaled) — mbar abs").assertExists()
-
-        val cells = onAllNodes(
-            SemanticsMatcher("testTag starts with $OUTPUT_CELL_TAG") {
-                it.config.getOrNull(SemanticsProperties.TestTag)?.startsWith(OUTPUT_CELL_TAG) == true
-            },
-            useUnmergedTree = false
-        ).fetchSemanticsNodes()
-        assertTrue(cells.isNotEmpty(), "Boost (Rescaled) table rendered no cells")
-
-        return cells.associate { node ->
-            val (r, c) = node.config[SemanticsProperties.TestTag].removePrefix(OUTPUT_CELL_TAG)
-                .split("-").map(String::toInt)
-            val text = node.config.getOrNull(SemanticsProperties.Text)?.joinToString("") { it.text }
-            val value = text?.toDoubleOrNull()
-            assertNotNull(value, "Cell [$r,$c] shows non-numeric text '$text'")
-            (r to c) to value
-        }
-    }
-
-    fun assertTypedEqualsShown(cells: Map<Pair<Int, Int>, Double>, platform: String) {
-        val peak = cells.values.max()
-        val lastCol = cells.keys.maxOf { it.second }
-        val lastColumnPeak = cells.filterKeys { it.second == lastCol }.values.max()
-        assertTrue(
-            abs(peak - TYPED_MBAR) <= TOLERANCE_MBAR,
-            "$platform: typed $TYPED_MBAR mbar, Boost (Rescaled) table peaks at $peak mbar abs"
-        )
-        assertTrue(
-            abs(lastColumnPeak - TYPED_MBAR) <= TOLERANCE_MBAR,
-            "$platform: typed $TYPED_MBAR mbar, last (max-load) column of Boost (Rescaled) peaks at $lastColumnPeak mbar abs"
-        )
-    }
+private fun ComposeUiTest.assert5200MbarLoadBreakpoint(column: Int) {
+    onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("5200")
+    waitForIdle()
+    // rl(5200 mbar) = (5200 * 1.016 - 71.175) * 0.096925 = 505.18% load.
+    assertEquals(505.18, nodeText("kfmiop-shared-x_cell_0_$column").toDouble(), 0.04)
+    onNodeWithTag("torque-timing-mode-charts").assertDoesNotExist()
 }
 
-/** 404E MED17 (example/med17/404E/404E_normal.xdf + MED17_1_62_STOCK.bin), KFMIOP = "Opt eng tq". */
 @OptIn(ExperimentalTestApi::class)
 class Med17KfmiopPressureRoundTripE2ETest : Med17ScreenTestBase() {
-
     @Test
-    fun `typing 5200 mbar on 404E shows 5200 mbar in Boost Rescaled`() = with(KfmiopScreenRoundTrip) {
-        // Bug #15: with 5200 mbar in both fields one 404E torque cell exceeds the
-        // 16-bit maximum (99.998 %), so the write section shows the refusal
-        // reason. On the default 1024x768 surface that squeezes the tab area to
-        // zero height and the "mbar abs" chip cannot be clicked; a taller surface
-        // keeps every control on screen.
-        runSkikoComposeUiTest(size = Size(1800f, 1400f)) {
-            setFixtureContent { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFMIOP) }
-            waitForIdle()
-            typeTargetPressures("5200")
-            assertTypedEqualsShown(readBoostRescaledMbar(), "MED17 404E")
-        }
+    fun `typing 5200 mbar on 404E shows the corresponding load breakpoint`() = runSkikoComposeUiTest(size = Size(1800f, 1400f)) {
+        setFixtureContent { TorqueTimingScreen(navState = null, initialPill = TorqueTimingPill.KFMIOP) }
+        waitForIdle()
+        onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("5200")
+        assert5200MbarLoadBreakpoint(13)
     }
 }
 
-/** ME7 551M (example/me7/xdf/8D0907551M-20190711.xdf + example/me7/bin/8D0907551M-0002.bin), MBox profile. */
 @OptIn(ExperimentalTestApi::class)
 class Me7KfmiopPressureRoundTripE2ETest : Me7TestBase() {
-
     @Test
-    fun `typing 5200 mbar on ME7 551M shows 5200 mbar in Boost Rescaled`() = with(KfmiopScreenRoundTrip) {
-        runComposeUiTest {
-            setFixtureContent { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFMIOP) }
-            waitForIdle()
-            typeTargetPressures("5200")
-            assertTypedEqualsShown(readBoostRescaledMbar(), "ME7 551M")
-        }
+    fun `the sensor range is read only and 5200 mbar shows the corresponding load breakpoint`() = runSkikoComposeUiTest(size = Size(1800f, 1400f)) {
+        setFixtureContent { TorqueTimingScreen(navState = null, initialPill = TorqueTimingPill.KFMIOP) }
+        fixture.settings.updateHardware { it.withMapSensorRange(5200.0) }
+        waitForIdle()
+        assertEquals("5200", nodeText("kfmiop-target-map-pressure"))
+        onNode(hasTestTag("kfmiop-target-map-pressure") and hasSetTextAction()).assertDoesNotExist()
+        assert5200MbarLoadBreakpoint(10)
     }
 }

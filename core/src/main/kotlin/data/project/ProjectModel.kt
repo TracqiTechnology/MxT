@@ -119,6 +119,8 @@ data class CarHardware(
     val mapSensorConstants: MapSensorConstants? = null,
     /** Displacement in litres keyed by the file's stored KUMSRL and, when defined, KISRM. */
     val fileDisplacementByIntakeConstants: Map<String, Double> = emptyMap(),
+    /** Physical MAP sensor range applied to each stored KFMIOP grid. */
+    val fileMapSensorRangeByKfmiop: Map<String, Double> = emptyMap(),
 ) {
     /** This hardware with a conflict settled by a chosen size; throws on a value that no part can have. */
     fun validated(): CarHardware {
@@ -159,6 +161,9 @@ data class CarHardware(
                 "Invalid intake constant key '$key'"
             }
             require(displacement.isFinite() && displacement > 0.0) { "Invalid file displacement '$displacement'" }
+        }
+        require(fileMapSensorRangeByKfmiop.values.all { it.isFinite() && it > 0.0 }) {
+            "A stored KFMIOP sensor range must be a positive finite number"
         }
         return if (injectorCcMin != null) copy(legacyInjectorConflict = null) else this
     }

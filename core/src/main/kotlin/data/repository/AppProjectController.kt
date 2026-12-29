@@ -926,7 +926,11 @@ class AppProjectController(
             existingKfzwSwitch = current.setup.kfzwSwitchMaps,
         )
         val existingSettings = current.setup.settings
-        val normalizedSettings = ProfileCatalog.normalizeSettingsFromProfile(profile, existingSettings).let { normalized ->
+        val normalizedSettings = ProfileCatalog.normalizeSettingsFromProfile(
+            profile,
+            existingSettings,
+            bringDefaultDualInjection = recordProfileName && current.family == EcuPlatform.MED17,
+        ).let { normalized ->
             if (current.family != EcuPlatform.MED17 || existingSettings == null) return@let normalized
             val dense = if (!recordProfileName || resolvedSource == Car.BUNDLED_PROFILE) {
                 normalized.withGasolineDensitiesFrom(existingSettings)

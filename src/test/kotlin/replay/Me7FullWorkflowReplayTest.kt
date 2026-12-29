@@ -1,5 +1,6 @@
 package replay
 
+import replay.ComposeInteractions.setMe7MapRange
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 
 import androidx.compose.ui.geometry.Size
@@ -395,7 +396,7 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
                 // ── STEP 5: KFMIOP (3000/2500 mbar + RPM 7000 + sharers) ──
                 openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
                 val beforeIop = r1.readBytes()
-                onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("3000")
+                setMe7MapRange("3000")
                 onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("2500")
                 waitForIdle()
                 editCell("kfmiop-output-y_cell_0_15", "7000")
@@ -451,14 +452,10 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
                 )
                 assertContentEquals(beforeZw, r1.readBytes(), "Refused 8-bit KFZW stretch must change zero bytes")
 
-                // Re-enter KFZW, apply RPM 7000 only, and write cleanly.
-                // A refused write keeps what was applied. Ticking Keep KFMIOP takes back the axes taken from it.
-                onNodeWithTag("kfmiop-keep").performClick()
-                waitForIdle()
-                onNodeWithTag("kfmiop-keep").performClick()
-                waitForIdle()
-                onNodeWithTag("kfzw-sync-y-apply").performClick()
-                waitForIdle()
+                // Restore all file load breakpoints and write only the RPM change.
+                Me7SessionW5.kfzwLoad(sixteenBit = false).decode(beforeZw).forEachIndexed { index, load ->
+                    editCell("kfzw-input-x_cell_0_$index", load.toString())
+                }
                 clickPageWrite()
                 confirm("Write anyway")
                 assertEquals("Written successfully", pageStatus(), "Step 8 KFZW RPM write status")
@@ -696,7 +693,7 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
             openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
             waitForTag("kfmiop-output-y_cell_0_15")
             val beforeIop = r1.readBytes()
-            onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("3000")
+            setMe7MapRange("3000")
             onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("2500")
             waitForIdle()
             editCell("kfmiop-output-y_cell_0_15", "7000")

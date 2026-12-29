@@ -254,7 +254,7 @@ private fun preparePfiShare(inputs: StepInputs): StepProposal? {
     val assigned = listOf(inputs.map(KRKTE_PFI), inputs.map(KRKTE_GDI))
     val bin = inputs.calibration.binFile
     return StepProposal(listOf(
-        selection.logs.map(FlowLog::cacheKey), settings, hardware.directCcMinAt100Bar,
+        selection.logs.map(FlowLog::cacheKey), settings,
         hardware.fuelSwitchSelection, bin?.name, port, direct, assigned, inputs.workspace.med17LogHeaders,
     )) {
         val data = selection.logs.takeIf { it.isNotEmpty() }
@@ -273,7 +273,7 @@ private fun preparePfiShare(inputs: StepInputs): StepProposal? {
         val gdiValue = ctx?.blendedGdiKrkate ?: (assigned.last() ?: direct.nativeTables.firstOrNull())?.second?.zAxis?.singleOrNull()?.singleOrNull()
             ?: return@StepProposal null
         val target = Med17InjectorCalculator.defaultTargetDiOnTimeMs(
-            binFileName = bin?.name, tables = inputs.tables, directInjectorFlowCcMin = hardware.directCcMinAt100Bar,
+            binFileName = bin?.name, tables = inputs.tables, directInjectorFlowCcMin = settings.directInjectorFlowRateCcMin,
             gdiKrkateMsPerPct = gdiValue,
         )
         fun displayed(value: Double) = formatInjectorInput(value).toDouble()
