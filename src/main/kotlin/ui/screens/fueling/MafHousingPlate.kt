@@ -14,11 +14,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import ui.components.tq.Plate
 import ui.components.tq.TqQuietLink
-import ui.components.tq.TqSegmented
 import ui.theme.TqTheme
 import java.util.Locale
 
-/** "MAF housing" on the MLHFM views: the file's, the car's, and the ratio of their areas. */
+/** "MAF housing" on the MLHFM view: the file's, the car's, and the ratio of their areas. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun MafHousingPlate(
@@ -80,16 +79,4 @@ private fun HousingPicker(
         // "Unspecified" shows until a housing is said; it is not something to go back to.
         MafHousingPicker(stateKey, housing.options, selected, tag, offerUnspecified = false, onSelect = onSelect)
     }
-}
-
-/** Which curve the page shows and writes while the car's housing is not the file's. */
-@Composable
-internal fun CurveChoiceRow(prefix: String, choice: CurveChoice, onChoose: (CurveChoice) -> Unit) {
-    TqSegmented(
-        options = CurveChoice.entries,
-        selected = choice,
-        onSelect = onChoose,
-        label = { it.label },
-        optionTag = { "$prefix-curve-choice-${it.name.lowercase()}" },
-    )
 }

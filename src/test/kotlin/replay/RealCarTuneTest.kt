@@ -1,5 +1,7 @@
 package replay
 
+import replay.AxisRescalerKfzwSession.tagText
+import replay.ClosedOpenLoopW8.hasMafCorrection
 import domain.model.optimizer.OptimizerCalculator
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.semantics.SemanticsActions
@@ -990,17 +992,18 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             waitForTag("cl-filter-tps")
             typeInto("cl-filter-tps", "2.0"); typeInto("cl-filter-rpm", "1000"); typeInto("cl-filter-maxdt", "40")
             click("cl-filter-apply")
-            waitUntil("$name: a corrected curve", timeoutMillis = LOGS_MS) { onAllNodes(hasTestTag("cl-tab-1") and isEnabled()).fetchSemanticsNodes().isNotEmpty() && idle() }
-            click("cl-tab-0")
+            click("maf-tab-0")
+            waitUntil("$name: a corrected curve", timeoutMillis = LOGS_MS) { hasMafCorrection() && idle() }
+            click("maf-tab-0")
             waitForTag("mlhfm-calculated-cell-0-0")
             val table = table(slot)
             val before = bin()
             val shown = cells("mlhfm-calculated")
-            clickFuelingBandWrite("cl-write-band")
-            click("cl-write-confirm-yes")
-            waitUntil("$name: MLHFM written", timeoutMillis = WAIT_MS) { bandHasText("cl-write-band", "Written successfully") }
+            clickFuelingBandWrite("maf-write-band")
+            waitUntil("$name: MLHFM written", timeoutMillis = WAIT_MS) { bandHasText("maf-write-band", "Written successfully") }
             val after = bin()
-            proof.wrote("Air mass meter from ${logs.size} logs", "MLHFM", table, before, after, shown, direction = 0)
+            proof.wrote("Air mass meter from ${logs.size} logs", "MLHFM", table, before, after, shown, direction = 0, shares = mafCompanions())
+            assertLimitsNotLowered(before, after)
             oracle.airMass(table, before, after, throttle = 2.0, rpm = 1000.0, steepest = 40.0)
             awaitApp(slot)
         }
@@ -1215,17 +1218,18 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             }
             importOnTool(chooser, listOf(pull, wideband))
             with(RevisionLogsInteractions) { keepOnly(pull.name) }
-            waitUntil("$name: Open Loop calculates a correction", timeoutMillis = LOGS_MS) { onAllNodes(hasTestTag("ol-tab-1") and isEnabled()).fetchSemanticsNodes().isNotEmpty() && idle() }
-            click("ol-tab-0")
+            click("maf-tab-0")
+            waitUntil("$name: open loop calculates a correction", timeoutMillis = LOGS_MS) { hasMafCorrection() && tagText("maf-open-percent").endsWith("%") && idle() }
+            click("maf-tab-0")
             waitForTag("mlhfm-calculated-cell-0-0")
             val table = table(slot)
             val before = bin()
             val shown = cells("mlhfm-calculated")
-            clickFuelingBandWrite("ol-write-band")
-            if (onAllNodes(hasTestTag("write-confirm-yes") or hasTestTag("ol-write-confirm-yes")).fetchSemanticsNodes().isNotEmpty()) confirmWrite()
-            waitUntil("$name: Open Loop MLHFM written", timeoutMillis = WAIT_MS) { bandHasText("ol-write-band", "Written successfully") }
+            clickFuelingBandWrite("maf-write-band")
+            waitUntil("$name: Open Loop MLHFM written", timeoutMillis = WAIT_MS) { bandHasText("maf-write-band", "Written successfully") }
             val after = bin()
-            proof.wrote("Open loop from a wideband log", "MLHFM (open loop)", table, before, after, shown, direction = 0)
+            proof.wrote("Open loop from a wideband log", "MLHFM (open loop)", table, before, after, shown, direction = 0, shares = mafCompanions())
+            assertLimitsNotLowered(before, after)
             val ratio = table.z.values(before).flatten().zip(table.z.values(after).flatten()).filter { (a, b) -> a != b && abs(a) > 20 }.map { (a, b) -> b / a }.average()
             assertTrue((ratio - 1) * tune.sign > 0.03, "$name: the wideband reads 10 % ${if (tune == Tune.MORE) "leaner" else "richer"}, but the air mass went x $ratio")
             awaitApp(slot)
@@ -1550,6 +1554,17 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
         }
 
         /** The table of the definition's own text at the address the app reads for [slot]. */
+        /** The other maps the MAF page's one write may move beside MLHFM, where this car's definition has them. */
+        private fun mafCompanions(): List<RawXdf.Table> =
+            listOf("KFKHFM", "KFMLDMX", "MLMAX").mapNotNull { name -> proof.xdf.tables.firstOrNull { it.name == name } }
+
+        private fun assertLimitsNotLowered(before: ByteArray, after: ByteArray) =
+            mafCompanions().filter { it.name != "KFKHFM" }.forEach { limit ->
+                limit.z.values(before).flatten().zip(limit.z.values(after).flatten()).forEach { (old, new) ->
+                    assertTrue(new >= old, "$name: the MAF write lowered ${limit.name} from $old to $new")
+                }
+            }
+
         private fun table(slot: CalibrationMapSlot): RawXdf.Table {
             val def = projectFixture!!.findMap(slot)?.first ?: fail("$name: no map for $slot")
             // The 2017 and 2019 ME7 definitions list some maps twice at one address, in two scales: the listing the app reads.
@@ -1564,8 +1579,8 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             when (id) {
                 "FUELING" -> openStep(CalibrationStepId.INJECTORS)
                 "FUEL_TRIM" -> openStep(CalibrationStepId.FUEL_TRIM)
-                "CLOSED_LOOP" -> openStep(CalibrationStepId.CLOSED_LOOP)
-                "OPEN_LOOP" -> openStep(CalibrationStepId.OPEN_LOOP)
+                "CLOSED_LOOP" -> openStep(CalibrationStepId.MAF)
+                "OPEN_LOOP" -> openStep(CalibrationStepId.MAF)
                 "LAMBDA_TARGET" -> openStep(CalibrationStepId.LAMBDA_TARGET)
                 "PLSOL" -> openStep(CalibrationStepId.BOOST_REQUEST)
                 "KFMIOP" -> openStep(CalibrationStepId.TORQUE_TIMING, names.kfmiopLabel)

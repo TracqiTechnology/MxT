@@ -1,5 +1,6 @@
 package replay
 
+import replay.ClosedOpenLoopW8.hasMafCorrection
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 
 import androidx.compose.runtime.CompositionLocalProvider
@@ -257,29 +258,24 @@ class AdversarialUiBreakReplayTest : ProjectReplayTest() {
             createCar(chooser, bin, "CL Degree S4")
             openStep(CalibrationStepId.INJECTORS)
             awaitMapParsed { projectFixture!!.findMap(CalibrationMapSlot.MLHFM) != null }
-            openStep(CalibrationStepId.CLOSED_LOOP)
+            openStep(CalibrationStepId.MAF)
             importOnTool(chooser, listOf(clLog))
-            waitUntil(timeoutMillis = WAIT_MS) {
-                exists("cl-tab-1") && runCatching {
-                    onNodeWithTag("cl-tab-1").assertIsEnabled()
-                    true
-                }.getOrDefault(false)
-            }
-            waitForTag("cl-fit-mlhfm")
+            waitUntil(timeoutMillis = WAIT_MS) { hasMafCorrection() }
+            waitForTag("maf-fit-mlhfm")
 
             // Enter negative degree "-1" and click Fit MLHFM — must NOT crash!
-            onNodeWithTag("cl-poly-degree").performTextReplacement("-1")
+            onNodeWithTag("maf-poly-degree").performTextReplacement("-1")
             waitForIdle()
-            click("cl-fit-mlhfm")
+            click("maf-fit-mlhfm")
             waitForIdle()
-            assertTrue(exists("cl-fit-error"), "Expected inline polynomial degree error on degree=-1")
+            assertTrue(exists("maf-fit-error"), "Expected inline polynomial degree error on degree=-1")
 
             // Same for huge degree "500"
-            onNodeWithTag("cl-poly-degree").performTextReplacement("500")
+            onNodeWithTag("maf-poly-degree").performTextReplacement("500")
             waitForIdle()
-            click("cl-fit-mlhfm")
+            click("maf-fit-mlhfm")
             waitForIdle()
-            assertTrue(exists("cl-fit-error"), "Expected inline polynomial degree error on degree=500")
+            assertTrue(exists("maf-fit-error"), "Expected inline polynomial degree error on degree=500")
         }
     }
 

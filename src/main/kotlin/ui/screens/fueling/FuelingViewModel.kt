@@ -1,10 +1,10 @@
 package ui.screens.fueling
 
-import data.logs.FuelChangeBoundary
+import data.logs.FkkvsDraftInput
+import data.logs.fkkvsDraftInput
 import data.parser.xdf.TableDefinition
 import data.project.draft.WriteTarget
 import domain.math.map.Map3d
-import domain.model.calibration.MapSlotResolver
 import domain.model.fkkvs.FkkvsAnalysisResult
 import domain.model.fkkvs.FkkvsAnalyzer
 import domain.model.injector.InjectorScalingSolver
@@ -152,23 +152,6 @@ class FuelingViewModel(
         val settings: Triple<Int, Double, Double>?,
     )
 
-    private data class FkkvsDraftInput(
-        val file: File,
-        val parent: File?,
-        // The published values let a calibration reread invalidate just the relevant inputs.
-        // Eligibility itself is determined by the raw bytes.
-        val otherFueling: List<Pair<TableDefinition, Map3d?>>,
-    ) {
-        fun fuelDiffers(): Boolean {
-            val parentFile = parent ?: return true
-            val definitions = otherFueling.map { it.first }
-            if (definitions.isEmpty()) return false
-            val current = FuelChangeBoundary.fingerprintBin(file, definitions) ?: return false
-            val previous = FuelChangeBoundary.fingerprintBin(parentFile, definitions) ?: return false
-            return current != previous
-        }
-    }
-
     private val _uiState = MutableStateFlow(projectWrites(projectCalibration(
         FuelingUiState(primaryTabLabel = workflow.nomenclature.fuelingPrimaryTabLabel)
     )))
@@ -250,7 +233,11 @@ class FuelingViewModel(
         val definition = state.fkkvsPair?.first
         val baseMap = state.fkkvsPair?.second
         val cal = session.calibration.state.value
-        val draft = if (files.isNotEmpty() && baseMap != null) fkkvsDraftInput() else null
+        val draft = if (files.isNotEmpty() && baseMap != null) {
+            fkkvsDraftInput(session.workspace.state.value, session.calibration)
+        } else {
+            null
+        }
         val minSamples = state.fkkvsMinSamplesText.trim().toIntOrNull()?.coerceAtLeast(1) ?: 5
         val threshold = state.fkkvsThresholdText.parseDecimalOrNull()?.coerceAtLeast(0.0) ?: 1.5
         val damping = state.fkkvsDampingText.parseDecimalOrNull()?.coerceIn(0.1, 1.0) ?: 1.0
@@ -310,26 +297,6 @@ class FuelingViewModel(
                 updateState { if (gen == fkkvsGeneration) it.copy(fkkvsAnalysis = null, isAnalyzingFkkvs = false) else it }
             }
         }
-    }
-
-    private fun fkkvsDraftInput(): FkkvsDraftInput? {
-        val workspace = session.workspace.state.value
-        val cal = session.calibration.state.value
-        val draft = workspace.openDraft?.takeIf { it.binFile == cal.mapSource } ?: return null
-        val family = workspace.openCarFamily ?: return null
-        val parentFile = workspace.revisions.firstOrNull { it.number == draft.parent && it.hasOpenDefinition }?.file
-        val assignments = session.calibration.selectedMapAssignments()
-        val tables = cal.tables
-        val fuelDefs = FuelChangeBoundary.selectFuelDefinitions(family, tables, assignments, cal.allTableDefinitions)
-        val mlhfm = session.calibration.findMapByStorageKey(CalibrationMapSlot.MLHFM.storageKey, tables)
-            ?: InjectorTables.find(tables, "MLHFM")?.let { MapSlotResolver.liveVariant(it, tables) }
-        val kfkhfm = InjectorTables.find(tables, "KFKHFM")?.let { MapSlotResolver.liveVariant(it, tables) }
-        val corrections = listOfNotNull(mlhfm?.first, kfkhfm?.first)
-        val fkkvs = _uiState.value.fkkvsPair?.first
-        val tableMaps = tables.toMap()
-        val otherFueling = (fuelDefs + corrections).distinct().filter { it != fkkvs && !InjectorTables.matches(it, "FKKVS") }
-            .map { it to tableMaps[it] }
-        return FkkvsDraftInput(draft.binFile, parentFile, otherFueling)
     }
 
     fun editFkkvs(updated: Map3d): Unit = synchronized(stateLock) {

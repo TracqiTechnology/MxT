@@ -240,7 +240,7 @@ class QuickStart(
 
     private fun calibrationLanding(family: EcuPlatform, @Suppress("UNUSED_PARAMETER") car: Car) {
         // Closed Loop is where the log bar and the first correction live; a family without it opens on its first step.
-        if (!navState.openStep(CalibrationStepId.CLOSED_LOOP)) {
+        if (!navState.openStep(CalibrationStepId.MAF)) {
             val first = EcuModules.forPlatform(family).workflow.calibrationGroups
                 .firstOrNull()?.steps?.firstOrNull()
             if (first != null) navState.openStep(first)

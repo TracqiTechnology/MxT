@@ -45,14 +45,15 @@ class InjectorLogBoundaryTest {
                 val car = fixture.controller.openCar.value!!
                 val stockLog = (fixture.logLibrary.import(car, 0, listOf(log)).single() as ImportResult.Imported).log
                 awaitLogAnalysis(fixture)
-                for (tool in listOf(LogTool.FKKVS, LogTool.CLOSED_LOOP, LogTool.OPEN_LOOP)) {
+                for (tool in listOf(LogTool.FKKVS, LogTool.MAF)) {
                     val selected = resolveToolLogs(car, tool, fixture.logLibrary)
                     if (symbol == "KFMIOP") {
                         assertEquals(listOf(stockLog.id), selected.logs.map { it.id }, tool.name)
                     } else {
                         assertTrue(selected.logs.isEmpty(), "${tool.name} reused the log after $symbol changed")
                         assertEquals(listOf("Rev. 0 · Fueling differs"), selected.leftOutBadges)
-                        fixture.logLibrary.setChoice(carId, tool.key, ToolLogChoice(0, setOf(stockLog.id)))
+                        (listOf(tool.key) + tool.mirrorKeys)
+                            .forEach { fixture.logLibrary.setChoice(carId, it, ToolLogChoice(0, setOf(stockLog.id))) }
                         assertEquals(listOf(stockLog.id), resolveToolLogs(car, tool, fixture.logLibrary).logs.map { it.id })
                     }
                 }

@@ -26,5 +26,10 @@ data class ClosedLoopFuelingCorrection(
      * logged rk_w (Me7FuelChain.withAdditive returned null): excluded from the
      * correction and counted, like the sample-quality filters' removed counts.
      */
-    val additiveNotSeparatedSamples: Int = 0
+    val additiveNotSeparatedSamples: Int = 0,
+    /** The rows that passed every filter, each with the factor the trims ask for; only rows that log engine load. */
+    val samples: List<ClosedLoopSample> = emptyList()
 )
+
+/** One accepted closed-loop row: MAF voltage, rpm, load (rl_w, %) and the fuel factor of its trims. */
+data class ClosedLoopSample(val voltage: Double, val rpm: Double, val load: Double, val trimFactor: Double)

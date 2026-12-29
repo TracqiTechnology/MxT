@@ -75,8 +75,7 @@ object Me7WorkflowDescriptor : EcuWorkflowDescriptor {
             CalibrationGroupId.FUELING,
             listOf(
                 CalibrationStepId.INJECTORS,
-                CalibrationStepId.CLOSED_LOOP,
-                CalibrationStepId.OPEN_LOOP,
+                CalibrationStepId.MAF,
                 CalibrationStepId.LAMBDA_TARGET,
             )
         ),
@@ -166,8 +165,7 @@ object Me7WorkflowDescriptor : EcuWorkflowDescriptor {
 
     override fun stepGuide(step: CalibrationStepId, view: String?): String = "documentation/me7-calibration-guide.md" + when (step) {
         CalibrationStepId.INJECTORS -> "#injectors"
-        CalibrationStepId.CLOSED_LOOP -> "#closed-loop-mlhfm"
-        CalibrationStepId.OPEN_LOOP -> "#open-loop-mlhfm"
+        CalibrationStepId.MAF -> "#maf-mlhfm"
         CalibrationStepId.LAMBDA_TARGET -> "#lambda-target"
         CalibrationStepId.MAP_SENSOR -> "#limits--map"
         CalibrationStepId.VE_MODEL -> "#ve-model"

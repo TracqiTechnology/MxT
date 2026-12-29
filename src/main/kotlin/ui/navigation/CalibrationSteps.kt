@@ -37,6 +37,7 @@ val CalibrationStepId.label: String
         CalibrationStepId.INJECTORS -> "Injectors"
         CalibrationStepId.PFI_SHARE -> "PFI Share"
         CalibrationStepId.FUEL_TRIM -> "Fuel Trim"
+        CalibrationStepId.MAF -> "MAF"
         CalibrationStepId.CLOSED_LOOP -> "Closed Loop"
         CalibrationStepId.OPEN_LOOP -> "Open Loop"
         CalibrationStepId.LAMBDA_TARGET -> "Lambda Target"

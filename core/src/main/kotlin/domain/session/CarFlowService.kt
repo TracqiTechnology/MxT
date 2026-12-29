@@ -72,9 +72,13 @@ class CarFlowService(
     private val logLibrary: CarLogLibraryRepository,
     private val logSelection: FlowLogSelection,
     private val scanLogs: LogSessionRepository,
-    probes: List<StepProbe> = calibrationStepProbes(session.ecuModule.workflow),
+    /** Null takes the catalogue of the car's family. */
+    probes: List<StepProbe>? = null,
+    /** What was typed on the MAF page and written, which its dot does not offer to overwrite. */
+    private val mafTyped: MafTypedCells = MafTypedCells(),
 ) {
-    private val probesByStep = probes.groupBy { it.stop.step }
+    private val probesByStep = (probes ?: calibrationStepProbes(session.ecuModule.workflow, mafTyped))
+        .groupBy { it.stop.step }
     private val started = AtomicBoolean()
     private val cache = mutableMapOf<FlowStop, CachedReady>()
     private var draftDiff: Pair<DraftDiffKey, Set<String>?>? = null
@@ -109,7 +113,7 @@ class CarFlowService(
             settings.closedLoopSettings, settings.openLoopSettings, settings.fuelTrimSettings,
             settings.optimizerSettings, settings.kfmiopSettings, settings.plsolSettings,
             settings.plsolModelSettings, settings.feedForward, settings.hack5120,
-            settings.wdkugdnLogHeaders, settings.mlhfmHousingByCurve, logs.manualOffsets,
+            settings.wdkugdnLogHeaders, settings.mlhfmHousingByCurve, logs.manualOffsets, mafTyped.record,
         )
     }
 

@@ -4,9 +4,10 @@ import domain.model.openloopfueling.align.LogAlignment
 import domain.model.openloopfueling.align.OpenLoopLogMatch
 import domain.model.openloopfueling.align.WidebandMatch
 import org.junit.jupiter.api.Test
+import ui.screens.maf.describe
 import kotlin.test.assertEquals
 
-/** The line the ME7 Logs tab shows for each log. */
+/** The line the MAF page's Logs view shows for each log. */
 class OpenLoopMatchTextTest {
 
     private fun fits(name: String) = WidebandMatch(name, name, LogAlignment.Aligned(0.0, 40.0, 300.0), 0.0)
