@@ -222,8 +222,15 @@ data class FuelingPlantModel(
     /** Median logged battery voltage (V) for TVUB dead-time evaluation. */
     val refBatteryVolts: Double = 14.0,
     /** Baseline logged ethanol content (%) used for What-If flex-fuel stoichiometry scaling. */
-    val refEthanolPct: Double = 10.0
+    val refEthanolPct: Double = 10.0,
+    /** The logged exhaust temperature (°C) over the two grids; null when no log has one. */
+    val exhaustTempGrid: Array<DoubleArray>? = null
 ) {
+    /** The exhaust temperature (°C) at `(rpm, loadPct)`: the car's logged one, or the estimate where no log has it. */
+    fun exhaustTemperatureAt(rpm: Double, loadPct: Double): Double =
+        exhaustTempGrid?.let { lookup2d(rpmGrid, loadGrid, it, rpm, loadPct) }
+            ?: SimulatorDefaults.estimatedExhaustTempC(rpm, loadPct)
+
     /** Baseline fuel trim factor (`> 1.0` means base tune ran lean and needed ECU to add fuel). */
     fun baseTrimFactorAt(rpm: Double, loadPct: Double): Double =
         lookup2d(rpmGrid, loadGrid, baseTrimFactorGrid, rpm, loadPct).coerceIn(0.65, 1.45)

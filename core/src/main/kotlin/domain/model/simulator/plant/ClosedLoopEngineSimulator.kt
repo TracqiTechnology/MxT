@@ -77,7 +77,9 @@ data class SimulatedStep(
     /** Boost is so far over the request that the ECU holds the manifold at it with the throttle. */
     val throttleCloses: Boolean = false,
     /** Boost has been over the request by more than KFDLULS for TULV1: the overboost cut would act. */
-    val overboostCut: Boolean = false
+    val overboostCut: Boolean = false,
+    /** The knock retard the car's pulls lead to expect at [timingDeg], which torque is short of; 0 where too few went near. */
+    val expectedKnockRetardDeg: Double = 0.0
 )
 
 /** High-level KPI metrics summarizing a simulated pull. */
@@ -239,6 +241,7 @@ object ClosedLoopEngineSimulator {
                 camAngle = plant.airflow.camAngleByRpm != null,
                 camFactor = plant.airflow.camFactorByRpm != null,
                 knockFallback = plant.airflow.appliesKnockFallback,
+                exhaustTemperature = plant.fueling.exhaustTempGrid != null,
                 fupsrls = plant.airflow.med17FupsrlsByRpm != null,
                 pbrints = plant.airflow.med17PbrintsByRpm != null
             )
@@ -529,11 +532,11 @@ object ClosedLoopEngineSimulator {
         val mlhfmRatio = measuredLoad.mlhfmRatio
 
         // ── Link 5: Fueling & Lambda ───────────────────────────────────
-        val estimatedEgtC = 520.0 + rlTrue * 1.9 + (rpm - 2500.0).coerceAtLeast(0.0) * 0.035
+        val exhaustTempC = plant.fueling.exhaustTemperatureAt(rpm, rlTrue)
         val baseTrim = plant.fueling.baseTrimFactorAt(rpm, rlTrue)
         val baseLoggedLam = plant.fueling.targetLambdaAt(rpm, rlTrue)
-        val baseCalLam = referenceBase.targetLambdaAt(rpm, rlTrue, estimatedEgtC)
-        val candCalLam = calibration.targetLambdaAt(rpm, rlTrue, estimatedEgtC)
+        val baseCalLam = referenceBase.targetLambdaAt(rpm, rlTrue, exhaustTempC)
+        val candCalLam = calibration.targetLambdaAt(rpm, rlTrue, exhaustTempC)
         val targetLam = if (baseCalLam != null && candCalLam != null) {
             (baseLoggedLam + (candCalLam - baseCalLam)).coerceIn(0.62, 1.05)
         } else {
@@ -587,12 +590,16 @@ object ClosedLoopEngineSimulator {
         val optTiming = ignitionOf(calibration, rlTrue).optimalDeg ?: (baseTiming + SimulatorDefaults.KFZWOP_OVER_BASE_DEG)
         val knockAssessment = plant.knock.assess(rpm, rlTrue, baseTiming, candTiming, iat)
 
+        val retard = knockAssessment.expectedRetardDeg ?: 0.0
+        // The torque-per-load fit already holds the knock the base revision had, so each side loses its own retard.
+        val baseRetard = if (candTiming == baseTiming) retard
+        else plant.knock.assess(rpm, rlTrue, baseTiming, baseTiming, iat).expectedRetardDeg ?: 0.0
         val torqueNm = plant.dyno.predictTorqueNm(
             rpm = rpm,
             actualLoadPct = rlTrue,
-            timingDeg = candTiming,
+            timingDeg = candTiming - retard,
             optimalTimingDeg = optTiming,
-            baseTimingDeg = baseTiming
+            baseTimingDeg = baseTiming - baseRetard
         )
         val powerHp = DynoPlantModel.torqueToHp(torqueNm, rpm)
 
@@ -637,7 +644,8 @@ object ClosedLoopEngineSimulator {
             powerHp = powerHp,
             dominantError = dominant,
             throttleCloses = breathed < pvdksIn,
-            overboostCut = overboostCut
+            overboostCut = overboostCut,
+            expectedKnockRetardDeg = retard
         )
 
         return StepTransition(step, nextPvdks)
