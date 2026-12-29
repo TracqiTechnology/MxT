@@ -1,11 +1,14 @@
 package agent
 
 import data.model.EcuPlatform
+import data.parser.xdf.XdfParser
 import data.profile.ConfigurationProfile
 import data.profile.MapDefinitionRef
 import data.project.Car
 import data.project.CarDefinitions
+import data.project.MapAssignment
 import data.project.ProjectStore
+import domain.port.CalibrationMapSlot
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.buildJsonObject
@@ -175,6 +178,116 @@ class SimulateAsThePageAgentTest {
         val unnamed = answer("unnamed", "cam_kw", null)
         assertNotEquals(figures(usual), figures(unnamed), "the cam angle must change a figure here")
         assertEquals(figures(usual), figures(renamed))
+    }
+
+    /** A drive of 100 rows filed under Rev. 0, and a Rev. 1 with none. */
+    private fun twoRevisions(dir: File): String {
+        val store = ProjectStore(File(dir, "store"))
+        val car = store.createCar(
+            store.addCustomer("Shop").id, "S4", EcuPlatform.ME7, copy(dir, BIN),
+            CarDefinitions(xdf = copy(dir, XDF).absolutePath), Car.NO_PROFILE, null,
+        )
+        File(store.revisionLogDir(car.id, 0), "pull.csv").writeText(drive())
+        store.importRevision(car.id, File(dir, File(BIN).name), "Second", null, onTheCar = false)
+        return car.id
+    }
+
+    private fun drive() =
+        "ME7Logger v1.20\nTimeStamp,nmot,wdkba,pus_w,pvdks_w,rlsol_w,rl_w\nsec,1/min,%DK,mbar,mbar,%,%\n" +
+            (0 until 100).joinToString("\n") { "${it * 0.05},${2000 + it * 40},100,1013,1800,150,150" } + "\n"
+
+    /** A pull at 900 hPa with no barometer column, so the log itself does not say which scale it is in. */
+    private fun halfScalePull() =
+        "ME7Logger v1.20\nTimeStamp,nmot,wdkba,ldtvm,pvdks_w,plsol_w,rlsol_w,rl_w,gangi\nsec,1/min,%DK,%,mbar,mbar,%,%,\n" +
+            (0 until 100).joinToString("\n") { "${it * 0.05},${2000 + it * 40},100,50,900,950,160,150,3" } + "\n"
+
+    private fun samples(answer: JsonObject) = answer["calibrated_from_samples"]!!.jsonPrimitive.int
+
+    @Test
+    fun `loading a revision with no logs leaves the run with none`(@TempDir dir: File) {
+        val car = twoRevisions(dir)
+        MxTAgentEngine(File(dir, "store")).use { engine ->
+            engine.call("mxt_project", "action" to "open_car", "car_id" to car, "revision" to 0)
+            assertEquals(100, samples(engine.call("mxt_simulate")))
+
+            val loaded = engine.call("mxt_logs", "action" to "load", "revision" to 1, "replace" to true)
+            assertEquals(0, loaded["ecu_logs_loaded"]!!.jsonPrimitive.int)
+            assertEquals(0, samples(engine.call("mxt_simulate")))
+        }
+    }
+
+    @Test
+    fun `a car opened with no logs reads none, however the action is written`(@TempDir dir: File) {
+        val car = twoRevisions(dir)
+        MxTAgentEngine(File(dir, "store")).use { engine ->
+            engine.call("mxt_project", "action" to "OPEN_CAR", "car_id" to car, "revision" to 0, "load_logs" to false)
+            assertEquals(0, samples(engine.call("mxt_simulate")))
+        }
+    }
+
+    /**
+     * Rev. 1 goes with another definition, whose Setup puts KFMIRL on a second table of the same bytes. The app switches to
+     * that definition's assignments when it opens the revision.
+     */
+    @Test
+    fun `a revision of another definition is read with that definition's map assignments`(@TempDir dir: File) {
+        val store = ProjectStore(File(dir, "store"))
+        val xdf = copy(dir, XDF)
+        val bin = copy(dir, BIN)
+        val kfmirl = Regex("""<XDFTABLE\b(?:(?!</XDFTABLE>).)*?<title>KFMIRL</title>.*?</XDFTABLE>""", RegexOption.DOT_MATCHES_ALL)
+        val block = assertNotNull(kfmirl.find(xdf.readText())).value
+        val other = File(dir, "other.xdf").apply {
+            writeText(xdf.readText().replace(block, block + "\n" + block.replace("<title>KFMIRL</title>", "<title>KFMIRL_ALT</title>")))
+        }
+        val alternate = XdfParser.parseToList(other.inputStream()).second.single { it.tableName == "KFMIRL_ALT" }
+        val car = store.createCar(
+            store.addCustomer("Shop").id, "S4", EcuPlatform.ME7, bin, CarDefinitions(xdf = xdf.absolutePath), Car.NO_PROFILE, null,
+        )
+        val entry = store.addDefinition(
+            car.id, CarDefinitions(xdf = other.absolutePath), maps = mapOf(
+                CalibrationMapSlot.KFMIRL.storageKey to
+                    MapAssignment(alternate.tableName, alternate.tableDescription, alternate.zAxis.unit)
+            ),
+        )
+        store.importRevision(car.id, bin, "Second", null, onTheCar = false, definitionId = entry.id)
+
+        MxTAgentEngine(File(dir, "store")).use { engine ->
+            fun table(revision: Int): String {
+                engine.call("mxt_project", "action" to "open_car", "car_id" to car.id, "revision" to revision)
+                val base = engine.call("mxt_simulate")["coverage"]!!.jsonObject["base"]!!.jsonObject
+                return named(base["from_bin"]!!, "KFMIRL")["definition_name"]!!.jsonPrimitive.content
+            }
+            assertEquals("KFMIRL_ALT", table(1))
+            assertEquals("KFMIRL", table(0))
+        }
+    }
+
+    /**
+     * Rev. 1 is the public BIN patched for 5120 with the mode never turned on. Its drive holds 900 hPa with no barometer,
+     * which is 1800 hPa on that BIN, as the app reads it.
+     */
+    @Test
+    fun `a car's own logs are read in the scale the BIN of their revision is in`(@TempDir dir: File) {
+        fun answer(name: String, turnedOn: Boolean): JsonObject {
+            val root = File(dir, name)
+            val store = ProjectStore(File(root, "store"))
+            val car = store.createCar(
+                store.addCustomer("Shop").id, "S4", EcuPlatform.ME7, copy(root, "example/me7/bin/8D0907551M-0002.bin"),
+                CarDefinitions(xdf = copy(root, XDF).absolutePath), Car.NO_PROFILE, null,
+            )
+            store.importRevision(car.id, copy(root, "example/me7/bin/8D0907551M-0002 (stock MAP 5120).bin"), "5120", null, onTheCar = false)
+            if (turnedOn) store.updateCar(car.id) { c ->
+                c.copy(revisions = c.revisions.map { if (it.number == 1) it.copy(hack5120 = true) else it })
+            }
+            File(store.revisionLogDir(car.id, 1), "pull.csv").writeText(halfScalePull())
+            return MxTAgentEngine(File(root, "store")).use { engine ->
+                engine.call("mxt_project", "action" to "open_car", "car_id" to car.id, "revision" to 1)
+                engine.call("mxt_simulate")
+            }
+        }
+
+        fun figures(a: JsonObject) = listOf(a["base"], a["calibration_notes"], a["calibration_warnings"])
+        assertEquals(figures(answer("turnedOn", true)), figures(answer("detected", false)))
     }
 
     /** The example drive of 30.12.2018 filed under the car, and the Zeitronix log of it loaded in the session. */

@@ -1,10 +1,8 @@
 package agent
 
-import agent.AgentJson.bool
 import agent.AgentJson.errorObj
 import agent.AgentJson.num
 import agent.AgentJson.okObj
-import agent.AgentJson.str
 import data.adapter.FileBinWriteGateway
 import data.adapter.PlantSimulationGateway
 import data.contract.LogHeaderConfig
@@ -37,8 +35,6 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.booleanOrNull
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import java.io.Closeable
@@ -167,7 +163,6 @@ class MxTAgentEngine(
 
     /** The session was told which ECU logs to read, as ticking them on the page does; else a car's own are picked. */
     internal var logsPicked = false
-        private set
 
     /** As the app does for a draft: puts [definitionId] in use on car [carId], with its map assignments. */
     private fun useDefinition(carId: String, definitionId: String?) {
@@ -260,22 +255,12 @@ class MxTAgentEngine(
     // ── Service Delegates ─────────────────────────────────────────────────
 
     fun listCarsResource(): JsonObject = AgentProjectService.listCarsResource(this)
-    fun project(args: JsonObject): JsonObject = AgentProjectService.project(this, args).also {
-        if (it.succeeded && args.str("action") == "open_car" && !args.bool("load_logs", default = true)) logsPicked = true
-    }
+    fun project(args: JsonObject): JsonObject = AgentProjectService.project(this, args)
     internal fun diffDraft(): JsonObject = AgentProjectService.diffDraft(this)
     fun loadEcu(args: JsonObject): JsonObject = AgentProjectService.loadEcu(this, args)
     fun inspectMap(args: JsonObject): JsonObject = AgentMapWriteService.inspectMap(this, args)
     fun writeMap(args: JsonObject): JsonObject = AgentMapWriteService.writeMap(this, args)
-    fun logs(args: JsonObject): JsonObject = AgentLogAndDynoService.logs(this, args).also {
-        // A wideband log loaded on its own picks no ECU log.
-        val named = listOf("path", "paths", "revision").any { key -> key in args }
-        if (it.succeeded && args.str("action").equals("load", ignoreCase = true) && named && loadedLogFiles.isNotEmpty()) {
-            logsPicked = true
-        }
-    }
-
-    private val JsonObject.succeeded: Boolean get() = this["ok"]?.jsonPrimitive?.booleanOrNull == true
+    fun logs(args: JsonObject): JsonObject = AgentLogAndDynoService.logs(this, args)
     fun dyno(args: JsonObject): JsonObject = AgentLogAndDynoService.dyno(this, args)
     fun aggregateSets(args: JsonObject): JsonObject = AgentLogAndDynoService.aggregateSets(this, args)
     fun simulate(args: JsonObject): JsonObject = AgentSimulationAndExportService.simulate(this, args)

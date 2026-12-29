@@ -147,9 +147,11 @@ internal object AgentProjectService {
                 // Auto-attach logs from the target revision (or all revisions if none on target)
                 val revLogs = if (revNum != null) engine.logStore.list(car.id, revNum).map { it.file } else emptyList()
                 val initialLogs = revLogs.ifEmpty { engine.logStore.listCar(car).values.flatten().map { it.file } }
-                if (initialLogs.isNotEmpty() && args.bool("load_logs", default = true)) {
+                val loadLogs = args.bool("load_logs", default = true)
+                if (initialLogs.isNotEmpty() && loadLogs) {
                     AgentLogAndDynoService.setLogFiles(engine, initialLogs, replace = true)
                 }
+                engine.logsPicked = !loadLogs
 
                 okObj {
                     put("action", "open_car")

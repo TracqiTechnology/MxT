@@ -13,8 +13,8 @@ import data.contract.Me7LogFileContract
 import data.logs.LogKind
 import data.logs.LogVerdicts
 import data.logs.RevisionLogStore
-import data.model.EcuPlatform
 import data.project.Car
+import data.project.MapAssignment
 import data.writer.XdfPatchWriter
 import domain.model.logplotter.PlotterUnits
 import domain.model.logplotter.VirtualDynoCalculator
@@ -291,12 +291,23 @@ internal object AgentSimulationAndExportService {
             targetLoadOverridePct = null,
             gear = 0,
             ds1MapSwitchLabel = DEFAULT_DS1_LABEL,
-            selectedMaps = car?.setup?.maps.orEmpty(),
+            selectedMaps = car?.let { mapAssignments(engine, it) }.orEmpty(),
             feedForward = car?.setup?.feedForward == true,
             dynoProfile = engine.dynoProfile,
             // As the page reads it: from the car's own log headers.
             camAngleColumn = car?.setup?.settings?.logHeaders?.get(camHeader.name) ?: camHeader.defaultHeader
         )
+    }
+
+    /**
+     * The car's Setup, else, for a revision that goes with another definition, that definition's: the app switches to them
+     * when it opens the revision. A draft goes with the definition in use.
+     */
+    private fun mapAssignments(engine: MxTAgentEngine, car: Car): Map<String, MapAssignment> {
+        val revision = engine.activeRevisionNumber?.takeIf { engine.activeDraft == null }
+        val other = revision?.let { car.definitionFor(it) }
+            ?.takeIf { it.definitions.normalized() != car.definitions.normalized() }
+        return other?.maps ?: car.setup.maps
     }
 
     private fun plantRequest(engine: MxTAgentEngine, args: JsonObject): SimulationRunRequest {
@@ -341,24 +352,19 @@ internal object AgentSimulationAndExportService {
      * wideband log loaded beside the car's own is read with them.
      */
     private fun SimulationRunRequest.withLogs(engine: MxTAgentEngine, car: Car?, baseRevision: Int?): SimulationRunRequest {
-        fun inCar(file: File) = car != null && file.canonicalFile.startsWith(engine.store.carDir(car.id).canonicalFile)
         fun ref(file: File, revision: Int, kind: LogKind?) =
             SimulationLogRef(file.path, "", revision, file, engine.hack5120Of(file), kind)
         fun widebands(revision: Int) = engine.loadedAfrFiles.map { ref(it, revision, LogKind.WIDEBAND_CSV) }
-        if (car == null || engine.logsPicked || !engine.loadedLogFiles.all(::inCar)) {
+        if (car == null || engine.logsPicked) {
             fun revisionOf(file: File) = car?.let { engine.store.revisionHolding(it, file)?.number } ?: engine.activeRevisionNumber ?: 0
             val logs = engine.loadedLogFiles.map { ref(it, revisionOf(it), null) } + widebands(engine.activeRevisionNumber ?: 0)
             return copy(effectiveLogs = logs.distinctBy { it.file.canonicalPath })
         }
 
-        // The mode of the revision a log was recorded on; the open BIN's for a log of no revision.
-        fun modeOf(revision: Int) = if (car.revisions.any { it.number == revision }) {
-            car.family == EcuPlatform.ME7 && car.hack5120For(revision)
-        } else engine.hack5120
         val kinds = EcuModules.forPlatform(car.family).logs.supportedLogKinds(LogConsumer.SIMULATOR)
         val byRevision = engine.logStore.listCar(car).mapValues { (_, logs) ->
             logs.filter { it.facts.kind in kinds && !LogVerdicts.otherEcu(car, it.facts) }
-                .map { SimulationLogRef(it.id, it.sha256, it.revision, it.file, modeOf(it.revision), it.facts.kind) }
+                .map { SimulationLogRef(it.id, it.sha256, it.revision, it.file, engine.hack5120Of(it.file), it.facts.kind) }
         }
         val openRevision = engine.activeRevisionNumber ?: car.resolvedActiveRevision()?.number
         val unfiled = RevisionLogStore.UNASSIGNED_REVISION

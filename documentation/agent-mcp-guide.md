@@ -125,7 +125,7 @@ Copy [`documentation/skills/mxt-ecu-tuner/SKILL.md`](skills/mxt-ecu-tuner/SKILL.
 
 - **Car:** its applied profile (bundled or your own) gives displacement, cylinders and map names; its saved map assignments, boost control choice and Setup → Log Headers intake cam angle column apply.
 - **BINs:** `candidate_bin` defaults to the open draft, else the open BIN. `base_bin` defaults to the draft's parent, else the revision on the car, else the oldest revision. Without a car it is the loaded BIN.
-- **Logs:** an open car gives the logs the page picks on its own, including what it learns from the car's other revisions. ECU logs you load with `mxt_logs` replace them; after `open_car` with `load_logs=false` none are read until you load some. A Zeitronix log loaded with `afr_path` or `--afr` is read beside them and gives lambda when it is of the same drive.
+- **Logs:** an open car gives the logs the page picks on its own, including what it learns from the car's other revisions. ECU logs you load with `mxt_logs` replace them, also when what you name holds none; after `open_car` with `load_logs=false` none are read until you load some. A Zeitronix log loaded with `afr_path` or `--afr` is read beside them and gives lambda when it is of the same drive.
 - **DS1 slot:** without `map_switch` the slot the logs ran in is used, and `Gasoline 0` where they give none. `map_switch` overrides the logs.
 
 Beside the figures of `base`, `candidate` and `delta`, the answer has:

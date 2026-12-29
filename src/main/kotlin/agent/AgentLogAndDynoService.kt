@@ -99,6 +99,9 @@ internal object AgentLogAndDynoService {
                 if (ecuLogs.isNotEmpty() || replace) {
                     setLogFiles(engine, ecuLogs, replace = replace)
                 }
+                // A wideband log loaded on its own picks no ECU log. A load that leaves none picks none.
+                val widebandOnly = ecuLogs.isEmpty() && afrFiles.isNotEmpty() && args.int("revision") == null
+                if (ecuLogs.isNotEmpty() || (replace && !widebandOnly)) engine.logsPicked = true
                 if (afrFiles.isNotEmpty()) {
                     if (replace) engine.loadedAfrFiles.clear()
                     afrFiles.forEach { f ->
