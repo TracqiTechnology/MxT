@@ -55,7 +55,7 @@ class BinWriterCountWordViewTest {
     private fun view(words: Int, sizeBits: Int = 16, lsbFirst: Boolean = true) =
         TableDefinition(VIEW, "", null, null, axis("z", COUNT_AT, 0, sizeBits, cols = words, lsbFirst = lsbFirst))
 
-    private fun image(countWord: Int, breakpoints: IntArray) = ByteArray(256).also { bytes ->
+    private fun image(countWord: Int, breakpoints: IntArray) = ByteArray(512).also { bytes ->
         (intArrayOf(countWord) + breakpoints).forEachIndexed { i, word ->
             bytes[COUNT_AT + 2 * i] = (word and 0xFF).toByte()
             bytes[COUNT_AT + 2 * i + 1] = (word shr 8).toByte()
@@ -112,6 +112,76 @@ class BinWriterCountWordViewTest {
             after[1].second.zAxis.flatMap { it.toList() },
             "the re-parsed view: count word, then the new breakpoints"
         )
+    }
+
+    /** Writes the raw view itself: its count word unchanged, the breakpoints after it stretched. */
+    private fun writeThroughView(file: File, hex: TableDefinition, vararg others: TableDefinition) {
+        val defs = listOf(kfzw, hex) + others
+        val current = parsed(file, defs)[1].second
+        val cells = Array(current.zAxis.size) { current.zAxis[it].copyOf() }
+        NEW.forEachIndexed { i, word -> cells[0][i + 1] = word.toDouble() }
+        BinWriter.write(file, hex, Map3d(current.xAxis, current.yAxis, cells), knownDefinitions = defs)
+    }
+
+    @Test
+    fun `a write of the view covering the count word and breakpoints is allowed`() {
+        val file = bin()
+
+        writeThroughView(file, view(words = 13))
+
+        assertContentEquals(image(12, NEW), file.readBytes(), "only the breakpoints move, the count word stays")
+    }
+
+    @Test
+    fun `a write of a view one element past the axis is still refused`() {
+        val file = bin()
+        val before = file.readBytes()
+
+        val e = assertFailsWith<IllegalArgumentException> { writeThroughView(file, view(words = 14)) }
+
+        assertTrue("'KFZW'" in e.message!! && "partial overlaps" in e.message!!, "got: ${e.message}")
+        assertContentEquals(before, file.readBytes(), "a refused write leaves the BIN byte-identical")
+    }
+
+    /** A view of the breakpoints alone, [rows] x [cols] from the axis address. */
+    private fun breakpointView(rows: Int, cols: Int) =
+        TableDefinition("Load breakpoints", "", null, null, axis("z", AXIS_AT, 0, rows = rows, cols = cols))
+
+    /** Stretches the first 12 cells of [written] (the breakpoints) with the count-word view declared too. */
+    private fun writeThroughBreakpointView(file: File, written: TableDefinition) {
+        val defs = listOf(kfzw, written, view(words = 13))
+        val current = parsed(file, defs)[1].second
+        val cells = Array(current.zAxis.size) { current.zAxis[it].copyOf() }
+        NEW.forEachIndexed { i, word -> if (cells.size == 12 && cells[0].size == 1) cells[i][0] = word.toDouble() else cells[0][i] = word.toDouble() }
+        BinWriter.write(file, written, Map3d(current.xAxis, current.yAxis, cells), knownDefinitions = defs)
+    }
+
+    private fun assertBreakpointViewWritten(rows: Int, cols: Int) {
+        val file = bin()
+
+        writeThroughBreakpointView(file, breakpointView(rows, cols))
+
+        assertContentEquals(image(12, NEW), file.readBytes(), "only the breakpoints move, the count word stays")
+    }
+
+    @Test
+    fun `a 1 x N view of the breakpoints is written beside the count-word view`() = assertBreakpointViewWritten(1, 12)
+
+    @Test
+    fun `an N x 1 view of the breakpoints is written beside the count-word view`() = assertBreakpointViewWritten(12, 1)
+
+    @Test
+    fun `an N x N view of the breakpoints is written beside the count-word view`() = assertBreakpointViewWritten(12, 12)
+
+    @Test
+    fun `a breakpoint view write is still refused when the count word does not match`() {
+        val file = bin(countWord = 11)
+        val before = file.readBytes()
+
+        val e = assertFailsWith<IllegalArgumentException> { writeThroughBreakpointView(file, breakpointView(1, 12)) }
+
+        assertTrue("'$VIEW'" in e.message!! && "partial overlaps" in e.message!!, "got: ${e.message}")
+        assertContentEquals(before, file.readBytes(), "a refused write leaves the BIN byte-identical")
     }
 
     @Test
