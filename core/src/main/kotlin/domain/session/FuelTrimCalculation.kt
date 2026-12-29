@@ -2,6 +2,7 @@ package domain.session
 
 import data.contract.Med17LogFileContract
 import data.parser.xdf.TableDefinition
+import data.writer.SharedAxisBatch
 import domain.math.map.Map3d
 import domain.model.fueltrim.FuelTrimAcceptedRow
 import domain.model.fueltrim.FuelTrimAnalyzer
@@ -187,7 +188,10 @@ fun planFuelTrim(
     val rkw = axisAdjusted[reference.tableDefinition.zAxis.address] ?: reference.map
     if (logData == null || baseProblem != null) {
         val grid = FuelTrimGridProposal(reference.tableDefinition, rkw, reference.map, rkw.zAxis, null, null)
-        return preliminary.copy(grid = grid, writes = axes.writes, problem = baseProblem)
+        return preliminary.copy(
+            grid = grid, writes = axes.writes, problem = baseProblem,
+            notes = notes + listOfNotNull(storageLimitNote(axes.heldAtLimit.values.sum())),
+        )
     }
     if (baseBin == null) return preliminary.copy(problem = "No revision to correct from.")
 
@@ -225,6 +229,7 @@ fun planFuelTrim(
         }
 
         val writes = axes.writes.associateByTo(linkedMapOf()) { it.first.zAxis.address }
+        val heldAtLimit = axes.heldAtLimit.toMutableMap()
         var grid: FuelTrimGridProposal? = null
         var constantWrite: FuelTrimConstantWrite? = null
         var constantNote: String? = "Too few second-fuel samples".takeIf { hasSharedFuelTables && minority == null }
@@ -254,6 +259,20 @@ fun planFuelTrim(
             val diag = analyze(carried, bank)
             val hasFuelRows = bank == null || diag.diagnostics.any { row -> row.any { it.effectiveSampleWeight > 0.0 } }
             val z = if (hasFuelRows) correctedFuelTrimZ(carried, diag, kept) else now.zAxis
+            val underAxisOnly = if (carried === base) carried else SharedAxisBatch.atStorageLimit(def, carried).first
+            if (hasFuelRows && underAxisOnly !== carried) {
+                // Apply W4 to uncorrected follower cells. A correction that exceeds storage is refused by W5.
+                var held = 0
+                for (r in z.indices) for (c in z[r].indices) {
+                    val value = carried.zAxis[r][c]
+                    val limit = underAxisOnly.zAxis[r][c]
+                    if (z[r][c] == value && value != limit) {
+                        z[r][c] = limit
+                        held++
+                    }
+                }
+                if (table in selected) heldAtLimit[address] = held
+            }
             val axisWrite = writes[address]?.second
             val patch = Map3d(axisWrite?.xAxis ?: emptyArray(), axisWrite?.yAxis ?: emptyArray(), z)
             val changedCells = changedTrimCells(gateway, bin, def, patch)
@@ -266,7 +285,7 @@ fun planFuelTrim(
                     Array(z[r].size) { c -> gateway.storedValue(def.zAxis, z[r][c]) }
                 })
                 val residual = fuelTrimResidualFactor(accepted, rows, minority, targetSwitches, settings) { row ->
-                    stored.lookup(row.load, row.rpm) / carried.lookup(row.load, row.rpm)
+                    stored.lookup(row.load, row.rpm) / underAxisOnly.lookup(row.load, row.rpm)
                 }
                 val remaining = residual.multiplier
                 if (remaining != null) {
@@ -284,6 +303,7 @@ fun planFuelTrim(
         }
         if (missingBase > 0) notes += "$missingBase tables missing in ${baseLabel ?: "the logs' revision"}"
         if (erased.isNotEmpty()) notes += "${erased.size} erased flash slots skipped"
+        storageLimitNote(writes.keys.sumOf { heldAtLimit[it] ?: 0 })?.let(notes::add)
         result.copy(
             grid = grid, writes = writes.values.toList(), constants = constantWrite,
             constantNote = constantNote, notes = notes, erased = erased,
@@ -291,6 +311,12 @@ fun planFuelTrim(
     }.getOrElse {
         result.copy(problem = it.message ?: "Fuel trim proposal could not be calculated")
     }
+}
+
+private fun storageLimitNote(count: Int): String? = when (count) {
+    0 -> null
+    1 -> "1 cell held at its storage limit"
+    else -> "$count cells held at their storage limits"
 }
 
 private fun planMinorityScalars(

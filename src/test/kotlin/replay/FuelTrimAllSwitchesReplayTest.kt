@@ -110,6 +110,36 @@ class FuelTrimAllSwitchesReplayTest {
         }
 
     @Test
+    fun `an uncorrected cell that follows a stretched axis holds at the storage limit`() =
+        onBin("404E", tables404E, blend = 30, steepLastColumn = true) { open, before ->
+            val last = "fuel-trim-axis-load-cell-0-15"
+            onNodeWithTag(last).performScrollTo()
+            editCell(last, "210")
+            waitForIdle()
+            kotlin.test.assertNull(textOfTag("fuel-trim-base-refused")?.let { "Trim write refused" })
+            awaitTag("fuel-trim-write-note", 10_000) { it == "1 cell held at its storage limit" }
+            awaitFuelTrimWrite()
+            onNode(fuelTrimWriteButton()).performClick()
+            awaitTag("fuel-trim-bulk-status", 120_000) { it.startsWith("✓") }
+
+            val after = open.bytes()
+            assertEquals(65535, FuelTrimW3.u16(after, FuelTrimW3.INPUT_Z + 30))
+            assertEquals(trimmed55(tables404E.indexOf(FuelTrimW3.INPUT_Z)), FuelTrimW3.u16(after, FuelTrimW3.INPUT_Z + at55))
+            val tables = RawXdf(open.xdfFile).tables
+            val moved = tables.filter { it.z.address in tables404E }.mapNotNull { it.x }.filter { axis ->
+                axis.bytes?.any { before[it] != after[it] } == true
+            }.map { it.address }.toSet()
+            val allowed = tables.flatMap { table ->
+                listOfNotNull(
+                    table.x?.takeIf { it.address in moved }?.bytes,
+                    table.z.bytes.takeIf { table.x?.address in moved || table.y?.address in moved || table.z.address in tables404E },
+                )
+            }
+            val outside = after.indices.count { offset -> after[offset] != before[offset] && allowed.none { offset in it } }
+            assertEquals(0, outside, "only trim cells, the moved axis, and its followers can change")
+        }
+
+    @Test
     fun `an entirely erased picked switch warns and writes nothing`() =
         onBin("404E", tables404E, erased = switch2.map(tables404E::indexOf).toSet()) { open, before ->
             pickMapSwitch(2)
@@ -195,6 +225,7 @@ class FuelTrimAllSwitchesReplayTest {
         blend: Int? = null,
         overflowingAt63: Int? = null,
         pfiSelection: String? = null,
+        steepLastColumn: Boolean = false,
         steps: ComposeUiTest.(ReplaySession, ByteArray) -> Unit,
     ) {
         val stock = FuelTrimW3.file("example/med17/$variant/MED17_1_62_STOCK.bin").readBytes()
@@ -203,6 +234,10 @@ class FuelTrimAllSwitchesReplayTest {
             put(stock, offset + at63, stock63(i))
         }
         overflowingAt63?.let { put(stock, offsets[it] + at63, 60000) }
+        if (steepLastColumn) {
+            put(stock, FuelTrimW3.INPUT_Z + 28, 50000)
+            put(stock, FuelTrimW3.INPUT_Z + 30, 65500)
+        }
         erased.forEach { stock.fill(0xFF.toByte(), offsets[it], offsets[it] + 512) }
 
         val bin = File.createTempFile("mxt-every-table-", ".bin").apply { writeBytes(stock) }

@@ -144,6 +144,9 @@ fun FuelTrimScreen(
                         state.constantNote?.let {
                             Text(it, style = TqTheme.typography.bodySmall, color = colors.warn)
                         }
+                        state.writeNotes.forEach {
+                            Text(it, style = TqTheme.typography.bodySmall, color = colors.warn, modifier = Modifier.testTag("fuel-trim-write-note"))
+                        }
                         if (state.writeNames.isNotEmpty()) {
                             TqOutlineButton(
                                 text = "View tables", onClick = { writeTablesOpen = true }, size = TqButtonSize.SMALL,
@@ -211,9 +214,6 @@ fun FuelTrimScreen(
             }
 
             FuelTrimAxisRows(state, vm)
-            state.writeNotes.forEach {
-                Text(it, color = colors.warn, style = TqTheme.typography.bodySmall, modifier = Modifier.testTag("fuel-trim-write-note"))
-            }
             MapSwitchPicker(
                 switches = state.switches,
                 selected = state.selectedSwitches,

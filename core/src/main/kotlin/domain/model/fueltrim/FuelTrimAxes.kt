@@ -31,6 +31,7 @@ data class FuelTrimAxes(
     val rows: List<FuelTrimAxisRow>,
     val writes: List<Pair<TableDefinition, Map3d>>,
     val problem: String? = null,
+    val heldAtLimit: Map<Int, Int> = emptyMap(),
 ) {
     companion object {
         fun plan(
@@ -85,6 +86,7 @@ data class FuelTrimAxes(
             val quantities = storage.associate { RangeStorageKey(it.axis) to it.quantity }
             fun along(axis: AxisDefinition): RangeQuantity? = quantities[RangeStorageKey(axis)]
             fun replacement(axis: AxisDefinition?) = axis?.let { axisWrites[RangeStorageKey(it)]?.toTypedArray() }
+            val heldAtLimit = mutableMapOf<Int, Int>()
             fun follow(definition: TableDefinition, map: Map3d): Map3d {
                 val x = replacement(definition.xAxis)
                 val y = replacement(definition.yAxis)
@@ -92,9 +94,11 @@ data class FuelTrimAxes(
                     definition.xAxis?.let(::along), definition.yAxis?.let(::along),
                     calibration.axisFamilies.isIgnition(definition),
                 )
-                return SharedAxisBatch.atStorageLimit(
+                val (resampled, heldCells) = SharedAxisBatch.atStorageLimit(
                     definition, RangeResample.onto(definition.zAxis, map, x, y, mode),
-                ).first
+                )
+                if (heldCells > 0) heldAtLimit[definition.zAxis.address] = heldCells
+                return resampled
             }
 
             val owners = storage.filter { RangeStorageKey(it.axis) in axisWrites }
@@ -112,7 +116,7 @@ data class FuelTrimAxes(
                 )
                 val batch = plan.buildBatch()
                 gateway.checkBatch(bin, batch)
-                FuelTrimAxes(rows, batch)
+                FuelTrimAxes(rows, batch, heldAtLimit = heldAtLimit)
             }.getOrElse { FuelTrimAxes(rows, emptyList(), it.message ?: "Fuel trim axes cannot be written") }
         }
 
