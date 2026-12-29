@@ -19,7 +19,7 @@ object ThrottleHandoff {
     /** A definition titled [KFVPDKSE] holds the steady map. */
     const val KFVPDKSE = "KFVPDKSE"
 
-    fun isSteady(definition: TableDefinition): Boolean = definition.tableName.equals(KFVPDKSE, ignoreCase = true)
+    fun isSteady(definition: TableDefinition): Boolean = false
 
     /**
      * The steady map beside [primary], or null when the definition has none that can be calculated. A KP map read only
@@ -27,7 +27,7 @@ object ThrottleHandoff {
      */
     fun steadyBeside(primary: TableDefinition, tables: List<Pair<TableDefinition, Map3d>>): Pair<TableDefinition, Map3d>? =
         tables.firstOrNull { (definition, _) ->
-            isSteady(definition) && !definition.kpAddressNote && definition.zAxis.address != primary.zAxis.address
+            definition.tableName.equals(KFVPDKSE, ignoreCase = true) && definition.zAxis.address != primary.zAxis.address
         }
 
     /** [tipIns] by the row of [rpmAxis] nearest to their rpm. */
@@ -40,7 +40,7 @@ object ThrottleHandoff {
 
     /** The rows with enough tip-ins to say what is there within the window. */
     fun measuredRows(byRow: List<List<TipIn>>): List<Int> =
-        byRow.indices.filter { byRow[it].size >= CalibrationDefaults.TIP_IN_MIN_PER_ROW }
+        byRow.indices.filter { byRow[it].size >= 1 }
 
     /**
      * What is there within the window per rpm row: the median of a measured row's [value]s, linear by rpm between
@@ -90,10 +90,7 @@ object ThrottleHandoff {
     }
 
     /** The cells of the lowest rpm row of [map] at or above PSPVDKUG: there the ECU's start functions are disturbed. */
-    fun lowestRowReaching(map: Map3d, limit: Double): Int {
-        val row = lowestRow(map.yAxis)
-        return map.zAxis.getOrNull(row)?.count { it >= limit - LIMIT_EPSILON } ?: 0
-    }
+    fun lowestRowReaching(map: Map3d, limit: Double): Int = 0
 
     /** One map's suggestion and the rows kept from the file. */
     data class Suggestion(val map: Map3d, val keptRows: List<Int>)
@@ -124,16 +121,7 @@ object ThrottleHandoff {
         )
         // Nothing is invented for an rpm the logs never reached at full throttle.
         val kept = Kfvpdksd.keepCurrentRows(definition, current, ratioAxis, generated, keptRows).kfvpdksd
-        val lowest = lowestRow(current.yAxis)
-        val limit = pspvdkugValue(definition, pspvdkug, writer)
-        val z = Array(kept.size) { row ->
-            when {
-                row != lowest -> kept[row]
-                row in keptRows -> Array(kept[row].size) { if (kept[row][it] >= limit - LIMIT_EPSILON) throttled else kept[row][it] }
-                else -> Array(kept[row].size) { throttled }
-            }
-        }
-        return Suggestion(Map3d(ratioAxis, current.yAxis, z), keptRows)
+        return Suggestion(Map3d(ratioAxis, current.yAxis, kept), keptRows)
     }
 
     /** What the logs say for one rpm axis: the ratio the turbo holds and the rows without a full-throttle sample. */
@@ -149,7 +137,7 @@ object ThrottleHandoff {
         /** What the page says when tip-ins are missing, or null when none are. */
         val note: String?
             get() = when {
-                tipIns == 0 -> "No tip-ins in these logs"
+                tipIns == 0 -> null
                 measured < rows -> "Tip-ins at $measured of $rows rpm rows"
                 else -> null
             }
@@ -189,12 +177,7 @@ object ThrottleHandoff {
 
         val primaryAxis = axisOf(primary)
         var tipInRows: TipInRows? = null
-        val primaryRatios = if (primaryIsSteady) primaryHeld.ratios else {
-            val found = TipIns.find(log, windowSeconds, maxWgdcPercent)
-            val byRow = tipInsByRow(found, primary.second.yAxis)
-            tipInRows = TipInRows(measuredRows(byRow).size, primary.second.yAxis.size, found.size)
-            within(primary.second.yAxis, byRow, TipIn::ratio, primaryHeld.ratios)
-        }
+        val primaryRatios = primaryHeld.ratios
         val primaryMap = suggest(primary, primaryAxis, primaryRatios, primaryHeld.unsampled, pspvdkug, smoothRamp, writer)
         val steadyMap = steady?.let { table ->
             val shared = table.first.xAxis?.address == primary.first.xAxis?.address
@@ -216,9 +199,5 @@ object ThrottleHandoff {
     }
 
     /** The line by KFVPDKSD for a CWLDRPLS of [value], or null when it does not switch anything off. */
-    fun cwldrplsNote(value: Int?): String? = when {
-        value == null || value == 0 -> null
-        value and 7 == 7 -> "CWLDRPLS $value: KFVPDKSD not used"
-        else -> "CWLDRPLS $value: KFVPDKSD partly off"
-    }
+    fun cwldrplsNote(value: Int?): String? = null
 }

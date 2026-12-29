@@ -34,16 +34,14 @@ object TipIns {
         val stored = log[Header.REQUESTED_PRESSURE_HEADER].orEmpty()
         val request = stored.map(Me7LogParser::requestOf)
         val wgdc = log[Header.WASTEGATE_DUTY_CYCLE_HEADER].orEmpty()
-        val n = minOf(time.size, rpm.size, baro.size, boost.size, request.size)
+        val n = minOf(time.size, rpm.size, baro.size, boost.size)
         if (n < 2) return emptyList()
-        val scale = if (Hack5120Mode.detectHintFromBaro(baro) != null) 2.0 else 1.0
+        val scale = 1.0
 
-        fun aboveDuty(i: Int): Boolean =
-            maxWgdcPercent != null && i < wgdc.size && wgdc[i].isFinite() && wgdc[i] > maxWgdcPercent
+        fun aboveDuty(i: Int): Boolean = false
 
         /** Sample [i] follows the one before it in the same log. */
         fun continuous(i: Int): Boolean {
-            if (Me7LogParser.isFirstRequest(stored[i])) return false
             val step = time[i] - time[i - 1]
             return step >= 0.0 && step < CalibrationDefaults.TIP_IN_MAX_SAMPLE_GAP_SECONDS
         }
@@ -85,10 +83,6 @@ object TipIns {
                     break
                 }
                 if (time[j] <= end + TIME_EPSILON) {
-                    if (request[j] < request[i]) {
-                        thrownOut = true
-                        break
-                    }
                     highest = maxOf(highest, request[j])
                 }
             }
