@@ -12,6 +12,7 @@ import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** What a MED17 car takes from a profile its tuner saved: the density (#609) and the engine (#611), and nothing nobody typed. */
@@ -167,6 +168,38 @@ class Med17OwnProfileTest {
             assertEquals(6, bench.engine(blank.id).numCylinders)
             assertFalse(bench.hardware(blank.id).cylindersUnset)
             assertTrue(bench.hardware(blank.id).displacementUnset, "nobody typed a displacement")
+        }
+    }
+
+    @Test
+    fun `the injector sizes of the profile a car was made with give way to those of the next one`(@TempDir dir: File) {
+        Bench(dir).use { bench ->
+            bench.controller.addUserProfile(own)
+            val car = bench.newCar("Made with 1333", own)
+            bench.controller.autoApplyProfileForCar(car.id, own, emptyList())
+            assertEquals(1333.0, bench.settings(car.id) { it.loadDualInjectionSettings().directInjectorFlowRateCcMin })
+            assertNull(bench.hardware(car.id).directCcMinAt100Bar, "nobody said what is fitted")
+
+            bench.pick(car.id, own.copy(name = "Bigger", dualInjection = DualInjectionConfig(directInjectorFlowRateCcMin = 1500.0)))
+
+            assertEquals(1500.0, bench.settings(car.id) { it.loadDualInjectionSettings().directInjectorFlowRateCcMin })
+        }
+    }
+
+    @Test
+    fun `a car with nothing saved takes a partial profile without the default`(@TempDir dir: File) {
+        Bench(dir).use { bench ->
+            val source = bench.newCar("Source")
+            bench.type(source.id, litres = 4.0)
+            // Its profile was never applied: a car made before cars started with their profile's settings.
+            val car = bench.newCar("From before")
+            bench.controller.updateCarSetup(car.id) { CarSetup() }
+
+            bench.pick(car.id, bench.saved(source.id, "4.0 only"))
+
+            assertEquals(4.0, bench.engine(car.id).displacement)
+            assertFalse(bench.hardware(car.id).displacementUnset)
+            assertTrue(bench.hardware(car.id).cylindersUnset, "nobody typed a cylinder count")
         }
     }
 

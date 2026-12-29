@@ -896,9 +896,11 @@ class AppProjectController(
                 )
             }
             val hardware = current.setup.hardware
+            // On a MED17 car with nothing saved yet, the values the profile lacks are defaults.
+            val nothingSaved = current.family == EcuPlatform.MED17 && existingSettings == null
             val nextHardware = hardware.copy(
-                displacementUnset = hardware.displacementUnset && !profile.bringsDisplacement,
-                cylindersUnset = hardware.cylindersUnset && !profile.bringsCylinders,
+                displacementUnset = (nothingSaved || hardware.displacementUnset) && !profile.bringsDisplacement,
+                cylindersUnset = (nothingSaved || hardware.cylindersUnset) && !profile.bringsCylinders,
             )
             val nextSetup = current.setup.copy(
                 maps = resolvedMaps.resolvedMaps,

@@ -2,6 +2,7 @@ package data.project
 
 import data.model.EcuPlatform
 import data.profile.ConfigurationProfile
+import data.profile.ProfileCatalog
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -189,6 +190,7 @@ class ProjectStore(val root: File) {
     ): Car = locked {
         val id = newCarId(customerId, name)
         val now = Instant.now().toString()
+        val own = setup.ownProfile(family, profileName, profileSource)
         try {
             copyVerified(stockBin, revisionBin(id, 0))
             revisionBin(id, 0).setReadOnly()
@@ -207,7 +209,7 @@ class ProjectStore(val root: File) {
                 workingBin = (if (workingBinIsR0) revisionBin(id, 0) else workingBin).absolutePath,
                 definitions = definitions, profileName = profileName,
                     profileSource = profileSource.takeIf { !profileName.isNullOrEmpty() },
-                partNumber = partNumber, setup = setup.forNewCar(family, profileName, stockBin, profileSource, ::loadUserProfiles), createdAt = now, copyNoticePending = copyNoticePending,
+                partNumber = partNumber, setup = setup.forNewCar(family, profileName, stockBin, profileSource, own), createdAt = now, copyNoticePending = copyNoticePending,
                 revisions = listOf(
                     Revision(
                         0, r0Name, null, "R0.bin", stockBin.name, null, false, now,
@@ -216,7 +218,7 @@ class ProjectStore(val root: File) {
                 ),
                 definitionLibrary = listOfNotNull(initialDef),
             )
-            persistNewCar(car)
+            persistNewCar(car, own)
         } catch (e: Exception) {
             discardCarDir(id)
             throw e
@@ -236,6 +238,7 @@ class ProjectStore(val root: File) {
         profileSource: String? = null,
     ): Car = locked {
         val id = newCarId(customerId, name)
+        val own = setup.ownProfile(family, profileName, profileSource)
         try {
             val initialDef = if (definitions.hasDefinitionSource) {
                 DefinitionEntry(
@@ -251,9 +254,10 @@ class ProjectStore(val root: File) {
                     id = id, customerId = customerId, name = name.trim(), family = family,
                     workingBin = workingBin, definitions = definitions, profileName = profileName,
                     profileSource = profileSource.takeIf { !profileName.isNullOrEmpty() },
-                    partNumber = partNumber, setup = setup.forNewCar(family, profileName, profileSource = profileSource, ownProfiles = ::loadUserProfiles), createdAt = Instant.now().toString(),
+                    partNumber = partNumber, setup = setup.forNewCar(family, profileName, profileSource = profileSource, own = own), createdAt = Instant.now().toString(),
                     definitionLibrary = listOfNotNull(initialDef),
-                )
+                ),
+                own,
             )
         } catch (e: Exception) {
             discardCarDir(id)
@@ -646,8 +650,17 @@ class ProjectStore(val root: File) {
         return copy(setup = setup.copy(hardware = ProjectMigration.hardwareFrom(family, settings))).withHardwareInSettings()
     }
 
-    private fun persistNewCar(new: Car): Car {
-        val car = new.withImportedHardware()
+    /** The tuner's own profile that a new MED17 car takes its settings from; null when it brings its own or has another. */
+    private fun CarSetup.ownProfile(family: EcuPlatform, name: String?, source: String?): ConfigurationProfile? {
+        if (family != EcuPlatform.MED17 || settings != null || name.isNullOrBlank() || source == Car.BUNDLED_PROFILE) return null
+        fun List<ConfigurationProfile>.chosen() = firstOrNull { it.name == name && it.ecuPlatform == family.name }
+        if (source == null && ProfileCatalog.loadBundledProfiles().chosen() != null) return null
+        return loadUserProfiles().chosen()
+    }
+
+    /** The injector sizes in [own] are the profile's, not what somebody said is fitted: the next profile may bring others. */
+    private fun persistNewCar(new: Car, own: ConfigurationProfile?): Car {
+        val car = if (own != null) new.withHardwareInSettings() else new.withImportedHardware()
         writeAtomic(File(carDir(car.id), CAR_FILE), json.encodeToString(Car.serializer(), car))
         published.value = published.value + car
         return car
