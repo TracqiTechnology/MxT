@@ -9,7 +9,6 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
-import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import data.model.EcuPlatform
@@ -127,7 +126,7 @@ class RangeReplayTest : ReplayTestBase() {
 
                 openStep(CalibrationStepId.RANGE)
                 importOnTool(chooser, listOf(logCopy))
-                await("the log is read") { exists("range-run-past") && tagText("range-run-past") == "4 of 4 run past" }
+                await("the log is read") { exists("range-run-past") && tagText("range-run-past") == "2 of 2 run past" }
                 click("draft-create")
                 await("the draft is open") {
                     exists("draft-banner") && car.fixture.calibration.state.value.let { !it.isReading && !it.isRereadPending }
@@ -136,10 +135,6 @@ class RangeReplayTest : ReplayTestBase() {
                 val before = draft.readBytes()
 
                 // Before the write: the other pages show the axes the file has.
-                openStep(CalibrationStepId.FUEL_TRIM)
-                await("Fuel Trim reads the log") { exists("fuel-trim-axis-end") && headers("fuel-trim-grid", "grid-load-").isNotEmpty() }
-                val trimBefore = headers("fuel-trim-grid", "grid-load-").top()
-                val note = tagText("fuel-trim-axis-end")
                 openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
                 await("KFZW shows") { headers("torque-timing-map-plate", "-x-").isNotEmpty() }
                 val timingBefore = headers("torque-timing-map-plate", "-x-").top()
@@ -149,11 +144,11 @@ class RangeReplayTest : ReplayTestBase() {
                 val shareBefore = headers("med17-pfi-share-page", "pfi-share-current-x-") to
                     headers("med17-pfi-share-page", "pfi-share-current-y-")
 
-                // Fuel Trim's link leads to Range.
-                openStep(CalibrationStepId.FUEL_TRIM)
-                click("fuel-trim-open-range")
-                await("Range is ready") { exists("range-write-band") && tagText("range-run-past") == "4 of 4 run past" }
-                val ids = listOf("fuel-mass-load", "ignition-load", "lambda-target-load", "fuel-mass-rpm")
+                openStep(CalibrationStepId.RANGE)
+                await("Range is ready") { exists("range-write-band") && tagText("range-run-past") == "2 of 2 run past" }
+                val ids = listOf("ignition-load", "lambda-target-load")
+                assertTrue(!exists("range-tick-fuel-mass-load"))
+                assertTrue(!exists("range-tick-fuel-mass-rpm"))
                 ids.forEach { id ->
                     val state = onNodeWithTag("range-tick-$id").fetchSemanticsNode()
                         .config[SemanticsProperties.ToggleableState]
@@ -172,7 +167,7 @@ class RangeReplayTest : ReplayTestBase() {
                 await("the question is open") { exists("write-confirm-yes") }
                 click("write-confirm-yes")
                 await("the draft is re-read") {
-                    exists("range-run-past") && tagText("range-run-past") == "0 of 4 run past"
+                    exists("range-run-past") && tagText("range-run-past") == "0 of 2 run past"
                 }
 
                 // The axes whose bytes changed, the definition's maps on them, and, by the handoff's identity rule, the two
@@ -198,21 +193,14 @@ class RangeReplayTest : ReplayTestBase() {
                 }
                 ids.forEach { assertTrue(!exists("range-tick-$it"), "$folder $it is no longer ticked") }
 
-                // A7: the other pages show the new axes without being told. Fuel Trim carries the logged revision's
-                // factors onto them.
-                openStep(CalibrationStepId.FUEL_TRIM)
-                await("Fuel Trim shows the new axis") {
-                    headers("fuel-trim-grid", "grid-load-").let { it.isNotEmpty() && it.top() > trimBefore }
-                }
-                // The grid's headers show one decimal.
-                assertEquals(newTops.getValue("fuel-mass-load"), headers("fuel-trim-grid", "grid-load-").top(), 0.05)
-                assertNoAxisRefusal("$folder Fuel Trim")
-                assertTrue(
-                    onAllNodes(hasText("rk_w axes differ", substring = true)).fetchSemanticsNodes().isEmpty(),
-                    "$folder Fuel Trim carries the correction across",
-                )
-                assertTrue(!exists("fuel-trim-axis-end"), "$folder the note is gone")
-                assertTrue(note.endsWith(" %") && abs(note.removeSurrounding("Load axis ends at ", " %").toDouble() - trimBefore) < 0.01, note)
+                // The fuel axes and trim words belong to Fuel Trim now.
+                definitions.filter { Regex("RelMCorHom[123]_MAP", RegexOption.IGNORE_CASE).containsMatchIn(it.tableDescription) }
+                    .flatMap { listOfNotNull(it.xAxis, it.yAxis, it.zAxis) }
+                    .filter { it.address != 0 }
+                    .forEach { axis ->
+                        val bytes = axis.address until axis.address + axis.indexCount * axis.sizeBits / 8
+                        assertTrue(bytes.none { before[it] != after[it] }, "$folder fuel trim bytes are untouched")
+                    }
 
                 openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
                 await("KFZW shows the new axis") {

@@ -12,7 +12,6 @@ import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import data.model.EcuPlatform
 import domain.math.map.Map3d
@@ -20,7 +19,10 @@ import domain.model.fueltrim.FuelTrimBulkApply
 import domain.model.fueltrim.FuelTrimSettings
 import domain.model.fueltrim.RkwTableWithData
 import replay.DraftSessions
+import replay.FuelTrimOnFileAxesScreen
+import replay.FuelTrimW3
 import replay.ReplaySession
+import replay.tickAllFuelTrimTables
 import support.PrivateTestData
 import java.io.File
 import java.nio.file.Files
@@ -201,7 +203,7 @@ abstract class FuelTrimRealWiringE2EBase {
                     val expected = table.map.zAxis[r][c] * (1.0 + corr / 100.0)
                     assertEquals(
                         expected, readBack.zAxis[r][c], 0.02,
-                        "${table.metadata.tableName} z[$r][$c] (corr $corr%)"
+                        "Table at 0x${table.tableDefinition.zAxis.address.toString(16)} z[$r][$c] (corr $corr%)"
                     )
                 }
             }
@@ -212,7 +214,7 @@ abstract class FuelTrimRealWiringE2EBase {
                 for (c in table.map.zAxis[r].indices) {
                     assertEquals(
                         table.map.zAxis[r][c], readBack.zAxis[r][c], 0.0,
-                        "${table.metadata.tableName} z[$r][$c] must be untouched"
+                        "Table at 0x${table.tableDefinition.zAxis.address.toString(16)} z[$r][$c] must be untouched"
                     )
                 }
             }
@@ -227,7 +229,7 @@ abstract class FuelTrimRealWiringE2EBase {
                 for (i in axis.address until axis.address + axis.indexCount * (axis.sizeBits / 8)) {
                     assertEquals(
                         before[i], afterBytes[i],
-                        "${table.metadata.tableName}: axis byte 0x${i.toString(16)}"
+                        "Table at 0x${table.tableDefinition.zAxis.address.toString(16)}: axis byte 0x${i.toString(16)}"
                     )
                 }
             }
@@ -239,11 +241,11 @@ abstract class FuelTrimRealWiringE2EBase {
             it.metadata.tableName == "Rel fuel mass fac inj type corr HO1 Gasoline 0"
         }.map
 
-        val log = withoutColumn(logFile("2023-05-19_21.08.33_log.csv"), "tmot")
+        val log = FuelTrimW3.fixedGridLog(withoutColumn(logFile("2023-05-19_21.08.33_log.csv"), "tmot"))
 
         replay.CarLogs.open(listOf(log))
         runComposeUiTest {
-            setContent { session.fixture.ProvideKoin { FuelTrimScreen() } }
+            setContent { session.fixture.ProvideKoin { FuelTrimOnFileAxesScreen() } }
 
             waitUntil(timeoutMillis = 120_000) {
                 onAllNodesWithTag("fuel-trim-status").fetchSemanticsNodes().any { node ->
@@ -307,7 +309,7 @@ abstract class FuelTrimRealWiringE2EBase {
 
             // Write every rk_w table: "All N tables", then the band's button.
             showView("draft")
-            onNodeWithTag("map-switch-all").performClick()
+            tickAllFuelTrimTables()
             waitForIdle()
             writeFuelTrim(rkwTables.size)
 
@@ -319,8 +321,6 @@ abstract class FuelTrimRealWiringE2EBase {
             val correctedInput = String.format(java.util.Locale.ROOT, "%.3f", input.zAxis[0][3] * (1.0 + CORR_2023.getValue(0 to 3) / 100.0))
             // The band shows a reason instead of its controls while the BIN is re-read.
             waitUntil(timeoutMillis = 120_000) { onAllNodesWithTag("map-switch-all").fetchSemanticsNodes().isNotEmpty() }
-            onNodeWithTag("map-switch-all").performClick()
-            waitForIdle()
             pickMapSwitch(0) // the input table is map switch 0's
             selectGridCell(0, 3)
             waitUntil(timeoutMillis = 120_000) {

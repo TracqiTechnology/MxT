@@ -42,7 +42,7 @@ class FuelTrimViewModelTest {
         val x = arrayOf(20.0, 40.0, 60.0)
         val y = arrayOf(1500.0, 2500.0, 3500.0)
         val z = Array(3) { Array(3) { 1.0 } }
-        return fakeTableDef(name, description, "factor", rows = 3, cols = 3) to Map3d(x, y, z)
+        return fakeTableDef(name, description, "factor", rows = 3, cols = 3, zAddress = name.hashCode() and 0xFFFF) to Map3d(x, y, z)
     }
 
     private fun syntheticMed17Logs(includeWotSamples: Boolean = true): Map<Header, List<Double>> {
@@ -240,9 +240,9 @@ class FuelTrimViewModelTest {
             val (scope, _) = MxTKoin.openCarScope(koinApp.koin, ctx, "ft-switch")
             val vm = scope.get<FuelTrimViewModel> { parametersOf(ctx) }
             advanceUntilIdle()
-            vm.selectMapSwitch(1)
+            vm.selectMapSwitches(setOf(1))
             advanceUntilIdle()
-            assertEquals(1, vm.uiState.value.selectedSwitch)
+            assertEquals(setOf(1), vm.uiState.value.selectedSwitches)
 
             // While a BIN is read again there are no tables; a new draft is another file.
             cal.updateState { it.copy(tables = emptyList()) }
@@ -250,7 +250,7 @@ class FuelTrimViewModelTest {
             cal.updateState { it.copy(tables = tables, binFile = r1Bin, mapSource = r1Bin) }
             advanceUntilIdle()
 
-            assertEquals(1, vm.uiState.value.selectedSwitch)
+            assertEquals(setOf(1), vm.uiState.value.selectedSwitches)
             vm.close()
             scope.close()
         } finally {
@@ -259,7 +259,7 @@ class FuelTrimViewModelTest {
     }
 
     @Test
-    fun `filtering the log rows to a map switch moves the write to that switch`(@TempDir tmp: File) = runTest {
+    fun `the shared switch selection controls both the rows and the write targets`(@TempDir tmp: File) = runTest {
         val r1Bin = File(tmp, "r1.bin").apply { writeBytes(ByteArray(32)) }
         val tables = listOf(
             syntheticRkwTable("Rel fuel mass fac inj type corr HO1 Gasoline 0", "InjSys_RelMCorHom1_MAP Gasoline 0 rl_w(%) vs nmot_w(1/min) = --"),
@@ -284,13 +284,15 @@ class FuelTrimViewModelTest {
             val vm = scope.get<FuelTrimViewModel> { parametersOf(ctx) }
             vm.syncToolContext("car-1", "rev0:ds1", listOf(File(tmp, "ds1.csv")), setOf(0), hasLogs = true, writeTarget = target)
             advanceUntilIdle()
-            assertEquals(0, vm.uiState.value.selectedSwitch, "it starts on the switch the log mostly ran on")
-            vm.selectMapSwitch(0)
+            assertTrue(vm.uiState.value.allSwitches)
+            assertEquals(8.0, vm.uiState.value.diagnosticResult!!.diagnostics[1][1].meanTrimPercent, 1e-9)
 
-            vm.selectMapSwitchFilter(1)
+            vm.selectMapSwitches(setOf(1))
             advanceUntilIdle()
 
-            assertEquals(1, vm.uiState.value.selectedSwitch)
+            assertEquals(setOf(1), vm.uiState.value.selectedSwitches)
+            assertEquals(setOf(tables[1].first.zAxis.address), selectedAddresses(vm))
+            assertEquals(0, vm.uiState.value.diagnosticResult!!.diagnostics[1][1].rawSampleCount)
             vm.close()
             scope.close()
         } finally {
@@ -299,7 +301,7 @@ class FuelTrimViewModelTest {
     }
 
     @Test
-    fun `a loaded log is never shown with the map switch of the one before it`(@TempDir tmp: File) = runTest {
+    fun `a loaded log is never shown with a previous log's corrections`(@TempDir tmp: File) = runTest {
         val r1Bin = File(tmp, "r1.bin").apply { writeBytes(ByteArray(32)) }
         val tables = listOf(
             syntheticRkwTable("Rel fuel mass fac inj type corr HO1 Gasoline 0", "InjSys_RelMCorHom1_MAP Gasoline 0 rl_w(%) vs nmot_w(1/min) = --"),
@@ -311,7 +313,10 @@ class FuelTrimViewModelTest {
         cal.binTables[r1Bin] = tables
         val target = WriteTarget.ToDraft(Draft("car-1", 1, 0, r1Bin, java.time.Instant.EPOCH))
         fun logOnSwitch(index: Double) = FuelTrimLogOutcome.Loaded(
-            syntheticMed17Logs() + (Header.MAP_SWITCH_HEADER to List(25) { index }), loadedCount = 1, skipped = emptyList()
+            syntheticMed17Logs() + mapOf(
+                Header.MAP_SWITCH_HEADER to List(25) { index },
+                Header.STFT_MIXED_COLUMN_HEADER to List(25) { if (index == 0.0) 1.08 else 1.14 },
+            ), loadedCount = 1, skipped = emptyList(),
         )
         val logsRepo = FakeLogSessionRepository().apply { nextFuelTrimOutcome = logOnSwitch(0.0) }
         val koinApp = MxTKoin.createApplication(
@@ -323,7 +328,7 @@ class FuelTrimViewModelTest {
             val vm = scope.get<FuelTrimViewModel> { parametersOf(ctx) }
             vm.syncToolContext("car-1", "a", listOf(File(tmp, "a.csv")), setOf(0), hasLogs = true, writeTarget = target)
             advanceUntilIdle()
-            assertEquals(0, vm.uiState.value.selectedSwitch, "premise: the first log ran on switch 0")
+            assertEquals(0, vm.uiState.value.mapSwitchDetection?.index, "premise: the first log ran on switch 0")
 
             // Every state the page could draw, not only the last one.
             val shown = mutableListOf<FuelTrimUiState>()
@@ -335,7 +340,10 @@ class FuelTrimViewModelTest {
 
             val withSecondLog = shown.filter { it.mapSwitchDetection?.index == 1 }
             assertTrue(withSecondLog.isNotEmpty(), "premise: the second log was shown")
-            assertEquals(listOf(1), withSecondLog.map { it.selectedSwitch }.distinct(), "map switch shown with the second log")
+            assertTrue(withSecondLog.all { it.allSwitches && it.selectedTables.size == 2 })
+            withSecondLog.forEach {
+                assertEquals(14.0, it.diagnosticResult!!.diagnostics[1][1].meanTrimPercent, 1e-9)
+            }
             vm.close()
             scope.close()
         } finally {
@@ -344,7 +352,7 @@ class FuelTrimViewModelTest {
     }
 
     @Test
-    fun `typing in a filter while a log is published does not keep the tables of the switch before it`(@TempDir tmp: File) = runTest {
+    fun `typing during a log read preserves the picked switches and publishes the new analysis`(@TempDir tmp: File) = runTest {
         val r1Bin = File(tmp, "r1.bin").apply { writeBytes(ByteArray(32)) }
         val tables = listOf(
             syntheticRkwTable("Rel fuel mass fac inj type corr HO1 Gasoline 0", "InjSys_RelMCorHom1_MAP Gasoline 0 rl_w(%) vs nmot_w(1/min) = --"),
@@ -356,7 +364,10 @@ class FuelTrimViewModelTest {
         cal.binTables[r1Bin] = tables
         val target = WriteTarget.ToDraft(Draft("car-1", 1, 0, r1Bin, java.time.Instant.EPOCH))
         fun logOnSwitch(index: Double) = FuelTrimLogOutcome.Loaded(
-            syntheticMed17Logs() + (Header.MAP_SWITCH_HEADER to List(25) { index }), loadedCount = 1, skipped = emptyList()
+            syntheticMed17Logs() + mapOf(
+                Header.MAP_SWITCH_HEADER to List(25) { index },
+                Header.STFT_MIXED_COLUMN_HEADER to List(25) { if (index == 0.0) 1.08 else 1.14 },
+            ), loadedCount = 1, skipped = emptyList(),
         )
         val firstLog = logOnSwitch(0.0)
         val logsRepo = FakeLogSessionRepository().apply { nextFuelTrimOutcome = firstLog }
@@ -369,31 +380,35 @@ class FuelTrimViewModelTest {
             val vm = scope.get<FuelTrimViewModel> { parametersOf(ctx) }
             vm.syncToolContext("car-1", "a", listOf(File(tmp, "a.csv")), setOf(0), hasLogs = true, writeTarget = target)
             advanceUntilIdle()
-            assertEquals(0, vm.uiState.value.selectedSwitch, "premise: the first log ran on switch 0")
+            assertEquals(0, vm.uiState.value.mapSwitchDetection?.index, "premise: the first log ran on switch 0")
 
-            assertEquals(setOf(tables[0].first.tableName), vm.uiState.value.selectedTables, "premise: only switch 0's table is written")
+            vm.selectMapSwitches(setOf(1))
+            assertEquals(setOf(tables[1].first.zAxis.address), selectedAddresses(vm))
 
-            // The user types in a filter while the page works out what the second log changes.
-            var typed = false
-            cal.beforeReadTablesFromBin = {
-                if (!typed && vm.uiState.value.selectedSwitch == 0 && logsRepo.nextFuelTrimOutcome != firstLog) {
-                    typed = true
-                    vm.updateTrimThresholdText("4")
-                }
-            }
+            val read = CompletableDeferred<Unit>()
+            logsRepo.suspendGate = read
             logsRepo.nextFuelTrimOutcome = logOnSwitch(1.0)
             vm.syncToolContext("car-1", "b", listOf(File(tmp, "b.csv")), setOf(0), hasLogs = true, writeTarget = target)
+            testScheduler.runCurrent()
+            assertTrue(vm.uiState.value.showProgress)
+            vm.updateTrimThresholdText("4")
+            read.complete(Unit)
             advanceUntilIdle()
 
-            assertTrue(typed, "premise: the filter was typed while the result was published")
-            assertEquals("4", vm.uiState.value.trimThresholdText, "premise: the page kept what the user typed")
-            assertEquals(1, vm.uiState.value.selectedSwitch)
-            assertEquals(setOf(tables[1].first.tableName), vm.uiState.value.selectedTables, "tables written for a log on switch 1")
+            assertEquals("4", vm.uiState.value.trimThresholdText)
+            assertEquals(setOf(1), vm.uiState.value.selectedSwitches)
+            assertEquals(setOf(tables[1].first.zAxis.address), selectedAddresses(vm))
+            assertEquals(14.0, vm.uiState.value.diagnosticResult!!.diagnostics[1][1].meanTrimPercent, 1e-9)
             vm.close()
             scope.close()
         } finally {
             koinApp.close()
         }
+    }
+
+    private fun selectedAddresses(vm: FuelTrimViewModel): Set<Int> = vm.uiState.value.let { state ->
+        state.availableRkwTables.filter { it.tableDefinition.tableName in state.selectedTables }
+            .map { it.tableDefinition.zAxis.address }.toSet()
     }
 
     @Test

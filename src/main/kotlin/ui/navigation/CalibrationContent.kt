@@ -110,8 +110,6 @@ fun CalibrationContent(navState: NavigationState, group: CalibrationGroupId) {
                         )
                         CalibrationStepId.FUEL_TRIM -> FuelTrimScreen(
                             onOpenSetup = { navState.openCarSection(CarSection.Setup) },
-                            onOpenRange = { navState.openStep(CalibrationStepId.RANGE); Unit }
-                                .takeIf { workflow.calibrationGroups.any { CalibrationStepId.RANGE in it.steps } },
                         )
                         CalibrationStepId.MAF -> MafScreen(
                             initialTab = navState.mafTab,

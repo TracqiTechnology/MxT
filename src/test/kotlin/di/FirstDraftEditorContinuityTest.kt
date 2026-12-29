@@ -237,11 +237,10 @@ class FirstDraftEditorContinuityTest {
                 hasLogs = false, writeTarget = session.binWriter.resolveWriteTarget(),
             )
             sync()
-            val selected = vm.uiState.value.selectedTables
-            assertTrue(selected.size > 1)
-            val removed = selected.first()
-            vm.toggleBulkTable(removed, checked = false)
-            observe(selected - removed) {
+            vm.selectMapSwitches(setOf(2, 5))
+            val selected = vm.uiState.await { it.selectedSwitches == setOf(2, 5) }.selectedTables
+            assertEquals(12, selected.size)
+            observe(selected) {
                 sync()
                 vm.uiState.value.selectedTables
             }
