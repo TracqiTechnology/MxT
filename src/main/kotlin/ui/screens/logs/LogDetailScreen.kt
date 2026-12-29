@@ -46,6 +46,7 @@ import data.logs.LogOrigin
 import data.logs.LogVerdicts
 import data.logs.RevisionLogStore
 import data.logs.StoredLog
+import data.logs.fkkvsDraftInput
 import data.logs.Tone
 import data.logs.Verdict
 import data.parser.xdf.TableDefinition
@@ -54,6 +55,7 @@ import data.project.revLabel
 import di.LocalMxTKoin
 import di.rememberAppProjectRepository
 import di.rememberCalibrationRepository
+import di.rememberProjectWorkspace
 import di.rememberCarLogLibrary
 import domain.math.map.Map3d
 import domain.model.ldrpid.LdrpidCalculator
@@ -274,6 +276,15 @@ internal fun formatContribution(
     return summary + companionSuffix(others)
 }
 
+/** FKKVS's answer on the open draft, from the rule its page applies. */
+@Composable
+private fun rememberFkkvsDraftFuelDiffers(): Boolean {
+    val workspace by rememberProjectWorkspace().state.collectAsState()
+    val repository = rememberCalibrationRepository()
+    val calibration by repository.state.collectAsState()
+    return remember(workspace, calibration) { fkkvsDraftInput(workspace, repository)?.fuelDiffers() == true }
+}
+
 /** The tools whose current log choice includes [log], with what the log contributed to each. */
 internal fun usedByEntries(
     car: Car,
@@ -490,8 +501,15 @@ fun LogDetailScreen(car: Car, logId: String, nav: NavigationState) {
                 }
             }
             val mafDraftDiffers = rememberMafDraftFuelDiffers(car.id)
-            val used = remember(car, log, changes, counts, calibration.tables, mafDraftDiffers) {
-                usedByEntries(car, log, logLibrary, calibration.tables, counts) { it == LogTool.MAF && mafDraftDiffers }
+            val fkkvsDraftDiffers = rememberFkkvsDraftFuelDiffers()
+            val used = remember(car, log, changes, counts, calibration.tables, mafDraftDiffers, fkkvsDraftDiffers) {
+                usedByEntries(car, log, logLibrary, calibration.tables, counts) {
+                    when (it) {
+                        LogTool.MAF -> mafDraftDiffers
+                        LogTool.FKKVS -> fkkvsDraftDiffers
+                        else -> false
+                    }
+                }
             }
             Plate(Modifier.fillMaxWidth(), contentPadding = PaddingValues(0.dp)) {
                 Column(Modifier.padding(horizontal = 24.dp, vertical = 20.dp)) {

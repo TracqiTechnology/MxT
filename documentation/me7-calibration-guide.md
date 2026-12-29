@@ -120,7 +120,7 @@ By the groups and steps of the car's rail.
 
 **Fueling**
 
-1. Injectors: [Fueling (KRKTE & Injector Scaling)](#fueling-krkte--injector-scaling)
+1. Injectors: [Injectors](#injectors)
 2. MAF: [MAF (MLHFM)](#maf-mlhfm)
 
 **Air Model**
@@ -161,11 +161,13 @@ By the groups and steps of the car's rail.
 
 ## Fueling
 
-### Fueling (KRKTE & Injector Scaling)
+<a id="fueling-krkte--injector-scaling"></a>
 
-The **Injectors** step consolidates fuel-injector calibration into three views: **KRKTE**, **Injector Scaling** and **FKKVS**. **KRKTE** writes directly from the pinned write band (`In Rev. n <bin> → Calculated <calc> ms/% <change>`); when a value is not in the file it shows only the calculated side. On **Injector Scaling**, **TVUB** and **TEMIN** stay in view together, so each keeps its own write button inside its own panel. On **FKKVS**, the original and editable, paste-able calculated table appear side by side with a pinned write band.
+### Injectors
 
-**What is on the car is said once, in Setup.** *On the car* holds the injector size, the MAF housing and the MAP sensor range in mbar absolute. KRKTE, the *New* flow rate of Injector Scaling and the Open Loop filter start from that injector size, and a size typed on KRKTE, as the *New* flow rate or in the Open Loop filter is the same value. *New car* asks for the injectors. A part left *Unspecified* leaves each page on its own default. Changing a part never writes to the BIN.
+**KRKTE**, **TVUB**, **TEMIN**, and **FKKVS** each have a pinned write band. The available views follow the open definition. The write button stays in place when the table is unchanged. A disabled button shows the reason in the band.
+
+The injector size is shared with *On the car* in Setup. Enter the new flow on **KRKTE** or in Setup, then review the draft write on **KRKTE**.
 
 #### KRKTE (Primary Fueling)
 
@@ -185,73 +187,41 @@ Note that the decision to use a fuel density of 0.7135 g/cc (versus 0.755 g/cc) 
 
 The KRKTE tab will help you calculate a value for KRKTE. Fill in the constants with the appropriate values and let it do the math.
 
-<img src="/documentation/images/krkte.png" alt="Fueling, KRKTE: the calculated injector constant for a 2.7 L V6 with 550 cc/min injectors" width="800">
+When the definition includes **KVB**, the band shows the consumption display before and after. KVB follows the injector flow at operating pressure, independently of the KRKTE offset. When both constants change, **Write 2 maps to Rev. N** writes them together. If the flow exceeds KVB's storage range, the band shows its limit and the write updates KRKTE alone. FKVA remains the display's conversion factor.
 
-#### Injector Scaling (KRKTE / TVUB)
+<img src="/documentation/images/krkte.png" alt="KRKTE and KVB write band for a 2.7 L V6 with 585 cc/min injectors" width="800">
 
-Swapping fuel injectors? Two things need updating in the BIN:
+#### TVUB (Dead Time)
 
-##### KRKTE — Injector Constant (Scalar)
+The 14 V field opens on the file's curve. Enter the injector's **Dead time at 14 V (ms)** to fill the curve with `t(V) = t(14 V) × 14 / V` at the file's voltage breakpoints. The voltage breakpoints must increase and span 14 V for the fill to be available. Type data-sheet values over individual cells. Entering another 14 V value fills the curve again and clears those edits.
 
-KRKTE is a scalar constant [ms/%] that converts relative fuel mass to injection pulse width. The ME7 injection time formula (me7-raw.txt line 257427) is:
+<img src="/documentation/images/tvub.png" alt="TVUB with the original dead-time curve and the proposed 14 V fill" width="800">
 
-```
-te = rk_w × KRKTE + TVUB(ubat)
-```
+#### TEMIN (Minimum Pulse Width)
 
-**ME7 does NOT have a 2D injection time map** — there is no "KFTI". The fueling math uses the scalar KRKTE multiplied by the fuel mass request. When you change injectors, KRKTE scales by the flow ratio:
+TEMIN is the minimum effective injection time. The view estimates the pulse at idle from idle load and the open file's KRKTE. Review the recommendation and enter the **Target TEMIN**. With **Also update TEMINVA** selected, the write includes TEMINVA when the definition has it and the value differs.
 
-```
-KRKTE_new = KRKTE_old × (old_flow / new_flow) × √(P_new / P_old)
-```
+<img src="/documentation/images/temin.png" alt="TEMIN showing the idle pulse estimate and the TEMIN and TEMINVA write" width="800">
 
-Where:
-- `old_flow / new_flow` = ratio of old to new injector flow rate (cc/min)
-- `√(P_new / P_old)` = fuel pressure correction via Bernoulli's principle (= 1.0 if same pressure)
+#### KFLF clarification
 
-The KRKTE tab computes the absolute value from first principles. The Injector Scaling tab provides a quick ratio-based cross-check.
+KFLF (Lambdakennfeld bei Teillast — "Lambda map at partial load") is **misnamed**. Despite the name, it is NOT a lambda target map. It is a multiplicative injection correction factor (1.0 = no correction, >1.0 = richer, <1.0 = leaner). The function description says to avoid using KFLF for mixture intervention. Use KFPU for relative charge alignment instead. There is no "KFLFW" injector linearization in ME7. ME7 handles minimum pulse width via the TEMIN constant.
 
-##### TVUB — Dead Time Table
-
-TVUB is a 1D Kennlinie: battery voltage (V) → dead time (ms). Dead time (Ventilverzugszeit) is the electrical opening delay of the injector solenoid — it does NOT scale with flow rate. Each injector model has a unique dead time curve from the manufacturer's data sheet. If you only have the dead time at 14V, the calculator estimates the full curve using 1/V scaling.
-
-##### TEMIN / TEMINVA — Minimum Pulse Width
-
-The ECU never opens an injector for less than TEMIN. Bigger injectors need shorter pulses at idle, so when TEMIN is longer than the pulse idle needs, idle runs rich all the time.
-
-##### KFLF Clarification
-
-KFLF (Lambdakennfeld bei Teillast — "Lambda map at partial load") is **misnamed**. Despite the name, it is NOT a lambda target map. It is a multiplicative injection correction factor (1.0 = no correction, >1.0 = richer, <1.0 = leaner). The FR explicitly states: "Das Kennfeld KFLF sollte nicht zu Gemischeingriffen verwendet werden" — KFLF should not be used for mixture intervention. Use KFPU for relative charge alignment instead. There is no "KFLFW" injector linearization in ME7. ME7 handles minimum pulse width via the TEMIN constant.
-
-##### Usage
-
-1. Open the **Fueling** tab → **Injector Scaling** sub-tab
-2. Under **Stock Injector**, enter the flow rate, the fuel pressure it is rated at, and the dead time at 14 V. If the rail runs at another pressure, enter it under **Operating Rail**
-3. Under **New Injector**, enter the same for the new injector
-4. Optionally provide a TVUB voltage table (voltage:deadtime pairs) from the injector data sheet
-5. Click **Calculate** to get the KRKTE scale factor and TVUB table
-6. Write the results into the draft. Each result has its own write button, and each one names the draft
-
-<img src="/documentation/images/injector_scaling.png" alt="Injector Scaling: stock and new injector, the KRKTE scale factor and the TVUB table" width="800">
-
-##### Important Notes
-
-- **Changing injectors does NOT require alpha-n (msdk_w) recalibration** — injectors affect fueling, not air measurement
-- **Always update KRKTE** (via the KRKTE sub-tab) when changing injectors — KRKTE encodes the injector constant
-- **Always reset ECU adaptations** after flashing new injector calibration, then drive with the MAF connected to re-learn fuel trim adaptations
-- If the new injectors shift lambda enough to trigger O2 adaptation (KFKHFM), the MAF reading changes, which affects the msndko_w/fkmsdk_w learning — **verify alpha-n accuracy** with [MAF vs throttle model](#alpha-n-calibration--diagnostic-tool) on **Air Model → Alpha-N** after re-learning
+Review closed-loop trims on a fresh drive after flashing and resetting the ECU's adaptations. If the MAF reading shifts, recheck [MAF vs throttle model](#alpha-n-calibration--diagnostic-tool) after the ECU re-learns.
 
 #### FKKVS
 
 FKKVS is the correction factor for the fuel supply system: a 16×16 map over injection time (`ti_b1`) and RPM that multiplies the effective injection time. It absorbs what KRKTE, TVUB and MLHFM cannot: rail pulsation on a returnless system and the non-linear region of an injector at short pulse widths. Come back to this sub-tab after the injector constant, the dead time and the MAF are calibrated, because it corrects whatever trim is left.
 
-The **FKKVS** sub-tab bins the closed-loop trims of the revision's logs (`fr_w` × `fra_w`) onto the BIN's own FKKVS grid. A combined trim above 1.0 in a cell means the ECU had to add fuel there, so the cell is raised: FKKVS_new = FKKVS_old × trim. Each correction is the median of the cell's samples, damped, and only cells with enough samples and a trim outside the threshold are touched.
+The **FKKVS** view bins the closed-loop trims of the selected logs (`fr_w` × `fra_w`) onto the BIN's own FKKVS grid. A combined trim above 1.0 in a cell means the ECU had to add fuel there, so the cell is raised: FKKVS_new = FKKVS_old × trim. Each correction is the median of the cell's samples, damped, and only cells with enough samples and a trim outside the threshold are touched.
 
 1. Import closed-loop logs that carry `nmot`, `ti_b1` and `fr_w` (and `fra_w` when you log it). The logs for [MAF (MLHFM)](#maf-mlhfm) do, as long as injector on-time is logged too
-2. Open the **Fueling** tab → **FKKVS** sub-tab
+2. Open **Fueling → Injectors → FKKVS**. Automatic selection follows the revision on the car. **Fueling differs** marks logs left out after a change to the fueling tables. You can pick those logs explicitly in **Change logs**.
 3. Adjust **Min Samples/Cell**, **Threshold (±%)** and **Damping** if the defaults do not suit your data
 4. Compare **FKKVS (Original)** with **FKKVS (Calculated, Editable)**. The calculated table appears once the logs have been read; changing a setting reads them again and drops edits made by hand
-5. Write the changed cells with **Write FKKVS (… cells) to Rev. 1**. The axes are left as they are
+5. Write the changed cells with **Write FKKVS to Rev. N**. The write updates Z values on the file's axes.
+
+On a draft, FKKVS calculates from the parent revision's table. Re-reading the same logs after writing FKKVS keeps the same correction. Changes to other fueling tables in the draft also exclude automatic log picks.
 
 Some definitions list the injection-time axis with a rounded 0.004 ms per count. The ECU counts in steps of 1/375 ms, so MxT bins the logs on the times the ECU uses, and the axis on this tab reads a third lower than the definition says.
 
@@ -1071,6 +1041,17 @@ Each map comes from its step page's own calculation, described in that page's se
    Where a run stays over the KFDLULS overboost limit long enough, the pull chart marks those steps and says from which
    speed the cut starts; the run does not react to it. The intake cam angle is read under the column named on
    **Setup → Log Headers**
+
+   The run takes from the car's logs:
+
+   | What | From the logs | Without them |
+   |------|---------------|--------------|
+   | Wastegate | The boost this revision's pulls held at each engine speed and duty; past the duties logged, a straight line carries on | A straight line over duty |
+   | Intake temperature | **IAT (°C)** is the start of the pull, and it climbs as in your logged pulls (four or more) | It stays at **IAT (°C)** |
+   | Knock | The retard your pulls expect at each point comes off the torque | No retard |
+   | Exhaust temperature | KFLBTS switches on the logged `tabgm_w` | An estimate from load and speed |
+
+   **Show list** names what fell back to the right-hand column
 6. Flash, log again, and work on the next link
 
 **Collect WOT logs** with `nmot`, `wdkba`, `ldtvm`, `pus_w`, `pvdks_w`, `pssol_w`, `rlsol_w` and `rl_w`, across the full

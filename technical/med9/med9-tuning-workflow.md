@@ -27,7 +27,7 @@ MED9 follows ME7's torque-based structure and most of its map names, so MxT reus
 
 Dual Injection and Fuel Trim are MED17-only and do not appear. Signal Chain is the first screen of Boost; see [Signal Chain](#optimizer).
 
-The labels on MED9: the KFVPDKSD tab reads **KFVPDKLD**, KFMIOP and KFMIRL keep their ME7 names, and Fueling's tooltip reads "KRKATE Calculator & Injector Scaling".
+The labels on MED9: the KFVPDKSD tab reads **KFVPDKLD**, KFMIOP and KFMIRL keep their ME7 names, and the primary injector view reads **KRKATE**.
 
 ## Setting up a MED9 car
 
@@ -77,7 +77,9 @@ The profile names the columns MxT expects. They are ME7Logger names: RPM is `nmo
 
 `example/med9/logs/` holds three ME7Logger-format samples (closed loop, open loop, LDRPID). The LDRPID sample has no `pssol_w`, so it is not a Signal Chain log.
 
-## Fueling (KRKATE and injector scaling)
+<a id="fueling-krkate-and-injector-scaling"></a>
+
+## Injectors (KRKATE)
 
 <img src="/documentation/images/med9/fueling_med9.png" alt="MED9 Fueling: the KRKATE calculator" width="800">
 
@@ -85,7 +87,7 @@ MED9 injects directly, so injection time is `te = rk_w × KRKATE + TVUB(ubat)`. 
 
 **KRKATE view** (the calculator for KRKATE on MED9):
 
-The injector size starts from Setup's *On the car* (or *New car*), and a size typed here is the same value. It is also where Injector Scaling's *New* flow rate starts.
+The injector size starts from Setup's *On the car* (or *New car*), and a size typed here is the same value.
 
 1. Inputs: injector size (cc/min), displacement (dm³, the engine total), number of cylinders, gasoline density, stoichiometric AFR, rail-pressure adjustment, and an *Injector Offset* slider of −25 % to +25 %. Air density is read-only (1.2929).
 2. *Apply Engine Preset* offers EA855 EVO 2.5T, EA825 4.0T, 5.2 V10 FSI, EA113 1.8T and EA835 2.7T. There is **no EA113 2.0 TFSI preset**: the MED9 profile preloads 1.984 dm³ and 4 cylinders instead.
@@ -94,7 +96,7 @@ The injector size starts from Setup's *On the car* (or *New car*), and a size ty
 
 The calculator has **no rail-pressure term**: it works from the nominal injector flow, air density, cylinder displacement (the engine total divided by the cylinder count), fuel density and AFR.
 
-**Injector Scaling sub-tab** compares a stock and a new injector: flow (cc/min), fuel pressure (bar gauge), dead time at 14 V and an optional TVUB table. It applies the `√(P_new ÷ P_old)` flow correction and produces a KRKATE scale factor and a TVUB table. It is display-only: there is no write button. The pressure fields start at 3.0 bar, the port-injection default. Enter the rail pressure of your injectors' data sheet (MED9 runs 50 to 110 bar), or the correction is meaningless.
+The bundled MED9 definitions show **KRKATE** only. TVUB, TEMIN, and FKKVS appear when the open definition contains their maps.
 
 The HPFP is the limit for power on larger-turbo builds, because direct-injector flow follows rail pressure. MxT does not model or log the pump; verify rail pressure under load in your own logs.
 

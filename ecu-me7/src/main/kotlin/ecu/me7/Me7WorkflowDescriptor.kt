@@ -25,7 +25,7 @@ object Me7WorkflowDescriptor : EcuWorkflowDescriptor {
         kfzwopLabel = "KFZWOP",
         kfvpdksdLabel = "KFVPDKSD/E",
         wdkugdnLabel = "WDKUGDN",
-        fuelingTooltip = "KRKTE Calculator & Injector Scaling",
+        fuelingTooltip = "KRKTE and injector tables",
         kfzwLoadAxisLabel = "Load (%)",
         plsolSubtitle = "Requested Boost"
     )
@@ -149,7 +149,7 @@ object Me7WorkflowDescriptor : EcuWorkflowDescriptor {
     )
 
     override fun stepGuide(step: CalibrationStepId, view: String?): String = "documentation/me7-calibration-guide.md" + when (step) {
-        CalibrationStepId.INJECTORS -> "#fueling-krkte--injector-scaling"
+        CalibrationStepId.INJECTORS -> "#injectors"
         CalibrationStepId.MAF -> "#maf-mlhfm"
         CalibrationStepId.MAP_SENSOR -> "#limits--map"
         CalibrationStepId.VE_MODEL -> "#ve-model"

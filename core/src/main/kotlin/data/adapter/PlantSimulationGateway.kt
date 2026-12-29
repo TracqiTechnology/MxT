@@ -87,7 +87,7 @@ class PlantSimulationGateway : ConfiguredColumnsGateway {
         val candSnap = snapshotOf(request, request.candidateChoice, candMaps, "Active BIN", effectiveDs1Label)
 
         val history = if (request.useCarHistory && samples.isNotEmpty()) pullsOfOtherRevisions(request, camAngleColumn) else emptyList()
-        val plant = EnginePlantCalibrator.calibrate(samples = samples, baseCalibration = baseSnap, history = history)
+        val plant = EnginePlantCalibrator.calibrate(samples = samples, baseCalibration = baseSnap, history = history, dynoProfile = request.dynoProfile)
         val defaultCond = ClosedLoopEngineSimulator.defaultConditionsFor(plant)
         val cond = defaultCond.copy(
             baroMbar = request.baroOverrideMbar ?: defaultCond.baroMbar,
@@ -169,7 +169,7 @@ class PlantSimulationGateway : ConfiguredColumnsGateway {
             request.activeDefinitions, request.selectedMaps,
             listOf(
                 request.platform, request.openCarProfileName, request.allProfiles, request.primaryDisplacementLiters, request.primaryNumCylinders,
-                request.hasOpenCar, request.ds1MapSwitchLabel
+                request.hasOpenCar, request.ds1MapSwitchLabel, request.dynoProfile
             )
         )
         lastAccuracy?.let { (of, accuracy) -> if (of == key) return@synchronized accuracy }
@@ -179,7 +179,7 @@ class PlantSimulationGateway : ConfiguredColumnsGateway {
                 snapshotOf(request, bin, maps, "", detectDs1MapSwitchLabel(run.pulls.map { it.samples }, request.ds1MapSwitchLabel))
             }
         }.toList().toMap()
-        PlantBacktestValidator.accuracyOf(PlantBacktestValidator.heldOut(runs, HELD_OUT_REVISIONS) { calibrations[it] })
+        PlantBacktestValidator.accuracyOf(PlantBacktestValidator.heldOut(runs, HELD_OUT_REVISIONS, request.dynoProfile) { calibrations[it] })
             .also { lastAccuracy = key to it }
     }
 

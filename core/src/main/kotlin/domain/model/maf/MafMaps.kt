@@ -4,10 +4,7 @@ import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
 import domain.model.calibration.MapSlotResolver
 
-/**
- * The maps beside MLHFM, found by name in what a definition holds. The MAF page writes them and the log comparison
- * reads KFKHFM, so both ask here and never look at two different tables.
- */
+/** The maps beside MLHFM that the MAF page writes, found by name in what a definition holds. */
 object MafMaps {
     /** The factor on the MAF sensor's reading, by load and rpm. */
     fun kfkhfm(tables: List<Pair<TableDefinition, Map3d>>) = find(tables, "KFKHFM", ::isMap)

@@ -5,8 +5,11 @@ import data.parser.xdf.AxisDefinition
 import data.parser.xdf.TableDefinition
 import data.project.MapAssignment
 import domain.math.map.Map3d
-import domain.model.maf.MafMaps
+import domain.model.calibration.MapSlotResolver
+import domain.model.injector.InjectorTables
 import domain.port.CalibrationMapSlot
+import domain.port.CalibrationRepository
+import domain.port.ProjectWorkspaceState
 import ecu.api.MapWriteTargetPolicy.CalibrationMapFamily
 import ecu.registry.EcuModules
 import java.io.File
@@ -45,6 +48,7 @@ object FuelChangeBoundary {
      * Collects all fueling [TableDefinition]s for [family]:
      * 1. Native and flex-fuel / map-switched tables discovered by [ecu.api.MapWriteTargetPolicy] for [FUEL_FAMILIES].
      * 2. Explicitly assigned tables in [assignments] for [FUEL_SLOTS].
+     * 3. Named FKKVS, TVUB and KFKHFM tables on the legacy fueling pages.
      */
     fun selectFuelDefinitions(
         family: EcuPlatform,
@@ -59,17 +63,19 @@ object FuelChangeBoundary {
         }
 
         if (tables.isNotEmpty()) {
-            val policy = EcuModules.forPlatform(family).writeTargetPolicy
+            val module = EcuModules.forPlatform(family)
+            val policy = module.writeTargetPolicy
             for (mapFamily in FUEL_FAMILIES) {
                 val catalog = policy.discoverTargets(mapFamily, tables)
                 for ((def, _) in catalog.nativeTables) record(def)
                 for (slot in catalog.gasolineSlots) record(slot.definition)
                 for (slot in catalog.ethanolSlots) record(slot.definition)
             }
-            // The factor on the metered air: the trims are learned with it.
-            val capabilities = EcuModules.forPlatform(family).workflow.capabilities
+            val capabilities = module.workflow.capabilities
             if (capabilities.hasMlhfmTable || capabilities.hasFkkvsTab) {
-                MafMaps.kfkhfm(tables)?.let { record(it.first) }
+                for (symbols in listOf(arrayOf("FKKVS"), arrayOf("TVUB", "TVUBAT"), arrayOf("KFKHFM"))) {
+                    InjectorTables.find(tables, *symbols)?.let { record(MapSlotResolver.liveVariant(it, tables).first) }
+                }
             }
         }
 
@@ -239,4 +245,49 @@ object FuelChangeBoundary {
     }
 
     private fun ByteArray.toHex(): String = joinToString("") { "%02x".format(Locale.ROOT, it) }
+}
+
+/**
+ * FKKVS's draft rule: what the draft changed in any fueling map but FKKVS has already answered part of the trims, so
+ * the automatic logs are left out. The FKKVS page and a log's own page ask here.
+ *
+ * Without a parent the draft differs; with no maps to compare or bytes that cannot be read it does not, as the FKKVS
+ * page has it. MAF's [domain.session.draftChangesFkkvs] says it differs where it cannot tell: correcting MLHFM from
+ * trims FKKVS has already answered would take the same error out twice.
+ */
+data class FkkvsDraftInput(
+    val file: File,
+    val parent: File?,
+    // The published values let a calibration reread invalidate just the relevant inputs.
+    // Eligibility itself is determined by the raw bytes.
+    val otherFueling: List<Pair<TableDefinition, Map3d?>>,
+) {
+    fun fuelDiffers(): Boolean {
+        val parentFile = parent ?: return true
+        val definitions = otherFueling.map { it.first }
+        if (definitions.isEmpty()) return false
+        val current = FuelChangeBoundary.fingerprintBin(file, definitions) ?: return false
+        val previous = FuelChangeBoundary.fingerprintBin(parentFile, definitions) ?: return false
+        return current != previous
+    }
+}
+
+/** Null without a draft that is the file being read: nothing is left out then. */
+fun fkkvsDraftInput(workspace: ProjectWorkspaceState, calibration: CalibrationRepository): FkkvsDraftInput? {
+    val cal = calibration.state.value
+    val draft = workspace.openDraft?.takeIf { it.binFile == cal.mapSource } ?: return null
+    val family = workspace.openCarFamily ?: return null
+    val parentFile = workspace.revisions.firstOrNull { it.number == draft.parent && it.hasOpenDefinition }?.file
+    val assignments = calibration.selectedMapAssignments()
+    val tables = cal.tables
+    val fuelDefs = FuelChangeBoundary.selectFuelDefinitions(family, tables, assignments, cal.allTableDefinitions)
+    val mlhfm = calibration.findMapByStorageKey(CalibrationMapSlot.MLHFM.storageKey, tables)
+        ?: InjectorTables.find(tables, "MLHFM")?.let { MapSlotResolver.liveVariant(it, tables) }
+    val kfkhfm = InjectorTables.find(tables, "KFKHFM")?.let { MapSlotResolver.liveVariant(it, tables) }
+    val corrections = listOfNotNull(mlhfm?.first, kfkhfm?.first)
+    val fkkvs = InjectorTables.find(tables, "FKKVS")?.first
+    val tableMaps = tables.toMap()
+    val otherFueling = (fuelDefs + corrections).distinct().filter { it != fkkvs && !InjectorTables.matches(it, "FKKVS") }
+        .map { it to tableMaps[it] }
+    return FkkvsDraftInput(draft.binFile, parentFile, otherFueling)
 }

@@ -21,6 +21,7 @@ import support.runReplayUiTest
 import ui.navigation.CarSection
 import ui.navigation.NavigationState
 import ui.screens.logs.LogTool
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
 import ui.screens.logs.resolveToolLogs
@@ -102,6 +103,43 @@ class MafDraftRulesReplayTest : ReplayTestBase() {
             assertEquals(logs.map { it.name }, read(car, changed).map { it.name }.sorted())
         }
 
+    @Test
+    fun `after FKKVS changed in the draft the log's page lists the log for FKKVS and not for MAF`() =
+        assertUsedBy(changed = "FKKVS", by = LogTool.FKKVS, notBy = LogTool.MAF)
+
+    @Test
+    fun `after another fueling map changed in the draft the log's page lists the log for MAF and not for FKKVS`() =
+        assertUsedBy(changed = "TVUB", by = LogTool.MAF, notBy = LogTool.FKKVS)
+
+    /** Opens the page of a drive that MAF and FKKVS can both read, with [changed] moved in the draft. */
+    private fun assertUsedBy(changed: String, by: LogTool, notBy: LogTool) =
+        withDraft(changed, { car -> listOf(driveForBoth(car)) }) { car ->
+            val nav = NavigationState()
+            runReplayUiTest(size = Size(1440f, 900f)) {
+                showCarApp(FakeFileChooser(), nav, fixture = car.fixture)
+                val log = car.fixture.logLibrary.list(car.id, 0).single()
+                runOnUiThread { nav.openCarSection(CarSection.LogDetail(log.id)) }
+                waitUntil("${by.label} reads the log", timeoutMillis = 30_000) {
+                    onAllNodes(hasTestTag("log-used-by-${by.key}"), useUnmergedTree = true)
+                        .fetchSemanticsNodes().isNotEmpty()
+                }
+                waitForIdle()
+                onNodeWithTag("log-used-by-${notBy.key}", useUnmergedTree = true).assertDoesNotExist()
+            }
+        }
+
+    /** A closed-loop drive with the injector on-time FKKVS needs. */
+    private fun driveForBoth(car: LogsCar): File {
+        val drive = MafPublicCar.log(
+            File(car.root, "drive.csv"),
+            listOf(MafPublicCar.Run(index = 200, rows = 40, rpm = 2000, load = 40.0, stft = 1.05)),
+        )
+        val columns = listOf(", ti_b1", ", ms", ", INJ")
+        val lines = drive.readLines().mapIndexed { line, text -> text + columns.getOrElse(line) { ", 2.00" } }
+        drive.writeText(lines.joinToString("\n", postfix = "\n"), Charsets.ISO_8859_1)
+        return drive
+    }
+
     private fun read(car: LogsCar, draftFuelDiffers: Boolean): List<StoredLog> {
         val library = car.fixture.logLibrary
         val deadline = System.currentTimeMillis() + 60_000
@@ -112,12 +150,16 @@ class MafDraftRulesReplayTest : ReplayTestBase() {
         return resolveToolLogs(car.car, LogTool.MAF, library, draftFuelDiffers = draftFuelDiffers).logs
     }
 
-    /** The car with two closed-loop logs on R0 and an open draft in which the first cell of [mapName] is changed. */
-    private fun withDraft(mapName: String, check: (LogsCar) -> Unit) {
+    /** The car with [logs] on R0 and an open draft in which the first cell of [mapName] is changed. */
+    private fun withDraft(
+        mapName: String,
+        logs: (LogsCar) -> List<File> = { listOf(File(ClosedOpenLoopW8.ME7_LOG), File(ClosedOpenLoopW8.ME7_LOG_2)) },
+        check: (LogsCar) -> Unit,
+    ) {
         MafPublicCar.install().use { car ->
             val fixture = car.fixture
-            for (path in listOf(ClosedOpenLoopW8.ME7_LOG, ClosedOpenLoopW8.ME7_LOG_2)) {
-                assertIs<ImportResult.Imported>(fixture.logLibrary.import(car.car, 0, listOf(File(path))).single())
+            for (file in logs(car)) {
+                assertIs<ImportResult.Imported>(fixture.logLibrary.import(car.car, 0, listOf(file)).single())
             }
             val tables = fixture.awaitTables()
             val (definition, map) = tables.first { (definition, _) ->

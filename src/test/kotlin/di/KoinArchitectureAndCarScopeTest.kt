@@ -129,7 +129,7 @@ class KoinArchitectureAndCarScopeTest {
                 assertTrue(med17KfzwVm.uiState.value.isDs1MapSwitch)
                 assertEquals("KRKTE", krkteVm.uiState.value.label)
                 assertTrue(med17KrkteVm.uiState.value.supportsDualFuelFlex)
-                assertTrue(fuelingVm.uiState.value.hasFkkvsTab)
+                assertEquals(listOf("KRKTE"), fuelingVm.uiState.value.tabTitles)
                 assertTrue(me7ProtVm.uiState.value.protectionEditor.specs.isNotEmpty())
                 assertEquals("wnwsrm_w", wdkugdnVm.uiState.value.camColumn)
                 assertEquals(null, ldrpidVm.uiState.value.writeBlockReason)

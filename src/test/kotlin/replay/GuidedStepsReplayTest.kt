@@ -10,6 +10,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasAnyAncestor
@@ -112,7 +113,7 @@ class GuidedStepsReplayTest {
                 dot("step-MAP_SENSOR", written)
                 onNodeWithTag("rail-sub-Fueling").performClick()
                 onNodeWithTag("step-INJECTORS").performClick()
-                finishAndImport(band, "Guided fueling", log)
+                finishInjectorAndImport("Guided fueling", log)
                 assertContentEquals(stock, fixture.store.revisionBin(carId, 0).readBytes())
                 capture("me7-card-dark")
             }
@@ -155,7 +156,9 @@ class GuidedStepsReplayTest {
                 val band = "krkte-write-band"
                 assertEquals(CarFlowClosing.Finish(1), awaitScan().closing)
                 val finish = hasAnyAncestor(hasTestTag(band)) and hasText("Finish Rev. 1")
-                onNode(finish and isEnabled()).assertIsDisplayed()
+                onNode(writeButtonMatcher(band)).assertIsDisplayed().assertIsEnabled()
+                onNode(finish).assertDoesNotExist()
+                onNode(hasTestTag("draft-finish") and hasText("Finish Rev. 1") and isEnabled()).assertIsDisplayed()
                 val before = tempBinFile.readBytes()
                 val commits = fixture.binWriter.commitCount.value
                 var prior = "550.0"
@@ -172,7 +175,7 @@ class GuidedStepsReplayTest {
                 }
                 capture("repair-krkte-refused-light")
                 InjectionW7.run { fieldHolding(prior) }.performTextReplacement("550.0")
-                finishAndImport(band, "Injector", log, "repair-krkte-light")
+                finishInjectorAndImport("Injector", log, "repair-krkte-light")
             }
         }
 
@@ -202,6 +205,21 @@ class GuidedStepsReplayTest {
                     onNodeWithTag("alphan-view-kfwdkmsn").performClick()
                     onNode(writeButtonMatcher(band)).assertDoesNotExist()
                 }
+            }
+        }
+
+        private fun SkikoComposeUiTest.finishInjectorAndImport(
+            name: String,
+            log: File,
+            capturePrefix: String = "me7",
+        ) {
+            val importBand = "alphan-write-band"
+            finishAndImport(importBand, name, log, capturePrefix, finishScope = hasTestTag("draft-finish")) {
+                val group = requireNotNull(EcuModules.forPlatform(EcuPlatform.ME7).workflow.groupOf(ALPHA_N))
+                onNodeWithTag("rail-sub-${group.label}").performClick()
+                onNodeWithTag("step-$ALPHA_N").performClick()
+                onNodeWithTag("alphan-view-kfwdkmsn").performClick()
+                onNode(writeButtonMatcher(importBand)).assertDoesNotExist()
             }
         }
 
@@ -418,12 +436,13 @@ class GuidedStepsReplayTest {
             name: String,
             log: File,
             capturePrefix: String = family.name.lowercase(),
+            finishScope: SemanticsMatcher = hasAnyAncestor(hasTestTag(band)),
             afterFinish: SkikoComposeUiTest.() -> Unit = {},
         ) {
             val id = carId
             val draftCar = DraftCar(id, fixture.store.carDir(id))
             val before = tempBinFile.readBytes()
-            val finish = hasAnyAncestor(hasTestTag(band)) and hasText("Finish Rev. 1") and isEnabled()
+            val finish = finishScope and hasText("Finish Rev. 1") and isEnabled()
             awaitClosing(finish, "Finish")
             onNode(finish).assertIsDisplayed()
             capture("$capturePrefix-finish")
