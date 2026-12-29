@@ -15,7 +15,6 @@ import androidx.compose.ui.unit.dp
 import data.parser.xdf.TableDefinition
 import data.project.draft.WriteTarget
 import di.rememberWdkugdnViewModel
-import domain.math.CellEdits
 import domain.math.map.Map3d
 import domain.model.alphan.AlphaNDiagnostic
 import domain.model.wdkugdn.WdkugdnCam
@@ -25,7 +24,6 @@ import kotlinx.coroutines.delay
 import ui.components.BinWriteStatus
 import ui.components.MapTable
 import ui.components.mapTableHeight
-import ui.components.OriginalAndCalculated
 import ui.components.PageWithWriteBand
 import ui.components.WriteBand
 import ui.components.WriteStatusLine
@@ -41,6 +39,7 @@ import ui.navigation.LocalNavigationState
 import ui.screens.logs.LogTool
 import ui.screens.logs.ToolLogsBar
 import ui.screens.logs.rememberToolLogs
+import ui.theme.MxtDimens
 import ui.theme.TqTheme
 import java.util.Locale
 import kotlin.math.abs
@@ -112,14 +111,15 @@ fun WdkugdnScreen(viewModel: WdkugdnViewModel? = null) {
         }
         Spacer(Modifier.height(12.dp))
 
+        if (state.wdkugdnPair != null && state.kfmsnwdkPair == null) {
+            MissingMap(listOf("KFMSNWDK"), "alphan-kfmsnwdk", openSetup)
+        }
         when {
             state.availableViews.isEmpty() -> MissingMap(listOf(state.wdkugdnLabel), "alphan", openSetup)
             state.selectedView == AlphaNView.WDKUGDN -> WdkugdnView(
                 state = state,
                 onSelectKfurl = vm::selectKfurl,
                 onSelectKfprg = vm::selectKfprg,
-                onEdited = vm::editWdkugdn,
-                onReset = vm::resetWdkugdnEdits,
                 onOpenSetup = openSetup,
                 ringed = { row, column -> vm.cellDiffersFromFile(state, row, column) },
             )
@@ -245,8 +245,6 @@ private fun WdkugdnView(
     state: WdkugdnUiState,
     onSelectKfurl: (TableDefinition) -> Unit,
     onSelectKfprg: (TableDefinition) -> Unit,
-    onEdited: (Map3d) -> Unit,
-    onReset: () -> Unit,
     onOpenSetup: () -> Unit,
     ringed: (Int, Int) -> Boolean,
 ) {
@@ -280,19 +278,21 @@ private fun WdkugdnView(
 
         Plate(modifier = Modifier.fillMaxWidth()) {
             if (calculable) {
-                OriginalAndCalculated(
-                    name = state.wdkugdnLabel,
-                    original = original,
-                    calculated = state.activeMap,
-                    onEdited = onEdited,
-                    onReset = if (state.editedMap != null) onReset else null,
-                    edits = state.outputMap?.let { baseline ->
-                        state.editedMap?.let { CellEdits.between(baseline, it) }
-                    },
-                    tag = "wdkugdn",
-                    modifier = Modifier.fillMaxWidth().height(tableHeight(original)),
-                    ringed = ringed,
-                )
+                Row(
+                    Modifier.fillMaxWidth().height(tableHeight(original)),
+                    horizontalArrangement = Arrangement.spacedBy(MxtDimens.space3),
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("${state.wdkugdnLabel} (Original)", style = TqTheme.typography.labelMedium, color = muted)
+                        MapTable(map = original, editable = false, testTagPrefix = "wdkugdn-original")
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text("${state.wdkugdnLabel} (Calculated)", style = TqTheme.typography.labelMedium)
+                        state.outputMap?.let {
+                            MapTable(map = it, editable = false, testTagPrefix = "wdkugdn-calculated", ringed = ringed)
+                        }
+                    }
+                }
             } else {
                 Text(
                     text = "${state.wdkugdnLabel} (Original)",
@@ -464,7 +464,11 @@ private fun DiagnosticResult(result: AlphaNDiagnostic.AlphaNResult) {
         AlphaNDiagnostic.ErrorType.MIXED -> "Mixed error"
         AlphaNDiagnostic.ErrorType.INSUFFICIENT_DATA -> "Too few samples"
     }
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        modifier = Modifier.testTag("alphan-diagnostic-result"),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         StatusDot(kind)
         Text("$severity · $errorType", style = TqTheme.typography.bodyMedium, color = colors.text)
     }

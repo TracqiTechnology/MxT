@@ -124,9 +124,7 @@ class AlphaNKfurlReplayTest : ProjectReplayTest() {
                         onAllNodes(button).fetchSemanticsNodes().isEmpty()
                 }
                 waitForIdle()
-                // The page starts again from the new file, so the other two maps are kept at its values once more.
-                keepFile("kfprg")
-                keepFile("kfpbrk")
+                onNode(bandWriteButton("vemodel-write-band")).assertDoesNotExist()
                 click("vemodel-view-kfurl")
                 editCell("vemodel-kfurl-calculated-cell-0-0", "0.1875")
                 onNodeWithTag("vemodel-kfurl-by-hand").assertTextEquals("1 by hand")

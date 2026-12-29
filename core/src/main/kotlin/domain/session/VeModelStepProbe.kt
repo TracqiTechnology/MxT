@@ -33,7 +33,7 @@ internal fun prepareVe(inputs: StepInputs): StepProposal? {
     val module = session.ecuModule
     val hack = session.settings.hack5120.value
     val binaryPlatform = inputs.calibration.platformPair.binary
-    val displacement = session.settings.plsolSettings.value.displacement
+    val displacement = session.settings.loadPrimaryFuelingSettings().displacement
     val parent = when (val target = inputs.target) {
         is WriteTarget.ToDraft -> target.draft.parent
         is WriteTarget.ToNewDraft -> target.parent
