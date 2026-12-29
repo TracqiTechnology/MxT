@@ -124,7 +124,13 @@ fun calculateDynamicPid(
             }
             PidGainRole.DYNAMIC_I -> {
                 if (state.optimization?.suggestedKfldrq1 != null) {
-                    suggest(entry.symbol, stored(entry, state.optimization.suggestedKfldrq1!!), PidGainMethod.OPTIMIZER)
+                    val axis = entry.table.first.zAxis
+                    val suggestion = PidGainOptimizer.storeWithUpperLimits(
+                        axis = axis,
+                        suggested = state.optimization.suggestedKfldrq1!!,
+                        upperLimits = state.optimization.kfldrq1UpperLimits,
+                    ) { storedValue(axis, it) }
+                    suggest(entry.symbol, suggestion, PidGainMethod.OPTIMIZER)
                 } else {
                     methods[entry.symbol] = PidGainMethod.FILE_ONLY
                 }

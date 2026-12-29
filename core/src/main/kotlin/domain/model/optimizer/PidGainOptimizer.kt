@@ -1,7 +1,9 @@
 package domain.model.optimizer
 
 import data.model.EcuPlatform
+import data.parser.xdf.AxisDefinition
 import domain.math.map.Map3d
+import domain.math.storedAtOrBelow
 import domain.model.ldrpid.IlimitTerms
 import domain.model.simulator.PidSimulator
 import ecu.registry.EcuModules
@@ -41,7 +43,8 @@ object PidGainOptimizer {
         val summaryLines: List<String>,
         val measuredSamples: Int,
         val atIlimitCount: Int = 0,
-        val loadStepCount: Int = 0
+        val loadStepCount: Int = 0,
+        val kfldrq1UpperLimits: Map3d? = null,
     ) {
         val hasAnySuggestion: Boolean
             get() = suggestedKfldrq0 != null || suggestedKfldrq1 != null || suggestedKfldrq2 != null
@@ -152,15 +155,15 @@ object PidGainOptimizer {
                 minSamples = minSamplesPerCell,
                 role = GainRole.D,
                 platform = platform,
-                referencePMap = q0Out?.first ?: kfldrq0,
+                referencePMap = q0Out?.map ?: kfldrq0,
                 maxEncodable = maxEncodableQ2,
                 dutyStepPct = dutyStepPct
             )
         }
 
-        val suggestedQ0 = q0Out?.takeIf { it.second > 0 }?.first
-        val suggestedQ1 = q1Out?.takeIf { it.second > 0 }?.first
-        val suggestedQ2 = q2Out?.takeIf { it.second > 0 }?.first
+        val suggestedQ0 = q0Out?.takeIf { it.changedCount > 0 }?.map
+        val suggestedQ1 = q1Out?.takeIf { it.changedCount > 0 }?.map
+        val suggestedQ2 = q2Out?.takeIf { it.changedCount > 0 }?.map
 
         val predictedSim = PidSimulator.simulate(
             pullEntries = longestPull,
@@ -174,13 +177,13 @@ object PidGainOptimizer {
 
         val q1Name = if (q1Is1d) "LDRQ1DY" else "KFLDRQ1"
         val deltaQ0 = if (kfldrq0 != null && suggestedQ0 != null) {
-            buildDelta("KFLDRQ0", kfldrq0, suggestedQ0, q0Out!!.third)
+            buildDelta("KFLDRQ0", kfldrq0, suggestedQ0, q0Out!!.sampleCounts)
         } else null
         val deltaQ1 = if (kfldrq1 != null && suggestedQ1 != null) {
-            buildDelta(q1Name, kfldrq1, suggestedQ1, q1Out!!.third)
+            buildDelta(q1Name, kfldrq1, suggestedQ1, q1Out!!.sampleCounts)
         } else null
         val deltaQ2 = if (kfldrq2 != null && suggestedQ2 != null) {
-            buildDelta("KFLDRQ2", kfldrq2, suggestedQ2, q2Out!!.third)
+            buildDelta("KFLDRQ2", kfldrq2, suggestedQ2, q2Out!!.sampleCounts)
         } else null
 
         val summaryLines = mutableListOf<String>()
@@ -220,9 +223,9 @@ object PidGainOptimizer {
             )
         }
 
-        addMapChangeLine("KFLDRQ0", "P-gain", kfldrq0, suggestedQ0, q0Out?.second ?: 0)
-        addMapChangeLine(q1Name, "I-gain", kfldrq1, suggestedQ1, q1Out?.second ?: 0)
-        addMapChangeLine("KFLDRQ2", "D-gain", kfldrq2, suggestedQ2, q2Out?.second ?: 0)
+        addMapChangeLine("KFLDRQ0", "P-gain", kfldrq0, suggestedQ0, q0Out?.changedCount ?: 0)
+        addMapChangeLine(q1Name, "I-gain", kfldrq1, suggestedQ1, q1Out?.changedCount ?: 0)
+        addMapChangeLine("KFLDRQ2", "D-gain", kfldrq2, suggestedQ2, q2Out?.changedCount ?: 0)
 
         if (summaryLines.isEmpty()) {
             summaryLines.add("PID gains look balanced across $totalSamples WOT samples — no KFLDRQ0/Q1/Q2 changes needed.")
@@ -235,17 +238,48 @@ object PidGainOptimizer {
             kfldrq0Delta = deltaQ0,
             kfldrq1Delta = deltaQ1,
             kfldrq2Delta = deltaQ2,
-            changedCellsQ0 = q0Out?.second ?: 0,
-            changedCellsQ1 = q1Out?.second ?: 0,
-            changedCellsQ2 = q2Out?.second ?: 0,
+            changedCellsQ0 = q0Out?.changedCount ?: 0,
+            changedCellsQ1 = q1Out?.changedCount ?: 0,
+            changedCellsQ2 = q2Out?.changedCount ?: 0,
             baselineSimulation = baselineSim,
             predictedSimulation = predictedSim,
             summaryLines = summaryLines,
             measuredSamples = totalSamples,
             atIlimitCount = atIlimitCount,
-            loadStepCount = loadSteps.size
+            loadStepCount = loadSteps.size,
+            kfldrq1UpperLimits = if (suggestedQ1 != null) q1Out?.upperLimits else null,
         )
     }
+
+    /**
+     * Stores each cell of [suggested] at the nearest storable count of [axis]; where that stored value
+     * lies above the cell's finite upper limit in [upperLimits], takes [storedAtOrBelow] of the limit instead.
+     */
+    fun storeWithUpperLimits(
+        axis: AxisDefinition,
+        suggested: Map3d,
+        upperLimits: Map3d?,
+        stored: (Double) -> Double,
+    ): Map3d = Map3d(
+        suggested.xAxis.clone(),
+        suggested.yAxis.clone(),
+        Array(suggested.zAxis.size) { r ->
+            val row = suggested.zAxis[r]
+            val limitRow = upperLimits?.zAxis?.getOrNull(r)
+            Array(row.size) { c ->
+                val nearest = stored(row[c])
+                val limit = limitRow?.getOrNull(c)?.takeIf { it.isFinite() }
+                if (limit != null && nearest > limit) storedAtOrBelow(axis, limit, stored) else nearest
+            }
+        }
+    )
+
+    private class MapOptResult(
+        val map: Map3d,
+        val changedCount: Int,
+        val sampleCounts: Array<IntArray>,
+        val upperLimits: Map3d? = null,
+    )
 
     private enum class GainRole { P, I, D }
 
@@ -353,13 +387,13 @@ object PidGainOptimizer {
         platform: EcuPlatform,
         maxEncodable: Double?,
         dutyStepPct: Double,
-    ): Triple<Map3d, Int, Array<IntArray>> {
+    ): MapOptResult {
         val rpmOnY = map.yAxis.size > 1 && map.zAxis.size == map.yAxis.size && map.zAxis.all { it.size == 1 }
         val rpmAxis = if (rpmOnY) map.yAxis else map.xAxis
         val count = rpmAxis.size
         val sampleCounts = if (rpmOnY) Array(count) { IntArray(1) } else Array(1) { IntArray(count) }
         if (count == 0 || loadSteps.isEmpty()) {
-            return Triple(Map3d(map), 0, sampleCounts)
+            return MapOptResult(Map3d(map), 0, sampleCounts)
         }
 
         val stats = Array(count) { CellStats() }
@@ -475,8 +509,24 @@ object PidGainOptimizer {
             }
         }
 
+        val upperLimitsZ = Array(map.zAxis.size) { row -> Array(map.zAxis[row].size) { Double.POSITIVE_INFINITY } }
+        for (r in 0 until count) {
+            val oldVal = if (rpmOnY) map.zAxis[r][0] else map.zAxis[0][r]
+            val newVal = if (rpmOnY) newZ[r][0] else newZ[0][r]
+            val windupRate = if (stats[r].samples >= minSamples) {
+                stats[r].windupCount / stats[r].samples.toDouble()
+            } else 0.0
+            val limit = when {
+                windupRate >= 0.25 -> newVal
+                newVal > oldVal -> oldVal * 1.25
+                else -> Double.POSITIVE_INFINITY
+            }
+            if (rpmOnY) upperLimitsZ[r][0] = limit else upperLimitsZ[0][r] = limit
+        }
+
         val outMap = Map3d(map.xAxis.copyOf(), map.yAxis.copyOf(), newZ)
-        return Triple(outMap, changedCount, sampleCounts)
+        val upperLimits = Map3d(map.xAxis.copyOf(), map.yAxis.copyOf(), upperLimitsZ)
+        return MapOptResult(outMap, changedCount, sampleCounts, upperLimits)
     }
 
     private fun optimizeSingleMap(
@@ -491,12 +541,12 @@ object PidGainOptimizer {
         referencePMap: Map3d?,
         maxEncodable: Double? = null,
         dutyStepPct: Double = 0.005
-    ): Triple<Map3d, Int, Array<IntArray>> {
+    ): MapOptResult {
         val rows = map.yAxis.size
         val cols = map.xAxis.size
         val sampleCounts = Array(rows) { IntArray(cols) }
         if (rows == 0 || cols == 0 || map.zAxis.size != rows) {
-            return Triple(Map3d(map), 0, sampleCounts)
+            return MapOptResult(Map3d(map), 0, sampleCounts)
         }
 
         val stats = Array(rows) { Array(cols) { CellStats() } }
@@ -688,8 +738,26 @@ object PidGainOptimizer {
             }
         }
 
+        val upperLimits = if (role == GainRole.I) {
+            val upperLimitsZ = Array(rows) { r ->
+                Array(cols) { c ->
+                    val oldVal = map.zAxis[r][c]
+                    val newVal = newZ[r][c]
+                    val windupRate = if (stats[r][c].samples >= minSamples) {
+                        stats[r][c].windupCount / stats[r][c].samples.toDouble()
+                    } else 0.0
+                    when {
+                        windupRate >= 0.25 -> newVal
+                        newVal > oldVal -> oldVal * 1.25
+                        else -> Double.POSITIVE_INFINITY
+                    }
+                }
+            }
+            Map3d(map.xAxis.copyOf(), map.yAxis.copyOf(), upperLimitsZ)
+        } else null
+
         val outMap = Map3d(map.xAxis.copyOf(), map.yAxis.copyOf(), newZ)
-        return Triple(outMap, changedCount, sampleCounts)
+        return MapOptResult(outMap, changedCount, sampleCounts, upperLimits)
     }
 
     private fun buildDelta(

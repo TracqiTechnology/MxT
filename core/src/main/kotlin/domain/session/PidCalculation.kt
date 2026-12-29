@@ -138,7 +138,8 @@ fun calculateDynamicPidOptimizer(
         suggestedKfldrq2 = rawOpt.suggestedKfldrq2?.let { normD?.writeDenormalize(it) ?: it },
         kfldrq0Delta = rawOpt.kfldrq0Delta?.let { normP?.denormalizeDelta(it) ?: it },
         kfldrq1Delta = rawOpt.kfldrq1Delta?.let { normI?.denormalizeDelta(it) ?: it },
-        kfldrq2Delta = rawOpt.kfldrq2Delta?.let { normD?.denormalizeDelta(it) ?: it }
+        kfldrq2Delta = rawOpt.kfldrq2Delta?.let { normD?.denormalizeDelta(it) ?: it },
+        kfldrq1UpperLimits = rawOpt.kfldrq1UpperLimits?.let { normI?.writeDenormalize(it) ?: it },
     )
     return denormOpt
 }

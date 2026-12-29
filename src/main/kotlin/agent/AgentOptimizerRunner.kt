@@ -19,6 +19,7 @@ import domain.model.ldrpid.KfldimxAxisConflict
 import domain.model.ldrpid.kfldimxAxisConflicts
 import domain.model.optimizer.MapDelta
 import domain.model.optimizer.OptimizerCalculator
+import domain.model.optimizer.PidGainOptimizer
 import domain.model.platform.CalibrationPlatformService
 import domain.session.readBoostIlimitChannelsWithFiles
 import ecu.api.EcuLogAdapter
@@ -280,16 +281,28 @@ internal object AgentOptimizerRunner {
         registerDelta("KFMIRL", kfmirlPair, result.suggestedMaps.kfmirl)
         if (boostRunWarning == null) {
             result.pidOptimization?.let { pid ->
-                fun registerPid(name: String, pidNorm: ecu.api.EcuMapCatalog.NormalizedPidMap, suggested: Map3d?) {
+                fun registerPid(
+                    name: String,
+                    pidNorm: ecu.api.EcuMapCatalog.NormalizedPidMap,
+                    suggested: Map3d?,
+                    upperLimits: Map3d? = null,
+                ) {
                     val pair = pidNorm.pair
                     if (pair == null || suggested == null) return
                     var denormFull = pidNorm.writeDenormalize(suggested)
+                    val axis = pair.first.zAxis
                     // The D gain is held at or below 0.6 of the P gain, so it is never stored upwards.
                     if (name == "KFLDRQ2") {
-                        val axis = pair.first.zAxis
                         denormFull = Map3d(denormFull.xAxis, denormFull.yAxis, denormFull.zAxis.map { row ->
                             Array(row.size) { c -> storedAtOrBelow(axis, row[c]) { engine.binWriteGateway.storedValue(axis, it) } }
                         }.toTypedArray())
+                    } else if (name == "KFLDRQ1") {
+                        val denormLimits = upperLimits?.let(pidNorm.writeDenormalize)
+                        denormFull = PidGainOptimizer.storeWithUpperLimits(
+                            axis = axis,
+                            suggested = denormFull,
+                            upperLimits = denormLimits,
+                        ) { engine.binWriteGateway.storedValue(axis, it) }
                     }
                     stagedProposals[name] = pair.first to denormFull
                     if (name in wantedTargets) {
@@ -297,7 +310,7 @@ internal object AgentOptimizerRunner {
                     }
                 }
                 registerPid("KFLDRQ0", norm.kfldrq0, pid.suggestedKfldrq0)
-                registerPid("KFLDRQ1", norm.kfldrq1, pid.suggestedKfldrq1)
+                registerPid("KFLDRQ1", norm.kfldrq1, pid.suggestedKfldrq1, pid.kfldrq1UpperLimits)
                 registerPid("KFLDRQ2", norm.kfldrq2, pid.suggestedKfldrq2)
             }
         }

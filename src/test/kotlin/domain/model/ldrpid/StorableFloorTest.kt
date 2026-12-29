@@ -256,4 +256,69 @@ class StorableFloorTest {
         val storedUpper = assertNotNull(dynamic.dynamicSuggestions["LDRQ1DY"]).zAxis[1][0]
         assertEquals(1.80, storedUpper, 1e-9, "Load-step upper end must floor to 1.80 <= 1.875, not round up to 1.90")
     }
+
+    @Test
+    fun `mixed map stores unlimited I cell at nearest count while flooring limited I cell at or below its limit`() {
+        // step = 0.25, oldVal = 1.50 across three RPM rows (row 1 untouched so row 0 and row 2 do not smooth together):
+        // - Row 0 (3000 RPM): post-step overshoot WITHOUT I-limit saturation (wgdc 45% < 80%, 35 mbar overshoot):
+        //   sev = (35-30)/200 = 0.025 -> factor = 1 - (0.08 + 0.12*0.025) = 0.917 -> 1.3755 (5.502 counts -> nearest 1.50).
+        // - Row 2 (4500 RPM): duty pinned at I-limit (55% == 55%) with post-step overshoot -> factor 0.92 -> 1.38 (5.52 counts).
+        //   Limited to 1.38: nearest 1.50 > 1.38 -> floors to 5 * 0.25 = 1.25.
+        val q1Def = tableDef("LDRQ1DY", "0.25 * X", unit = "%/100hPa")
+        val q1 = Map3d(arrayOf(0.0), arrayOf(3000.0, 3750.0, 4500.0), arrayOf(arrayOf(1.50), arrayOf(1.50), arrayOf(1.50)))
+
+        val unlimitedOvershootPull = buildList {
+            for (i in 0 until 5) {
+                add(entry(i * 0.05, 3000.0, requestedMbar = 2200.0, actualMbar = 2000.0, wgdc = 45.0, effectiveIlimit = 80.0))
+            }
+            for (i in 5 until 8) {
+                add(entry(i * 0.05, 3000.0, requestedMbar = 2200.0, actualMbar = 2235.0, wgdc = 45.0, effectiveIlimit = 80.0))
+            }
+        }
+        val limitedOvershootPull = buildList {
+            for (i in 0 until 6) {
+                add(entry(i * 0.10, 4500.0, requestedMbar = 2200.0, actualMbar = 1900.0, wgdc = 55.0, effectiveIlimit = 55.0))
+            }
+            for (i in 6 until 10) {
+                add(entry(i * 0.10, 4500.0, requestedMbar = 2200.0, actualMbar = 2320.0, wgdc = 50.0, effectiveIlimit = 55.0))
+            }
+        }
+        val opt = assertNotNull(
+            PidGainOptimizer.optimize(
+                pulls = listOf(unlimitedOvershootPull, limitedOvershootPull),
+                kfldrq0 = null,
+                kfldrq1 = q1,
+                kfldrq2 = null,
+                kfldrl = null,
+                kfldimx = null,
+                platform = EcuPlatform.ME7,
+            )
+        )
+        val raw = assertNotNull(opt.suggestedKfldrq1)
+        // Both raw suggestions sit just above 5.5 counts (1.375), so nearest-count is 1.50 for both.
+        assertEquals(1.3755, raw.zAxis[0][0], 1e-6)
+        assertEquals(1.38, raw.zAxis[2][0], 1e-6)
+        assertEquals(1.50, nearestCountStored(q1Def.zAxis, raw.zAxis[0][0]), 1e-9)
+        assertEquals(1.50, nearestCountStored(q1Def.zAxis, raw.zAxis[2][0]), 1e-9)
+
+        val dynamic = calculateDynamicPid(
+            state = DynamicPidInputs(
+                entries = listOf(PidGainEntry("LDRQ1DY", PidGainRole.DYNAMIC_I, q1Def to q1)),
+                normalizedPidMaps = emptyMap(),
+                dynamicToReal = mapOf("LDRQ1DY" to 1.0),
+                optimization = opt,
+                sweepInputs = null,
+                factorState = GainFactors.State.None,
+                edited = emptyMap(),
+                declined = emptyMap(),
+                holdsOscillationRun = false,
+                lastSuggested = emptyMap(),
+            ),
+            operatingPoints = emptyList(),
+            storedValue = ::nearestCountStored,
+        )
+        val stored = assertNotNull(dynamic.dynamicSuggestions["LDRQ1DY"])
+        assertEquals(1.50, stored.zAxis[0][0], 1e-9, "Unlimited overshoot cell must store at nearest count (1.50)")
+        assertEquals(1.25, stored.zAxis[2][0], 1e-9, "I-limit-pinned cell must floor at or below its limit (1.25)")
+    }
 }

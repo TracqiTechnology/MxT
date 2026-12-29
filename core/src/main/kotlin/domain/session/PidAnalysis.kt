@@ -128,7 +128,8 @@ fun optimizePidGains(
             suggestedKfldrq2 = raw.suggestedKfldrq2?.let(norms[2].writeDenormalize),
             kfldrq0Delta = raw.kfldrq0Delta?.let(norms[0]::denormalizeDelta),
             kfldrq1Delta = raw.kfldrq1Delta?.let(norms[1]::denormalizeDelta),
-            kfldrq2Delta = raw.kfldrq2Delta?.let(norms[2]::denormalizeDelta)
+            kfldrq2Delta = raw.kfldrq2Delta?.let(norms[2]::denormalizeDelta),
+            kfldrq1UpperLimits = raw.kfldrq1UpperLimits?.let(norms[1].writeDenormalize),
         )
     }.getOrNull()
 }
