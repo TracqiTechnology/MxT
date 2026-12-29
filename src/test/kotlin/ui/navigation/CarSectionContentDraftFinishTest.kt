@@ -14,20 +14,15 @@ import data.project.draft.DraftCar
 import di.LocalCarSession
 import di.ProvideCarScope
 import domain.port.ProjectWorkspaceRepository
-import domain.port.ProjectWorkspaceState
 import domain.session.CarSession
 import ecu.api.EcuWorkflowDescriptor.CalibrationGroupId
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.launch
 import support.TestCarFixture
 import support.onAllNodesWithTagExists
 import support.runComposeUiTest
 import ui.theme.MxTTheme
 import java.io.File
-import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -119,21 +114,22 @@ class CarSectionContentDraftFinishTest {
             waitForIdle()
             assertTrue(onAllNodesWithTagExists("krkte-expert-toggle"), "the blend slider is open")
 
-            // Finish runs off the UI thread. A redraw for its first step, the registered revision, can come when the
-            // draft's BIN is gone already: the page then still has the draft's path.
-            val draftBin = shown.state.value.binFile
-            val steps = CopyOnWriteArrayList<ProjectWorkspaceState>()
-            val watch = CoroutineScope(Dispatchers.Unconfined).launch { fixture.workspace.state.collect { steps += it } }
+            // Finish runs off the UI thread. DraftService.finish registers the revision before switching
+            // workingBin, so a redraw can see the new revision while still holding the removed draft's path.
+            // Build that intermediate state directly rather than racing StateFlow conflation (#569).
+            val before = shown.state.value
+            val draftBin = before.binFile
             fixture.drafts.finish(DraftCar(carId, fixture.store.carDir(carId)), "Stage 1")
-            watch.cancel()
+            val after = fixture.workspace.state.value
             assertTrue(!draftBin.exists(), "Finish removed the draft's BIN")
-            val registered = steps.last { it.binFile == draftBin }
-            assertEquals(2, registered.revisions.size, "the revision is registered, the car is still on the draft")
+            assertEquals(2, after.revisions.size, "Finish registered the new revision")
+            assertTrue(after.binFile != draftBin && after.binFile.isFile, "Finish switched to the revision's BIN")
 
+            val registered = before.copy(revisions = after.revisions)
             shown.state.value = registered
             waitForIdle()
             assertTrue(!setupRequiredShown(), "the revision's BIN is there")
-            shown.state.value = fixture.workspace.state.value
+            shown.state.value = after
             waitForIdle()
             assertTrue(onAllNodesWithTagExists("krkte-expert-toggle"), "the blend slider is still open")
         }
