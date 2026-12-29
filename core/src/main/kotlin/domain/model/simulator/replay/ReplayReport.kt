@@ -70,9 +70,7 @@ data class ReplayReport(
     companion object {
         fun of(pulls: List<HeldOutPull>, closedLoop: HeldOutAccuracy?): ReplayReport {
             val scoredWithDefaults = EcuSignal.entries.filterTo(mutableSetOf()) { signal ->
-                pulls.any { pull ->
-                    signal.inputs.any { it in pull.ecuDefaultedInputs } && pull.ecuErrors[signal.key]?.isFinite() == true
-                }
+                pulls.any { !it.ecuDefaultedInputs[signal].isNullOrEmpty() }
             }
             return ReplayReport(closedLoop, median(pulls.map { it.ecuErrors }), median(pulls.map { it.engineErrors }), scoredWithDefaults)
         }

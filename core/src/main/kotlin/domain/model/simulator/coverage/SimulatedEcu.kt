@@ -60,12 +60,10 @@ interface SimulatedEcu {
     val ignitionInputs: Set<SimulatorInput> get() = setOf(SimulatorInput.KFZW)
 
     /**
-     * The inputs a replayed pull does not get to with this BIN and these logs, so a default of theirs is behind no score.
-     * [fupsrlsOnEveryRow] and [fupsrlsOnAnyRow]: how much of the pull has `fupsrls_w`.
+     * The inputs a replayed log row at [rpm] does not get to with this BIN, so a default of theirs is not behind what the
+     * ECU half works out there. [hasFupsrls]: the row has `fupsrls_w`.
      */
-    fun bypassedInputs(
-        snapshot: EcuCalibrationSnapshot, fupsrlsOnEveryRow: Boolean, fupsrlsOnAnyRow: Boolean
-    ): Set<SimulatorInput> = emptySet()
+    fun bypassedInputs(snapshot: EcuCalibrationSnapshot, rpm: Double, hasFupsrls: Boolean): Set<SimulatorInput> = emptySet()
 
     /** Each of [inputs] as read from the BIN, defaulted or not modelled. A logged signal is listed only when the logs lack it. */
     fun coverage(snapshot: EcuCalibrationSnapshot, logs: LoggedInputs): SimulatorCoverage =
