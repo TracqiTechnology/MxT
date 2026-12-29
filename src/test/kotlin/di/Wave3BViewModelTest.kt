@@ -105,7 +105,7 @@ class Wave3BViewModelTest {
             me7Vm.requestSingleWrite()
             assertIs<KrktePendingWrite.Single>(me7Vm.uiState.value.pendingWrite)
             assertIs<BinWriteOutcome.Success>(me7Vm.confirmWrite())
-            assertEquals(1, binWriter.writtenSingles.size)
+            assertEquals(listOf("KRKTE"), binWriter.writtenBatches.single().second.map { it.first.tableName })
 
             me7Vm.close()
             me7Scope.close()

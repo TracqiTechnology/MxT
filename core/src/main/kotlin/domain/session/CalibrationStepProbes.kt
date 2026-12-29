@@ -1,5 +1,6 @@
 package domain.session
 
+import domain.model.krkte.InjectorConsumption
 import domain.model.krkte.KrkteCalculator
 import domain.model.me7.Me7ProtectionMaps
 import domain.model.me7.Me7ProtectionMaps.Me7MapSpec
@@ -69,7 +70,7 @@ internal fun calibrationStepProbes(workflow: EcuWorkflowDescriptor): List<StepPr
 
 private fun krkteProbe(view: String) = StepProbe(
     stop = FlowStop(INJECTORS, view),
-    maps = { listOfNotNull(it.map(KRKTE)?.first) },
+    maps = { listOfNotNull(it.map(KRKTE)?.first, InjectorConsumption.find(it.tables)?.first) },
     prepare = prepare@{ inputs ->
         val definition = inputs.map(KRKTE)?.first ?: return@prepare null
         val settings = inputs.session.settings.loadPrimaryFuelingSettings()
@@ -82,7 +83,12 @@ private fun krkteProbe(view: String) = StepProbe(
                 settings.airDensity, settings.displacement / settings.numCylinders,
                 settings.fuelInjectorSize, settings.gasolineGramsPerCubicCentimeter, settings.stoichiometricAfr,
             )
-            if (!value.isFinite() || value <= 0.0) null else listOf(definition to scalarProposal(value))
+            if (!value.isFinite() || value <= 0.0) null else {
+                val kvb = InjectorConsumption.find(inputs.tables)?.let {
+                    InjectorConsumption.propose(it, settings.fuelInjectorSize, inputs.session.binWriter)
+                }
+                listOf(definition to scalarProposal(value)) + listOfNotNull(kvb?.write())
+            }
         }
     },
 )

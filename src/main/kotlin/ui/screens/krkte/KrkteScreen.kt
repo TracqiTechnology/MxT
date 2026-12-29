@@ -118,25 +118,37 @@ private fun TqKrkteScreen(
         }
     }
 
-    val bandReason = when {
-        state.usesFgat0 -> "Motronic uses FGAT0; scale injector flow on Injector Scaling."
-        !state.binLoaded -> "Load a BIN file to write."
-        !state.krkteMapConfigured -> "${state.activeLabel} is not in this definition"
-        !state.canWrite -> "Enter positive values for the injector calculation."
-        else -> null
+    val consumptionValue = state.consumption?.takeIf { it.changed }?.let {
+        WriteBandValue(
+            label = "Consumption display",
+            before = String.format(Locale.ROOT, "%.0f", it.before),
+            after = String.format(Locale.ROOT, "%.0f", it.stored),
+            unit = "cm³/min",
+        )
     }
+    val showKrkteValue = state.singleWrites.isEmpty() || state.singleWrites.any { it.first == state.krkteMapPair?.first }
 
     PageWithWriteBand(
         band = {
             WriteBand(
-                title = state.title,
-                what = state.activeLabel,
+                title = state.singleWriteTitle,
+                what = state.singleWriteLabel,
                 target = writeTarget,
                 onWrite = { vm.requestSingleWrite(writeTarget) },
-                enabled = vm.hasChangeToWrite(state),
+                enabled = if (state.hasDualInjection) vm.hasChangeToWrite(state) else state.canWrite,
+                alwaysWrite = !state.hasDualInjection,
                 writeRefused = !state.usesFgat0 && !state.canWrite,
-                values = bandValues,
-                reason = bandReason,
+                values = bandValues.takeIf { showKrkteValue }.orEmpty() + listOfNotNull(consumptionValue),
+                reason = state.writeReason,
+                controls = {
+                    state.consumptionMax?.let {
+                        Text(
+                            "KVB holds at most ${String.format(Locale.ROOT, "%.2f", it)} cm³/min",
+                            color = tq.text2,
+                            style = TqTheme.typography.bodySmall,
+                        )
+                    }
+                },
                 status = writeStatus,
                 modifier = Modifier.testTag("krkte-write-band"),
             )
@@ -160,7 +172,7 @@ private fun TqKrkteScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Text(
-                            text = "${state.activeLabel} is not in this definition",
+                            text = state.writeReason.orEmpty(),
                             style = TqTheme.typography.bodyMedium,
                             color = tq.text,
                         )
