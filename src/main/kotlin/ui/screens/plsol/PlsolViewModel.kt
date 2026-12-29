@@ -283,7 +283,7 @@ class PlsolViewModel(
                     sessionState.pbrintsTypedInSession = false
                     sessionState.typedPbrintsText = null
                     val prefs = session.settings.loadPlsolSettings()
-                    _uiState.update { current -> stateFromSettings(prefs, current, ignoreTyped = true) }
+                    _uiState.update { current -> stateFromSettings(prefs, current) }
                 }
             }
         }
@@ -681,15 +681,11 @@ class PlsolViewModel(
         viewModelScope.cancel()
     }
 
-    private fun stateFromSettings(
-        prefs: PlsolSettings,
-        base: PlsolUiState,
-        ignoreTyped: Boolean = false,
-    ): PlsolUiState {
+    private fun stateFromSettings(prefs: PlsolSettings, base: PlsolUiState): PlsolUiState {
         // The typed value stands only while it is still the saved one: a profile may have set another since.
         val typed = sessionState.typedPbrintsText?.parseDecimalOrNull()
-        val persistedTyped = !ignoreTyped && prefs.typedPbrints != null && prefs.typedPbrints == prefs.pbrints
-        val keepTyped = usesAdaptiveVe && !ignoreTyped && (
+        val persistedTyped = prefs.typedPbrints != null && prefs.typedPbrints == prefs.pbrints
+        val keepTyped = usesAdaptiveVe && (
             persistedTyped ||
                 (sessionState.pbrintsTypedInSession && (typed == null || typed == prefs.pbrints))
             )

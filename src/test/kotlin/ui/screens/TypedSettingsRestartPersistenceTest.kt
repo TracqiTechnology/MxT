@@ -1,6 +1,8 @@
 package ui.screens
 
 import data.model.EcuPlatform
+import data.profile.ConfigurationProfile
+import data.profile.KfvpdksdConfig
 import data.project.CarContext
 import di.MxTKoin
 import domain.port.CalibrationMapSlot
@@ -14,6 +16,7 @@ import ui.screens.plsol.PlsolViewModel
 import java.io.File
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -166,6 +169,76 @@ class TypedSettingsRestartPersistenceTest {
                     throttledCell in 87.0..89.0,
                     "expected throttled cell filled near typed PSPVDKUG 0.88 (~88%, not ~95% fallback), got $throttledCell",
                 )
+            } finally {
+                vm.close()
+                scope.close()
+            }
+        }
+    }
+
+    @Test
+    fun `a loaded profile's PSPVDKUG replaces the typed one on the open page`(@TempDir tempDir: File) {
+        val xdfWithoutPspvdkug = stripPspvdkugFromXdf(xdf551m, File(tempDir, "no_pspvdkug.xdf"))
+        TestCarFixture.unconfined(root = File(tempDir, "store")).use { fixture ->
+            fixture.openCar(family = EcuPlatform.ME7, bin = bin551m, xdf = xdfWithoutPspvdkug, carName = "S4 Profile")
+            val ctx = CarContext.forPlatform(EcuPlatform.ME7)
+            val (scope, _) = MxTKoin.openCarScope(fixture.koin, ctx, "kfvpdksd-profile")
+            val vm = scope.get<KfvpdksdViewModel> { parametersOf(ctx) }
+            try {
+                vm.updateManualPspvdkug("0.88")
+
+                val refusal = fixture.workspace.applyProfileToCar(
+                    ConfigurationProfile(
+                        name = "Stage 1",
+                        ecuPlatform = EcuPlatform.ME7.name,
+                        kfvpdksd = KfvpdksdConfig(manualPspvdkug = "0.92"),
+                    )
+                )
+
+                assertNull(refusal)
+                assertEquals("0.92", vm.uiState.value.manualPspvdkugText)
+            } finally {
+                vm.close()
+                scope.close()
+            }
+        }
+    }
+
+    @Test
+    fun `a typed pbrints_w a loaded profile leaves alone reads as typed before and after a restart`(@TempDir tempDir: File) {
+        val storeRoot = File(tempDir, "store")
+        val carId: String
+        val customerId: String
+        TestCarFixture.unconfined(root = storeRoot, deleteRootOnClose = false).use { first ->
+            val opened = first.openCar(family = EcuPlatform.MED17, bin = null, carName = "RS3 Profile")
+            carId = opened.car.id
+            customerId = opened.customer.id
+            val ctx = CarContext.forPlatform(EcuPlatform.MED17)
+            val (scope, _) = MxTKoin.openCarScope(first.koin, ctx, "plsol-profile")
+            val vm = scope.get<PlsolViewModel> { parametersOf(ctx) }
+            try {
+                vm.updatePbrints("35")
+                assertNull(
+                    first.workspace.applyProfileToCar(
+                        ConfigurationProfile(name = "Stage 1", ecuPlatform = EcuPlatform.MED17.name)
+                    )
+                )
+                assertEquals("35.0", vm.uiState.value.pbrints)
+                assertEquals(PbrintsSource.TYPED, vm.uiState.value.pbrintsSource)
+            } finally {
+                vm.close()
+                scope.close()
+            }
+        }
+        TestCarFixture.unconfined(root = storeRoot, deleteRootOnClose = false).use { restarted ->
+            restarted.controller.openCustomer(customerId)
+            restarted.controller.openCar(carId)
+            val ctx = CarContext.forPlatform(EcuPlatform.MED17)
+            val (scope, _) = MxTKoin.openCarScope(restarted.koin, ctx, "plsol-profile-restarted")
+            val vm = scope.get<PlsolViewModel> { parametersOf(ctx) }
+            try {
+                assertEquals("35.0", vm.uiState.value.pbrints)
+                assertEquals(PbrintsSource.TYPED, vm.uiState.value.pbrintsSource)
             } finally {
                 vm.close()
                 scope.close()
