@@ -435,6 +435,19 @@ Write the corrected MLHFM into the draft, **Finish** the draft, export it and fl
 
 <img src="/documentation/images/open_loop_mlhfm_correction_best_fit.png" alt="Open Loop: the corrected MLHFM after a polynomial fit" width="800">
 
+<a id="lambda-target"></a>
+
+### Lambda Target
+
+**Fueling → Lambda Target** edits `LAMFA` (driver-requested lambda) from a single full-load lambda target while keeping cruise and part-throttle cells intact.
+
+- **Boost-onset ramp**: MxT reads `LDRXN` (using the running maximum across any falling high-RPM tail) to weight each cell from `100 %` to `min(150 %, peak LDRXN)` load and from `70 %` to `90 %` requested torque. Cells with zero weight stay byte-identical to the file; transitional cells interpolate from each RPM row's last zero-weight cell toward the target.
+- **Direct cell edits**: Any cell can be edited or pasted directly in the table. Cells changed relative to the open file are ringed; hand overrides are bolded, counted, and can be cleared with **Reset**.
+- **Full-throttle trace**: The chart plots the file's highest-request trace (dashed) against the proposed trace (solid), with optional full-throttle wideband samples (`lamsoni_w`) overlaid when logs are selected. Logs are never required.
+- **No clamping**: A value `LAMFA` cannot encode is refused before anything is written.
+
+<img src="/documentation/images/me7_lambda_target.png" alt="ME7 Lambda Target: LAMFA full-throttle trace and editable lambda table" width="800">
+
 ---
 
 ## Air Model
@@ -456,7 +469,7 @@ Raw boost/protection and WOT fueling table editors live under **Tools → Limit 
 
 - **Boost & Protection** exposes `KFDLULS`, `LDRQ0DY`, `LDRQ1DY`, `LDRQ1ST`, `LDRQ0S`, and `KFLDRQ2`.
   `LDRXN`, `LDRXNZK` and `KFLDHBN` are written on **Boost → [Boost Request](#writing-the-boost-request)**.
-- **WOT Fueling** exposes `LAMFA`, `KFLBTS`, and `TABGBTS`.
+- **WOT Fueling** exposes `KFLBTS` and `TABGBTS`. `LAMFA` is calibrated on **Fueling → [Lambda Target](#lambda-target)**.
 - `DSLGRAD` and `DSLOFS` are calibrated on **Air Model → MAP Sensor**, `KFTARX` on **Boost →
   Intake Temp**, and `KFMIZUFIL` on **Torque & Timing**.
 

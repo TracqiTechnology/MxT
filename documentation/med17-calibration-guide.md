@@ -316,6 +316,19 @@ Log at a variety of RPM and load conditions — idle, cruise, part-throttle, lig
 - **When trims are persistently off-center** across the operating range — if the ECU is always adding or removing 5%+ fuel in certain cells, bake that correction into the base map
 - **Iteratively** — like Closed Loop MLHFM on ME7, this is a log-correct-flash-repeat process. One round gets you close; two or three rounds get you tight
 
+<a id="lambda-target"></a>
+
+### Lambda Target
+
+**Fueling → Lambda Target** edits the component-protection lambda target maps (`KFLBTS`) from a full-load lambda target while preserving low-load cruise cells.
+
+- **Load ramp**: Cells at or below `100 %` relative load keep zero weight and stay byte-identical to the file; cells ramp linearly between `100 %` and `150 %` load from each RPM row's last zero-weight cell toward the target. RPM rows that are entirely `1.0` in a mixed table remain untouched, while an all-`1.0` table follows the target across every row.
+- **DS1 map switches**: On DS1 binaries with DS1 definitions, choose **Fuel** (`Gasoline` / `Ethanol`) and **Map switch** (`0`–`9`), or enable **All 10 map switches** (off by default) to propagate each changed fuel's target across all ten switches using every table's own grid and low-load edges.
+- **Stock definitions**: When a stock definition is open, MxT stays on the native flap / valve-lift state maps (`KFLBTS`, `KFLBTSLBKO`/`KFLBTSL`, `KFLBTSSP`/`KFLBTSVS`, `KFLBTSLBSP`/`KFLBTSLVS`), each with its own cell edits and **Reset**.
+- **Activation threshold (`KLTAIKRBTS`)**: When `KLTAIKRBTS` is present and any point sits above `300 °C`, MxT shows the threshold field and offers `300 °C` alongside changed lambda maps (or by itself when typed). Once every point is at or below `300 °C`, the field hides. The component-protection activation delay (`KFZLBTS`) is left untouched, and on definitions without `KLTAIKRBTS` (such as DNWA / TT RS files with `ExhMgT_tWallMnfldCptProtn_T`), the unverified threshold is omitted and left untouched.
+- **Rich-limit advisory**: If any proposed cell sits richer than `CoEng_ratLamHomMin_Crv` or `KFLBTSBG`, MxT shows an advisory noting the active rich floor without blocking the write or modifying the limit maps.
+- **Full-throttle trace**: Plots the file's highest-load trace (dashed) against the proposed trace (solid), with optional full-throttle wideband samples (`lamsoni_w`) filtered to the selected DS1 fuel and switch. Logs are never required.
+
 ---
 
 ## Pressure Sensors

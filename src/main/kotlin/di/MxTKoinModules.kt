@@ -65,6 +65,7 @@ import ui.screens.kfvpdksd.KfvpdksdViewModel
 import ui.screens.kfzw.KfzwViewModel
 import ui.screens.kfzwop.KfzwopViewModel
 import ui.screens.krkte.KrkteViewModel
+import ui.screens.lambdatarget.LambdaTargetViewModel
 import ui.screens.ldrpid.LdrpidViewModel
 import ui.screens.ldrpid.PidGainsViewModel
 import ui.screens.logs.LogTool
@@ -106,6 +107,9 @@ private fun ScopeDSL.registerCarViewModels() {
     factory { (carContext: CarContext) ->
         OpenLoopViewModel(session = get { parametersOf(carContext) }, writes = get { parametersOf(carContext) })
     }
+    scoped { (carContext: CarContext) ->
+        LambdaTargetViewModel(session = get { parametersOf(carContext) })
+    } onClose { it?.close() }
     factory { (carContext: CarContext) ->
         FuelTrimViewModel(session = get { parametersOf(carContext) })
     }

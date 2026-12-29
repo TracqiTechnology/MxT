@@ -300,6 +300,7 @@ enum class LogTool(
     OPEN_LOOP("open-loop", LogConsumer.OPEN_LOOP, scope = LogScope.ON_THE_CAR),
     // A wideband log says nothing about the BIN it was recorded on.
     OPEN_LOOP_AFR("open-loop-afr", LogConsumer.OPEN_LOOP_AFR, scope = LogScope.EVERY_REVISION),
+    LAMBDA_TARGET("lambda-target", LogConsumer.SIMULATOR, scope = LogScope.ON_THE_CAR),
     KFVPDKSD("kfvpdksd", LogConsumer.KFVPDKSD, scope = LogScope.AGREEING_REVISIONS, oneScale = true),
     WDKUGDN("wdkugdn", LogConsumer.WDKUGDN),
     DUAL_INJECTION("dual-injection", LogConsumer.DUAL_INJECTION, single = true, scope = LogScope.SINCE_FUEL_CHANGE),
@@ -336,7 +337,8 @@ enum class LogTool(
         // VE Model reads the Optimizer's kind of log, and only a family with the step has the tool.
         return module.logs.supportsConsumer(consumer) &&
             (this != VE_MODEL || module.workflow.calibrationGroups.any { CalibrationStepId.VE_MODEL in it.steps }) &&
-            (this != RANGE || module.workflow.calibrationGroups.any { CalibrationStepId.RANGE in it.steps })
+            (this != RANGE || module.workflow.calibrationGroups.any { CalibrationStepId.RANGE in it.steps }) &&
+            (this != LAMBDA_TARGET || module.workflow.calibrationGroups.any { CalibrationStepId.LAMBDA_TARGET in it.steps })
     }
 
     /** The kinds this tool's parser reads for a car of [family]: delegated to the family's [ecu.api.EcuLogAdapter]. */
@@ -360,6 +362,7 @@ enum class LogTool(
         PLSOL -> CalibrationStepId.BOOST_REQUEST
         CLOSED_LOOP -> CalibrationStepId.CLOSED_LOOP
         OPEN_LOOP, OPEN_LOOP_AFR -> CalibrationStepId.OPEN_LOOP
+        LAMBDA_TARGET -> CalibrationStepId.LAMBDA_TARGET
         KFVPDKSD -> CalibrationStepId.THROTTLE_HANDOFF
         WDKUGDN -> CalibrationStepId.ALPHA_N
         DUAL_INJECTION -> CalibrationStepId.PFI_SHARE

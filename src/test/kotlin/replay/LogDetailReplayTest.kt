@@ -12,6 +12,7 @@ import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import data.model.EcuPlatform
 import replay.RevisionLogsInteractions.importOnTool
 import replay.RevisionLogsInteractions.keepOnly
@@ -104,7 +105,7 @@ class LogDetailReplayTest : ReplayTestBase() {
             assertEquals("VE Model60 rows read · with 2 other logs →", textUnderTag("log-used-by-ve-model"))
 
             // Raw header and signals: the file's own text.
-            onNodeWithTag("log-detail-raw-toggle").performClick()
+            onNodeWithTag("log-detail-raw-toggle").performScrollTo().performClick()
             awaitTag("log-detail-raw")
             val raw = textUnderTag("log-detail-raw")!!
             assertTrue("Logfile created by ME7-Logger v1.20" in raw && "PartNumber  = 8D0907551M" in raw, raw.take(400))
