@@ -657,9 +657,8 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                 }
                 assertEquals(listOf("5200", "5200"), analyzedPressures(), "R2 KFLMIOP analyzed pressures exact 5200/5200 (no offset!)")
 
-                // ── R2 Step 10: KFLMIRL came with the KFLMIOP write; 540 % typed in at the top, and KFLMIRL written alone ─
+                // ── R2 Step 10: a typed 540 % request updates KFLMIOP at the same RPM ─
                 assertKfmirlFollows("KFLMIRL")
-                click("kfmiop-keep")
                 val irlMapShape = checkNotNull(projectFixture!!.findMap(CalibrationMapSlot.KFMIRL)?.second)
                 val irlRows = irlMapShape.yAxis.size
                 val irlCols = irlMapShape.xAxis.size
@@ -671,7 +670,12 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                 clickPageWrite()
                 confirm("Yes")
                 assertTrue(pageStatus().contains("Written successfully"), "R2 900HP KFLMIRL status")
-                r2KflmirlWritten = findDiskMap(parseFromDisk(r2, defs), CalibrationMapSlot.KFMIRL, "KFLMIRL R2")
+                val afterRequestMaps = parseFromDisk(r2, defs)
+                val afterRequestTorque = findDiskMap(afterRequestMaps, CalibrationMapSlot.KFMIOP, "KFLMIOP R2 after the request edit")
+                assertEquals(r2KflmiopWritten.zAxis.dropLast(1).map { it.toList() }, afterRequestTorque.zAxis.dropLast(1).map { it.toList() }, "the typed 8800 rpm request leaves the other torque rows alone")
+                assertTrue(!r2KflmiopWritten.zAxis.last().contentEquals(afterRequestTorque.zAxis.last()), "the 8800 rpm torque row follows the typed request")
+                r2KflmiopWritten = afterRequestTorque
+                r2KflmirlWritten = findDiskMap(afterRequestMaps, CalibrationMapSlot.KFMIRL, "KFLMIRL R2")
                 assertEquals(8800.0, r2KflmirlWritten.yAxis[irlRows - 1], 1.0, "R2 KFLMIRL RPM top=8800 on disk")
                 assertEquals(irlPeakAfter, r2KflmirlWritten.zAxis[irlRows - 1][irlCols - 1], 0.2, "R2 KFLMIRL peak load matches UI")
                 awaitMapParsed {
@@ -702,7 +706,8 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                 val zwOrig = checkNotNull(projectFixture!!.findMap(CalibrationMapSlot.KFZW)?.second)
                 val zwRows = zwOrig.yAxis.size
                 val zwCols = zwOrig.xAxis.size
-                val zwInFile = TunerSession404e.VARIANTS.getValue("404E").zw
+                val variant = TunerSession404e.VARIANTS.getValue("404E")
+                val zwInFile = variant.zw
                 val beforeZw = r2.readBytes()
                 editCell("kfzw-input-x_cell_0_${zwCols - 1}", "490")
                 editCell("kfzw-output-y_cell_0_${zwRows - 1}", "8800")
@@ -712,7 +717,7 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                 scrollAndEditTableCell("kfzw-calculated", zwRows - 1, zwCols - 2, "11.25")
                 scrollAndEditTableCell("kfzw-calculated", zwRows - 1, zwCols - 1, "2.25")
                 clickPageWrite()
-                assertEquals(TunerSession404e.SHARERS_404E.sorted(), listedSharers().sorted(), "R2 KFZW lists all 6 ignition siblings")
+                TunerSession404e.assertKfzwSharers(variant, xdfCopy, beforeZw, listedSharers())
                 confirm("Write anyway")
                 assertTrue(pageStatus().contains("Written successfully"), "R2 900HP KFZW write status")
                 r2KfzwWritten = findDiskMap(parseFromDisk(r2, defs), CalibrationMapSlot.KFZW, "KFZW R2")

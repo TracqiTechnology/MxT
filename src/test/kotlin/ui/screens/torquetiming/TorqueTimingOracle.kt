@@ -189,7 +189,7 @@ internal class TorqueTimingOracle(definition: File, private val before: ByteArra
      * Every other map that stands on the load axis at [address], now [new]: it holds what the ECU read from the old map at
      * the new breakpoints, linear inside the old range and the edge past it (#136). Call after the maps written by name.
      */
-    fun sharers(address: Int, new: List<Double>, scaledBy: Map<String, Double> = emptyMap()) {
+    fun sharers(address: Int, new: List<Double>, scaledBy: Map<String, Double> = emptyMap(), extendLoad: Boolean = false) {
         val standing = tables { t ->
             t.z.address != address && t.z.address !in written && listOfNotNull(t.x, t.y).any { it.address == address }
         }
@@ -197,7 +197,17 @@ internal class TorqueTimingOracle(definition: File, private val before: ByteArra
             val old = read(map)
             val scale = scaledBy[map.name]
             val at = asRead(listOfNotNull(map.x, map.y).first { it.address == address }, new)
-            val z = old.z.map { row -> at.map { lookup(old.load, row, it) * (scale ?: 1.0) } }
+            val z = old.z.map { row ->
+                at.map { load ->
+                    val next = if (extendLoad && load > old.load.last()) {
+                        val end = old.load.lastIndex
+                        val lower = (0 until end).last { old.load[it] < old.load[end] }
+                        val counts = (load - old.load[end]) / (old.load[end] - old.load[lower])
+                        row[end] + counts * (row[end] - row[lower])
+                    } else lookup(old.load, row, load)
+                    next * (scale ?: 1.0)
+                }
+            }
             cells(map, z, if (scale == null) ::rounded else ::nearest)
         }
     }

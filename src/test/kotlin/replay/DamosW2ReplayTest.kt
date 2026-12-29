@@ -72,8 +72,8 @@ class DamosW2ReplayTest : ReplayTestBase() {
         /** The calibration screens read cell by cell: step+view, its table's tag prefix, and the profile's choice of map. */
         val SCREENS: List<Triple<Pair<CalibrationStepId, String>, String, CalibrationMapSlot>> = listOf(
             Triple(CalibrationStepId.TORQUE_TIMING to "KFZW", "kfzw-calculated", CalibrationMapSlot.KFZW),
-            Triple(CalibrationStepId.TORQUE_TIMING to "KFMIOP", "kfmiop-input", CalibrationMapSlot.KFMIOP),
-            Triple(CalibrationStepId.TORQUE_TIMING to "KFMIRL", "kfmirl-original", CalibrationMapSlot.KFMIRL)
+            Triple(CalibrationStepId.TORQUE_TIMING to "KFMIOP", "kfmiop-output", CalibrationMapSlot.KFMIOP),
+            Triple(CalibrationStepId.TORQUE_TIMING to "KFMIRL", "kfmirl-calculated", CalibrationMapSlot.KFMIRL)
         )
 
         fun defOf(pair: BinPair): Def = Def.entries.single { it.file == pair.xdfPath.substringAfterLast('/') }
@@ -234,7 +234,7 @@ class DamosW2ReplayTest : ReplayTestBase() {
     private fun ComposeUiTest.readScreen(
         run: Run, def: Def, bin: ByteArray, prefix: String, slot: CalibrationMapSlot, session: ReplaySession
     ): List<String> {
-        val selected = session.fixture.findMap(slot)?.first ?: return listOf("$prefix: the profile selected no map")
+        val (selected, parsed) = session.fixture.findMap(slot) ?: return listOf("$prefix: the profile selected no map")
         val record = DamosW2.named(run.damos, selected.tableName).first()
         val layout = run.damos.layout(record, bin)!!
         val claims = claimsFor(def, selected).map { it.claim }
@@ -245,15 +245,19 @@ class DamosW2ReplayTest : ReplayTestBase() {
         val texts = tableTexts("$prefix-")
         val problems = ArrayList<String>()
         var wrong = 0
-        fun check(tag: String, expected: Double, by: DamosW2.Conv) {
-            val shown = texts[tag]?.toDoubleOrNull()
+        fun check(tag: String, expected: Double, by: DamosW2.Conv, shown: Double? = texts[tag]?.toDoubleOrNull()) {
             if (shown != null && abs(shown - expected) <= max(by.quantum / 2, 0.005) + 1e-9) return
-            if (wrong++ < 3) problems += "$what: $tag: DAMOS $expected, screen shows ${texts[tag]}"
+            if (wrong++ < 3) problems += "$what: $tag: DAMOS $expected, read $shown"
         }
         // All three maps are rpm (DAMOS x) down the rows, load or torque (DAMOS y) across.
         for (r in 0 until layout.nx) for (c in 0 until layout.ny) {
             val at = layout.zAt + (r * layout.ny + c) * layout.width
-            check("$prefix-cell-$r-$c", conv.phys(DamosW2.raw(bin, at, layout.width, layout.signed)), conv)
+            val tag = "$prefix-cell-$r-$c"
+            val expected = conv.phys(DamosW2.raw(bin, at, layout.width, layout.signed))
+            if (slot == CalibrationMapSlot.KFMIRL) {
+                check("file KFMIRL[$r,$c]", expected, conv, parsed.zAxis.getOrNull(r)?.getOrNull(c))
+                if (texts[tag]?.toDoubleOrNull()?.isFinite() != true) problems += "$what: missing proposed load at $tag"
+            } else check(tag, expected, conv)
         }
         for ((id, axis) in listOf('x' to layout.y!!, 'y' to layout.x!!)) {
             if (claims.any { it is Claim.AxisUnread && it.axis == id }) continue

@@ -8,7 +8,6 @@ import ui.screens.kfzw.extrapolationText
 /** What KFMIOP's tables need said above them. */
 @Composable
 internal fun KfmiopNotices(state: KfmiopUiState, onApplyRpmAxis: (Array<Double>) -> Unit) {
-    if (state.keepKfmiop) return
     if (state.extrapolatedCount > 0) {
         PageNotice(extrapolationText(state.extrapolatedCount, state.totalCells), "kfmiop-extrapolated")
     }

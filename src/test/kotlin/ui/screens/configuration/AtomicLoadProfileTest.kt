@@ -258,4 +258,93 @@ class AtomicLoadProfileTest {
             }
         }
     }
+
+    @Test
+    fun `a kept backup survives loading the same name again until it succeeds twice and leaves no extra backup`(
+        @TempDir tempDir: File,
+    ) {
+        TestCarFixture.unconfined(root = File(tempDir, "store")).use { fixture ->
+            fixture.openCar(family = EcuPlatform.ME7, bin = null, carName = "S4 Kept Backup")
+            withSetupVm(fixture) { vm ->
+                vm.onLoadProfileFile(writeProfileFile(tempDir, "Stage 1", airDensity = 1.11))
+                val profilesDir = File(fixture.root, "profiles")
+                val profile = profilesDir.listFiles { f -> f.isFile }.orEmpty().single()
+                val firstBytes = profile.readBytes()
+
+                ProjectStore.atomicMover = { source, target ->
+                    if (target.fileName.toString() == "car.json") {
+                        assertTrue(profile.delete())
+                        assertTrue(File(profile, "held").mkdirs())
+                        throw IOException("simulated car.json move failure")
+                    }
+                    defaultMover(source, target)
+                }
+                vm.onLoadProfileFile(writeProfileFile(tempDir, "Stage 1", airDensity = 1.22))
+
+                val kept = File(profilesDir, profile.name + ".bak")
+                assertTrue(kept.isFile, "first backup must stay")
+                assertContentEquals(firstBytes, kept.readBytes())
+
+                // Remove the obstacle and load the same profile name twice cleanly.
+                ProjectStore.atomicMover = defaultMover
+                assertTrue(profile.deleteRecursively())
+
+                vm.onLoadProfileFile(writeProfileFile(tempDir, "Stage 1", airDensity = 1.33))
+                vm.onLoadProfileFile(writeProfileFile(tempDir, "Stage 1", airDensity = 1.44))
+
+                assertTrue(kept.isFile, "first kept backup must survive later loads")
+                assertContentEquals(firstBytes, kept.readBytes(), "first kept backup bytes must not be overwritten")
+                val remainingBackups = profilesDir.listFiles { f -> f.name.contains(".bak") }.orEmpty().map { it.name }.sorted()
+                assertEquals(listOf(kept.name), remainingBackups, "no extra backup file may remain after clean loads")
+                assertEquals(1, fixture.store.loadUserProfiles().size, "backups must not be listed as user profiles")
+            }
+        }
+    }
+
+    @Test
+    fun `two failed profile loads in a row keep both earlier copies under distinct names and report each`(
+        @TempDir tempDir: File,
+    ) {
+        TestCarFixture.unconfined(root = File(tempDir, "store")).use { fixture ->
+            fixture.openCar(family = EcuPlatform.ME7, bin = null, carName = "S4 Two Backups")
+            withSetupVm(fixture) { vm ->
+                val profilesDir = File(fixture.root, "profiles")
+                vm.onLoadProfileFile(writeProfileFile(tempDir, "Stage 1", airDensity = 1.11))
+                val profile = profilesDir.listFiles { f -> f.isFile }.orEmpty().single()
+                val firstBytes = profile.readBytes()
+
+                fun failWithUnrestorableProfile(nextDensity: Double): String {
+                    ProjectStore.atomicMover = { source, target ->
+                        if (target.fileName.toString() == "car.json") {
+                            assertTrue(profile.delete())
+                            assertTrue(File(profile, "held").mkdirs())
+                            throw IOException("simulated car.json move failure")
+                        }
+                        defaultMover(source, target)
+                    }
+                    vm.onLoadProfileFile(writeProfileFile(tempDir, "Stage 1", airDensity = nextDensity))
+                    return assertNotNull(vm.uiState.value.profileStatusMessage)
+                }
+
+                val status1 = failWithUnrestorableProfile(1.22)
+                val firstBackup = File(profilesDir, profile.name + ".bak")
+                assertTrue(firstBackup.isFile)
+                assertTrue(status1.contains(firstBackup.name), "First failure must name ${firstBackup.name}, got: $status1")
+
+                // Clear obstacle and install a second version cleanly so a second failure replaces it.
+                ProjectStore.atomicMover = defaultMover
+                assertTrue(profile.deleteRecursively())
+                vm.onLoadProfileFile(writeProfileFile(tempDir, "Stage 1", airDensity = 1.33))
+                val secondBytes = profile.readBytes()
+
+                val status2 = failWithUnrestorableProfile(1.44)
+                val secondBackup = File(profilesDir, profile.name + ".bak2")
+                assertTrue(firstBackup.isFile, "first backup must still exist")
+                assertTrue(secondBackup.isFile, "second backup must be kept under a distinct name")
+                assertContentEquals(firstBytes, firstBackup.readBytes())
+                assertContentEquals(secondBytes, secondBackup.readBytes())
+                assertTrue(status2.contains(secondBackup.name), "Second failure must name ${secondBackup.name}, got: $status2")
+            }
+        }
+    }
 }

@@ -6,6 +6,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import data.model.EcuPlatform
+import data.parser.bin.BinParser
+import data.parser.xdf.XdfParser
 import data.project.CarContext
 import data.project.draft.Draft
 import data.project.draft.WriteTarget
@@ -96,10 +98,11 @@ class TorqueTimingKnockAndUiTest {
 
     @Test
     fun `missing map empty state and narrow 1100 viewport dark and light render cleanly`(@TempDir tmp: File) {
-        val bin = File(tmp, "r1.bin").apply { writeBytes(ByteArray(64)) }
-        // A definition that was read and names neither map.
-        val other = fakeTableDef("KFURL", rows = 1, cols = 1, zAddress = 0x10) to Map3d(arrayOf(0.0), arrayOf(0.0), arrayOf(arrayOf(0.1)))
-        val cal = FakeCalibrationRepository(CalibrationState(tables = listOf(other), tableDefinitions = listOf(other.first), binFile = bin, mapSource = bin))
+        val bin = File("example/motronic/06A906018CG.bin").copyTo(File(tmp, "r1.bin"))
+        val definitions = File("example/motronic/06A906018CG.xdf").inputStream().use { XdfParser.parseToList(it).second }
+        val tables = bin.inputStream().use { BinParser.parseToList(it, definitions) }
+        assertEquals(listOf("MLHFM"), tables.map { it.first.tableName })
+        val cal = FakeCalibrationRepository(CalibrationState(tables = tables, tableDefinitions = definitions, binFile = bin, mapSource = bin))
         val writer = FakeBinWriteGateway(WriteTarget.ToDraft(Draft("c", 1, 0, bin, Instant.EPOCH)))
         val koinApp = MxTKoin.createApplication(
             listOf(fakeMxTModule(TestDispatcherProvider(kotlinx.coroutines.Dispatchers.Unconfined), cal, writer, sharedAxes = FakeSharedAxisWorkspace()))
@@ -112,18 +115,18 @@ class TorqueTimingKnockAndUiTest {
                             androidx.compose.runtime.CompositionLocalProvider(
                                 di.LocalMxTKoin provides koinApp.koin
                             ) {
-                                ProvideCarScope(CarContext.forPlatform(EcuPlatform.ME7), "ui-$dark") {
+                                ProvideCarScope(CarContext.forPlatform(EcuPlatform.MOTRONIC), "ui-$dark") {
                                     TorqueTimingScreen(navState = null, initialPill = TorqueTimingPill.KFMIOP)
                                 }
                             }
                         }
                     }
                     onNodeWithTag("torque-timing-page").assertIsDisplayed()
-                    onNodeWithText("KFMIOP is not in this definition").assertIsDisplayed()
+                    onNodeWithText("KFMDOPT is not in this definition").assertIsDisplayed()
                     onNodeWithText("Open Setup").assertIsDisplayed()
-                    onNodeWithTag("torque-timing-mode-charts").performClick()
+                    onNodeWithTag("torque-timing-mode-charts").assertDoesNotExist()
                     onNodeWithTag("torque-timing-pill-kfzwop").performClick()
-                    onNodeWithText("KFZWOP is not in this definition").assertIsDisplayed()
+                    onNodeWithText("KFZWOPT is not in this definition").assertIsDisplayed()
                 }
             }
         } finally {

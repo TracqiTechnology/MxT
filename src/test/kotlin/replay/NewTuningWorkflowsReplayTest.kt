@@ -1,5 +1,6 @@
 package replay
 
+import replay.ComposeInteractions.setMe7MapRange
 import replay.ComposeInteractions.clickBandWrite
 import replay.ComposeInteractions.editCell
 import androidx.compose.ui.test.onAllNodesWithText
@@ -287,7 +288,7 @@ class NewTuningWorkflowsReplayTest : ProjectReplayTest() {
             // 9) KFMIOP -> verify 5120 badge + the torque monitor's copy follows the written KFMIOP
             openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
             waitForTag("kfmiop-5120-badge")
-            safeReplace("kfmiop-target-map-pressure", "3400")
+            setMe7MapRange("3400")
             safeReplace("kfmiop-target-boost-pressure", "3200")
             waitForIdle()
             val beforeMonitor = r1.readBytes()

@@ -1,5 +1,6 @@
 package replay
 
+import replay.ComposeInteractions.setMe7MapRange
 import androidx.compose.ui.test.hasText
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 
@@ -130,7 +131,7 @@ class NewCarReplayTest : ProjectReplayTest() {
             assertEquals(draftBin.absolutePath, projectFixture!!.openCar!!.workingBin, "the draft is the car's working BIN")
             waitUntil(timeoutMillis = WAIT_MS) { runCatching { text(cell) == "5000.00" }.getOrDefault(false) }
             // The profile's targets, entered: a stored target alone does not put KFMIOP in the write.
-            onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("2550")
+            setMe7MapRange("2550")
             onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("1900")
             editCell(cell, "5200")
             onNodeWithTag(cell).assertTextEquals("5200.00")

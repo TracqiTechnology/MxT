@@ -24,6 +24,7 @@ import di.rememberCalibrationRepository
 import domain.model.me7.shownMapSensorRange
 import domain.model.me7.withMapSensorRange
 import domain.model.presets.InjectorPresets
+import domain.port.DualInjectionSettings
 import ecu.registry.EcuModules
 import ui.components.parseDecimalOrNull
 import ui.components.tq.Plate
@@ -45,6 +46,10 @@ private val NUMBER_FIELD_WIDTH = 120.dp
 internal fun sizeText(value: Double): String =
     BigDecimal.valueOf(value).setScale(2, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
 
+/** Hardware size when recorded, else the settings size when it differs from the app's default. */
+private fun shownDualSize(hardwareSize: Double?, settingsSize: Double, defaultSize: Double): Double? =
+    hardwareSize ?: settingsSize.takeIf { it.isFinite() && it > 0.0 && it != defaultSize }
+
 /** Setup's "On the car": the parts [car]'s family has a calculation for. Editing one saves `car.json` alone. */
 @Composable
 internal fun OnTheCarPlate(
@@ -52,6 +57,8 @@ internal fun OnTheCarPlate(
     state: ConfigurationUiState,
     onChange: ((CarHardware) -> CarHardware) -> Unit,
     modifier: Modifier = Modifier,
+    onClearPortInjector: () -> Unit = { onChange { it.copy(portCcMinAt3Bar = null) } },
+    onClearDirectInjector: () -> Unit = { onChange { it.copy(directCcMinAt100Bar = null) } },
 ) {
     val module = EcuModules.forPlatform(car.family)
     val workflow = module.workflow
@@ -70,9 +77,20 @@ internal fun OnTheCarPlate(
                 DualInjectionHelpers.hasPortInjection(calibration, module.writeTargetPolicy)
             }
             val definitionRead = calibrationState.tables.isNotEmpty() && !calibrationState.isReading
-            if (hasPort || (!definitionRead && hardware.portCcMinAt3Bar != null)) {
-                NumberRow("Port injectors at 3 bar", car.id, hardware.portCcMinAt3Bar, "setup-port-injectors") { size ->
-                    onChange { it.copy(portCcMinAt3Bar = size) }
+            val dualDefaults = DualInjectionSettings()
+            val shownPort = shownDualSize(
+                hardware.portCcMinAt3Bar,
+                state.dualInjection.portInjectorFlowRateCcMin,
+                dualDefaults.portInjectorFlowRateCcMin,
+            )
+            val shownDirect = shownDualSize(
+                hardware.directCcMinAt100Bar,
+                state.dualInjection.directInjectorFlowRateCcMin,
+                dualDefaults.directInjectorFlowRateCcMin,
+            )
+            if (hasPort || (!definitionRead && shownPort != null)) {
+                NumberRow("Port injectors at 3 bar", car.id, shownPort, "setup-port-injectors") { size ->
+                    if (size == null) onClearPortInjector() else onChange { it.copy(portCcMinAt3Bar = size) }
                 }
                 TqTableRowDivider()
             }
@@ -84,15 +102,17 @@ internal fun OnTheCarPlate(
                 )
                 PickerRow(
                     label = "Direct injectors",
-                    selected = hardware.directCcMinAt100Bar,
+                    selected = shownDirect,
                     options = originals.keys.toList(),
                     text = { originals[it] ?: "${sizeText(it)} cc/min" },
                     tag = "setup-direct-injectors",
-                ) { size -> onChange { it.copy(directCcMinAt100Bar = size) } }
+                ) { size ->
+                    if (size == null) onClearDirectInjector() else onChange { it.copy(directCcMinAt100Bar = size) }
+                }
             } else {
                 // No port injectors, or not known yet: MxT has no original flow to offer for such a file.
-                NumberRow("Direct injectors at 100 bar", car.id, hardware.directCcMinAt100Bar, "setup-direct-injectors") { size ->
-                    onChange { it.copy(directCcMinAt100Bar = size) }
+                NumberRow("Direct injectors at 100 bar", car.id, shownDirect, "setup-direct-injectors") { size ->
+                    if (size == null) onClearDirectInjector() else onChange { it.copy(directCcMinAt100Bar = size) }
                 }
             }
         } else {

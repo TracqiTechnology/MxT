@@ -11,11 +11,11 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
-import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
@@ -646,7 +646,7 @@ class ConfigurationW6ReplayTest : ReplayTestBase() {
         }
         plan.refusal?.let {
             onNodeWithText(it).assertExists()
-            pageWriteButton().assertIsNotEnabled()
+            onNode(pageWriteMatcher and isEnabled()).assertDoesNotExist()
         }
         if (plan.nyet) assertNyetKfmirl(plan)
         if (plan.platform == EcuPlatform.MOTRONIC) assertMotronicMlhfm(opened.session)
@@ -672,15 +672,15 @@ class ConfigurationW6ReplayTest : ReplayTestBase() {
     private fun ComposeUiTest.assertNyetKfmirl(plan: ConfigurationW6.Plan) {
         openStep(CalibrationStepId.TORQUE_TIMING, "KFMIRL")
         for ((r, c, shown) in ConfigurationW6.NYET_KFMIRL_CELLS) {
-            assertEquals(shown, tagText("kfmirl-original-cell-$r-$c"), "KFMIRL z[$r][$c]")
+            assertEquals(shown, tagText("kfmirl-calculated-cell-$r-$c"), "KFMIRL z[$r][$c]")
         }
         if (plan.kfmirlAxes) {
-            assertEquals(ConfigurationW6.NYET_KFMIRL_X0, tagText("kfmirl-original-x-0"), "KFMIRL x[0]")
-            assertEquals(ConfigurationW6.NYET_KFMIRL_X11, tagText("kfmirl-original-x-11"), "KFMIRL x[11]")
-            assertEquals(ConfigurationW6.NYET_KFMIRL_Y0, tagText("kfmirl-original-y-0"), "KFMIRL y[0]")
+            assertEquals(ConfigurationW6.NYET_KFMIRL_X0, tagText("kfmirl-calculated-x-0"), "KFMIRL x[0]")
+            assertEquals(ConfigurationW6.NYET_KFMIRL_X11, tagText("kfmirl-calculated-x-11"), "KFMIRL x[11]")
+            assertEquals(ConfigurationW6.NYET_KFMIRL_Y0, tagText("kfmirl-calculated-y-0"), "KFMIRL y[0]")
         }
         onNodeWithText(ConfigurationW6.NO_KFMIOP).assertExists()
-        pageWriteButton().assertIsNotEnabled()
+        onNode(pageWriteMatcher and isEnabled()).assertDoesNotExist()
     }
 
     /** No Motronic screen shows MLHFM without logs, so its values are read from the map list the screens use. */
@@ -725,7 +725,7 @@ class ConfigurationW6ReplayTest : ReplayTestBase() {
         val def = if (plan.kfzw != null) s.fixture.findMap(CalibrationMapSlot.KFZW)!!.first else error("no KFZW")
         s.awaitShownMatchesDisk(listOf(def))
         waitForIdle()
-        assertEquals(text, tagText("kfzw-original-cell-${cell.row}-${cell.col}"), "the re-read KFZW")
+        assertEquals(text, tagText("kfzw-calculated-cell-${cell.row}-${cell.col}"), "the re-read KFZW")
     }
 
     // ── small helpers ─────────────────────────────────────────────────────
