@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.dp
 import data.model.EcuPlatform
 import data.project.revLabel
 import di.rememberSimulatorViewModel
+import domain.model.simulator.coverage.SimulatedFigure
 import domain.model.simulator.Me7Simulator
 import domain.model.simulator.plant.BinComparisonResult
 import domain.model.simulator.plant.KnockRiskLevel
@@ -306,6 +307,8 @@ fun SimulatorScreen() {
             }
         }
 
+        SimulatorCoverageCard(cmp)
+
         // ── Changed Maps Bar ─────────────────────────────────────────────
         if (cmp.mapChanges.isNotEmpty()) {
             Surface(
@@ -396,8 +399,9 @@ internal fun SimulatorKpiCards(cmp: BinComparisonResult) {
     val tq = TqTheme.colors
     val bm = cmp.baseResult.metrics
     val cm = cmp.candidateResult.metrics
+    val defaulted = cmp.defaultedFigures()
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max),
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         KpiDeltaCard(
@@ -407,7 +411,8 @@ internal fun SimulatorKpiCards(cmp: BinComparisonResult) {
             delta = fmtSigned(cm.peakBoostMbar - bm.peakBoostMbar, 0, " mbar"),
             deltaColor = if (abs(cm.peakBoostMbar - bm.peakBoostMbar) < 15.0) c.text2 else tq.amber,
             tag = "sim-kpi-boost",
-            modifier = Modifier.weight(1f)
+            modifier = Modifier.weight(1f).fillMaxHeight(),
+            mark = { DefaultMark(defaulted, SimulatedFigure.BOOST) }
         )
         KpiDeltaCard(
             title = "PEAK LOAD",
@@ -416,7 +421,8 @@ internal fun SimulatorKpiCards(cmp: BinComparisonResult) {
             delta = fmtSigned(cm.peakLoadPct - bm.peakLoadPct, 1, "%"),
             deltaColor = if (cm.torqueCappedSteps > 0) c.bad else c.text2,
             tag = "sim-kpi-load",
-            modifier = Modifier.weight(1f)
+            modifier = Modifier.weight(1f).fillMaxHeight(),
+            mark = { DefaultMark(defaulted, SimulatedFigure.LOAD) }
         )
         KpiDeltaCard(
             title = "VIRTUAL DYNO",
@@ -429,7 +435,8 @@ internal fun SimulatorKpiCards(cmp: BinComparisonResult) {
                 else -> c.text2
             },
             tag = "sim-kpi-dyno",
-            modifier = Modifier.weight(1f)
+            modifier = Modifier.weight(1f).fillMaxHeight(),
+            mark = { DefaultMark(defaulted, SimulatedFigure.POWER, SimulatedFigure.TORQUE) }
         )
         KpiDeltaCard(
             title = "FUELING (STFT)",
@@ -442,7 +449,8 @@ internal fun SimulatorKpiCards(cmp: BinComparisonResult) {
                 else -> tq.lime
             },
             tag = "sim-kpi-fuel",
-            modifier = Modifier.weight(1f)
+            modifier = Modifier.weight(1f).fillMaxHeight(),
+            mark = { DefaultMark(defaulted, SimulatedFigure.FUEL_TRIM, SimulatedFigure.LAMBDA) }
         )
         val highKr = cmp.knockAudit.count { it.level == KnockRiskLevel.HIGH }
         val modKr = cmp.knockAudit.count { it.level == KnockRiskLevel.MODERATE }
@@ -457,7 +465,8 @@ internal fun SimulatorKpiCards(cmp: BinComparisonResult) {
                 else -> tq.lime
             },
             tag = "sim-kpi-safety",
-            modifier = Modifier.weight(1f)
+            modifier = Modifier.weight(1f).fillMaxHeight(),
+            mark = { DefaultMark(defaulted, SimulatedFigure.KNOCK, SimulatedFigure.BOOST) }
         )
     }
 }
@@ -472,8 +481,13 @@ internal fun BoostAndLoadTab(cmp: BinComparisonResult) {
     val base = cmp.baseResult.steps
     val cand = cmp.candidateResult.steps
 
+    val defaulted = cmp.defaultedFigures()
+
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        ChartCard("Relative Boost Pressure vs RPM (mbar)", Modifier.testTag("sim-chart-boost")) {
+        ChartCard(
+            "Relative Boost Pressure vs RPM (mbar)", Modifier.testTag("sim-chart-boost"),
+            mark = { DefaultMark(defaulted, SimulatedFigure.BOOST) }
+        ) {
             LineChart(
                 series = listOf(
                     ChartSeries(
@@ -506,7 +520,10 @@ internal fun BoostAndLoadTab(cmp: BinComparisonResult) {
             } else {
                 "Wastegate Duty & KFLDIMX Limit (%)"
             }
-            ChartCard(wgdcTitle, Modifier.weight(1f).testTag("sim-chart-wgdc")) {
+            ChartCard(
+                wgdcTitle, Modifier.weight(1f).testTag("sim-chart-wgdc"),
+                mark = { DefaultMark(defaulted, SimulatedFigure.WASTEGATE_DUTY) }
+            ) {
                 LineChart(
                     series = listOf(
                         ChartSeries("Base WGDC", base.map { it.rpm to it.wgdcPct }, Color(0xFF64B5F6), dashed = true),
@@ -517,7 +534,10 @@ internal fun BoostAndLoadTab(cmp: BinComparisonResult) {
                     yAxisLabel = "WGDC %"
                 )
             }
-            ChartCard("Engine Load: Requested vs Actual (%)", Modifier.weight(1f).testTag("sim-chart-load")) {
+            ChartCard(
+                "Engine Load: Requested vs Actual (%)", Modifier.weight(1f).testTag("sim-chart-load"),
+                mark = { DefaultMark(defaulted, SimulatedFigure.LOAD) }
+            ) {
                 LineChart(
                     series = listOf(
                         ChartSeries("Base Actual Load", base.map { it.rpm to it.rlTruePct }, Color(0xFF64B5F6), dashed = true),
@@ -566,8 +586,13 @@ private fun FuelingAndTrimsTab(cmp: BinComparisonResult) {
     val base = cmp.baseResult.steps
     val cand = cmp.candidateResult.steps
 
+    val defaulted = cmp.defaultedFigures()
+
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        ChartCard("Predicted Short-Term Fuel Trim (STFT %) vs RPM", Modifier.testTag("sim-chart-stft")) {
+        ChartCard(
+            "Predicted Short-Term Fuel Trim (STFT %) vs RPM", Modifier.testTag("sim-chart-stft"),
+            mark = { DefaultMark(defaulted, SimulatedFigure.FUEL_TRIM) }
+        ) {
             LineChart(
                 series = listOf(
                     ChartSeries("0% Target", cand.map { it.rpm to 0.0 }, tq.lime, dashed = true),
@@ -579,7 +604,10 @@ private fun FuelingAndTrimsTab(cmp: BinComparisonResult) {
             )
         }
 
-        ChartCard("Predicted WOT Lambda (Actual vs Target lamsbg_w)", Modifier.testTag("sim-chart-lambda")) {
+        ChartCard(
+            "Predicted WOT Lambda (Actual vs Target lamsbg_w)", Modifier.testTag("sim-chart-lambda"),
+            mark = { DefaultMark(defaulted, SimulatedFigure.LAMBDA) }
+        ) {
             LineChart(
                 series = listOf(
                     ChartSeries("Target Lambda", cand.map { it.rpm to it.targetLambda }, tq.lime, dashed = true),
@@ -604,8 +632,13 @@ private fun VirtualDynoTab(cmp: BinComparisonResult) {
     val bm = cmp.baseResult.metrics
     val cm = cmp.candidateResult.metrics
 
+    val defaulted = cmp.defaultedFigures()
+
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        ChartCard("Virtual Dyno — Predicted Power (HP) & Torque (Nm) vs RPM", Modifier.testTag("sim-chart-dyno")) {
+        ChartCard(
+            "Virtual Dyno — Predicted Power (HP) & Torque (Nm) vs RPM", Modifier.testTag("sim-chart-dyno"),
+            mark = { DefaultMark(defaulted, SimulatedFigure.POWER, SimulatedFigure.TORQUE) }
+        ) {
             LineChart(
                 series = listOf(
                     ChartSeries("Base HP", base.map { it.rpm to it.powerHp }, Color(0xFF64B5F6), dashed = true),
@@ -657,8 +690,13 @@ private fun TimingAndKnockTab(cmp: BinComparisonResult) {
     val base = cmp.baseResult.steps
     val cand = cmp.candidateResult.steps
 
+    val defaulted = cmp.defaultedFigures()
+
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        ChartCard("Ignition Advance vs RPM (°BTDC)", Modifier.testTag("sim-chart-timing")) {
+        ChartCard(
+            "Ignition Advance vs RPM (°BTDC)", Modifier.testTag("sim-chart-timing"),
+            mark = { DefaultMark(defaulted, SimulatedFigure.IGNITION) }
+        ) {
             LineChart(
                 series = listOf(
                     ChartSeries("KFZWOP (MBT Ref)", cand.map { it.rpm to it.optimalTimingDeg }, c.text3, dashed = true),
@@ -676,7 +714,10 @@ private fun TimingAndKnockTab(cmp: BinComparisonResult) {
             modifier = Modifier.fillMaxWidth().border(1.dp, c.border, RoundedCornerShape(10.dp)).testTag("sim-knock-table")
         ) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Kicker("EXPECTED KNOCK (CANDIDATE KFZW)")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Kicker("EXPECTED KNOCK (CANDIDATE KFZW)")
+                    DefaultMark(defaulted, SimulatedFigure.KNOCK)
+                }
                 if (cmp.knockAudit.isEmpty()) {
                     Text(
                         "No KFZW cell where these logs lead to expect knock.",
@@ -742,6 +783,7 @@ private fun TimingAndKnockTab(cmp: BinComparisonResult) {
 private fun ChartCard(
     title: String,
     modifier: Modifier = Modifier,
+    mark: @Composable () -> Unit = {},
     content: @Composable () -> Unit
 ) {
     val c = projectColors()
@@ -751,7 +793,10 @@ private fun ChartCard(
         modifier = modifier.fillMaxWidth().border(1.dp, c.border, RoundedCornerShape(10.dp))
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(title, style = ProjectType.title(), color = c.text)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(title, style = ProjectType.title(), color = c.text, modifier = Modifier.weight(1f, fill = false))
+                mark()
+            }
             Box(Modifier.fillMaxWidth().height(250.dp)) {
                 content()
             }
@@ -798,6 +843,7 @@ private fun AccuracyBadge(summary: PlantCalibrationSummary, check: AccuracyCheck
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun KpiDeltaCard(
     title: String,
@@ -806,7 +852,8 @@ private fun KpiDeltaCard(
     delta: String,
     deltaColor: Color,
     tag: String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    mark: @Composable () -> Unit = {}
 ) {
     val c = projectColors()
     Surface(
@@ -815,7 +862,16 @@ private fun KpiDeltaCard(
         modifier = modifier.border(1.dp, c.border, RoundedCornerShape(10.dp)).testTag(tag)
     ) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Kicker(title)
+            // The mark wraps under the title on a narrow card instead of squeezing it.
+            // As high as the mark, so that figures line up across marked and unmarked cards.
+            FlowRow(
+                modifier = Modifier.heightIn(min = 18.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Kicker(title, Modifier.align(Alignment.CenterVertically))
+                mark()
+            }
             Text(
                 value,
                 style = ProjectType.title().copy(fontWeight = FontWeight.Bold),

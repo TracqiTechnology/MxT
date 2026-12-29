@@ -3,6 +3,8 @@ package ecu.med9
 import data.model.EcuPlatform
 import domain.model.logplotter.VehicleDynoProfile
 import domain.model.simulator.PidSimulator
+import domain.model.simulator.coverage.SimulatorDefaults
+import domain.model.simulator.coverage.SimulatorInput
 import domain.model.simulator.plant.EcuCalibrationSnapshot
 import ecu.api.EcuLogAdapter
 import ecu.api.EcuLogAdapter.LogConsumer
@@ -25,6 +27,9 @@ import ecu.shared.StaticVeOptimizerPipeline
  * Complete plug-in ECU module for Bosch MED9.x.
  */
 object Med9Module : EcuModule {
+    /** What only a controller with a dynamic and a quasi-stationary mode takes. */
+    private val ONE_MODE = setOf(SimulatorInput.UMDYLDR, SimulatorInput.LDRQ0S, SimulatorInput.LDRQ1ST)
+
     override val platform: EcuPlatform = EcuPlatform.MED9
     override val physics: EcuPhysicsModel = Med9PhysicsModel
     override val writeTargetPolicy: MapWriteTargetPolicy = NativeSingleTablePolicy
@@ -47,8 +52,31 @@ object Med9Module : EcuModule {
     override val simulator: EcuSimulatorAdapter = object : Me7StyleSimulatorAdapter(
         defaultProfileResourcePath = "/profiles/MED9_Golf_GTI_2_0_TFSI.mxtprofile.json",
         defaultLogPlotterPreset = VehicleDynoProfile.GOLF_R_S3,
-        applyKftarx = false
+        applyKftarx = false,
+        // LDRPID's sample time, from the private MED9 A2L (D915A_N43J050.A2L), #473.
+        boostControllerCycleMs = 50.0
     ) {
+        /** The one-mode controller has no floor under its I-term on overshoot. */
+        override fun inputs(): List<SimulatorInput> = super.inputs() - SimulatorInput.OVERSHOOT_I_FLOOR
+
+        /**
+         * The I-term limits and the duty ceiling are read as on ME7: the MED9 A2L gives them the same roles. The
+         * controller simulated has one mode, so there is no threshold or quasi-stationary gain to read.
+         */
+        override fun unread(): Set<SimulatorInput> =
+            super.unread() - setOf(SimulatorInput.KFLDIOPU, SimulatorInput.LDDIMXN, SimulatorInput.LDDIMNN, SimulatorInput.TVLDMX) +
+                ONE_MODE
+
+        override fun absentNoteOf(input: SimulatorInput): String? =
+            if (input in ONE_MODE) "one-mode controller" else super.absentNoteOf(input)
+
+        override fun defaultTextOf(input: SimulatorInput): String? = if (input in ONE_MODE) null else when (input) {
+            SimulatorInput.KFLDRQ0 -> "${SimulatorDefaults.MED9_Q0} %/100 hPa"
+            SimulatorInput.KFLDRQ1 -> "${SimulatorDefaults.MED9_Q1} %/100 hPa"
+            SimulatorInput.KFLDRQ2 -> "${SimulatorDefaults.MED9_Q2} %/100 hPa"
+            else -> super.defaultTextOf(input)
+        }
+
         override fun defaultGearRatios(): DoubleArray = Med9PhysicsModel.defaultGearRatios
 
         override fun computeClosedLoopPidStep(
@@ -62,9 +90,13 @@ object Med9Module : EcuModule {
             calibration: EcuCalibrationSnapshot,
             physics: EcuPhysicsModel
         ): EcuPhysicsModel.PidStepResult {
-            val q0 = BoschPidLaws.normalizePidGain(calibration.pidGainAt(calibration.kfldrq0, rpm, lde), default = 40.0, maxGain = 200.0)
-            val q1 = BoschPidLaws.normalizePidGain(calibration.pidGainAt(calibration.kfldrq1, rpm, lde), default = 15.0, maxGain = 200.0)
-            val q2 = BoschPidLaws.normalizePidGain(calibration.pidGainAt(calibration.kfldrq2, rpm, lde), default = 6.0, maxGain = 200.0)
+            // KFLDRQ0/1/2 are % per 100 hPa (D915A_N43J050.A2L:97448-97456), ten times that in the law's % per 1000 hPa.
+            fun gain(map: domain.math.map.Map3d?, default: Double): Double = 10.0 * BoschPidLaws.normalizePidGain(
+                calibration.pidGainAt(map, rpm, lde), default = default, maxGain = 200.0
+            )
+            val q0 = gain(calibration.kfldrq0, SimulatorDefaults.MED9_Q0)
+            val q1 = gain(calibration.kfldrq1, SimulatorDefaults.MED9_Q1)
+            val q2 = gain(calibration.kfldrq2, SimulatorDefaults.MED9_Q2)
             return physics.computePidStep(
                 mode = pidMode,
                 stepIndex = if (timeSec > 0.0) 1 else 0,
@@ -73,10 +105,10 @@ object Med9Module : EcuModule {
                 q0 = q0,
                 q1 = q1,
                 q2 = q2,
-                ldrq0s = q0 * 0.35,
-                ldrq1st = q1 * 0.35,
+                ldrq0s = q0 * SimulatorDefaults.STATIONARY_SHARE,
+                ldrq1st = q1 * SimulatorDefaults.STATIONARY_SHARE,
                 dtMs = dtSec * 1000.0,
-                referenceCycleMs = 20.0
+                referenceCycleMs = boostControllerCycleMs
             )
         }
     }

@@ -1,5 +1,7 @@
 package ecu.med17
 
+import domain.model.simulator.coverage.SourcedMapCatalog
+import domain.model.simulator.coverage.SimulatorInput
 import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
 import domain.model.fueltrim.RkwTableMetadata
@@ -15,7 +17,7 @@ import java.util.Locale
 /**
  * Authoritative map catalog & DS1 snapshot resolver for Bosch MED17.x.
  */
-object Med17MapCatalog : EcuMapCatalog {
+object Med17MapCatalog : EcuMapCatalog, SourcedMapCatalog {
 
     private val DS1_SWITCH_REGEX = Regex("""^(Gasoline|Ethanol)\s+(\d+)$""", RegexOption.IGNORE_CASE)
 
@@ -49,7 +51,19 @@ object Med17MapCatalog : EcuMapCatalog {
     override fun resolveSnapshotExtras(ctx: SnapshotResolutionContext): PlatformSnapshotMaps =
         resolveSnapshotExtras(ctx, useSwitchTables = true)
 
-    internal fun resolveSnapshotExtras(ctx: SnapshotResolutionContext, useSwitchTables: Boolean): PlatformSnapshotMaps {
+    override fun resolveWithSources(
+        ctx: SnapshotResolutionContext
+    ): Pair<PlatformSnapshotMaps, Map<SimulatorInput, Pair<TableDefinition, Map3d>>> {
+        val sources = mutableMapOf<SimulatorInput, Pair<TableDefinition, Map3d>>()
+        return resolveSnapshotExtras(ctx, useSwitchTables = true, sources = sources) to sources
+    }
+
+    internal fun resolveSnapshotExtras(
+        ctx: SnapshotResolutionContext,
+        useSwitchTables: Boolean,
+        /** Filled with the definition each fuel constant came from, where it is one of the loaded ones. */
+        sources: MutableMap<SimulatorInput, Pair<TableDefinition, Map3d>>? = null
+    ): PlatformSnapshotMaps {
         val sw = ctx.ds1MapSwitchLabel
         val klmdmxnmot = ctx.symbol("KLMDMXNMOT")
         val kfmdrlmxnmot = ctx.symbol("KFMDRLMXNMOT", "KFMDMAXNMOTS", require2d = true)
@@ -98,13 +112,19 @@ object Med17MapCatalog : EcuMapCatalog {
                 ?.takeIf { (def, _) -> isNativeUnswitched(def) }
                 ?.let { (_, m) -> ctx.scalar(m) }
         } else null
-        val krktePfi = ctx.scalar(
+        fun fuelConstant(input: SimulatorInput, map: Map3d?): Double? {
+            ctx.mapList.firstOrNull { it.second === map }?.let { sources?.put(input, it) }
+            return ctx.scalar(map)
+        }
+        val krktePfi = fuelConstant(
+            SimulatorInput.KRKTE_PFI,
             switched(CalibrationMapFamily.KRKATE_PFI)
                 ?: ctx.bySlot(CalibrationMapSlot.KRKTE_PFI)?.second
                 ?: ctx.byProfile("KRKTE_PFI")
                 ?: ctx.symbol("KRKATEPFI", requireScalar = true, preferNameContains = sw)
         )
-        val krkteGdi = ctx.scalar(
+        val krkteGdi = fuelConstant(
+            SimulatorInput.KRKTE_GDI,
             switched(CalibrationMapFamily.KRKATE_GDI)
                 ?: ctx.bySlot(CalibrationMapSlot.KRKTE_GDI)?.second
                 ?: ctx.byProfile("KRKTE_GDI")

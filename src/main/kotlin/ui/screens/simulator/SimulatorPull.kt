@@ -12,14 +12,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import domain.model.simulator.coverage.SimulatedFigure
 import domain.model.simulator.plant.BinComparisonResult
 import domain.model.simulator.plant.DraftPrediction
 import domain.model.simulator.plant.Predicted
 import java.util.Locale
 import ui.components.ChartSeries
 import ui.components.LineChart
+import ui.components.tq.ChipKind
 import ui.components.tq.Kicker
 import ui.components.tq.Plate
+import ui.components.tq.TqChip
 import ui.screens.ldrpid.BoostDisplay
 import ui.theme.TqTheme
 
@@ -32,15 +35,27 @@ internal fun PullPlate(cmp: BinComparisonResult, display: BoostDisplay) {
     val baro = cmp.candidateResult.conditions.baroMbar
     val steps = cmp.candidateResult.steps
     fun drawn(absoluteMbar: Double) = display.fromRelativeMbar((absoluteMbar - baro).coerceAtLeast(0.0), baro)
+    val cutFrom = cmp.candidateResult.metrics.overboostCutRpm
+    val baseCutFrom = cmp.baseResult.metrics.overboostCutRpm
     Plate(Modifier.fillMaxWidth().testTag("sim-pull")) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("Gear ${cmp.candidateResult.conditions.gear}", style = TqTheme.typography.titleMedium, color = tq.text)
             Kicker(display.unit)
+            DefaultMark(cmp.defaultedFigures(), SimulatedFigure.BOOST)
+            if (cutFrom != null || baseCutFrom != null) {
+                val text = if (cutFrom == null) "Base: overboost cut from ${rpm(baseCutFrom!!)}"
+                else "Overboost cut from ${rpm(cutFrom)}" + (baseCutFrom?.let { " · base from ${rpm(it)}" } ?: "")
+                TqChip(text, if (cutFrom != null) ChipKind.Bad else ChipKind.Warn, Modifier.testTag("sim-overboost-cut"), small = true)
+            }
         }
         LineChart(
-            series = listOf(
+            series = listOfNotNull(
                 ChartSeries("Requested", steps.map { it.rpm to drawn(it.plsolMbar) }, tq.amber, dashed = true),
-                ChartSeries("Simulated", steps.map { it.rpm to drawn(it.pvdksMbar) }, tq.violet, strokeWidth = 2.5f)
+                ChartSeries("Simulated", steps.map { it.rpm to drawn(it.pvdksMbar) }, tq.violet, strokeWidth = 2.5f),
+                // The steps the cut would act on; a gap breaks the line.
+                cutFrom?.let {
+                    ChartSeries("Cut", steps.map { it.rpm to if (it.overboostCut) drawn(it.pvdksMbar) else Double.NaN }, tq.bad, strokeWidth = 5f)
+                }
             ),
             modifier = Modifier.fillMaxWidth().height(CHART_HEIGHT).testTag("sim-chart-pull"),
             xAxisLabel = "RPM",
@@ -48,6 +63,8 @@ internal fun PullPlate(cmp: BinComparisonResult, display: BoostDisplay) {
         )
     }
 }
+
+private fun rpm(speed: Double) = String.format(Locale.ROOT, "%.0f rpm", speed)
 
 /** The draft against the revision it came from, simulated on the same plant. */
 @Composable
