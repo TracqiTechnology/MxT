@@ -59,7 +59,7 @@ object Med9WorkflowDescriptor : EcuWorkflowDescriptor {
     override val calibrationGroups: List<CalibrationGroup> = listOf(
         CalibrationGroup(
             CalibrationGroupId.FUELING,
-            listOf(CalibrationStepId.INJECTORS, CalibrationStepId.CLOSED_LOOP, CalibrationStepId.OPEN_LOOP)
+            listOf(CalibrationStepId.INJECTORS)
         ),
         CalibrationGroup(
             CalibrationGroupId.AIR_MODEL,
@@ -105,8 +105,6 @@ object Med9WorkflowDescriptor : EcuWorkflowDescriptor {
 
     override fun stepGuide(step: CalibrationStepId, view: String?): String = "technical/med9/med9-tuning-workflow.md" + when (step) {
         CalibrationStepId.INJECTORS -> "#injectors-krkate"
-        CalibrationStepId.CLOSED_LOOP -> "#closed-loop-and-open-loop-not-available"
-        CalibrationStepId.OPEN_LOOP -> "#closed-loop-and-open-loop-not-available"
         CalibrationStepId.VE_MODEL, CalibrationStepId.SIGNAL_CHAIN -> "#optimizer"
         CalibrationStepId.ALPHA_N -> "#wdkugdn-throttle-angle-without-restriction"
         CalibrationStepId.TORQUE_TIMING ->

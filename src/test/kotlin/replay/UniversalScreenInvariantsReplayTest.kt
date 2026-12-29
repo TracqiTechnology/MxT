@@ -101,25 +101,23 @@ class UniversalScreenInvariantsReplayTest : ProjectReplayTest() {
             waitForTag("draft-banner")
             val r1 = draftBin(store, car.id, 1)
 
-            // Port injector: the constant comes from the injector size, so a second write is the same write
+            // Direct injector opens first: the constant comes from the injector size, so clicking Write again changes nothing
             openStep(CalibrationStepId.INJECTORS)
-            tickAllMapSwitches()
-            typeInjectorField("med17-injector-flow", "440")
-            writeInjectorBand("KRKATE_PFI")
-            val afterPfiWrite = r1.readBytes()
-            assertFalse(afterPfiWrite.contentEquals(stockBin.readBytes()), "PFI write must modify BIN")
-            onNodeWithText("Write KRKATE_PFI to Rev. 1").assertDoesNotExist()
-            assertContentEquals(afterPfiWrite, r1.readBytes(), "A second port write must not scale the written value again")
-
-            // Direct injector: the same
-            showInjectorsView("direct")
-            tickAllMapSwitches()
             typeInjectorField("med17-injector-flow", "1615.5")
-            writeInjectorBand("KRKATE_GDI")
+            writeInjectorBand("KRKATE × 20")
             val afterGdiWrite = r1.readBytes()
-            assertFalse(afterGdiWrite.contentEquals(afterPfiWrite), "DI write must modify BIN")
-            onNodeWithText("Write KRKATE_GDI to Rev. 1").assertDoesNotExist()
-            assertContentEquals(afterGdiWrite, r1.readBytes(), "A second direct write must not scale the written value again")
+            assertFalse(afterGdiWrite.contentEquals(stockBin.readBytes()), "DI write must modify BIN")
+            writeInjectorBand("KRKATE × 20")
+            assertContentEquals(afterGdiWrite, r1.readBytes(), "A second direct write with unchanged values must change zero bytes")
+
+            // Port injector: the same
+            showInjectorsView("port")
+            typeInjectorField("med17-injector-flow", "440")
+            writeInjectorBand("KRKATE_PFI × 20")
+            val afterPfiWrite = r1.readBytes()
+            assertFalse(afterPfiWrite.contentEquals(afterGdiWrite), "PFI write must modify BIN")
+            writeInjectorBand("KRKATE_PFI × 20")
+            assertContentEquals(afterPfiWrite, r1.readBytes(), "A second port write with unchanged values must change zero bytes")
         }
     }
 

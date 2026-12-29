@@ -25,8 +25,8 @@ import ui.components.tq.LocalViewStepStatus
 import ui.components.tq.TqTab
 import ui.components.tq.TqTabStrip
 import ui.theme.TqTheme
-import ui.screens.closedloop.ClosedLoopScreen
 import ui.screens.displacement.DisplacementScreen
+import ui.screens.maf.MafScreen
 import ui.screens.drivetrain.SpeedLimitScreen
 import ui.screens.drivetrain.TractionScreen
 import ui.screens.drivetrain.WheelsGearsScreen
@@ -42,7 +42,6 @@ import ui.screens.kfvpdksd.KfvpdksdScreen
 import ui.screens.lambdatarget.LambdaTargetScreen
 import ui.screens.ldrpid.LdrpidScreen
 import ui.screens.me7maps.Me7ProtectionScreen
-import ui.screens.openloop.OpenLoopScreen
 import ui.screens.signalchain.SignalChainScreen
 import ui.screens.plsol.PlsolScreen
 import ui.screens.pressuresensors.PressureSensorsScreen
@@ -95,8 +94,9 @@ fun CalibrationContent(navState: NavigationState, group: CalibrationGroupId) {
                         CalibrationStepId.INJECTORS -> if (workflow.capabilities.hasDualInjection) {
                             Med17InjectorsScreen(
                                 initialView = when (navState.dualInjectionTab) {
-                                    1 -> Med17InjectorsView.DIRECT_INJECTOR
-                                    else -> Med17InjectorsView.PORT_INJECTOR
+                                    1 -> Med17InjectorsView.PORT_INJECTOR
+                                    2 -> Med17InjectorsView.DEAD_TIME
+                                    else -> Med17InjectorsView.DIRECT_INJECTOR
                                 },
                                 onOpenSetup = { navState.openCarSection(CarSection.Setup) },
                             )
@@ -113,17 +113,14 @@ fun CalibrationContent(navState: NavigationState, group: CalibrationGroupId) {
                             onOpenRange = { navState.openStep(CalibrationStepId.RANGE); Unit }
                                 .takeIf { workflow.calibrationGroups.any { CalibrationStepId.RANGE in it.steps } },
                         )
-                        CalibrationStepId.CLOSED_LOOP -> ClosedLoopScreen(
-                            initialTab = navState.closedLoopTab,
-                            initialCorrectionSubTab = navState.closedLoopCorrectionSubTab,
+                        CalibrationStepId.MAF -> MafScreen(
+                            initialTab = navState.mafTab,
+                            initialCorrectionSubTab = navState.mafCorrectionSubTab,
+                            initialLogSubTab = navState.mafLogSubTab,
                             autoFitDegree = navState.autoFitDegree,
                         )
-                        CalibrationStepId.OPEN_LOOP -> OpenLoopScreen(
-                            initialTab = navState.openLoopTab,
-                            initialLogSubTab = navState.openLoopLogSubTab,
-                            initialCorrectionSubTab = navState.openLoopCorrectionSubTab,
-                            autoFitDegree = navState.autoFitDegree,
-                        )
+                        // Not listed by any workflow since the two loops became the MAF page; stored names remain.
+                        CalibrationStepId.CLOSED_LOOP, CalibrationStepId.OPEN_LOOP -> Unit
                         CalibrationStepId.LAMBDA_TARGET -> LambdaTargetScreen(
                             onOpenSetup = { navState.openCarSection(CarSection.Setup) },
                         )

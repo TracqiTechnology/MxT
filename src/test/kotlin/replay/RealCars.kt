@@ -171,7 +171,7 @@ object RealCars {
         // The map switch's copies, and the fuel trims: 404H and 404L have three rk_w tables, the others 63.
         val switched = listOf("KFZW load axis x 20", "KFZW x 20")
         // Each injector's constant with its ten gasoline and ten ethanol slots; the big definitions have the constant alone.
-        val injectors = (if (isBig(pair)) 1 else 21).let { listOf("KRKATEPFI x $it", "KRKATE x $it") }
+        val injectors = (if (isBig(pair)) 1 else 20).let { listOf("KRKATEPFI x $it", "KRKATE x $it") }
         val trims = if (pair.label.startsWith("404H") || pair.label.startsWith("404L")) "rk_w x 3" else "rk_w x 63"
         val nativeTrims = if (isBig(pair) && tune == Tune.MORE) {
             listOf(if (pair.label.startsWith("404H")) "rk_w x 8" else "rk_w x 7")
@@ -196,7 +196,7 @@ object RealCars {
                 nativeTrims
             "MED9" -> listOf("KRKTE") + boost - setOf("KFLDRL", "KFLDIMX") + simulator - // its logs hold too little boost data for LDRPID
                 (if ("first definition" in pair.label) setOf("KFZWOP") else emptySet())
-            "Motronic" -> listOf(if (pair.isKp) "FGAT0 factor (not writable)" else "MLHFM") // each 06A906018CG definition has one of the two
+            "Motronic" -> listOf(if (pair.isKp) "FGAT0 read-only" else "MLHFM") // each 06A906018CG definition has one of the two
             else -> error("no required maps for ${pair.platform}")
         }
     }

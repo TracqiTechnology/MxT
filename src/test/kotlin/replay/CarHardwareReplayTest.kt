@@ -144,7 +144,7 @@ class CarHardwareReplayTest : ProjectReplayTest() {
             waitUntil("Setup shows 720", timeoutMillis = WAIT_MS) { fieldShows("720") }
             openStep(CalibrationStepId.INJECTORS, "KRKTE")
             waitUntil("KRKTE shows 720", timeoutMillis = WAIT_MS) { fieldShows("720.0") }
-            openStep(CalibrationStepId.OPEN_LOOP)
+            openStep(CalibrationStepId.MAF)
             click("ol-configure-filter")
             waitUntil("the Open Loop filter holds 720", timeoutMillis = WAIT_MS) { fieldShows("720.0") }
         }
@@ -179,6 +179,7 @@ class CarHardwareReplayTest : ProjectReplayTest() {
         app(FakeFileChooser()) {
             openStep(CalibrationStepId.INJECTORS)
             waitForTag("med17-injectors-page")
+            showInjectorsView("port")
             typeInjector("600", "12")
             // 600 cc/min at 12 bar flows 600 x sqrt(3 / 12) = 300 cc/min at 3 bar.
             assertEquals(300.0, assertNotNull(projectFixture!!.settings.hardware.value.portCcMinAt3Bar), 1e-9)

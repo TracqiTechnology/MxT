@@ -357,18 +357,18 @@ class Med17ThreePassBugFixesTddTest {
         }
 
         // Hand-derived independent Rule T3 constants (2480cc / 5 = 0.496 dm^3, airDensity = 1.2929, 980 cc/min):
-        // E0   (density=0.755, afr=14.7): 0.6412784 / (100 * 1.6667e-5 * 14.7 * 980 * 0.755) = 0.035375 ms/%
-        // E100 (density=0.789, afr=9.0):  0.6412784 / (100 * 1.6667e-5 * 9.0  * 980 * 0.789) = 0.055290 ms/%
+        // E0   (density=0.7135, afr=14.7): 1.2929 * 0.496 / (100 * 1.6667e-5 * 14.7 * 980 * 0.7135) = 0.037433 ms/%
+        // E100 (density=0.789,  afr=9.0):  1.2929 * 0.496 / (100 * 1.6667e-5 * 9.0  * 980 * 0.789)  = 0.055290 ms/%
         val defs404A = FileInputStream(xdf404A).use { XdfParser.parseToList(it).second }
         val reparsed404A = FileInputStream(draft404A).use { BinParser.parseToList(it, defs404A) }.associateBy { it.first.tableName }
         for (slot in 0..9) {
             val gasVal = reparsed404A.getValue("Conv rel fuel mass rk to effective inj time te or intake man inj PFI Gasoline $slot").second.zAxis[0][0]
             val ethVal = reparsed404A.getValue("Conv rel fuel mass rk to effective inj time te or intake man inj PFI Ethanol $slot").second.zAxis[0][0]
-            assertEquals(0.035375, gasVal, 0.00003, "PFI Gasoline $slot disk readback mismatch")
+            assertEquals(0.037433, gasVal, 0.00003, "PFI Gasoline $slot disk readback mismatch")
             assertEquals(0.055290, ethVal, 0.00003, "PFI Ethanol $slot disk readback mismatch")
         }
         val nativeVal = reparsed404A.getValue("Conv rel fuel mass rk to effective inj time te or intake man inj PFI").second.zAxis[0][0]
-        assertEquals(0.035375, nativeVal, 0.00003, "Native PFI KRKATE disk readback mismatch")
+        assertEquals(0.037433, nativeVal, 0.00003, "Native PFI KRKATE disk readback mismatch")
 
         // 1b. Bank-filtered DS1 KRKATE (fuel_type=GASOLINE, include_native=false -> ONLY 10 Gasoline slots written; Ethanol 0..9 untouched),
         //     single-slot GDI Ethanol with rail-pressure scaling + offset_pct + dual_fuel=false (must write E100 KRKATE, never E0!),
@@ -451,10 +451,10 @@ class Med17ThreePassBugFixesTddTest {
         }
 
         val reparsedAfterBank = FileInputStream(draft404A).use { BinParser.parseToList(it, defs404A) }.associateBy { it.first.tableName }
-        // 1300cc PFI E0: 0.035375 * (980.0 / 1300.0) = 0.026667 ms/%, while Ethanol slots MUST remain 0.055290 ms/%
-        assertEquals(0.026667, reparsedAfterBank.getValue("Conv rel fuel mass rk to effective inj time te or intake man inj PFI Gasoline 0").second.zAxis[0][0], 0.00004)
+        // 1300cc PFI E0 (density=0.7135): 1.2929 * 0.496 / (100 * 1.6667e-5 * 14.7 * 1300 * 0.7135) = 0.028219 ms/%, while Ethanol slots MUST remain 0.055290 ms/%
+        assertEquals(0.028219, reparsedAfterBank.getValue("Conv rel fuel mass rk to effective inj time te or intake man inj PFI Gasoline 0").second.zAxis[0][0], 0.00004)
         assertEquals(0.055290, reparsedAfterBank.getValue("Conv rel fuel mass rk to effective inj time te or intake man inj PFI Ethanol 0").second.zAxis[0][0], 0.00004, "Ethanol slots must stay untouched when fuel_type=GASOLINE")
-        assertEquals(0.035375, reparsedAfterBank.getValue("Conv rel fuel mass rk to effective inj time te or intake man inj PFI").second.zAxis[0][0], 0.00004, "Native PFI must stay untouched when include_native=false")
+        assertEquals(0.037433, reparsedAfterBank.getValue("Conv rel fuel mass rk to effective inj time te or intake man inj PFI").second.zAxis[0][0], 0.00004, "Native PFI must stay untouched when include_native=false")
         assertEquals(0.037929, reparsedAfterBank.getValue("Conv rel fuel mass rk into effective inj time te").second.zAxis[0][0], 0.00006, "Native GDI KRKATE must receive E100 value when fuel_type=ETHANOL and dual_fuel=false")
 
         // 2. DS1 1x1 scalar KFMIOP (400% -> 460%) chained into calcKfmirl and calcKfzw(sync_x_from_kfmiop=true)

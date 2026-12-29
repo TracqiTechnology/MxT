@@ -44,7 +44,7 @@ internal fun mlhfmSeries(
     fitted?.takeIf { it.yAxis.isNotEmpty() }?.let { "Fitted" to (it to colors.chartBlue) },
 ).map { (name, line) -> ChartSeries(name, points(line.first), line.second, showLine = true, showPoints = false) }
 
-/** The MLHFM view of Closed Loop and Open Loop: the curve, and beside it the file's table and the one to write. */
+/** The MLHFM view of the MAF page: the curve, and beside it the file's table and the one to write. */
 @Composable
 internal fun MlhfmChartAndTables(
     series: List<ChartSeries>,

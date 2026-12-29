@@ -4,9 +4,12 @@ import data.logs.LogDateRange
 import data.model.EcuPlatform
 import data.profile.ConfigurationProfile
 import data.profile.MapDefinitionRef
+import data.profile.ProfileCatalog
 import domain.model.presets.EnginePresets
 import domain.model.CalibrationDefaults
 import domain.model.logplotter.VehicleDynoProfile
+import domain.model.med17.switches.Med17FuelSwitchSelection
+import domain.model.med17.switches.Med17FuelTrimFactors
 import domain.model.presets.InjectorPresets
 import ecu.api.CalibrationStrategy
 import kotlinx.serialization.Serializable
@@ -105,6 +108,14 @@ data class CarHardware(
     val mapSensorRangeMbar: Double? = null,
     /** Validated tyre size text the file is set for, keyed by stored AIMVM pulses/m (`Double.toString()`). */
     val fileTyreByAimvm: Map<String, String> = emptyMap(),
+    /** Shared MED17 map-switch selection for PFI Share and Fuel Trim. */
+    val fuelSwitchSelection: Med17FuelSwitchSelection = Med17FuelSwitchSelection(),
+    /** Multiplicative DNWA Fuel Trim factors active on E0 / E100 injector constants. */
+    val dnwaFuelTrimFactors: Med17FuelTrimFactors = Med17FuelTrimFactors(),
+    /** True on a newly created unprofiled non-EA855 MED17 car until engine displacement is typed. */
+    val displacementUnset: Boolean = false,
+    /** True on a newly created unprofiled non-EA855 MED17 car until cylinder count is typed. */
+    val cylindersUnset: Boolean = false,
     val mapSensorConstants: MapSensorConstants? = null,
     /** Displacement in litres keyed by the file's stored KUMSRL and, when defined, KISRM. */
     val fileDisplacementByIntakeConstants: Map<String, Double> = emptyMap(),
@@ -113,6 +124,9 @@ data class CarHardware(
     fun validated(): CarHardware {
         listOf(injectorCcMin, portCcMinAt3Bar, directCcMinAt100Bar, mafHousingMm, mapSensorRangeMbar).forEach {
             require(it == null || (it.isFinite() && it > 0.0)) { "A hardware size must be a number above 0, not $it" }
+        }
+        listOf(dnwaFuelTrimFactors.e0.factor, dnwaFuelTrimFactors.e100.factor).forEach {
+            require(it.isFinite() && it > 0.0) { "A fuel trim factor must be a number above 0, not $it" }
         }
         require(pressureSensorsBar == null || pressureSensorsBar in PRESSURE_SENSOR_RANGES_BAR) {
             "Pressure sensors are 3, 4 or 5 bar, not $pressureSensorsBar"
@@ -209,32 +223,76 @@ data class CarSetup(
     val mlhfmHousingByCurve: Map<String, Double> = emptyMap(),
 )
 
+/** Keep [existing]'s three gasoline densities when applying a profile that must not overwrite them. */
+internal fun ConfigurationProfile.withGasolineDensitiesFrom(existing: ConfigurationProfile): ConfigurationProfile = copy(
+    primaryFueling = primaryFueling.copy(
+        e0Density = existing.primaryFueling.e0Density,
+        gasolineGramsPerCcm = existing.primaryFueling.gasolineGramsPerCcm,
+    ),
+    openLoopFueling = openLoopFueling.copy(
+        gasolineGramsPerCcm = existing.openLoopFueling.gasolineGramsPerCcm,
+    ),
+)
+
 /** Seed calculator defaults only when creating a new unconfigured MED17 car. */
-internal fun CarSetup.forNewCar(family: EcuPlatform, profileName: String?, stockBin: File? = null): CarSetup {
-    if (family != EcuPlatform.MED17 || settings != null || (!profileName.isNullOrBlank() && profileName != Car.NO_PROFILE)) return this
+internal fun CarSetup.forNewCar(
+    family: EcuPlatform,
+    profileName: String?,
+    stockBin: File? = null,
+    profileSource: String? = null,
+): CarSetup {
+    if (family != EcuPlatform.MED17 || settings != null) return this
+    if (!profileName.isNullOrBlank() && profileName != Car.NO_PROFILE) {
+        if (profileSource == Car.USER_PROFILE) return this
+        val bundled = ProfileCatalog.loadBundledProfiles()
+            .firstOrNull { it.name == profileName && it.ecuPlatform == family.name }
+            ?: return this
+        val normalized = ProfileCatalog.normalizeSettingsFromProfile(bundled)
+        val density = CalibrationDefaults.MED17_UNPROFILED_GASOLINE_DENSITY_G_PER_CC
+        return copy(
+            settings = normalized.copy(
+                primaryFueling = normalized.primaryFueling.copy(
+                    gasolineGramsPerCcm = density,
+                    e0Density = density,
+                ),
+                openLoopFueling = normalized.openLoopFueling.copy(
+                    gasolineGramsPerCcm = density,
+                ),
+            ),
+        )
+    }
     val engine = EnginePresets.EA855_EVO_2_5T.takeIf { stockBin != null && EcuDetector.hasMed17Ea855PartNumber(stockBin) }
     val displacement = engine?.displacementCc?.div(1000.0)
     val injector = engine?.let { InjectorPresets.DAZA_PFI.flowRateCcPerMin }
     val density = CalibrationDefaults.MED17_UNPROFILED_GASOLINE_DENSITY_G_PER_CC
     val afr = CalibrationDefaults.MED17_UNPROFILED_GASOLINE_STOICH_AFR
     val base = ConfigurationProfile(ecuPlatform = family.name)
-    return copy(settings = base.copy(
-        primaryFueling = base.primaryFueling.copy(
-            displacement = displacement ?: base.primaryFueling.displacement,
-            numCylinders = engine?.cylinderCount ?: base.primaryFueling.numCylinders,
-            stoichiometricAfr = afr,
-            gasolineGramsPerCcm = density,
-            fuelInjectorSize = injector ?: base.primaryFueling.fuelInjectorSize,
+    val unconfiguredNonEa855 = profileName == Car.NO_PROFILE && engine == null
+    return copy(
+        settings = base.copy(
+            primaryFueling = base.primaryFueling.copy(
+                displacement = displacement ?: base.primaryFueling.displacement,
+                numCylinders = engine?.cylinderCount ?: base.primaryFueling.numCylinders,
+                stoichiometricAfr = afr,
+                gasolineGramsPerCcm = density,
+                e0Density = density,
+                fuelInjectorSize = injector ?: base.primaryFueling.fuelInjectorSize,
+            ),
+            plsol = base.plsol.copy(displacement = displacement ?: base.plsol.displacement),
+            wdkugdn = base.wdkugdn.copy(displacement = displacement ?: base.wdkugdn.displacement),
+            openLoopFueling = base.openLoopFueling.copy(
+                fuelInjectorSize = injector ?: base.openLoopFueling.fuelInjectorSize,
+                gasolineGramsPerCcm = density,
+                numFuelInjectors = engine?.cylinderCount?.toDouble() ?: base.openLoopFueling.numFuelInjectors,
+                stoichAfr = afr,
+            ),
         ),
-        plsol = base.plsol.copy(displacement = displacement ?: base.plsol.displacement),
-        wdkugdn = base.wdkugdn.copy(displacement = displacement ?: base.wdkugdn.displacement),
-        openLoopFueling = base.openLoopFueling.copy(
-            fuelInjectorSize = injector ?: base.openLoopFueling.fuelInjectorSize,
-            gasolineGramsPerCcm = density,
-            numFuelInjectors = engine?.cylinderCount?.toDouble() ?: base.openLoopFueling.numFuelInjectors,
-            stoichAfr = afr,
-        ),
-    ))
+        hardware = if (unconfiguredNonEa855) {
+            hardware.copy(displacementUnset = true, cylindersUnset = true)
+        } else {
+            hardware
+        },
+    )
 }
 
 /** How MxT names revision [number] to the user. Its files stay `R<number>.bin`; on screen "R8" would read as the Audi. */

@@ -27,13 +27,14 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
 
 /**
- * The MED17 Injectors page on a 404E with map switch copies: what a write to one switch changes, and the two
- * ways a write of several words is refused as a whole. Offsets and hand values are [Med17Injectors]'s and
- * [InjectionW7ReplayTest]'s: KRKATE = 1.2929 x 0.496 / (100 x (1/60000) x AFR x cc/min x density), stored as the
- * whole part of x 96000; gasoline 14.7 / 0.755, ethanol 9.0 / 0.785.
+ * The MED17 Injectors and PFI Share pages on a 404E with DS1 map switch copies:
+ * - Injectors writes all 20 switch slots (never native).
+ * - Refusal on 16-bit overflow or overlapping switch slots leaves every byte untouched.
+ * - PFI Share writes all 40 tables (20 warm + 20 avg temp, avg raised only) by default.
  *
- *   290 cc/min:    E0 11476.43 -> 11476, E100 18028.47 -> 18028
- *   1615.5 cc/min: E0  2060.15 ->  2060, E100  3236.31 ->  3236
+ * Hand values (0.7135 g/cc E0, 0.785 g/cc E100 typed):
+ *   290 cc/min:    E0 12143.70 -> 12143, E100 18028.47 -> 18028
+ *   1615.5 cc/min: E0  2179.93 ->  2179, E100  3236.31 ->  3236
  */
 @Tag("replay")
 @RequiresPrivateTestData
@@ -41,49 +42,48 @@ import kotlin.time.Duration.Companion.minutes
 class Med17InjectorSwitchReplayTest {
 
     @Test
-    fun `a port injector write to one map switch changes its two words`() = onStock404E { open ->
+    fun `a port injector write changes all 20 DS1 switch words and never native`() = onStock404E { open ->
         val stock = open.bytes()
-        pickMapSwitch(3)
+        showInjectorsView("port")
         typeInjectorField("med17-injector-flow", "290")
-        writeInjectorBand("KRKATE_PFI")
-        Med17Injectors.assertOneSwitchWritten(stock, open.bytes(), Med17Injectors.PORT, 3, e0 = 11476, e100 = 18028)
+        writeInjectorBand("KRKATE_PFI × 20")
+        Med17Injectors.assertAllSwitchesWritten(stock, open.bytes(), Med17Injectors.PORT, e0 = 12143, e100 = 18028)
     }
 
     @Test
-    fun `a direct injector write to one map switch changes its two words`() = onStock404E { open ->
+    fun `a direct injector write changes all 20 DS1 switch words and never native`() = onStock404E { open ->
         val stock = open.bytes()
-        showInjectorsView("direct")
-        pickMapSwitch(7)
         typeInjectorField("med17-injector-flow", "1615.5")
-        writeInjectorBand("KRKATE_GDI")
-        Med17Injectors.assertOneSwitchWritten(stock, open.bytes(), Med17Injectors.DIRECT, 7, e0 = 2060, e100 = 3236)
+        writeInjectorBand("KRKATE × 20")
+        Med17Injectors.assertAllSwitchesWritten(stock, open.bytes(), Med17Injectors.DIRECT, e0 = 2179, e100 = 3236)
     }
 
     @Test
-    fun `a value that does not fit 16 bits refuses all ten switches and the native constant`() = onStock404E { open ->
+    fun `a value that does not fit 16 bits refuses all twenty switch slots`() = onStock404E { open ->
         val stock = open.bytes()
-        tickAllMapSwitches()
-        // 30 cc/min asks for about 1.16 ms/%; a word holds 65535 / 96000 = 0.683.
+        showInjectorsView("port")
+        // 30 cc/min asks for about 1.22 ms/%; a word holds 65535 / 96000 = 0.683.
         typeInjectorField("med17-injector-flow", "30")
-        pressRefused("KRKATE_PFI")
+        pressRefused("KRKATE_PFI × 20")
         assertContentEquals(stock, open.bytes(), "a refused write must change no byte")
     }
 
     @Test
-    fun `a map switch slot that overlaps the native constant refuses the whole write`() {
-        // A copy of the definition in which Gasoline 0 sits on the native constant's word.
+    fun `two map switch slots that overlap refuse the whole write`() {
+        // A copy of the definition in which Gasoline 0 overlaps Ethanol 0 by one byte (distinct zAddress, overlapping bytes).
         val xdf = FuelTrimW3.file(FuelTrimW3.XDF).readText()
         val gasoline0 = "0x9F0F80"
+        val overlapEthanol0 = "0x9F0F81"
         assertEquals(1, Regex(gasoline0, RegexOption.IGNORE_CASE).findAll(xdf).count(), "PFI Gasoline 0 in the XDF")
         val copy = File.createTempFile("mxt-overlap-", ".xdf").apply {
-            writeText(xdf.replace(gasoline0, "0x9D16C2", ignoreCase = true))
+            writeText(xdf.replace(gasoline0, overlapEthanol0, ignoreCase = true))
         }
         try {
             onStock404E(copy) { open ->
                 val stock = open.bytes()
-                tickAllMapSwitches()
+                showInjectorsView("port")
                 typeInjectorField("med17-injector-flow", "290")
-                pressRefused("KRKATE_PFI")
+                pressRefused("KRKATE_PFI × 20")
                 assertContentEquals(stock, open.bytes(), "a refused write must change no byte")
             }
         } finally {
@@ -100,21 +100,21 @@ class Med17InjectorSwitchReplayTest {
                 pfiShare = share
                 waitForIdle()
             }
-            showInjectorsView("direct")
             typeInjectorField("med17-injector-flow", "1700")
-            writeInjectorBand("KRKATE_GDI")
+            writeInjectorBand("KRKATE × 20")
             open(share = true)
             assertEquals("6.0", limit())
 
             onNodeWithTag("pfi-target-di-ms").performTextReplacement("4.5")
             waitForIdle()
-            writeInjectorBand("PFI share") // the write reads the BIN again
+            editCell("pfi-share-suggested-cell-0-0", "50")
+            writeInjectorBand("PFI share × 40") // the write reads the BIN again
             assertEquals("4.5", limit(), "a limit the tuner typed stays")
         }
     }
 
     @Test
-    fun `all map switches on PFI Share write the 20 warm tables and the 20 average-temperature ones only when ticked`() {
+    fun `all map switches on PFI Share write all 40 tables with avg-temp raised only`() {
         val xdf = FuelTrimW3.file(FuelTrimW3.XDF).readText()
         val warm = pfiShareOffsets(xdf, "warm")
         val average = pfiShareOffsets(xdf, "avg temp")
@@ -124,17 +124,35 @@ class Med17InjectorSwitchReplayTest {
             pfiShare = true
             waitForIdle()
             val stock = open.bytes()
-            tickAllMapSwitches()
 
             // The XDF's equation is X / 256: 50 % is stored as 128, 25 % as 64.
             editCell("pfi-share-suggested-cell-0-0", "50")
-            writeInjectorBand("PFI share")
-            assertOneShareInEach(stock, open.bytes(), warm, first = 128)
+            writeInjectorBand("PFI share × 40")
+            val after50 = open.bytes()
+            for (offset in warm + average) {
+                assertEquals(128, after50[offset].toInt() and 0xFF, "cell 0-0 at 0x${offset.toString(16)} raised to 50 %")
+            }
 
-            onNodeWithTag("pfi-average-tables").performClick()
+            // Lowering cell 0-0 to 25 % lowers warm tables to 64, while avg-temp tables keep 128 (raised only).
             editCell("pfi-share-suggested-cell-0-0", "25")
-            writeInjectorBand("PFI share")
-            assertOneShareInEach(stock, open.bytes(), warm + average, first = 64)
+            writeInjectorBand("PFI share × 20")
+            val after25 = open.bytes()
+            for (offset in warm) {
+                assertEquals(64, after25[offset].toInt() and 0xFF, "warm cell 0-0 at 0x${offset.toString(16)} lowered to 25 %")
+            }
+            for (offset in average) {
+                assertEquals(128, after25[offset].toInt() and 0xFF, "avg-temp cell 0-0 at 0x${offset.toString(16)} preserved at 50 %")
+            }
+            // No byte outside the 40 tables changed
+            val maskedBefore = stock.copyOf()
+            val maskedAfter = after25.copyOf()
+            for (offset in warm + average) {
+                for (i in 0 until 240) {
+                    maskedBefore[offset + i] = 0
+                    maskedAfter[offset + i] = 0
+                }
+            }
+            assertContentEquals(maskedBefore, maskedAfter, "no byte outside the 40 PFI share tables may change")
         }
     }
 
@@ -146,18 +164,6 @@ class Med17InjectorSwitchReplayTest {
             assertTrue(z.isNotEmpty(), "'$title' in the XDF")
             z.toInt(16) - 0x980000
         }
-
-    /**
-     * Each of [tables], 12 x 20 cells of one byte on the same axes, holds the same new share with [first] in its first
-     * cell, and every other byte of the file is as [before].
-     */
-    private fun assertOneShareInEach(before: ByteArray, after: ByteArray, tables: List<Int>, first: Int) {
-        val share = after.copyOfRange(tables.first(), tables.first() + 240)
-        assertEquals(first, share[0].toInt() and 0xFF, "the typed cell")
-        val expected = before.copyOf()
-        for (offset in tables) share.copyInto(expected, offset)
-        assertContentEquals(expected, after, "${tables.size} tables hold the share and nothing else changes")
-    }
 
     private fun ComposeUiTest.pressRefused(map: String) {
         onNode(hasClickAction() and hasText("Write $map to Rev. 1")).performClick()
@@ -180,7 +186,7 @@ class Med17InjectorSwitchReplayTest {
             FuelTrimW3.applyProfile()
             runReplayUiTest(testTimeout = 5.minutes) {
                 setContent { open.fixture.ProvideKoin { content() } }
-                waitUntil(timeoutMillis = 120_000) { writeBandBefore("med17-port-write-band").firstOrNull() == "0.238396" }
+                waitUntil(timeoutMillis = 120_000) { writeBandBefore("med17-direct-write-band").firstOrNull() == "0.032156" }
                 typeInjectorField("med17-e100-density", "0.785")
                 steps(open)
             }

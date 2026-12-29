@@ -352,7 +352,7 @@ class NewTuningWorkflowsReplayTest : ProjectReplayTest() {
                     d.tableDescription.contains("InjSys_facPrtnPfiGdiHomNrmWrm_GM", ignoreCase = true)
             }?.second ?: fail("PFI_SPLIT_WARM not found in 404E XDF")
 
-            writeInjectorBand("PFI share")
+            writeInjectorBand("PFI share × 40")
 
             val pfiWarmAfter = parseFromDisk(r1, defs).first { (d, _) ->
                 d.tableName.equals("PFI_SPLIT_WARM", ignoreCase = true) ||

@@ -39,15 +39,15 @@ class Med17KrkteScreenTest : Med17ScreenTestBase() {
         onAllNodesWithText("Not configured").assertCountEquals(0)
         onAllNodesWithTag("med17-missing-definition").assertCountEquals(0)
 
-        // The map the profile resolved is the one the page's band names and writes.
-        onNode(hasText("Write KRKATE_PFI to Rev. 1") and hasClickAction()).assertExists()
+        // Direct Injector opens first and writes all 20 DS1 switch slots.
+        onNode(hasText("Write KRKATE × 20 to Rev. 1") and hasClickAction()).assertExists()
     }
 
     @Test
     fun krkteWriteButtonIsEnabledWhenConfigured() = runComposeUiTest {
         setFixtureContent { Med17InjectorsScreen() }
 
-        onNode(hasText("Write KRKATE_PFI to Rev. 1") and hasClickAction()).assertIsEnabled()
+        onNode(hasText("Write KRKATE × 20 to Rev. 1") and hasClickAction()).assertIsEnabled()
     }
 
     @Test

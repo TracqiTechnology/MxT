@@ -2,6 +2,7 @@ package domain.session
 
 import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
+import domain.model.med17.switches.Med17FuelBank
 import domain.model.pfi.Med17FuelSpec
 import domain.model.pfi.Med17InjectorCalculator
 import domain.model.pfi.Med17InjectorInput
@@ -33,9 +34,6 @@ fun resolveInjectorWriteBatch(
         if (allSwitches) {
             catalog.gasolineSlots.forEach { addScalar(it.definition, result.krkteE0MsPerPct) }
             catalog.ethanolSlots.forEach { addScalar(it.definition, result.krkteE100MsPerPct) }
-            // The native word, also where Setup names one of the switch copies as KRKATE.
-            val copies = (catalog.gasolineSlots + catalog.ethanolSlots).map { it.definition }
-            addScalar(nativeMap?.first?.takeUnless { it in copies } ?: catalog.nativeTables.firstOrNull()?.first, result.krkteE0MsPerPct)
         } else {
             val gas = catalog.gasolineSlots.firstOrNull { it.mapSwitchIndex == selectedSwitch }
             val eth = catalog.ethanolSlots.firstOrNull { it.mapSwitchIndex == selectedSwitch }
@@ -80,15 +78,19 @@ internal fun injectorProbe(view: String, slot: CalibrationMapSlot, family: Calib
             if (native == null && !catalog.hasSwitchSlots) return@prepare null
             val primary = inputs.session.settings.loadPrimaryFuelingSettings()
             val dual = inputs.session.settings.loadDualInjectionSettings()
+            val hardware = inputs.session.settings.hardware.value
+            if (hardware.displacementUnset || hardware.cylindersUnset) return@prepare null
             val port = slot == KRKTE_PFI
             val rate = if (port) dual.portInjectorFlowRateCcMin.takeIf { it > 0.0 } ?: 145.0
                 else dual.directInjectorFlowRateCcMin.takeIf { it > 0.0 } ?: 1077.0
             val bar = if (port) Med17InjectorCalculator.DEFAULT_PFI_REFERENCE_PRESSURE_BAR
                 else Med17InjectorCalculator.DEFAULT_GDI_REFERENCE_PRESSURE_BAR
             val nativeOnly = !catalog.hasSwitchSlots && native != null
+            val activeE0Factor = if (nativeOnly) 1.0 else hardware.dnwaFuelTrimFactors.activeFactor(Med17FuelBank.GASOLINE, inputs.tables)
+            val activeE100Factor = if (nativeOnly) 1.0 else hardware.dnwaFuelTrimFactors.activeFactor(Med17FuelBank.ETHANOL, inputs.tables)
             fun shown(value: Double): Double = formatInjectorInput(value).toDouble()
-            StepProposal(listOf(primary, rate, catalog, native)) {
-                val result = Med17InjectorCalculator.calculate(Med17InjectorInput(
+            StepProposal(listOf(primary, rate, catalog, native, activeE0Factor, activeE100Factor)) {
+                val base = Med17InjectorCalculator.calculate(Med17InjectorInput(
                     airDensityGramsPerDm3 = shown(primary.airDensity),
                     engineDisplacementLiters = shown(primary.displacement),
                     cylinderCount = primary.numCylinders,
@@ -100,8 +102,12 @@ internal fun injectorProbe(view: String, slot: CalibrationMapSlot, family: Calib
                     } else Med17FuelSpec(shown(primary.e0Density), shown(primary.e0Afr)),
                     e100Fuel = Med17FuelSpec(shown(primary.e100Density), shown(primary.e100Afr)),
                 ))
+                val result = base.copy(
+                    krkteE0MsPerPct = base.krkteE0MsPerPct * activeE0Factor,
+                    krkteE100MsPerPct = base.krkteE100MsPerPct * activeE100Factor,
+                )
                 val switch = (catalog.gasolineSlots + catalog.ethanolSlots).minOfOrNull { it.mapSwitchIndex } ?: 0
-                val writes = resolveInjectorWriteBatch(catalog, native, switch, allSwitches = false, result)
+                val writes = resolveInjectorWriteBatch(catalog, native, switch, allSwitches = true, result)
                 writes.takeIf { injectorSharedBytesRefusal(it) == null }
             }
         },

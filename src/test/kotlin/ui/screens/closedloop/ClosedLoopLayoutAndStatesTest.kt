@@ -1,6 +1,7 @@
 package ui.screens.closedloop
 
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsEnabled
@@ -8,10 +9,10 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import data.model.EcuPlatform
 import data.parser.me7log.LogLoadProgress
 import di.CarScopeOwner
@@ -31,12 +32,14 @@ import org.junit.jupiter.api.io.TempDir
 import org.koin.dsl.module
 import support.TestCarFixture
 import support.runDesktopComposeUiTest
+import ui.screens.maf.MafScreen
 import ui.theme.MxTTheme
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
 @OptIn(ExperimentalTestApi::class)
+/** The MAF page as closed loop reaches it: its states and layout. */
 class ClosedLoopLayoutAndStatesTest {
 
     private fun mlhfmPair(): Pair<data.parser.xdf.TableDefinition, Map3d> {
@@ -60,19 +63,22 @@ class ClosedLoopLayoutAndStatesTest {
             runDesktopComposeUiTest(width = 1100, height = 800) {
                 setContent {
                     fixture.ProvideKoin {
-                        MxTTheme(darkTheme = false) { ClosedLoopScreen() }
+                        MxTTheme(darkTheme = false) { MafScreen() }
                     }
                 }
                 waitForIdle()
-                onNodeWithTag("cl-tab-0").assertExists()
-                onNodeWithTag("cl-tab-1").assertIsNotEnabled()
-                onNodeWithTag("cl-tab-2").assertIsEnabled()
+                onNodeWithTag("maf-tab-0").assertExists()
+                onNodeWithTag("maf-tab-1").assertIsEnabled()
+                onNodeWithTag("maf-tab-2").assertIsEnabled()
                 onNodeWithTag("write-target-reason").assertDoesNotExist()
-                onNodeWithTag("cl-poly-degree").assertExists()
-                onNodeWithTag("cl-fit-monotone").assertExists()
-                onNodeWithTag("cl-fit-mlhfm").assertIsNotEnabled()
+                onNodeWithTag("maf-poly-degree").assertExists()
+                onNodeWithTag("maf-fit-monotone").assertExists()
+                onNodeWithTag("maf-fit-mlhfm").assertIsNotEnabled()
                 onNode(hasText("Write MLHFM to Rev. 1") and hasClickAction()).assertDoesNotExist()
                 onNodeWithTag("tool-logs-label").assertTextEquals("No logs yet")
+                onNodeWithTag("maf-tab-1").performClick()
+                waitForIdle()
+                onNodeWithText("No correction data available.").assertExists()
             }
         }
     }
@@ -109,7 +115,7 @@ class ClosedLoopLayoutAndStatesTest {
             runDesktopComposeUiTest(width = 1100, height = 800) {
                 setContent {
                     fixture.ProvideKoin {
-                        MxTTheme(darkTheme = true) { ClosedLoopScreen() }
+                        MxTTheme(darkTheme = true) { MafScreen() }
                     }
                 }
                 waitForIdle()
@@ -154,7 +160,10 @@ class ClosedLoopLayoutAndStatesTest {
             dispatchers = TestDispatcherProvider(Dispatchers.Unconfined),
             extraModules = listOf(module { single<CalibrationRepository> { cal } }),
         ).use { fixture ->
-            fixture.openCar(family = EcuPlatform.ME7, bin = bin, openDraft = true)
+            val opened = fixture.openCar(family = EcuPlatform.ME7, bin = bin, openDraft = true)
+            // A draft's correction starts from its parent revision's curve.
+            cal.revisionBins[opened.car.id to 0] = bin
+            cal.binTables[bin] = listOf(mlhfm)
             // A recorded ME7Logger log, and another drive of the car logged without fr_w.
             val good = File("example/me7/logs/me7/log_typical_20200825_141742.csv")
             val lines = File("example/me7/logs/me7/log_typical_20181230_101420.csv")
@@ -167,12 +176,12 @@ class ClosedLoopLayoutAndStatesTest {
             runDesktopComposeUiTest(width = 1100, height = 800) {
                 setContent {
                     fixture.ProvideKoin {
-                        MxTTheme(darkTheme = true) { ClosedLoopScreen() }
+                        MxTTheme(darkTheme = true) { MafScreen() }
                     }
                 }
-                // The usable log gives a correction, which is what enables the Correction view.
+                // The usable log gives a correction, which is what offers its fit.
                 waitUntil(timeoutMillis = 30_000) {
-                    onAllNodes(hasTestTag("cl-tab-1") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+                    onAllNodes(hasTestTag("maf-fit-mlhfm") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
                 }
                 onNodeWithText("Skipped no_fr_w.csv: lacks fr_w.", substring = true).assertExists()
                 // The other log is read: this is a note beside a result, not the refusal of the whole load.
@@ -192,43 +201,23 @@ class ClosedLoopLayoutAndStatesTest {
             dispatchers = TestDispatcherProvider(Dispatchers.Unconfined),
             extraModules = listOf(module { single<CalibrationRepository> { cal } }),
         ).use { fixture ->
-            fixture.openCar(family = EcuPlatform.ME7, bin = bin, openDraft = true)
+            val opened = fixture.openCar(family = EcuPlatform.ME7, bin = bin, openDraft = true)
+            // A draft's correction starts from its parent revision's curve.
+            cal.revisionBins[opened.car.id to 0] = bin
+            cal.binTables[bin] = listOf(mlhfm)
             replay.CarLogs.open(listOf(File("example/me7/logs/me7/log_typical_20200825_141742.csv")), fixture = fixture)
 
             for (width in listOf(1100, 1280)) {
                 runDesktopComposeUiTest(width = width, height = 800) {
                     setContent {
-                        fixture.ProvideKoin { MxTTheme(darkTheme = false) { InAppWindow { ClosedLoopScreen() } } }
+                        fixture.ProvideKoin { MxTTheme(darkTheme = false) { InAppWindow { MafScreen() } } }
                     }
                     waitUntil(timeoutMillis = 30_000) {
                         onAllNodes(hasTestTag("mlhfm-calculated-cell-0-0")).fetchSemanticsNodes().isNotEmpty()
                     }
-                    assertMlhfmSideBySide(width, bandTag = "cl-write-band")
+                    assertMlhfmSideBySide(width, bandTag = "maf-write-band")
                     assertEditAndReset()
                 }
-            }
-        }
-    }
-
-    @Test
-    fun `MED9 hides write band and disables Correction and Logs views`(@TempDir dir: File) {
-        val bin = File(dir, "med9.bin").apply { writeBytes(ByteArray(256)) }
-        TestCarFixture(
-            root = File(dir, "store"),
-            dispatchers = TestDispatcherProvider(Dispatchers.Unconfined),
-        ).use { fixture ->
-            fixture.openCar(family = EcuPlatform.MED9, bin = bin, openDraft = true)
-            runDesktopComposeUiTest(width = 1100, height = 800) {
-                setContent {
-                    fixture.ProvideKoin {
-                        MxTTheme(darkTheme = true) { ClosedLoopScreen() }
-                    }
-                }
-                waitForIdle()
-                onNodeWithTag("cl-platform-unavailable").assertExists()
-                onNodeWithTag("cl-write-band").assertDoesNotExist()
-                onNodeWithTag("cl-tab-1").assertIsNotEnabled()
-                onNodeWithTag("cl-tab-2").assertIsNotEnabled()
             }
         }
     }

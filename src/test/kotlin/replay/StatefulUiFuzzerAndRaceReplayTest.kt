@@ -195,8 +195,8 @@ class StatefulUiFuzzerAndRaceReplayTest : ProjectReplayTest() {
 
         val calSteps: List<Pair<CalibrationStepId, String?>> = listOf(
             CalibrationStepId.INJECTORS to null,
-            CalibrationStepId.CLOSED_LOOP to null,
-            CalibrationStepId.OPEN_LOOP to null,
+            CalibrationStepId.MAF to null,
+            CalibrationStepId.MAF to null,
             CalibrationStepId.BOOST_REQUEST to null,
             CalibrationStepId.TORQUE_TIMING to "KFMIOP",
             CalibrationStepId.TORQUE_TIMING to "KFMIRL",
@@ -245,7 +245,7 @@ class StatefulUiFuzzerAndRaceReplayTest : ProjectReplayTest() {
                                 mainClock.advanceTimeBy(150)
                                 waitForIdle()
                             }
-                            calStep == CalibrationStepId.CLOSED_LOOP -> if (!logsImportedOnR0 && exists("tool-logs-import") && openDraftOf(car.id) == null) {
+                            calStep == CalibrationStepId.MAF -> if (!logsImportedOnR0 && exists("tool-logs-import") && openDraftOf(car.id) == null) {
                                 importOnTool(chooser, listOf(clLog, ldrLog), revision = 0)
                                 logsImportedOnR0 = true
                             }
@@ -553,12 +553,12 @@ class StatefulUiFuzzerAndRaceReplayTest : ProjectReplayTest() {
                 projectFixture!!.tables.isNotEmpty() && projectFixture!!.findMap(CalibrationMapSlot.MLHFM) != null
             }
 
-            openStep(CalibrationStepId.CLOSED_LOOP)
+            openStep(CalibrationStepId.MAF)
             importOnTool(chooser, listOf(clLog), revision = 0)
             waitUntil(timeoutMillis = WAIT_MS) { exists("tool-logs-reload") }
             // Finish R1 while the ClosedLoopLogParser.loadFiles that Reload started is unfinished!
             reloadHeldUntil(gate) { finishDraftAndWait("R1 MidParse CL") }
-            onNodeWithTag("cl-tab-1").assertIsNotEnabled()
+            onNodeWithTag("maf-fit-mlhfm").assertIsNotEnabled()
         }
     }
 }

@@ -32,6 +32,7 @@ import data.project.draft.DraftService
 import data.project.draft.ParentLogs
 import data.project.draft.StoreBackedDraftProjects
 import data.project.revLabel
+import data.project.withGasolineDensitiesFrom
 import domain.math.map.Map3d
 import domain.port.AppProjectRepository
 import domain.port.DefaultDispatcherProvider
@@ -869,18 +870,43 @@ class AppProjectController(
         tableDefinitions: List<TableDefinition>,
         recordProfileName: Boolean,
     ) {
-        store.updateCar(carId) { current ->
+        val resolvedSource = Car.sourceOf(profile, profileCatalog.defaultProfiles.value)
+        val updated = store.updateCar(carId) { current ->
             val resolvedMaps = ProfileCatalog.resolveProfileMaps(
                 profile = profile,
                 tableDefs = tableDefinitions,
                 existingMaps = current.setup.maps,
                 existingKfzwSwitch = current.setup.kfzwSwitchMaps,
             )
-            val normalizedSettings = ProfileCatalog.normalizeSettingsFromProfile(profile, current.setup.settings)
+            val existingSettings = current.setup.settings
+            // ME7's default displacement and cylinder count are not an engine the profile brings.
+            val defaults = PrimaryFuelingConfig()
+            val bringsEngine = profile.primaryFueling.displacement != defaults.displacement ||
+                profile.primaryFueling.numCylinders != defaults.numCylinders
+            val normalizedSettings = ProfileCatalog.normalizeSettingsFromProfile(profile, existingSettings).let { normalized ->
+                if (current.family != EcuPlatform.MED17 || existingSettings == null) return@let normalized
+                val dense = if (!recordProfileName || resolvedSource == Car.BUNDLED_PROFILE) {
+                    normalized.withGasolineDensitiesFrom(existingSettings)
+                } else {
+                    normalized
+                }
+                if (bringsEngine) dense else dense.copy(
+                    primaryFueling = dense.primaryFueling.copy(
+                        displacement = existingSettings.primaryFueling.displacement,
+                        numCylinders = existingSettings.primaryFueling.numCylinders,
+                    ),
+                )
+            }
+            val nextHardware = if (bringsEngine) {
+                current.setup.hardware.copy(displacementUnset = false, cylindersUnset = false)
+            } else {
+                current.setup.hardware
+            }
             val nextSetup = current.setup.copy(
                 maps = resolvedMaps.resolvedMaps,
                 kfzwSwitchMaps = resolvedMaps.resolvedKfzwSwitch,
                 settings = normalizedSettings,
+                hardware = nextHardware,
             )
             val normDefs = current.definitions.normalized()
             val updatedLib = current.definitionLibrary.map { entry ->
@@ -890,11 +916,13 @@ class AppProjectController(
             }
             current.copy(
                 profileName = if (recordProfileName) profile.name else current.profileName,
-                profileSource = if (recordProfileName) Car.sourceOf(profile, profileCatalog.defaultProfiles.value)
-                else current.profileSource,
+                profileSource = if (recordProfileName) resolvedSource else current.profileSource,
                 setup = nextSetup,
                 definitionLibrary = updatedLib,
             )
+        }
+        if (_openCar.value?.id == carId) {
+            _openCar.value = updated
         }
         _profileVersion.update { it + 1 }
     }

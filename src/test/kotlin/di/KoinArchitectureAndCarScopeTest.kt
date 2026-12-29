@@ -22,7 +22,6 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
 import org.koin.core.parameter.parametersOf
-import ui.screens.closedloop.ClosedLoopViewModel
 import ui.screens.configuration.ConfigurationViewModel
 import ui.screens.dualinjection.DualInjectionViewModel
 import ui.screens.fueling.FuelingViewModel
@@ -38,7 +37,7 @@ import ui.screens.ldrpid.LdrpidViewModel
 import ui.screens.logger.LoggerViewModel
 import ui.screens.me7maps.Me7ProtectionViewModel
 import ui.screens.mlhfm.MlhfmViewModel
-import ui.screens.openloop.OpenLoopViewModel
+import ui.screens.maf.MafViewModel
 import ui.screens.signalchain.SignalChainViewModel
 import ui.screens.plotter.LogPlotterViewModel
 import ui.screens.plsol.PlsolViewModel
@@ -86,8 +85,7 @@ class KoinArchitectureAndCarScopeTest {
                 assertEquals(EcuPlatform.ME7, me7Session.ecuModule.platform)
                 assertEquals(EcuPlatform.MED17, med17Session.ecuModule.platform)
 
-                val clVm = me7Scope.get<ClosedLoopViewModel> { parametersOf(me7Ctx) }
-                val olVm = me7Scope.get<OpenLoopViewModel> { parametersOf(me7Ctx) }
+                val mafVm = me7Scope.get<MafViewModel> { parametersOf(me7Ctx) }
                 val kfmiopVm = me7Scope.get<KfmiopViewModel> { parametersOf(me7Ctx) }
                 val kfzwopVm = me7Scope.get<KfzwopViewModel> { parametersOf(me7Ctx) }
                 val mlhfmVm = me7Scope.get<MlhfmViewModel> { parametersOf(me7Ctx) }
@@ -119,8 +117,7 @@ class KoinArchitectureAndCarScopeTest {
                 val med17LoggerVm = med17Scope.get<LoggerViewModel> { parametersOf(med17Ctx) }
                 val dualInjVm = med17Scope.get<DualInjectionViewModel> { parametersOf(med17Ctx) }
 
-                assertTrue(clVm.uiState.value.hasMlhfmCapability)
-                assertTrue(olVm.uiState.value.hasMlhfmCapability)
+                assertTrue(mafVm.uiState.value.hasMlhfmCapability)
                 assertEquals("KFMIOP", kfmiopVm.uiState.value.mapLabel)
                 assertEquals("KFMIRL", kfmiopVm.uiState.value.kfmirl.label)
                 assertFalse(kfzwopVm.uiState.value.hasDualInjectionVariants)
@@ -152,8 +149,7 @@ class KoinArchitectureAndCarScopeTest {
                 assertTrue(dualInjVm.uiState.value.split.pfiResult.rpmAxis.isNotEmpty())
                 assertEquals(EcuPlatform.MED17, med17Session.context.family)
 
-                clVm.close()
-                olVm.close()
+                mafVm.close()
                 kfmiopVm.close()
                 kfzwopVm.close()
                 mlhfmVm.close()
@@ -280,8 +276,7 @@ class KoinArchitectureAndCarScopeTest {
                 assertNotSame(me7Session.sharedAxes, med17Session.sharedAxes, "Each CarScope gets an isolated CarSharedAxisWorkspace")
 
                 val me7Vms = listOf(
-                    me7Scope.get<ClosedLoopViewModel> { parametersOf(me7Ctx) },
-                    me7Scope.get<OpenLoopViewModel> { parametersOf(me7Ctx) },
+                    me7Scope.get<MafViewModel> { parametersOf(me7Ctx) },
                     me7Scope.get<KfmiopViewModel> { parametersOf(me7Ctx) },
                     me7Scope.get<KfzwopViewModel> { parametersOf(me7Ctx) },
                     me7Scope.get<MlhfmViewModel> { parametersOf(me7Ctx) },

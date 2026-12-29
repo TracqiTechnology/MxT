@@ -105,6 +105,18 @@ class LoggerVariablesTest : ReplayTestBase() {
     }
 
     @Test
+    fun `a car with the MAF step selects the variables open loop reads`() {
+        val car = data.project.Car("me7", "owner", "S4", EcuPlatform.ME7, createdAt = "2026-12-01T00:00:00Z")
+        // Open loop's own columns: the measured air mass, the requested lambda and the injector on time.
+        val openLoop = setOf("mshfm_w", "lamsbg_w", "ti_b1")
+        val available = listOf("nmot", "wdkba", "fr_w", "fra_w", "uhfm_w", "B_lr", "rl_w") + openLoop
+
+        val selected = LoggerStepVariables.forCar(car, available, domain.port.CalibrationState()).selected
+
+        assertEquals(emptySet(), openLoop - selected)
+    }
+
+    @Test
     fun `ME7 step selection takes channel aliases and names the missing ones on their tabs`() {
         val car = data.project.Car("me7", "owner", "S4", EcuPlatform.ME7, createdAt = "2026-12-01T00:00:00Z")
         val available = listOf("nmot", "pvdks_w", "pus_w", "wdkba", "dwkrz_0", "dwkrz_1", "tmot")

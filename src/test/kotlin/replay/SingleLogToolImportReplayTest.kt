@@ -1,5 +1,7 @@
 package replay
 
+import domain.port.CalibrationMapSlot
+import replay.ClosedOpenLoopW8.waitFor
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 
 import androidx.compose.ui.geometry.Size
@@ -93,10 +95,13 @@ class SingleLogToolImportReplayTest : ReplayTestBase() {
                 onNodeWithTag("revision-logs-import").performClick()
                 waitForIdle()
 
-                onUi { nav.openStep(CalibrationStepId.OPEN_LOOP) }
+                onUi { nav.openStep(CalibrationStepId.MAF) }
+                // The XDF holds two tables titled MLHFM and this car has no profile: say which, so the Logs view opens.
+                car.fixture.awaitDefs()
+                car.fixture.selectMap(CalibrationMapSlot.MLHFM, car.fixture.defs.first { it.tableName == "MLHFM" })
                 waitUntil(timeoutMillis = 30_000) { toolLogsLabel() == "2 logs from Rev. 0" }
                 // Several logs are named one per line in the Logs view; MLHFM is the view the step opens on.
-                onNodeWithTag("ol-tab-2").performClick()
+                onNodeWithTag("maf-tab-2").performClick()
                 waitForIdle()
                 keepOnly(a.name)
                 waitUntil(timeoutMillis = 30_000) { toolLogsLabel() == "1 log from Rev. 0" }
@@ -107,7 +112,9 @@ class SingleLogToolImportReplayTest : ReplayTestBase() {
                 assertEquals(3, car.fixture.logLibrary.count(car.id, 0), "the third log is filed into R0")
 
                 waitUntil(timeoutMillis = 30_000) { toolLogsLabel() == "2 logs from Rev. 0" }
-                waitUntil(timeoutMillis = 30_000) { a.name in screenText() && c.name in screenText() }
+                onNodeWithTag("maf-tab-2").performClick()
+                // The logs are parsed on background threads, which get their turn between the polls of this wait.
+                assertTrue(waitFor(30_000) { a.name in screenText() && c.name in screenText() }, "both picked logs are named: ${screenText()}")
                 assertTrue(b.name !in screenText(), "the log left out of the pick stays out")
 
                 val store = car.fixture.logLibrary.list(car.id, 0)

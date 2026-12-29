@@ -246,7 +246,7 @@ class EcuModuleArchitectureTest {
         // Exact calibration groups and steps per family (section 3.2)
         assertEquals(
             listOf(
-                CalibrationGroup(CalibrationGroupId.FUELING, listOf(CalibrationStepId.INJECTORS, CalibrationStepId.CLOSED_LOOP, CalibrationStepId.OPEN_LOOP, CalibrationStepId.LAMBDA_TARGET)),
+                CalibrationGroup(CalibrationGroupId.FUELING, listOf(CalibrationStepId.INJECTORS, CalibrationStepId.MAF, CalibrationStepId.LAMBDA_TARGET)),
                 CalibrationGroup(CalibrationGroupId.AIR_MODEL, listOf(
                     CalibrationStepId.MAP_SENSOR, CalibrationStepId.VE_MODEL, CalibrationStepId.ALPHA_N, CalibrationStepId.DISPLACEMENT,
                 )),
@@ -269,7 +269,7 @@ class EcuModuleArchitectureTest {
         )
         assertEquals(
             listOf(
-                CalibrationGroup(CalibrationGroupId.FUELING, listOf(CalibrationStepId.INJECTORS, CalibrationStepId.CLOSED_LOOP, CalibrationStepId.OPEN_LOOP)),
+                CalibrationGroup(CalibrationGroupId.FUELING, listOf(CalibrationStepId.INJECTORS)),
                 CalibrationGroup(CalibrationGroupId.AIR_MODEL, listOf(CalibrationStepId.VE_MODEL, CalibrationStepId.ALPHA_N)),
                 CalibrationGroup(CalibrationGroupId.TORQUE_TIMING, listOf(CalibrationStepId.TORQUE_TIMING)),
                 CalibrationGroup(CalibrationGroupId.BOOST, listOf(CalibrationStepId.SIGNAL_CHAIN, CalibrationStepId.BOOST_REQUEST, CalibrationStepId.THROTTLE_HANDOFF, CalibrationStepId.BOOST_CONTROL)),
@@ -278,7 +278,7 @@ class EcuModuleArchitectureTest {
         )
         assertEquals(
             listOf(
-                CalibrationGroup(CalibrationGroupId.FUELING, listOf(CalibrationStepId.INJECTORS, CalibrationStepId.CLOSED_LOOP, CalibrationStepId.OPEN_LOOP)),
+                CalibrationGroup(CalibrationGroupId.FUELING, listOf(CalibrationStepId.INJECTORS, CalibrationStepId.MAF)),
                 CalibrationGroup(CalibrationGroupId.AIR_MODEL, listOf(CalibrationStepId.ALPHA_N)),
                 CalibrationGroup(CalibrationGroupId.TORQUE_TIMING, listOf(CalibrationStepId.TORQUE_TIMING)),
                 CalibrationGroup(CalibrationGroupId.BOOST, listOf(CalibrationStepId.BOOST_CONTROL)),
@@ -2756,8 +2756,7 @@ class EcuModuleArchitectureTest {
             "ui/screens/torquetiming/TorqueTimingMapViews.kt",
             "ui/screens/torquetiming/TorqueTimingKnockView.kt",
             "ui/screens/torquetiming/TorqueTimingMonitorView.kt",
-            "ui/screens/closedloop/ClosedLoopScreen.kt",
-            "ui/screens/openloop/OpenLoopScreen.kt",
+            "ui/screens/maf/MafScreen.kt",
             "ui/screens/kfvpdksd/KfvpdksdScreen.kt",
             "ui/components/DraftBanner.kt",
             "ui/screens/draft/FinishDraftDialog.kt",

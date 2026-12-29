@@ -6,6 +6,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.graphics.toAwtImage
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.test.pressKey
@@ -18,7 +19,9 @@ import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.onNodeWithTag
@@ -28,6 +31,8 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import data.model.EcuPlatform
+import data.parser.xdf.TableDefinition
+import domain.math.map.Map3d
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import support.TestCarFixture
@@ -167,6 +172,46 @@ class PressureSensorsLayoutReplayTest : ReplayTestBase() {
         onNode(hasText("Write", substring = true) and hasClickAction()).assertIsNotEnabled()
     }
 
+    /** At 0.078125 hPa and 0.001 V a count: -621 is stored as count -7949, which is -621.015625, and 4.8004 as 4800. */
+    @Test
+    fun theBandShowsWhatTheFileWillHold() = page { _, _, _ ->
+        onNodeWithTag("pressure-sensors-manifold-offset").performScrollTo().performTextReplacement("-621")
+        onNodeWithTag("pressure-sensors-manifold-upper").performScrollTo().performTextReplacement("4,8004")
+        waitForIdle()
+        val band = hasAnyAncestor(hasTestTag("pressure-sensors-write-band"))
+        onNode(hasText("-621.02") and band).assertExists()
+        onNode(hasText("4.8000") and band).assertExists()
+        // What was typed stays in the fields.
+        onNodeWithTag("pressure-sensors-manifold-offset").assertTextEquals("-621")
+    }
+
+    /** 4801 counts of 0.001 V in the file, 4.8 typed: one count less, which two decimals do not show. */
+    @Test
+    fun theBandShowsAChangeOfOneCount() = page(words = ANALOG_WORDS.toMutableList().also { it[7] = 4801 }) { _, _, _ ->
+        onNodeWithTag("pressure-sensors-manifold-upper").performScrollTo().performTextReplacement("4.8")
+        waitForIdle()
+        val band = hasAnyAncestor(hasTestTag("pressure-sensors-write-band"))
+        onNode(hasText("4.801") and band).assertExists()
+        onNode(hasText("4.800") and band).assertExists()
+    }
+
+    /** The manifold factor is stored twice, here as 0.8056640625 and 1.25: only the second changes. */
+    @Test
+    fun theBandOfADigitalSensor() = page(
+        tables = PressureSensorsModelTest.sentTables(), words = SENT_WORDS.toMutableList().also { it[6] = 1024 },
+    ) { _, _, _ ->
+        // The field already reads 0.8057, so it is edited and typed back.
+        for (text in listOf("0.9", "0.8057")) {
+            onNodeWithTag("pressure-sensors-manifold-factor").performScrollTo().performTextReplacement(text)
+        }
+        onNodeWithTag("pressure-sensors-manifold-type").performScrollTo().performTextReplacement("12.0")
+        waitForIdle()
+        val band = hasAnyAncestor(hasTestTag("pressure-sensors-write-band"))
+        // One value, not the same one before and after.
+        onAllNodes(hasText("0.8057") and band).assertCountEquals(1)
+        onNode(hasText("12") and band).assertExists()
+    }
+
     @Test
     fun tabGoesDownTheManifoldCardThenTheOtherOne() = page { _, _, _ ->
         onNodeWithTag("pressure-sensors-manifold-factor").requestFocus()
@@ -199,8 +244,10 @@ class PressureSensorsLayoutReplayTest : ReplayTestBase() {
 
     private fun page(
         missing: Set<String> = emptySet(),
+        tables: List<Pair<TableDefinition, Map3d>> = PressureSensorsModelTest.analogTables(),
+        words: List<Int> = ANALOG_WORDS,
         check: ComposeUiTest.(TestCarFixture, File, ByteArray) -> Unit,
-    ) = withSyntheticCar(missing) { fixture, draft, original ->
+    ) = withSyntheticCar(missing, tables = tables, words = words) { fixture, draft, original ->
         runReplayUiTest(size = Size(1100f, 800f)) {
             setContent { fixture.ProvideKoin { MxTTheme(darkTheme = false) { ScreenGround { PressureSensorsScreen {} } } } }
             waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) {
@@ -253,11 +300,11 @@ class PressureSensorsLayoutReplayTest : ReplayTestBase() {
         missing: Set<String> = emptySet(),
         /** Every constant's unit, in place of its own. */
         unit: String? = null,
+        tables: List<Pair<TableDefinition, Map3d>> = PressureSensorsModelTest.analogTables(),
+        words: List<Int> = ANALOG_WORDS,
         block: (TestCarFixture, File, ByteArray) -> Unit,
     ) {
-        val definitions = PressureSensorsModelTest.analogTables().map { it.first }.filterNot { it.tableName in missing }
-        // Synthetic stock at the addresses used by analogTables(), independent of the preset code.
-        val words = listOf(30000, -512, 40320, 36000, -7680, 36800, 4500, 4000, 200, 250)
+        val definitions = tables.map { it.first }.filterNot { it.tableName in missing }
         val bytes = ByteBuffer.allocate(128).order(ByteOrder.LITTLE_ENDIAN)
         words.forEachIndexed { index, word -> bytes.putShort(16 + index * 4, word.toShort()) }
         val bin = File(scratch, "public-test.bin").apply { writeBytes(bytes.array()) }
@@ -281,5 +328,13 @@ class PressureSensorsLayoutReplayTest : ReplayTestBase() {
     private fun save(image: java.awt.image.BufferedImage, label: String) {
         val folder = File("build/reports/pressure-sensors").apply { mkdirs() }
         ImageIO.write(image, "png", File(folder, "$label.png"))
+    }
+
+    private companion object {
+        /** Synthetic stock at the addresses used by analogTables(), worked out by hand. */
+        val ANALOG_WORDS = listOf(30000, -512, 40320, 36000, -7680, 36800, 4500, 4000, 200, 250)
+
+        /** The same for sentTables(): 0.8056640625 / 0.001220703125, -140.625 and 3125 / 0.078125, sensor type 5. */
+        val SENT_WORDS = listOf(660, -1800, 5, 40000, 660, -1800, 660, -1800, 5, 40000)
     }
 }

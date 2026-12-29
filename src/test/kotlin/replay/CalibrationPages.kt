@@ -27,6 +27,7 @@ internal fun groupOfStep(step: CalibrationStepId): CalibrationGroupId = when (st
     CalibrationStepId.INJECTORS,
     CalibrationStepId.PFI_SHARE,
     CalibrationStepId.FUEL_TRIM,
+    CalibrationStepId.MAF,
     CalibrationStepId.CLOSED_LOOP,
     CalibrationStepId.OPEN_LOOP,
     CalibrationStepId.LAMBDA_TARGET -> CalibrationGroupId.FUELING
