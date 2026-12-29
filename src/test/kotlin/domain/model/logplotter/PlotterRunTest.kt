@@ -92,7 +92,8 @@ class PlotterRunTest {
 
             val named = PlotterRun.namedAs(run, listOf(real))
 
-            assertEquals(listOf("Gear(gangi) ()"), named.channels.filter { "gangi" in it.name }.map { it.id }, "$platform")
+            val offered = LogChannelCatalog.buildCatalog(listOf(real, named), PlotterUnits.METRIC)
+            assertEquals(listOf("Gear(gangi) ()"), offered.map { it.id }.filter { "gangi" in it }, "$platform")
         }
     }
 }
