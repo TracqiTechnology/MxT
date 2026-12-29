@@ -484,6 +484,17 @@ object BinWriter {
         return view.sizeBits == axis.sizeBits && (axis.sizeBits == 8 || view.lsbFirst == axis.lsbFirst)
     }
 
+    /** True when [def]'s cells are exactly [axis]'s breakpoints: a 1 x N or N x 1 table, or a square view. */
+    private fun cellsAreAxis(def: TableDefinition, axis: AxisDefinition): Boolean {
+        if (isSquareAxisView(def, axis)) return true
+        val view = def.zAxis
+        if (view.sizeBits != axis.sizeBits || (axis.sizeBits > 8 && view.lsbFirst != axis.lsbFirst)) return false
+        if (view.isFloat || axis.isFloat || view.minorStrideBits != 0 || axis.minorStrideBits != 0) return false
+        val rows = maxOf(view.rowCount, 1)
+        val columns = maxOf(view.columnCount, 1)
+        return minOf(rows, columns) == 1 && rows * columns == axis.indexCount
+    }
+
     private fun storagesOf(def: TableDefinition, axesByAddress: Map<Int, AxisDefinition>): List<Storage> {
         val storages = mutableListOf<Storage>()
         def.xAxis?.takeIf { it.address != INVALID_ADDRESS && it.indexCount > 0 }?.let {
@@ -528,7 +539,8 @@ object BinWriter {
      * A write of a table's cells is also allowed where it is that same data
      * seen the other way: a twin view of the same declared size, a square view
      * over the axis it shows (see [isSquareAxisView]), or the count-word view
-     * over its axis.
+     * over its axis. Where the written cells are the axis itself (see
+     * [cellsAreAxis]), its count-word view is judged as for an axis write.
      */
     private fun validatePartialOverlaps(
         writes: List<Pair<TableDefinition, Map3d>>,
@@ -553,6 +565,7 @@ object BinWriter {
                 region.bytes[it] != original[start + it]
             }
             if (changed.none { it }) continue
+            val axisInCells = axes[start]?.takeIf { isZ && cellsAreAxis(region.tableDefinition, it) }
             for (def in knownDefinitions) {
                 val defKey = def.tableName to def.zAxis.address
                 if (defKey == regionKey) continue
@@ -567,6 +580,7 @@ object BinWriter {
                     val changedInOverlap = (lo until hi).filter { changed[it - start] }
                     if (changedInOverlap.isEmpty()) continue
                     if (!isZ && isCountWordView(storage, region.axis, original)) continue
+                    if (axisInCells != null && isCountWordView(storage, axisInCells, original)) continue
                     val axisThere = axes[storage.address]?.takeIf { isZ && storage.byteSize == axisBytes(it) }
                     if (axisThere != null) {
                         // The written view over the very axis it shows.
