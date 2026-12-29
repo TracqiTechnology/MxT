@@ -238,7 +238,7 @@ object ClosedLoopEngineSimulator {
             LoggedInputs(
                 camAngle = plant.airflow.camAngleByRpm != null,
                 camFactor = plant.airflow.camFactorByRpm != null,
-                knockFallback = plant.airflow.knockFallbackByRpm != null,
+                knockFallback = plant.airflow.appliesKnockFallback,
                 fupsrls = plant.airflow.med17FupsrlsByRpm != null,
                 pbrints = plant.airflow.med17PbrintsByRpm != null
             )

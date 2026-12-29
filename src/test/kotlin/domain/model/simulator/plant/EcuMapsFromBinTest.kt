@@ -245,6 +245,27 @@ class EcuMapsFromBinTest {
     }
 
     @Test
+    fun `the coverage list calls LDRXNZK and KFTARXZK applied only where half the rows at a speed show the fallback`(@TempDir dir: File) {
+        val calibration = stock.copy(ldrxn = curve(150.0), ldrxnzk = curve(120.0), kftarxzk = assertNotNull(stock.kftarx))
+        fun notes(name: String, bitRowsOfFiveBySpeed: List<Pair<Double, Int>>): List<String?> {
+            val rows = bitRowsOfFiveBySpeed.flatMap { (rpm, on) -> List(5) { rpm to if (it < on) 1 else 0 } }
+            val fitted = EnginePlantCalibrator.calibrate(
+                PlantLogLoader.loadFiles(listOf(log(dir, name, rows)), EcuPlatform.ME7), calibration
+            )
+            val entries = ClosedLoopEngineSimulator.compareBins(fitted, calibration, calibration).baseCoverage.entries
+            return listOf("LDRXNZK", "KFTARXZK").map { map ->
+                (entries.single { it.name == map }.source as CoverageSource.FromBin).note
+            }
+        }
+
+        assertEquals(
+            listOf<String?>("read, not applied", "read, not applied"),
+            notes("minority.csv", listOf(3750.0 to 2, 4000.0 to 1, 4250.0 to 2))
+        )
+        assertEquals(listOf<String?>(null, null), notes("majority.csv", listOf(3750.0 to 2, 4000.0 to 3, 4250.0 to 2)))
+    }
+
+    @Test
     fun `a log without B_kfzk says nothing about the knock fallback`(@TempDir dir: File) {
         val request = requestAfter(
             listOf(log(dir, "bit.csv", List(5) { 3000.0 to 1 }), log(dir, "no-bit.csv", List(20) { 3000.0 to null }))

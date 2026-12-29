@@ -116,6 +116,9 @@ data class AirflowPlantModel(
         return gridIndexOf(rpmGrid, rpm)?.let { shares[it] >= 0.5 } == true
     }
 
+    /** True where some speed shows it, so that a run can apply LDRXNZK and KFTARXZK at all. */
+    val appliesKnockFallback: Boolean get() = rpmGrid.any(::knockFallbackAt)
+
     /**
      * The pressure before the throttle at which the engine would draw what it draws now: [absPressureMbar], until that
      * would fill it past the requested manifold pressure and the ECU closes the plate to hold [requestedMbar].
