@@ -158,7 +158,7 @@ class PlantSimulationGateway : ConfiguredColumnsGateway, ConditionChecksGateway 
         val baseByDefinition = prepared.baseMaps.toMap()
         val candidateByName = prepared.candidateMaps.groupBy { it.first.tableName }
         val measured = snapshotChanges.associateBy { it.mapName }
-        return names.distinct().map { name ->
+        return names.map { name ->
             measured[name] ?: candidateByName[name].orEmpty().firstNotNullOfOrNull { (definition, after) ->
                 val before = baseByDefinition[definition] ?: return@firstNotNullOfOrNull null
                 measureMapChange(definition, before, after)
