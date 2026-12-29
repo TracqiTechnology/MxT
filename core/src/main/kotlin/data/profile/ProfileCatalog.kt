@@ -279,10 +279,10 @@ class ProfileCatalog(
             val pl = profile.plsol
             val mergedPlsol = pl.copy(
                 pbrints = if (existing != null && pl.pbrints == defaults.plsol.pbrints) existing.plsol.pbrints else pl.pbrints,
-                pbrintsTyped = if (existing != null && pl.pbrints == defaults.plsol.pbrints && !pl.pbrintsTyped) {
-                    existing.plsol.pbrintsTyped
+                typedPbrints = if (existing != null && pl.pbrints == defaults.plsol.pbrints && pl.typedPbrints == null) {
+                    existing.plsol.typedPbrints
                 } else {
-                    pl.pbrintsTyped
+                    pl.typedPbrints
                 },
             )
             val kf = profile.kfvpdksd

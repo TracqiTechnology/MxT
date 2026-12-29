@@ -283,7 +283,7 @@ class PlsolViewModel(
                     sessionState.pbrintsTypedInSession = false
                     sessionState.typedPbrintsText = null
                     val prefs = session.settings.loadPlsolSettings()
-                    _uiState.update { current -> stateFromSettings(prefs, current) }
+                    _uiState.update { current -> stateFromSettings(prefs, current, ignoreTyped = true) }
                 }
             }
         }
@@ -416,7 +416,7 @@ class PlsolViewModel(
         val currentPrefs = session.settings.plsolSettings.value
         val parsed = value.parseDecimalOrNull()
         val nextPrefs = if (parsed != null) {
-            currentPrefs.copy(pbrints = parsed, pbrintsTyped = true).also { session.settings.savePlsolSettings(it) }
+            currentPrefs.copy(pbrints = parsed, typedPbrints = parsed).also { session.settings.savePlsolSettings(it) }
         } else currentPrefs
         _uiState.update { state ->
             recomputeChart(
@@ -608,13 +608,16 @@ class PlsolViewModel(
                             val meanPbrints = wotPbrints.average()
                             if (meanPbrints.isFinite()) {
                                 nextPbrints = "%.1f".format(Locale.ROOT, meanPbrints)
-                                nextPrefs = nextPrefs.copy(pbrints = nextPbrints.toDouble(), pbrintsTyped = false)
+                                nextPrefs = nextPrefs.copy(pbrints = nextPbrints.toDouble(), typedPbrints = null)
                                 prefsDirty = true
                                 nextPbrintsSource = PbrintsSource.LOGGED
                                 sessionState.pbrintsTypedInSession = false
                                 sessionState.typedPbrintsText = null
                             }
-                        } else if (sessionState.pbrintsTypedInSession || nextPrefs.pbrintsTyped || nextPbrintsSource == PbrintsSource.TYPED) {
+                        } else if (sessionState.pbrintsTypedInSession ||
+                            (nextPrefs.typedPbrints != null && nextPrefs.typedPbrints == nextPrefs.pbrints) ||
+                            nextPbrintsSource == PbrintsSource.TYPED
+                        ) {
                             nextPbrintsSource = PbrintsSource.TYPED
                         } else {
                             nextPbrintsSource = PlsolUiMapper.unloggedPbrintsSource(
@@ -678,11 +681,16 @@ class PlsolViewModel(
         viewModelScope.cancel()
     }
 
-    private fun stateFromSettings(prefs: PlsolSettings, base: PlsolUiState): PlsolUiState {
-        // The typed value stands while stored as typed or still matching what was typed this session.
+    private fun stateFromSettings(
+        prefs: PlsolSettings,
+        base: PlsolUiState,
+        ignoreTyped: Boolean = false,
+    ): PlsolUiState {
+        // The typed value stands only while it is still the saved one: a profile may have set another since.
         val typed = sessionState.typedPbrintsText?.parseDecimalOrNull()
-        val keepTyped = usesAdaptiveVe && (
-            prefs.pbrintsTyped ||
+        val persistedTyped = !ignoreTyped && prefs.typedPbrints != null && prefs.typedPbrints == prefs.pbrints
+        val keepTyped = usesAdaptiveVe && !ignoreTyped && (
+            persistedTyped ||
                 (sessionState.pbrintsTypedInSession && (typed == null || typed == prefs.pbrints))
             )
         val restoredPbrintsSource = if (keepTyped) {

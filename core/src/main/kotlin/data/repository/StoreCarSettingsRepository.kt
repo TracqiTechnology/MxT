@@ -273,21 +273,22 @@ class StoreCarSettingsRepository(
     override fun loadPlsolModelSettings(): PlsolModelSettings = readPlsolModel(currentProfile())
     override fun savePlsolModelSettings(settings: PlsolModelSettings) {
         val saved = mutateSettings { p ->
-            val keepTyped = p.plsol.pbrintsTyped && p.plsol.pbrints == settings.pbrints
-            p.copy(plsol = p.plsol.copy(kfurl = settings.kfurl, pbrints = settings.pbrints, pbrintsTyped = keepTyped))
+            val keptTyped = p.plsol.typedPbrints?.takeIf { it == settings.pbrints }
+            p.copy(plsol = p.plsol.copy(kfurl = settings.kfurl, pbrints = settings.pbrints, typedPbrints = keptTyped))
         }
         _plsolModelSettings.value = settings
-        val typed = saved?.let { profileOf(it).plsol.pbrintsTyped }
-            ?: (_plsolSettings.value.pbrintsTyped && _plsolSettings.value.pbrints == settings.pbrints)
+        val typed = saved?.let { profileOf(it).plsol.typedPbrints }
+            ?: _plsolSettings.value.typedPbrints?.takeIf { it == settings.pbrints }
         _plsolSettings.value = _plsolSettings.value.copy(
             kfurl = settings.kfurl,
             pbrints = settings.pbrints,
-            pbrintsTyped = typed,
+            typedPbrints = typed,
         )
     }
 
     override fun loadPlsolSettings(): PlsolSettings = readPlsol(currentProfile())
     override fun savePlsolSettings(settings: PlsolSettings) {
+        val effectiveTyped = settings.typedPbrints?.takeIf { it == settings.pbrints }
         mutateSettings { p ->
             p.copy(
                 plsol = PlsolConfig(
@@ -295,13 +296,13 @@ class StoreCarSettingsRepository(
                     intakeAirTemperature = settings.intakeAirTemperature,
                     kfurl = settings.kfurl,
                     pbrints = settings.pbrints,
-                    pbrintsTyped = settings.pbrintsTyped,
+                    typedPbrints = effectiveTyped,
                     displacement = settings.displacement,
                     rpm = settings.rpm,
                 )
             )
         }
-        _plsolSettings.value = settings
+        _plsolSettings.value = settings.copy(typedPbrints = effectiveTyped)
         _plsolModelSettings.value = PlsolModelSettings(kfurl = settings.kfurl, pbrints = settings.pbrints)
     }
 
@@ -452,7 +453,7 @@ class StoreCarSettingsRepository(
                 intakeAirTemperature = it.intakeAirTemperature,
                 kfurl = it.kfurl,
                 pbrints = it.pbrints,
-                pbrintsTyped = it.pbrintsTyped,
+                typedPbrints = it.typedPbrints,
                 displacement = it.displacement,
                 rpm = it.rpm,
             )

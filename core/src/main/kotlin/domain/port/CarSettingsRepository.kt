@@ -60,7 +60,7 @@ data class PlsolSettings(
     val intakeAirTemperature: Double = 20.0,
     val kfurl: Double = 0.1037,
     val pbrints: Double = DEFAULT_PBRINTS_HPA,
-    val pbrintsTyped: Boolean = false,
+    val typedPbrints: Double? = null,
     val displacement: Double = 2.7,
     val rpm: Int = 6000
 ) {
