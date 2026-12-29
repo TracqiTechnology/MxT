@@ -1569,7 +1569,7 @@ class RealWorkflowBugHuntFixesTest {
             for ((rpmBase, load, physP) in points) {
                 for (k in 0 until 8) {
                     val rpm = rpmBase + k * 25.0
-                    val actualPhys = if (idx >= 2) physP + overshootMbar else physP
+                    val actualPhys = if (overshootMbar < 0.0 || idx >= 2) physP + overshootMbar else physP
                     val loggedReq = physP * pressureScale
                     val loggedAct = actualPhys * pressureScale
                     val loggedBaro = 1013.0 * pressureScale
