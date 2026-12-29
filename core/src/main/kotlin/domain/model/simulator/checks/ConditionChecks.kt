@@ -56,13 +56,17 @@ private fun caseOf(summary: PlantCalibrationSummary, iat: Double, baro: Double, 
     ConditionCase(iat, baro, gear, summary.loggedIatRangeC?.contains(iat) != true ||
         summary.loggedBaroRangeMbar?.contains(baro) != true || gear !in summary.loggedGears)
 
-fun conditionCases(reference: SimulationConditions, gears: List<Int>, summary: PlantCalibrationSummary): List<ConditionCase> =
-    (listOf(reference.iatC) + CalibrationDefaults.SWEEP_INTAKE_TEMPERATURES_C).flatMap { iat ->
-        (listOf(reference.baroMbar) + CalibrationDefaults.SWEEP_AMBIENT_PRESSURES_MBAR).flatMap { baro ->
-            gears.sortedBy { abs(it - reference.gear) }.map { gear -> caseOf(summary, iat, baro, gear) }
-        }
+fun conditionCases(reference: SimulationConditions, gears: List<Int>, summary: PlantCalibrationSummary): List<ConditionCase> {
+    val temperatures = (listOf(reference.iatC) + CalibrationDefaults.SWEEP_INTAKE_TEMPERATURES_C)
+        .sortedBy { abs(it - reference.iatC) }
+    val pressures = (listOf(reference.baroMbar) + CalibrationDefaults.SWEEP_AMBIENT_PRESSURES_MBAR)
+        .sortedBy { abs(it - reference.baroMbar) }
+    val orderedGears = gears.sortedBy { abs(it - reference.gear) }
+    return temperatures.flatMap { iat ->
+        pressures.flatMap { baro -> orderedGears.map { gear -> caseOf(summary, iat, baro, gear) } }
     }.sortedBy { (if (it.iatC == reference.iatC) 0 else 1) + (if (it.baroMbar == reference.baroMbar) 0 else 1) +
         (if (it.gear == reference.gear) 0 else 1) }
+}
 
 object ConditionSweep {
     fun run(

@@ -26,6 +26,8 @@ class ConditionSweepTest {
         assertEquals(setOf(21.0, 0.0, -15.0, 45.0), cases.map { it.iatC }.toSet())
         assertEquals(setOf(990.0, 850.0, 1040.0), cases.map { it.baroMbar }.toSet())
         assertEquals(ConditionCase(21.0, 990.0, 3, false), cases.first())
+        assertEquals(listOf(21.0, 0.0, 45.0, -15.0), cases.filter { it.baroMbar == 990.0 && it.gear == 3 }.map { it.iatC })
+        assertEquals(listOf(990.0, 1040.0, 850.0), cases.filter { it.iatC == 21.0 && it.gear == 3 }.map { it.baroMbar })
         assertEquals(setOf(3, 4), cases.filterNot { it.beyondLogs }.map { it.gear }.toSet())
         assertEquals(2, cases.count { !it.beyondLogs })
     }
