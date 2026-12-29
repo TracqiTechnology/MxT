@@ -268,14 +268,26 @@ private fun PlainValue(text: String, tag: String? = null) {
 
 private fun whole(value: Double): String = String.format(Locale.US, "%,.0f", value)
 
+/** The most decimals the band shows. */
+private const val MAX_DECIMALS = 6
+
 private fun bandValues(definition: PressureSensorDefinition, state: PressureSensorsUiState): List<WriteBandValue> {
-    // What the write takes, by name.
+    // What the write takes, by name: each as the file will hold it, to at least as many decimals as were typed, and
+    // to more where the file's value and the new one would read alike.
     val changes = state.changes.mapNotNull { key ->
         val field = definition.fields(key.position).firstOrNull { it.key == key } ?: return@mapNotNull null
+        val stored = definition.stored(key, state.values) ?: return@mapNotNull null
+        fun text(value: Double, decimals: Int) =
+            sensorFieldText(value, key.constant, definition.interfaceType, decimals)
+        val typed = state.typed[key].orEmpty().replace(',', '.').substringAfterLast('.', "")
+            .takeWhile(Char::isDigit).length.coerceAtMost(MAX_DECIMALS)
+        val decimals = (typed..MAX_DECIMALS).firstOrNull { text(field.value, it) != text(stored, it) } ?: typed
+        val after = text(stored, decimals)
         WriteBandValue(
             label = "${key.position.title} ${key.constant.label.lowercase()}",
-            before = sensorFieldText(field.value, key.constant, definition.interfaceType),
-            after = state.typed[key] ?: return@mapNotNull null,
+            // Alike still where only the second of a doubled constant changes.
+            before = text(field.value, decimals).takeIf { it != after },
+            after = after,
             unit = unit(key.constant, definition.interfaceType),
         )
     }

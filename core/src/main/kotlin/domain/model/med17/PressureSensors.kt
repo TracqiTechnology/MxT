@@ -102,6 +102,10 @@ data class PressureSensorDefinition internal constructor(
         return PressureSensorReading(top, limit(position))
     }
 
+    /** The value the file would hold for [key] with [typed] written, or null when it cannot be stored. */
+    fun stored(key: PressureSensorKey, typed: Map<PressureSensorKey, Double>): Double? =
+        fields(key.position).firstOrNull { it.key == key }?.let { held(it, typed) }
+
     /** Why [typed] cannot be written, or null. Nothing is clamped. */
     fun refusal(typed: Map<PressureSensorKey, Double>): String? {
         for (position in PressureSensorPosition.entries) {
