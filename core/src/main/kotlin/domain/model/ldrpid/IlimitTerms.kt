@@ -72,10 +72,10 @@ data class IlimitMaps(
      * On MED17 definitions where `KFLDIOPU` and `KFLDIWL` offset each other in warm running, this is paired with
      * `KFLDIOPU` and applied only when logged coolant is warm.
      */
-    val kfldiwlWarmValue: Double = kfldiwl?.let { warmCell(it) } ?: 0.0
+    val kfldiwlWarmValue: Double = IlimitWarmUpTerms.kfldiwlWarmValue(kfldiwl) ?: 0.0
 
     /** Highest start-temperature breakpoint on `KFLDIWL`'s Y axis (°C). */
-    val kfldiwlWarmThresholdC: Double = kfldiwl?.yAxis?.maxOrNull() ?: WARM_COOLANT_MIN_C
+    val kfldiwlWarmThresholdC: Double = IlimitWarmUpTerms.kfldiwlWarmThresholdC(kfldiwl, WARM_COOLANT_MIN_C)
 
     /**
      * Whether `KFLDIOPU` alone (without `KFLDIWL`) may be subtracted.
@@ -116,7 +116,7 @@ data class IlimitMaps(
     val warnings: List<String> = warnings(hasBaseBoost = false)
 
     fun isWarmCoolant(coolantC: Double): Boolean =
-        coolantC.isFinite() && (coolantC >= WARM_COOLANT_MIN_C || coolantC >= kfldiwlWarmThresholdC)
+        IlimitWarmUpTerms.isWarmCoolant(coolantC, kfldiwl, WARM_COOLANT_MIN_C)
 
     fun lookupKfldiopu(baroPhysicalHpa: Double, rpm: Double): Double {
         val map = kfldiopu ?: return 0.0
@@ -140,7 +140,7 @@ data class IlimitMaps(
     }
 
     companion object {
-        const val WARM_COOLANT_MIN_C = 70.0
+        const val WARM_COOLANT_MIN_C = IlimitWarmUpTerms.WARM_COOLANT_MIN_C
         private const val SEA_LEVEL_ZERO_TOLERANCE = 0.5
 
         val EMPTY = IlimitMaps()
@@ -208,13 +208,6 @@ data class IlimitMaps(
             if (unit.contains("hpa") || unit.contains("mbar") || unit.contains("mv") || unit == "v") return false
             val max = axisValues.maxOrNull() ?: return false
             return max in 2500.0..10000.0 && (axisValues.minOrNull() ?: 0.0) >= 400.0
-        }
-
-        private fun warmCell(kfldiwl: Map3d): Double {
-            if (kfldiwl.xAxis.isEmpty() || kfldiwl.yAxis.isEmpty() || kfldiwl.zAxis.isEmpty()) return 0.0
-            val xMaxIdx = kfldiwl.xAxis.indices.maxByOrNull { kfldiwl.xAxis[it] } ?: return 0.0
-            val yMaxIdx = kfldiwl.yAxis.indices.maxByOrNull { kfldiwl.yAxis[it] } ?: return 0.0
-            return kfldiwl.zAxis.getOrNull(yMaxIdx)?.getOrNull(xMaxIdx)?.takeIf { it.isFinite() } ?: 0.0
         }
 
         private fun isSeaLevelNearZero(kfldiopu: Map3d): Boolean {
@@ -389,20 +382,18 @@ object IlimitTerms {
             maps.lookupLdiata(row.tansC)
         } else 0.0
 
-        var missingWarmCoolant = false
-        val iopuPlusIwl = when {
-            maps.kfldiopu != null && maps.kfldiwl != null -> {
-                if (maps.isWarmCoolant(row.coolantC) && row.baroPhysicalHpa.isFinite() && row.rpm.isFinite()) {
-                    maps.lookupKfldiopu(row.baroPhysicalHpa, row.rpm) + maps.kfldiwlWarmValue
-                } else {
-                    missingWarmCoolant = true
-                    0.0
-                }
-            }
-            maps.kfldiopuStandaloneAllowed && row.baroPhysicalHpa.isFinite() && row.rpm.isFinite() ->
-                maps.lookupKfldiopu(row.baroPhysicalHpa, row.rpm)
-            else -> 0.0
-        }
+        val altitudeWarmUp = IlimitWarmUpTerms.altitudeWarmUp(
+            kfldiopu = maps.kfldiopu,
+            kfldiwl = maps.kfldiwl,
+            rpm = row.rpm,
+            baroPhysicalHpa = row.baroPhysicalHpa,
+            coolantC = row.coolantC,
+            kfldiopuStandaloneAllowed = maps.kfldiopuStandaloneAllowed,
+            minWarmC = IlimitMaps.WARM_COOLANT_MIN_C,
+            lookupKfldiopu = { baro, r -> maps.lookupKfldiopu(baro, r) },
+        )
+        val missingWarmCoolant = altitudeWarmUp.missingWarmCoolant
+        val iopuPlusIwl = altitudeWarmUp.offsetPct
 
         var missingBatteryVoltage = false
         val ibs = if (maps.kfldibs != null) {

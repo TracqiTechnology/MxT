@@ -10,6 +10,7 @@ import domain.math.map.Map3d
 import domain.model.calibration.MapSlotResolver
 import domain.model.kfzw.CamTiming
 import domain.model.ldrpid.BoostRunMaps
+import domain.model.ldrpid.IlimitWarmUpTerms
 import domain.model.me7.Hack5120Mode
 import domain.model.me7.Me7ProtectionMaps
 import domain.model.platform.CalibrationPlatform
@@ -30,7 +31,6 @@ import kotlinx.serialization.json.Json
 import java.io.File
 import java.io.FileInputStream
 import kotlin.math.abs
-import kotlin.math.min
 
 /**
  * Immutable snapshot of every calibration map relevant to closed-loop ECU simulation,
@@ -313,26 +313,26 @@ data class EcuCalibrationSnapshot(
      */
     fun imxAltitudeWarmUpAt(
         rpm: Double, baroMbar: Double, coolantC: Double, kfldiopuStandaloneAllowed: Boolean
-    ): Double {
-        if (kfldiwl == null) {
-            return if (kfldiopuStandaloneAllowed) imxAltitudeOffsetAt(rpm, baroMbar) else SimulatorDefaults.KFLDIOPU_PCT
-        }
-        if (kfldiopu == null || !isWarmCoolant(coolantC)) return SimulatorDefaults.KFLDIWL_PCT
-        return imxAltitudeOffsetAt(rpm, baroMbar) + kfldiwlWarmValue
-    }
+    ): Double = IlimitWarmUpTerms.altitudeWarmUp(
+        kfldiopu = kfldiopu,
+        kfldiwl = kfldiwl,
+        rpm = rpm,
+        baroPhysicalHpa = baroMbar,
+        coolantC = coolantC,
+        kfldiopuStandaloneAllowed = kfldiopuStandaloneAllowed,
+        minWarmC = SimulatorDefaults.WARM_COOLANT_MIN_C,
+        missingAltitudeDefault = SimulatorDefaults.KFLDIOPU_PCT,
+        missingWarmUpDefault = SimulatorDefaults.KFLDIWL_PCT,
+        lookupKfldiopu = { baro, r -> kfldiopu?.let { lookupByRpmAndSecondary(it, r, baro) } },
+    ).offsetPct
 
     /** Warm from 70 °C, or from KFLDIWL's highest start temperature (its y axis) where that is lower. */
     fun isWarmCoolant(coolantC: Double): Boolean =
-        coolantC >= min(SimulatorDefaults.WARM_COOLANT_MIN_C, kfldiwl?.yAxis?.maxOrNull() ?: SimulatorDefaults.WARM_COOLANT_MIN_C)
+        IlimitWarmUpTerms.isWarmCoolant(coolantC, kfldiwl, SimulatorDefaults.WARM_COOLANT_MIN_C)
 
     /** KFLDIWL where air mass since start (x) and start temperature (y) are both highest. */
     val kfldiwlWarmValue: Double
-        get() {
-            val map = kfldiwl ?: return SimulatorDefaults.KFLDIWL_PCT
-            val mostAir = map.xAxis.indices.maxByOrNull { map.xAxis[it] } ?: return SimulatorDefaults.KFLDIWL_PCT
-            val hottest = map.yAxis.indices.maxByOrNull { map.yAxis[it] } ?: return SimulatorDefaults.KFLDIWL_PCT
-            return map.zAxis[hottest][mostAir].takeIf { it.isFinite() } ?: SimulatorDefaults.KFLDIWL_PCT
-        }
+        get() = IlimitWarmUpTerms.kfldiwlWarmValue(kfldiwl) ?: SimulatorDefaults.KFLDIWL_PCT
 
     /** LDDIMXN: how far (%) the I-term may go above its steady-state need. */
     fun imxUpperMarginAt(rpm: Double): Double =
