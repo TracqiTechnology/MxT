@@ -27,6 +27,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import ui.components.writeQuestion
@@ -169,10 +170,23 @@ class KfvpdksdViewModel(
     val uiState: StateFlow<KfvpdksdUiState> = _uiState.asStateFlow()
 
     init {
+        if (sessionState.manualPspvdkugText.isEmpty()) {
+            sessionState.manualPspvdkugText = session.settings.loadManualPspvdkug()
+        }
         rebuildState()
         viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
             session.calibration.state.collect {
                 rebuildState()
+            }
+        }
+        viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
+            session.settings.profileVersion.drop(1).collect {
+                val saved = session.settings.loadManualPspvdkug()
+                if (saved != sessionState.manualPspvdkugText) {
+                    sessionState.manualPspvdkugText = saved
+                    dropEdits()
+                    rebuildState()
+                }
             }
         }
         viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
@@ -210,6 +224,7 @@ class KfvpdksdViewModel(
 
     fun updateManualPspvdkug(text: String) {
         sessionState.manualPspvdkugText = text
+        session.settings.saveManualPspvdkug(text)
         dropEdits()
         rebuildState()
     }

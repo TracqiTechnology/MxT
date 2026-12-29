@@ -453,6 +453,62 @@ class ProjectStore(val root: File) {
         writeAtomic(file, json.encodeToString(ConfigurationProfile.serializer(), profile))
     }
 
+    /**
+     * Persists [profile] under `<root>/profiles/` and updates [carId] in one operation: stages both `.tmp`
+     * files (and a backup when replacing an existing profile) before moving either into place, and restores
+     * the profile file if moving `car.json` fails. A backup that cannot be put back stays, and the failure names it.
+     */
+    fun saveUserProfileAndUpdateCar(
+        profile: ConfigurationProfile,
+        carId: String,
+        mutate: (Car) -> Car,
+    ): Car = locked {
+        val name = profile.name.trim()
+        require(name.isNotEmpty()) { "A profile needs a name" }
+        val current = requireCar(carId)
+        val updated = mutate(current).withHardwareInSettings()
+        val profileFile = File(profilesDir, userProfileFileName(name))
+        val carFile = File(carDir(carId), CAR_FILE)
+        val profileText = json.encodeToString(ConfigurationProfile.serializer(), profile)
+        val carText = json.encodeToString(Car.serializer(), updated)
+        val profileTmp = File(profileFile.absoluteFile.parentFile, profileFile.name + ".tmp")
+        val carTmp = File(carFile.absoluteFile.parentFile, carFile.name + ".tmp")
+        var profileBackup: File? = null
+        var profileMoved = false
+        try {
+            Files.createDirectories(profileFile.absoluteFile.parentFile.toPath())
+            Files.createDirectories(carFile.absoluteFile.parentFile.toPath())
+            profileTmp.writeText(profileText, Charsets.UTF_8)
+            carTmp.writeText(carText, Charsets.UTF_8)
+            if (profileFile.isFile) {
+                val backup = File(profileFile.absoluteFile.parentFile, profileFile.name + ".bak")
+                Files.copy(profileFile.toPath(), backup.toPath(), StandardCopyOption.REPLACE_EXISTING)
+                profileBackup = backup
+            }
+            moveOver(profileTmp, profileFile)
+            profileMoved = true
+            moveOver(carTmp, carFile)
+            profileBackup?.delete()
+            published.value = published.value.map { if (it.id == carId) updated else it }
+            updated
+        } catch (e: Exception) {
+            val backup = profileBackup
+            val restored = !profileMoved || runCatching {
+                if (backup != null && backup.isFile) {
+                    runCatching { moveOver(backup, profileFile) }
+                        .getOrElse { defaultAtomicMove(backup.toPath(), profileFile.toPath()) }
+                } else {
+                    profileFile.delete()
+                }
+            }.isSuccess
+            profileTmp.delete()
+            carTmp.delete()
+            if (restored) backup?.delete()
+            else if (backup != null) throw IOException("${e.message}; the earlier profile is kept as '${backup.name}'", e)
+            throw e
+        }
+    }
+
     /** Loads all readable persisted user profiles from `<root>/profiles/`, skipping malformed files. */
     fun loadUserProfiles(): List<ConfigurationProfile> = locked {
         profilesDir.listFiles { f -> f.isFile && f.name.endsWith(PROFILE_FILE_SUFFIX) }.orEmpty()

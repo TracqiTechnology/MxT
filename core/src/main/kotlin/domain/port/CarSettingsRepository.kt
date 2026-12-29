@@ -60,6 +60,7 @@ data class PlsolSettings(
     val intakeAirTemperature: Double = 20.0,
     val kfurl: Double = 0.1037,
     val pbrints: Double = DEFAULT_PBRINTS_HPA,
+    val typedPbrints: Double? = null,
     val displacement: Double = 2.7,
     val rpm: Int = 6000
 ) {
@@ -182,6 +183,9 @@ interface CarSettingsRepository {
 
     fun loadPlsolSettings(): PlsolSettings
     fun savePlsolSettings(settings: PlsolSettings)
+
+    fun loadManualPspvdkug(): String = ""
+    fun saveManualPspvdkug(value: String) {}
 
     fun loadPrimaryFuelingSettings(): PrimaryFuelingSettings
     fun savePrimaryFuelingSettings(settings: PrimaryFuelingSettings)

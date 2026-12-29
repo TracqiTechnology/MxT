@@ -135,8 +135,9 @@ internal object AgentMe7Calibrators {
 
     private fun me7Mlhfm(engine: MxTAgentEngine, args: JsonObject, apply: Boolean, dryRun: Boolean): JsonObject {
         val mode = args.str("mode")?.lowercase(Locale.ROOT) ?: "closed"
-        val mlhfmPair = engine.findMap(args.str("map_name") ?: "MLHFM")
-            ?: throw IllegalArgumentException("MLHFM map not found in loaded definitions")
+        val mapName = args.str("map_name") ?: "MLHFM"
+        val mlhfmPair = engine.findMap(mapName)
+            ?: throw engine.mapNotFound(mapName)
         val xdfAlreadyNetAirflow = mlhfmPair.first.zAxis.isSigned ||
             engine.binWriteGateway.decodeRaw(mlhfmPair.first.zAxis, 0L).let { it.isFinite() && it < -1.0 }
         val mlofsVal = args.dbl("mlofs_kgh")
@@ -220,8 +221,9 @@ internal object AgentMe7Calibrators {
     }
 
     private fun me7Kfvpdksd(engine: MxTAgentEngine, args: JsonObject, apply: Boolean, dryRun: Boolean): JsonObject {
-        val pair = engine.findMap(args.str("map_name") ?: "KFVPDKSD")
-            ?: throw IllegalArgumentException("KFVPDKSD map not found")
+        val mapName = args.str("map_name") ?: "KFVPDKSD"
+        val pair = engine.findMap(mapName)
+            ?: throw engine.mapNotFound(mapName)
         val (def, baseMap) = pair
         Kfvpdksd.layoutProblem(def)?.let { return errorObj(it, code = "invalid_layout") }
         val pspvdkug = Kfvpdksd.readPspvdkug(engine.mapList)
@@ -303,10 +305,11 @@ internal object AgentMe7Calibrators {
     }
 
     private fun me7Wdkugdn(engine: MxTAgentEngine, args: JsonObject, apply: Boolean, dryRun: Boolean): JsonObject {
-        val wdkPair = engine.findMap(args.str("map_name") ?: "WDKUGDN")
-            ?: throw IllegalArgumentException("WDKUGDN map not found")
+        val mapName = args.str("map_name") ?: "WDKUGDN"
+        val wdkPair = engine.findMap(mapName)
+            ?: throw engine.mapNotFound(mapName)
         val kfwdkmsnPair = engine.findMap("KFWDKMSN")
-            ?: throw IllegalArgumentException("KFWDKMSN map not found")
+            ?: throw engine.mapNotFound("KFWDKMSN")
         val kfurlPair = engine.findMap("KFURL")
         val kfprgPair = engine.findMap("KFPRG")
         val setup = WdkugdnSetup.resolve(engine.mapList, kfurlPair, kfprgPair)
@@ -365,8 +368,8 @@ internal object AgentMe7Calibrators {
         dryRun: Boolean,
         calculatorName: String = "me7.ldrpid",
     ): JsonObject {
-        val kfldrlPair = engine.findMap("KFLDRL") ?: throw IllegalArgumentException("KFLDRL map not found")
-        val kfldimxPair = engine.findMap("KFLDIMX") ?: throw IllegalArgumentException("KFLDIMX map not found")
+        val kfldrlPair = engine.findMap("KFLDRL") ?: throw engine.mapNotFound("KFLDRL")
+        val kfldimxPair = engine.findMap("KFLDIMX") ?: throw engine.mapNotFound("KFLDIMX")
         val ecuModule = ecu.registry.EcuModules.forPlatform(engine.platform)
         ecuModule.workflow.ldrpidWriteBlockedReason(kfldrlPair.first, kfldimxPair.first)?.let {
             throw IllegalStateException(it)
@@ -476,8 +479,9 @@ internal object AgentMe7Calibrators {
     }
 
     private fun me7Fkkvs(engine: MxTAgentEngine, args: JsonObject, apply: Boolean, dryRun: Boolean): JsonObject {
-        val fkkvsPair = engine.findMap(args.str("map_name") ?: "FKKVS")
-            ?: throw IllegalArgumentException("FKKVS map not found")
+        val mapName = args.str("map_name") ?: "FKKVS"
+        val fkkvsPair = engine.findMap(mapName)
+            ?: throw engine.mapNotFound(mapName)
         require(engine.loadedLogFiles.isNotEmpty()) { "Load ME7 logs before running FKKVS analysis." }
         val samples = FkkvsAnalyzer.loadMe7Files(engine.loadedLogFiles)
         val res = FkkvsAnalyzer.analyze(
@@ -571,7 +575,7 @@ internal object AgentMe7Calibrators {
     private fun me7TorqueMonitor(engine: MxTAgentEngine, apply: Boolean, dryRun: Boolean): JsonObject {
         val module = ecu.registry.EcuModules.forPlatform(engine.platform)
         require(module.workflow.capabilities.hasTorqueMonitor) { "torque_monitor is for ME7 only; this is ${engine.platform}." }
-        val (definition, stored) = requireNotNull(engine.findMap("KFMIOP")) { "KFMIOP map not found" }
+        val (definition, stored) = engine.findMap("KFMIOP") ?: throw engine.mapNotFound("KFMIOP")
         val optimal = engine.findMap("KFZWOP")
         val tables = TorqueMonitor.check(module.physics.normalizeKfmiop(stored, definition), engine.mapList) { engine.binWriteGateway.encodableRange(it.zAxis)?.endInclusive } +
             listOfNotNull(TorqueMonitor.timing(listOfNotNull(optimal?.second, CamTiming.switched(optimal, engine.mapList)?.second), engine.mapList))

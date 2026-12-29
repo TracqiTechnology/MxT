@@ -273,11 +273,18 @@ class StoreCarSettingsRepository(
 
     override fun loadPlsolModelSettings(): PlsolModelSettings = readPlsolModel(currentProfile())
     override fun savePlsolModelSettings(settings: PlsolModelSettings) {
-        mutateSettings { p ->
-            p.copy(plsol = p.plsol.copy(kfurl = settings.kfurl, pbrints = settings.pbrints))
+        val saved = mutateSettings { p ->
+            val keptTyped = p.plsol.typedPbrints?.takeIf { it == settings.pbrints }
+            p.copy(plsol = p.plsol.copy(kfurl = settings.kfurl, pbrints = settings.pbrints, typedPbrints = keptTyped))
         }
         _plsolModelSettings.value = settings
-        _plsolSettings.value = _plsolSettings.value.copy(kfurl = settings.kfurl, pbrints = settings.pbrints)
+        val typed = saved?.let { profileOf(it).plsol.typedPbrints }
+            ?: _plsolSettings.value.typedPbrints?.takeIf { it == settings.pbrints }
+        _plsolSettings.value = _plsolSettings.value.copy(
+            kfurl = settings.kfurl,
+            pbrints = settings.pbrints,
+            typedPbrints = typed,
+        )
     }
 
     override fun loadPlsolSettings(): PlsolSettings {
@@ -286,6 +293,7 @@ class StoreCarSettingsRepository(
     }
 
     override fun savePlsolSettings(settings: PlsolSettings) {
+        val effectiveTyped = settings.typedPbrints?.takeIf { it == settings.pbrints }
         val sharedDisplacement = currentCar()?.family != EcuPlatform.MED17
         val saved = mutateSettings { p ->
             val current = readPlsol(p, sharedDisplacement).displacement
@@ -299,15 +307,23 @@ class StoreCarSettingsRepository(
                     intakeAirTemperature = settings.intakeAirTemperature,
                     kfurl = settings.kfurl,
                     pbrints = settings.pbrints,
+                    typedPbrints = effectiveTyped,
                     displacement = if (changed) requested else p.plsol.displacement,
                     rpm = settings.rpm,
                 )
             )
         }
         val profile = saved?.let(::profileOf)
-        _plsolSettings.value = profile?.let { readPlsol(it, sharedDisplacement) } ?: settings
+        _plsolSettings.value = profile?.let { readPlsol(it, sharedDisplacement) } ?: settings.copy(typedPbrints = effectiveTyped)
         if (profile != null && sharedDisplacement) _primaryFuelingSettings.value = readPrimaryFueling(profile)
         _plsolModelSettings.value = PlsolModelSettings(kfurl = settings.kfurl, pbrints = settings.pbrints)
+    }
+
+    override fun loadManualPspvdkug(): String = currentProfile().kfvpdksd.manualPspvdkug
+    override fun saveManualPspvdkug(value: String) {
+        mutateSettings { p ->
+            p.copy(kfvpdksd = p.kfvpdksd.copy(manualPspvdkug = value))
+        }
     }
 
     override fun loadPrimaryFuelingSettings(): PrimaryFuelingSettings = readPrimaryFueling(currentProfile())
@@ -479,6 +495,7 @@ class StoreCarSettingsRepository(
                 intakeAirTemperature = it.intakeAirTemperature,
                 kfurl = it.kfurl,
                 pbrints = it.pbrints,
+                typedPbrints = it.typedPbrints,
                 displacement = if (sharedDisplacement) readPrimaryFueling(p).displacement else it.displacement,
                 rpm = it.rpm,
             )

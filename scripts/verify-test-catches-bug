@@ -5,7 +5,8 @@ A bug-fix test is only worth having if it fails without the fix. This script
 checks that mechanically, in a throwaway worktree, without touching yours:
 
   1. Diff BASE...HEAD. Split the changed files into test files (src/test/kotlin/)
-     and production files (src/main/).
+     and production files (src/main/ and the bundled definitions under example/ that
+     the branch changed).
   2. Find the test functions the branch added or edited.
   3. Reverse-apply the production diff, keep the tests, run only those tests.
      A changed test runs via `./gradlew replayTest` iff the method, its class, an
@@ -106,9 +107,13 @@ TEST_ROOT = "src/test/kotlin/"
 PRODUCTION_ROOTS = tuple(
     module + "src/main/" for module in ("", "core/", "ecu-me7/", "ecu-med17/", "ecu-med9/", "ecu-motronic/")
 )
-# Only each module's src/main/ is reverse-applied. Reverting build.gradle.kts, scripts/ or
-# .github/ would delete the harness the worktree needs to run (the analog of the
-# iOS original's .xcodeproj exclusion).
+EXAMPLE_ROOT = "example/"
+DEFINITION_SUFFIXES = (".xdf", ".kp", ".a2l", ".csv")
+# Only each module's src/main/ (including src/main/resources/) and the bundled definitions under
+# example/ that a branch changed (#328) are reverse-applied. A log, binary or readme there is a
+# test's input, and so is a definition the branch adds: without it the test fails for a missing
+# file, which proves nothing. Reverting build.gradle.kts, scripts/ or .github/ would delete the
+# harness the worktree needs to run (the analog of the iOS original's .xcodeproj exclusion).
 
 # One annotation, with arguments that may hold strings and one level of nested
 # parentheses: @Test, @Tag("replay"), @DisplayName("a (b)"), @ValueSource(ints = [1, 2]).
@@ -191,8 +196,13 @@ def is_test_file(path: str) -> bool:
     return path.startswith(TEST_ROOT) and path.endswith(".kt")
 
 
+def is_example_definition(path: str) -> bool:
+    folders = path.split("/")[:-1]
+    return path.startswith(EXAMPLE_ROOT) and path.lower().endswith(DEFINITION_SUFFIXES) and "logs" not in folders
+
+
 def is_production(path: str) -> bool:
-    return path.startswith(PRODUCTION_ROOTS)
+    return path.startswith(PRODUCTION_ROOTS) or is_example_definition(path)
 
 
 def added_lines(repo: Path, base: str, head: str, path: str) -> set[int]:
@@ -893,7 +903,8 @@ def main() -> int:
     base = git("merge-base", args.base, head, cwd=repo).strip()
     changed = [p for p in git("diff", "--no-renames", "--name-only", base, head, cwd=repo).splitlines() if p]
 
-    production = [p for p in changed if is_production(p)]
+    added = set(git("diff", "--no-renames", "--name-only", "--diff-filter=A", base, head, cwd=repo).splitlines())
+    production = [p for p in changed if is_production(p) and not (is_example_definition(p) and p in added)]
     test_files = [p for p in changed if is_test_file(p)
                   and git("cat-file", "-t", f"{head}:{p}", cwd=repo, check=False).strip() == "blob"]
     index = build_class_index(test_sources_at(repo, head))

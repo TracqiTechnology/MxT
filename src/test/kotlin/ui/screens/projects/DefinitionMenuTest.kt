@@ -337,33 +337,23 @@ class DefinitionMenuTest {
     fun `a disk that fills at the car's write leaves the active profile`() =
         runDesktopComposeUiTest(width = 1100, height = 180) {
             TestCarFixture.unconfined().use { fixture ->
-                fixture.open(Definitions(fixture.root))
+                val car = showCarOnStage1(fixture)
                 // Once the car cannot be written, nothing else can be either.
+                val defaultMover = data.project.ProjectStore.atomicMover
                 var full = false
-                var filling = false
-                val workspace = object : ProjectWorkspaceRepository by fixture.workspace {
-                    override fun addUserProfile(profile: ConfigurationProfile) {
-                        if (full) throw IOException("No space left on device")
-                        fixture.workspace.addUserProfile(profile)
-                    }
-
-                    override fun applyProfileToCar(profile: ConfigurationProfile): String? {
-                        if (filling) {
+                try {
+                    data.project.ProjectStore.atomicMover = { source, target ->
+                        if (full || target.fileName.toString() == "car.json") {
                             full = true
                             throw IOException("No space left on device")
                         }
-                        return fixture.workspace.applyProfileToCar(profile)
+                        defaultMover(source, target)
                     }
-                }
-                val feedback = DefinitionMenuFeedback()
-                val menu = DefinitionMenuActions(workspace, feedback)
-                showBar(fixture, feedback)
-                runOnIdle { menu.loadProfile(profileFile(fixture.root, "Stage 1", airDensity = 1.11)) }
-                val car = MenuCar(fixture, menu, fixture.workspace.state.value.binFile)
-
-                filling = true
-                assertReason("draft-bar-reason", "Failed to load profile: No space left on device") {
-                    menu.loadProfile(profileFile(fixture.root, "Stage 1", airDensity = 1.33))
+                    assertReason("draft-bar-reason", "Failed to load profile: No space left on device") {
+                        car.menu.loadProfile(profileFile(fixture.root, "Stage 1", airDensity = 1.33))
+                    }
+                } finally {
+                    data.project.ProjectStore.atomicMover = defaultMover
                 }
 
                 car.assertCarAsItWas()

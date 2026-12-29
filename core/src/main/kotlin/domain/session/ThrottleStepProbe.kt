@@ -34,7 +34,12 @@ internal fun throttleHandoffProbe() = StepProbe(
         if (steady != null && (Kfvpdksd.layoutProblem(steady.first) != null ||
                 steady.second.xAxis.isEmpty() || steady.second.yAxis.isEmpty())
         ) return@prepare null
-        val pspvdkug = Kfvpdksd.readPspvdkug(inputs.tables)
+        val definitionPspvdkug = Kfvpdksd.readPspvdkug(inputs.tables)
+        val pspvdkug = if (definitionPspvdkug is Kfvpdksd.Companion.Pspvdkug.Missing) {
+            Kfvpdksd.parseManualPspvdkug(inputs.session.settings.loadManualPspvdkug())
+        } else {
+            definitionPspvdkug
+        }
         if (pspvdkug is Kfvpdksd.Companion.Pspvdkug.Unreadable) return@prepare null
         val logs = inputs.logs("kfvpdksd")
         if (logs.pending || logs.logs.isEmpty()) return@prepare null
