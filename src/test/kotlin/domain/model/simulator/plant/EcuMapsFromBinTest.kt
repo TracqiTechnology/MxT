@@ -146,6 +146,26 @@ class EcuMapsFromBinTest {
     }
 
     @Test
+    fun `MED17 reads KFURL at the logged cam angle too`() {
+        val calibration = EcuCalibrationSnapshot(
+            label = "MED17 cam rows", platform = EcuPlatform.MED17,
+            kfurl = Map3d(arrayOf(0.0, 22.0), rpms, Array(rpms.size) { arrayOf(0.100, 0.120) })
+        )
+        val grid = plant.airflow.rpmGrid
+        val switched = plant.copy(
+            airflow = plant.airflow.copy(
+                veScaleByRpm = DoubleArray(grid.size) { 1.0 }, med17FupsrlsByRpm = null,
+                camAngleByRpm = DoubleArray(grid.size) { 22.0 }
+            )
+        )
+        val kfurl = EcuModules.forPlatform(EcuPlatform.MED17).simulator.computeTargetPressures(
+            5000.0, 150.0, 1800.0, 1013.0, 25.0, 90.0, calibration, calibration.toMe7CalibrationSet(), switched, pull
+        ).ecuKfurl
+
+        assertEquals(0.120, assertNotNull(kfurl), 1e-9)
+    }
+
+    @Test
     fun `the engine model is fitted and run at the same cam row as the ECU`() {
         // Cam at 22 degrees: KFPRG 300 mbar and KFURL 0.1, so the ECU's load is (ps - 300) x 0.1; 170 % at 2000 mbar.
         fun rows(atRest: Double, switched: Double) =

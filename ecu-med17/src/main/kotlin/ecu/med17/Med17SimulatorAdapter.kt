@@ -200,7 +200,8 @@ object Med17SimulatorAdapter : EcuSimulatorAdapter, SimulatedEcu {
         val med17Fups = plant.airflow.med17FupsrlsAt(rpm)
         val med17Pbrints = plant.airflow.med17PbrintsAt(rpm) ?: 0.0
         val veScale = interpolateGrid(plant.airflow.rpmGrid, plant.airflow.veScaleByRpm, rpm).coerceIn(0.50, 1.85)
-        val ecuKfurl = me7Cal.kfurlAt(rpm) * veScale
+        val camDeg = plant.airflow.camAngleAt(rpm)
+        val ecuKfurl = me7Cal.kfurlAt(rpm, camDeg) * veScale
 
         var plsol = if (med17Fups != null) {
             val ds1Direct = if (conditions.targetLoadOverridePct == null) calibration.ds1BoostTargetAt(rpm) else null
@@ -214,7 +215,7 @@ object Med17SimulatorAdapter : EcuSimulatorAdapter, SimulatedEcu {
                 tmot = cltC,
                 kfurl = ecuKfurl,
                 rlsol = rlsol,
-                kfprg = me7Cal.kfprgAt(rpm),
+                kfprg = me7Cal.kfprgAt(rpm, camDeg),
                 fpbrkds = me7Cal.kfpbrkAt(rlsol.coerceIn(0.0, 480.0), rpm)
             ).coerceIn(baroMbar, 5500.0)
         }
@@ -252,7 +253,7 @@ object Med17SimulatorAdapter : EcuSimulatorAdapter, SimulatedEcu {
                 tmot = cltC,
                 kfurl = ecuKfurl,
                 plsol = actualPressureMbar.coerceAtLeast(100.0),
-                kfprg = me7Cal.kfprgAt(rpm),
+                kfprg = me7Cal.kfprgAt(rpm, plant.airflow.camAngleAt(rpm)),
                 fpbrkds = me7Cal.kfpbrkAt(trueLoadPct.coerceIn(0.0, 480.0), rpm)
             ).coerceIn(5.0, 500.0)
         }
