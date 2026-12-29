@@ -4,6 +4,8 @@ import domain.model.CalibrationDefaults
 import domain.model.platform.CalibrationPlatform
 import domain.model.platform.CalibrationPlatformService
 import data.parser.xdf.TableDefinition
+import domain.model.simulator.coverage.SimulatorInput
+import domain.model.simulator.coverage.SourcedMapCatalog
 import data.project.MapAssignment
 import domain.math.map.Map3d
 import domain.model.calibration.MapSlotResolver
@@ -19,7 +21,7 @@ import java.util.Locale
 /**
  * Authoritative map catalog & snapshot resolver for Bosch ME7.x.
  */
-object Me7MapCatalog : EcuMapCatalog {
+object Me7MapCatalog : EcuMapCatalog, SourcedMapCatalog {
 
     override val setupSlots: List<MapSlot> = listOf(
         MapSlot("KRKTE", CalibrationMapSlot.KRKTE),
@@ -48,7 +50,16 @@ object Me7MapCatalog : EcuMapCatalog {
         "KFVPDKSD", "WDKUGDN", "KFLDRL", "KFLDIMX", "KFPBRK", "KFURL", "KFPRG", "LDRXN"
     )
 
-    override fun resolveSnapshotExtras(ctx: SnapshotResolutionContext): PlatformSnapshotMaps {
+    override fun resolveSnapshotExtras(ctx: SnapshotResolutionContext): PlatformSnapshotMaps = resolveWithSources(ctx).first
+
+    override fun resolveWithSources(
+        ctx: SnapshotResolutionContext
+    ): Pair<PlatformSnapshotMaps, Map<SimulatorInput, Pair<TableDefinition, Map3d>>> {
+        val sources = mutableMapOf<SimulatorInput, Pair<TableDefinition, Map3d>>()
+        fun note(input: SimulatorInput, pair: Pair<TableDefinition, Map3d>?) {
+            if (pair != null) sources[input] = pair
+        }
+
         fun resolvePid1d(spec: Me7ProtectionMaps.Me7MapSpec, key: String): Map3d? {
             val pair = ctx.byProfilePair(key)
                 ?: Me7ProtectionMaps.resolve(ctx.mapList, spec, hack5120 = ctx.effectiveHack5120)
@@ -56,6 +67,14 @@ object Me7MapCatalog : EcuMapCatalog {
                 ?: ctx.nameAnyPair(key)
                 ?: return null
             val (def, m) = pair
+            note(
+                when (spec) {
+                    Me7ProtectionMaps.Me7MapSpec.LDRQ0DY -> SimulatorInput.KFLDRQ0
+                    Me7ProtectionMaps.Me7MapSpec.LDRQ1DY -> SimulatorInput.KFLDRQ1
+                    else -> SimulatorInput.LDRQ1ST
+                },
+                pair
+            )
             if (!ctx.effectiveHack5120) return m
             val zSlope = Hack5120Mode.linearSlope(def.zAxis)
             return if (zSlope != null && zSlope > 0.035) ctx.scaleZ(m, 0.5) else m
@@ -115,6 +134,10 @@ object Me7MapCatalog : EcuMapCatalog {
             ?: Me7ProtectionMaps.resolve(ctx.mapList, Me7ProtectionMaps.Me7MapSpec.KFLDRQ2, hack5120 = ctx.effectiveHack5120)
             ?: ctx.name2dPair("KFLDRQ2")
         val kfldrq2 = kfldrq2Pair?.let { (def, map) -> normalizePid2dMap(def, map, ctx.effectiveHack5120).map }
+        note(SimulatorInput.KFURL, kfurlPair)
+        note(SimulatorInput.KFPRG, kfprgPair)
+        note(SimulatorInput.KFLDIMX, kfldimxPair)
+        note(SimulatorInput.KFLDRQ2, kfldrq2Pair)
         val lamfa = Me7ProtectionMaps.resolve(
             ctx.mapList,
             Me7ProtectionMaps.Me7MapSpec.LAMFA,
@@ -126,6 +149,8 @@ object Me7MapCatalog : EcuMapCatalog {
         val ldrq0dy = resolvePid1d(Me7ProtectionMaps.Me7MapSpec.LDRQ0DY, "LDRQ0DY")
         val ldrq1dy = resolvePid1d(Me7ProtectionMaps.Me7MapSpec.LDRQ1DY, "LDRQ1DY")
         val ldrq1st = resolvePid1d(Me7ProtectionMaps.Me7MapSpec.LDRQ1ST, "LDRQ1ST")
+        note(SimulatorInput.KFLDRQ0, kfldrq0Pair)
+        note(SimulatorInput.KFLDRQ1, kfldrq1Pair)
         val ldrq0s = run {
             val resolved0s = Me7ProtectionMaps.resolve(
                 ctx.mapList,
@@ -133,6 +158,7 @@ object Me7MapCatalog : EcuMapCatalog {
                 hack5120 = ctx.effectiveHack5120
             ) ?: ctx.symbolPair("LDRQ0S", requireScalar = true)
                 ?: ctx.nameAnyPair("LDRQ0S")
+            note(SimulatorInput.LDRQ0S, resolved0s)
             val raw0s = resolved0s?.second
                 ?.zAxis?.firstOrNull()?.firstOrNull()?.takeIf { it.isFinite() && it >= 0.0 }
             val zSlope = resolved0s?.first?.let { Hack5120Mode.linearSlope(it.zAxis) }
@@ -143,15 +169,19 @@ object Me7MapCatalog : EcuMapCatalog {
         val kfldrl = ctx.bySlot(CalibrationMapSlot.KFLDRL)?.second
             ?: ctx.byProfilePair("KFLDRL")?.takeIf { isPhysicallyValidKfldrl(it, ctx.mapList) }?.second
             ?: resolveKfldrl(ctx.mapList)?.second
-        val kfzw = ctx.bySlot(CalibrationMapSlot.KFZW)?.second
-            ?: ctx.byProfilePair("KFZW")?.takeIf { isPhysicallyValidKfzw(it, ctx.mapList) }?.second
-            ?: resolveKfzw(ctx.mapList)?.second
-        val krkte = ctx.bySlot(CalibrationMapSlot.KRKTE)?.let { ctx.scalar(it.second) }
-            ?: ctx.byProfilePair("KRKTE")?.takeIf(::isValidKrkte)?.let { ctx.scalar(it.second) }
-            ?: ctx.byProfilePair("KRKATE")?.takeIf(::isValidKrkte)?.let { ctx.scalar(it.second) }
-            ?: resolveKrkte(ctx.mapList)?.let { ctx.scalar(it.second) }
+        val kfzwPair = ctx.bySlot(CalibrationMapSlot.KFZW)
+            ?: ctx.byProfilePair("KFZW")?.takeIf { isPhysicallyValidKfzw(it, ctx.mapList) }
+            ?: resolveKfzw(ctx.mapList)
+        val kfzw = kfzwPair?.second
+        note(SimulatorInput.KFZW, kfzwPair)
+        val krktePair = ctx.bySlot(CalibrationMapSlot.KRKTE)?.takeIf { ctx.scalar(it.second) != null }
+            ?: ctx.byProfilePair("KRKTE")?.takeIf(::isValidKrkte)?.takeIf { ctx.scalar(it.second) != null }
+            ?: ctx.byProfilePair("KRKATE")?.takeIf(::isValidKrkte)?.takeIf { ctx.scalar(it.second) != null }
+            ?: resolveKrkte(ctx.mapList)
+        val krkte = krktePair?.let { ctx.scalar(it.second) }
+        note(SimulatorInput.KRKTE, krktePair)
 
-        return PlatformSnapshotMaps(
+        val extras = PlatformSnapshotMaps(
             kfldhbn = kfldhbn,
             kfurl = kfurl,
             kfprg = kfprg,
@@ -178,6 +208,7 @@ object Me7MapCatalog : EcuMapCatalog {
             kfldrlAuthoritative = true,
             krkteAuthoritative = true
         )
+        return extras to sources
     }
 
     private fun scaleMapZ(m: Map3d, factor: Double): Map3d = Map3d(

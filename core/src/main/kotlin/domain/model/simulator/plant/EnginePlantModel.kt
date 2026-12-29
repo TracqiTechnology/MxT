@@ -1,5 +1,6 @@
 package domain.model.simulator.plant
 
+import domain.model.simulator.coverage.SimulatorDefaults
 import data.model.EcuPlatform
 import domain.model.mlhfm.MlhfmCurve
 import domain.model.pfi.PfiShareCalculator
@@ -71,6 +72,13 @@ data class TurboPlantModel(
         baroMbar + dynamics.next(absMbar - baroMbar, rpm, wgdcPct, baroMbar, iatC, dtSec, flowShare)
 }
 
+/** The speed of the evenly spaced [grid] nearest [rpm], or null more than half a step past its ends. */
+internal fun gridIndexOf(grid: DoubleArray, rpm: Double): Int? {
+    val nearest = grid.indices.minByOrNull { abs(grid[it] - rpm) } ?: return null
+    val halfStep = if (grid.size > 1) (grid[1] - grid[0]) / 2.0 else 0.0
+    return nearest.takeIf { abs(grid[it] - rpm) <= halfStep }
+}
+
 /**
  * Identified physical engine volumetric efficiency and MAF airflow plant.
  */
@@ -88,8 +96,26 @@ data class AirflowPlantModel(
     /** MED17 native logged `pbrints_w` (hPa) residual-gas pressure by RPM, when present in DS1 logs. */
     val med17PbrintsByRpm: DoubleArray? = null,
     /** Pressure after the wide open throttle over the pressure before it. */
-    val openThrottlePressureRatio: Double = DEFAULT_OPEN_THROTTLE_PRESSURE_RATIO
+    val openThrottlePressureRatio: Double = DEFAULT_OPEN_THROTTLE_PRESSURE_RATIO,
+    /** What the logs show at full throttle by rpm: null where no row carries it. */
+    val camAngleByRpm: DoubleArray? = null,
+    val camFactorByRpm: DoubleArray? = null,
+    /** Share of the rows near each grid speed under the knock fallback; null where no row is. */
+    val knockFallbackByRpm: DoubleArray? = null
 ) {
+    /** The intake cam angle (°KW) the logs show at [rpm], or null. */
+    fun camAngleAt(rpm: Double): Double? = camAngleByRpm?.let { interpolateGrid(rpmGrid, it, rpm) }
+
+    /** The cam factor (fnwue) the logs show at [rpm], or null. */
+    fun camFactorAt(rpm: Double): Double? = camFactorByRpm?.let { interpolateGrid(rpmGrid, it, rpm) }
+
+    /** True where the logs show the knock fallback at [rpm]. */
+    fun knockFallbackAt(rpm: Double): Boolean {
+        val shares = knockFallbackByRpm ?: return false
+        // The speed's own share, not one interpolated from a neighbour's: the bit is on or off.
+        return gridIndexOf(rpmGrid, rpm)?.let { shares[it] >= 0.5 } == true
+    }
+
     /**
      * The pressure before the throttle at which the engine would draw what it draws now: [absPressureMbar], until that
      * would fill it past the requested manifold pressure and the ECU closes the plate to hold [requestedMbar].
@@ -124,8 +150,9 @@ data class AirflowPlantModel(
             return (nominalRl * ve).coerceIn(5.0, 500.0)
         }
         val me7Cal = baseCal.toMe7CalibrationSet()
-        val kfurl = me7Cal.kfurlAt(rpm)
-        val kfprg = me7Cal.kfprgAt(rpm)
+        val camDeg = camAngleAt(rpm)
+        val kfurl = me7Cal.kfurlAt(rpm, camDeg)
+        val kfprg = me7Cal.kfprgAt(rpm, camDeg)
         val initialRl = Rlsol.rlsol(
             pu = baroMbar,
             ps = pSafe,
@@ -298,8 +325,8 @@ data class FuelingPlantModel(
 
         // 3b) Single-injection ME7 FKKVS (RPM × injection-time ms) and KFKHFM (RPM × load %) multiplicative fueling maps
         if (!hasMed17Dual) {
-            val tiBaseMs = teBaseMs?.let { it + (tvubBase ?: 0.7) }
-            val tiCandMs = teCandMs?.let { it + (tvubCand ?: tvubBase ?: 0.7) }
+            val tiBaseMs = teBaseMs?.let { it + (tvubBase ?: SimulatorDefaults.TVUB_MS) }
+            val tiCandMs = teCandMs?.let { it + (tvubCand ?: tvubBase ?: SimulatorDefaults.TVUB_MS) }
             val fkkvsBase = tiBaseMs?.let { base.fkkvsAt(rpm, it) }
             val fkkvsCand = tiCandMs?.let { candidate.fkkvsAt(rpm, it) }
             if (fkkvsBase != null && fkkvsCand != null && fkkvsBase > 0.1 && fkkvsCand > 0.1) {

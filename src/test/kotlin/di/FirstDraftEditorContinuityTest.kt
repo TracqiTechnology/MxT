@@ -190,14 +190,17 @@ class FirstDraftEditorContinuityTest {
     }
 
     @Test
-    fun `Alpha N has the same WDKUGDN edit after KRKTE writes`() = compare {
+    fun `Alpha N has the same WDKUGDN proposal after the first draft write`() = compare {
         assignStockVeMaps()
         selectNamedMap(CalibrationMapSlot.WDKUGDN, "WDKUGDN")
         selectNamedMap(CalibrationMapSlot.KFWDKMSN, "KFWDKMSN")
         val vm = viewModel<WdkugdnViewModel>()
-        val edit = changed(assertNotNull(vm.uiState.value.outputMap))
-        vm.editWdkugdn(edit)
-        observe(edit) { vm.uiState.value.editedMap }
+        val proposal = assertNotNull(vm.uiState.value.outputMap)
+        val read: () -> Map3d = {
+            assertEquals(proposal, vm.uiState.value.outputMap)
+            proposal
+        }
+        read
     }
 
     @Test

@@ -94,6 +94,7 @@ import ui.screens.torquetiming.TorqueTimingViewModel
 import ui.screens.vemodel.VeModelViewModel
 import ui.screens.vemodel.VeModelWrites
 import ui.screens.wdkugdn.WdkugdnViewModel
+import ui.screens.displacement.DisplacementViewModel
 
 /** Marker type for Koin's per-open-car scope (`AppScope -> CarScope`). */
 class CarScopeOwner
@@ -185,6 +186,9 @@ private fun ScopeDSL.registerCarViewModels() {
     } onClose { it?.close() }
     factory { (carContext: CarContext) ->
         WdkugdnViewModel(session = get { parametersOf(carContext) })
+    }
+    factory { (carContext: CarContext) ->
+        DisplacementViewModel(session = get { parametersOf(carContext) })
     }
     scoped { (carContext: CarContext) ->
         LdrpidViewModel(session = get { parametersOf(carContext) }, projects = get())

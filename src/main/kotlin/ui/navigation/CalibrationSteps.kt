@@ -44,6 +44,7 @@ val CalibrationStepId.label: String
         CalibrationStepId.PRESSURE_SENSORS -> "Pressure Sensors"
         CalibrationStepId.VE_MODEL -> "VE Model"
         CalibrationStepId.ALPHA_N -> "Alpha-N"
+        CalibrationStepId.DISPLACEMENT -> "Displacement"
         CalibrationStepId.TORQUE_TIMING -> "Torque & Timing"
         CalibrationStepId.SIGNAL_CHAIN -> "Signal Chain"
         CalibrationStepId.BOOST_REQUEST -> "Boost Request"

@@ -1,5 +1,6 @@
 package domain.model.simulator
 
+import domain.model.simulator.coverage.SimulatorDefaults
 import domain.math.map.Map3d
 import domain.model.optimizer.OptimizerCalculator
 import domain.model.plsol.Plsol
@@ -84,7 +85,7 @@ object Me7Simulator {
          * indexed by RPM. Values typically 0.105–0.142 %/hPa, decreasing
          * with RPM.
          */
-        fun kfurlAt(rpm: Double): Double {
+        fun kfurlAt(rpm: Double, camDeg: Double? = null): Double {
             val map = kfurlMap ?: return kfurl
             // KFURL is a 1D Kennlinie (1×N or N×1). Use lookup with x=0 and y=RPM
             // or x=RPM and y=0, depending on how the XDF stores it.
@@ -99,11 +100,11 @@ object Me7Simulator {
                 map.zAxis.firstOrNull()?.firstOrNull() ?: kfurl
             } else {
                 // 2D map with cam angle: engine speed is on one axis, cam angle (degrees, below about 60)
-                // on the other. The 551M XDF has speed on x and cam on y; read the first cam row, as
-                // kfprgAt does. The axis that reaches higher is the speed axis.
+                // on the other. The 551M XDF has speed on x and cam on y; read the first cam row where no cam
+                // angle is given, as kfprgAt does. The axis that reaches higher is the speed axis.
                 val xIsRpm = (map.xAxis.maxOrNull() ?: 0.0) >= (map.yAxis.maxOrNull() ?: 0.0)
-                if (xIsRpm) map.lookup(rpm, map.yAxis.firstOrNull() ?: 0.0)
-                else map.lookup(map.xAxis.firstOrNull() ?: 0.0, rpm)
+                if (xIsRpm) map.lookup(rpm, camDeg ?: map.yAxis.firstOrNull() ?: 0.0)
+                else map.lookup(camDeg ?: map.xAxis.firstOrNull() ?: 0.0, rpm)
             }
         }
 
@@ -116,13 +117,13 @@ object Me7Simulator {
          *
          * XDF: "Internal exhaust partial pressure dependent on cam adjustment"
          */
-        fun kfprgAt(rpm: Double): Double {
+        fun kfprgAt(rpm: Double, camDeg: Double? = null): Double {
             val map = kfprgMap ?: return kfprg
             if (map.xAxis.isEmpty() || map.yAxis.isEmpty()) return kfprg
             // KFPRG XDF: normally x=RPM, y=cam°KW, but guard against transposed definitions (cam on X, RPM on Y).
             val xIsRpm = (map.xAxis.maxOrNull() ?: 0.0) >= (map.yAxis.maxOrNull() ?: 0.0)
-            return if (xIsRpm) map.lookup(rpm, map.yAxis.firstOrNull() ?: 0.0)
-            else map.lookup(map.xAxis.firstOrNull() ?: 0.0, rpm)
+            return if (xIsRpm) map.lookup(rpm, camDeg ?: map.yAxis.firstOrNull() ?: 0.0)
+            else map.lookup(camDeg ?: map.xAxis.firstOrNull() ?: 0.0, rpm)
         }
 
         /**
@@ -135,8 +136,8 @@ object Me7Simulator {
          * x-axis: load %, y-axis: RPM, z: factor (typically 0.95–1.05)
          */
         fun kfpbrkAt(load: Double, rpm: Double): Double {
-            val map = kfpbrk ?: return 1.016
-            if (map.xAxis.isEmpty() || map.yAxis.isEmpty()) return 1.016
+            val map = kfpbrk ?: return SimulatorDefaults.KFPBRK
+            if (map.xAxis.isEmpty() || map.yAxis.isEmpty()) return SimulatorDefaults.KFPBRK
             val xIsRpm = (map.xAxis.maxOrNull() ?: 0.0) > 1000.0 && (map.yAxis.maxOrNull() ?: 0.0) <= 600.0
             return if (xIsRpm) map.lookup(rpm, load) else map.lookup(load, rpm)
         }

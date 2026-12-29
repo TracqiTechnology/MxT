@@ -133,15 +133,15 @@ class CarFlowService(
         val inputs = StepInputs(car, calibration, session.workspace.state.value, draft, target, scanLogs, session, logSelection)
         val workflow = session.ecuModule.workflow
         val changedMaps = if (draft == null) emptySet() else changedMaps(draftCar, draft, inputs)
-        val veOffered = workflow.calibrationGroups.any { CalibrationStepId.VE_MODEL in it.steps } &&
-            workflow.offersStep(CalibrationStepId.VE_MODEL, inputs.tables)
-        val veMaps = if (veOffered) {
-            probesByStep[CalibrationStepId.VE_MODEL].orEmpty().flatMap { it.maps(inputs) }
-        } else emptyList()
-        val veChanged = veMaps.isNotEmpty() && if (draft != null) {
-            veMaps.any { it.tableName in changedMaps.orEmpty() }
+        val loadModelMaps = listOf(CalibrationStepId.VE_MODEL, CalibrationStepId.DISPLACEMENT).flatMap { step ->
+            if (workflow.calibrationGroups.any { step in it.steps } && workflow.offersStep(step, inputs.tables)) {
+                probesByStep[step].orEmpty().flatMap { it.maps(inputs) }
+            } else emptyList()
+        }
+        val loadModelChanged = loadModelMaps.isNotEmpty() && if (draft != null) {
+            loadModelMaps.any { it.tableName in changedMaps.orEmpty() }
         } else {
-            finishedVeChanged(inputs, veMaps)
+            finishedLoadModelChanged(inputs, loadModelMaps)
         }
         val byDefinition = inputs.tables.toMap()
         fun ownedTable(definition: TableDefinition) = byDefinition[definition] ?:
@@ -165,7 +165,7 @@ class CarFlowService(
                         changedMaps.orEmpty().any { it.startsWith("${settingsPage.title}: ") }
                     }
                     val canOffer = !workflow.isQuiet(probe.stop) ||
-                        (probe.stop.step == CalibrationStepId.ALPHA_N && veChanged)
+                        (probe.stop.step == CalibrationStepId.ALPHA_N && loadModelChanged)
                     val ready = changedMaps != null && target !is WriteTarget.Refused &&
                         canOffer && isReady(probe, inputs, maps.mapNotNull { def ->
                             ownedTable(def)?.let { def to it }
@@ -200,7 +200,7 @@ class CarFlowService(
         return CarFlow(stops, settled, car.flowIdentity(), closing, card, metadata, session.context)
     }
 
-    private suspend fun finishedVeChanged(inputs: StepInputs, definitions: List<TableDefinition>): Boolean {
+    private suspend fun finishedLoadModelChanged(inputs: StepInputs, definitions: List<TableDefinition>): Boolean {
         val revision = inputs.car.latestRevision ?: return false
         val parent = revision.parent ?: return false
         val current = inputs.revisionBin(revision.number) ?: return false

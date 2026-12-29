@@ -1419,7 +1419,7 @@ fun fakeMxTModule(
     settings: FakeCarSettingsRepository = FakeCarSettingsRepository(),
     sharedAxes: FakeSharedAxisWorkspace = FakeSharedAxisWorkspace(),
     workspace: FakeProjectWorkspaceRepository = FakeProjectWorkspaceRepository(),
-    simulator: FakeSimulationGateway = FakeSimulationGateway(),
+    simulator: domain.port.SimulationGateway = FakeSimulationGateway(),
     plotter: FakeLogPlotterRepository = FakeLogPlotterRepository(),
     loggerGateway: FakeLoggerGateway = FakeLoggerGateway(),
     exporter: CalibrationExportGateway = FakeCalibrationExportGateway(),
