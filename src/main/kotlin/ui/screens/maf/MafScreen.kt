@@ -10,6 +10,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import data.project.revLabel
+import di.rememberAppProjectRepository
 import di.rememberMafViewModel
 import domain.math.map.Map3d
 import domain.model.openloopfueling.align.LogPairKey
@@ -86,7 +87,9 @@ fun MafScreen(
         }
     }
 
-    val me7Logs = rememberToolLogs(LogTool.MAF)
+    val openCar by rememberAppProjectRepository().openCar.collectAsState()
+    val draftFuelDiffers = openCar?.let { rememberMafDraftFuelDiffers(it.id) } ?: false
+    val me7Logs = rememberToolLogs(LogTool.MAF, draftFuelDiffers)
     val afrLogs = rememberToolLogs(LogTool.OPEN_LOOP_AFR)
     LaunchedEffect(me7Logs?.signature, state.hasMap, state.housing, state.startingMlhfm != null) {
         val logs = me7Logs ?: return@LaunchedEffect

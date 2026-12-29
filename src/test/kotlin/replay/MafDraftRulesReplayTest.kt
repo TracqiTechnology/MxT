@@ -18,8 +18,11 @@ import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.MAF
 import replay.FuelingBandTestHelpers.isBandWriteEnabled
 import replay.RevisionLogsInteractions.markUnderTag
 import support.runReplayUiTest
+import ui.navigation.CarSection
 import ui.navigation.NavigationState
 import ui.screens.logs.LogTool
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onNodeWithTag
 import ui.screens.logs.resolveToolLogs
 import java.io.File
 import kotlin.test.Test
@@ -51,6 +54,15 @@ class MafDraftRulesReplayTest : ReplayTestBase() {
             assertEquals(StepStatus.NONE, history.scans.value.getValue(car.id).stops.getValue(stop))
             assertEquals(null, markUnderTag("step-MAF"))
             assertEquals(false, isBandWriteEnabled("maf-write-band"))
+
+            // The log's own page reads the same selection as the MAF page.
+            val log = fixture.logLibrary.list(car.id, 0).first()
+            runOnUiThread { nav.openCarSection(CarSection.LogDetail(log.id)) }
+            waitUntil("the log's page", timeoutMillis = 30_000) {
+                onAllNodes(hasText("Used by")).fetchSemanticsNodes().isNotEmpty()
+            }
+            waitForIdle()
+            onNodeWithTag("log-used-by-${LogTool.MAF.key}", useUnmergedTree = true).assertDoesNotExist()
         }
     }
 
@@ -90,14 +102,14 @@ class MafDraftRulesReplayTest : ReplayTestBase() {
             assertEquals(logs.map { it.name }, read(car, changed).map { it.name }.sorted())
         }
 
-    private fun read(car: LogsCar, draftChangesFkkvs: Boolean): List<StoredLog> {
+    private fun read(car: LogsCar, draftFuelDiffers: Boolean): List<StoredLog> {
         val library = car.fixture.logLibrary
         val deadline = System.currentTimeMillis() + 60_000
         while (!library.analysisSnapshot(car.car).ready) {
             check(System.currentTimeMillis() < deadline) { "The revisions and logs were not analysed" }
             Thread.sleep(50)
         }
-        return resolveToolLogs(car.car, LogTool.MAF, library, draftChangesFkkvs = draftChangesFkkvs).logs
+        return resolveToolLogs(car.car, LogTool.MAF, library, draftFuelDiffers = draftFuelDiffers).logs
     }
 
     /** The car with two closed-loop logs on R0 and an open draft in which the first cell of [mapName] is changed. */

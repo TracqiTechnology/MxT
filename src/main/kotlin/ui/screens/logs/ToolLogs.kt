@@ -76,7 +76,6 @@ import di.rememberBinWriteGateway
 import di.rememberCarLogLibrary
 import di.rememberDraftRepository
 import data.project.draft.DraftCar
-import domain.session.draftChangesFkkvs
 import domain.math.map.Map3d
 import domain.model.platform.CalibrationPlatform
 import domain.port.CarLogLibraryRepository
@@ -210,7 +209,7 @@ class ToolLogs internal constructor(
     val matchingCorrectionParent: Int? = null,
     /** Picked logs that only one of [choiceKey] and [mirrorKeys] has ticked. */
     val tickedInOne: Int = 0,
-    internal val draftChangesFkkvs: Boolean = false,
+    internal val draftFuelDiffers: Boolean = false,
     internal val mirrorKeys: List<String> = emptyList(),
     val pidOptimizerBlock: String? = null,
     val pidOptimizerPending: Boolean = false,
@@ -408,8 +407,8 @@ fun resolveToolLogs(
     tool: LogTool,
     logLibrary: CarLogLibraryRepository,
     definitionPlatforms: Map<String, CalibrationPlatform> = emptyMap(),
-    /** The open draft's FKKVS is not its parent's (see [domain.session.draftChangesFkkvs]). */
-    draftChangesFkkvs: Boolean = false,
+    /** The open draft's fuel maps are not its parent's: the automatic logs of a fueling correction are left out. */
+    draftFuelDiffers: Boolean = false,
 ): ToolLogs {
     val scope = tool.scope(car.family)
 
@@ -470,8 +469,8 @@ fun resolveToolLogs(
     }
     val correctionDiffers = comparesCorrection && !checkingCorrection &&
         sourceFingerprint != null && openFingerprint != null && sourceFingerprint != openFingerprint
-    // A draft that moved FKKVS has taken the error of the automatic logs out once already.
-    val draftDiffers = tool == LogTool.MAF && draftChangesFkkvs
+    // A draft that moved a fuel map has taken the error of the automatic logs out once already.
+    val draftDiffers = correctionGroup == CorrectionMapGroup.FUELING && draftFuelDiffers
     val correctionReason = if (draftDiffers) ExclusionReason.CORRECTION_FUEL_DIFFERS else if (correctionDiffers) when (correctionGroup) {
         CorrectionMapGroup.FUELING -> ExclusionReason.CORRECTION_FUEL_DIFFERS
         CorrectionMapGroup.IGNITION -> ExclusionReason.IGNITION_DIFFERS
@@ -664,7 +663,7 @@ fun resolveToolLogs(
         correctionExcluded = correctionExcluded,
         matchingCorrectionParent = matchingCorrectionParent,
         tickedInOne = tickedInOne,
-        draftChangesFkkvs = draftChangesFkkvs,
+        draftFuelDiffers = draftFuelDiffers,
         mirrorKeys = tool.mirrorKeys,
         pidOptimizerBlock = pidOptimizerBlock,
         pidOptimizerPending = pidOptimizerPending,
@@ -692,7 +691,7 @@ private fun otherScaleRevisions(
 
 /** [rememberToolLogs] for [tool] with the kinds it reads for the open car's family. */
 @Composable
-fun rememberToolLogs(tool: LogTool): ToolLogs? {
+fun rememberToolLogs(tool: LogTool, draftFuelDiffers: Boolean = false): ToolLogs? {
     val projectRepo = rememberAppProjectRepository()
     val logLibrary = rememberCarLogLibrary()
     val car by projectRepo.openCar.collectAsState()
@@ -704,17 +703,8 @@ fun rememberToolLogs(tool: LogTool): ToolLogs? {
     val default = logLibrary.defaultRevision(current)?.number
     val mirrored = tool.mirrorKeys.map { logLibrary.getChoice(current.id, it) }
     val reloads = logLibrary.reloadCount(current.id, tool.choiceKey)
-    // Only the MAF page's selection depends on what the draft changed.
-    val draftChanged = tool == LogTool.MAF && run {
-        val drafts = rememberDraftRepository()
-        val draftVersion by drafts.version.collectAsState()
-        val written by rememberBinWriteGateway().commitCount.collectAsState()
-        remember(current.id, draftVersion, written, calibration.definitionsInBin) {
-            draftChangesFkkvs(drafts, DraftCar(current.id, projectRepo.carDir(current.id)), calibration.definitionsInBin)
-        }
-    }
-    return remember(current, changes, choice, mirrored, default, tool, reloads, logLibrary, definitionPlatforms, draftChanged) {
-        resolveToolLogs(current, tool, logLibrary, definitionPlatforms, draftChanged)
+    return remember(current, changes, choice, mirrored, default, tool, reloads, logLibrary, definitionPlatforms, draftFuelDiffers) {
+        resolveToolLogs(current, tool, logLibrary, definitionPlatforms, draftFuelDiffers)
     }
 }
 
@@ -927,7 +917,7 @@ internal fun ChangeLogsDialog(logs: ToolLogs, onDismiss: () -> Unit) {
     val dateChanged = defaultRange != null && dateRange != car.logRange
     val preview = if (dateChanged) {
         val tool = LogTool.entries.first { it.key == logs.tool }
-        remember(logs, dateRange, logLibrary) { resolveToolLogs(car.copy(logRange = dateRange), tool, logLibrary, logs.definitionPlatforms, logs.draftChangesFkkvs) }
+        remember(logs, dateRange, logLibrary) { resolveToolLogs(car.copy(logRange = dateRange), tool, logLibrary, logs.definitionPlatforms, logs.draftFuelDiffers) }
     } else {
         logs
     }
@@ -1362,7 +1352,8 @@ internal fun ChangeLogsDialog(logs: ToolLogs, onDismiss: () -> Unit) {
                             val matchesDefaults = picked == preview.defaultPickedIds && LogTool.entries
                                 .filter { it.choiceKey == logs.choiceKey && it.key != logs.tool }
                                 .all { tool ->
-                                    resolveToolLogs(preview.car, tool, logLibrary, logs.definitionPlatforms).defaultPickedIds == picked
+                                    resolveToolLogs(preview.car, tool, logLibrary, logs.definitionPlatforms, logs.draftFuelDiffers)
+                                        .defaultPickedIds == picked
                                 }
                             if (matchesDefaults && stillAutomatic.isEmpty() && !manuallyPickedImport && !confirmedPidLogs) {
                                 (listOf(logs.choiceKey) + logs.mirrorKeys).forEach { logLibrary.resetChoice(car.id, it) }

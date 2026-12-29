@@ -76,6 +76,7 @@ import ui.components.tq.TqTableRowDivider
 import ui.components.tq.tqFocusRing
 import ui.navigation.CarSection
 import ui.navigation.NavigationState
+import ui.screens.maf.rememberMafDraftFuelDiffers
 import ui.theme.TqTheme
 import java.io.File
 import java.util.Locale
@@ -280,8 +281,9 @@ internal fun usedByEntries(
     logLibrary: CarLogLibraryRepository,
     tables: List<Pair<TableDefinition, Map3d>>,
     wotRows: Map<LogTool, Int> = emptyMap(),
+    draftFuelDiffers: Boolean = false,
 ): List<UsedByEntry> = LogTool.entries.filter { it.appliesTo(car.family) }.mapNotNull { tool ->
-    val resolved = resolveToolLogs(car, tool, logLibrary)
+    val resolved = resolveToolLogs(car, tool, logLibrary, draftFuelDiffers = draftFuelDiffers)
     if (resolved.logs.none { it.id == log.id }) return@mapNotNull null
     val missing = resolved.missingChannelsByLogId[log.id].orEmpty()
     UsedByEntry(
@@ -486,8 +488,9 @@ fun LogDetailScreen(car: Car, logId: String, nav: NavigationState) {
                         .toMap()
                 }
             }
-            val used = remember(car, log, changes, counts, calibration.tables) {
-                usedByEntries(car, log, logLibrary, calibration.tables, counts)
+            val draftFuelDiffers = rememberMafDraftFuelDiffers(car.id)
+            val used = remember(car, log, changes, counts, calibration.tables, draftFuelDiffers) {
+                usedByEntries(car, log, logLibrary, calibration.tables, counts, draftFuelDiffers)
             }
             Plate(Modifier.fillMaxWidth(), contentPadding = PaddingValues(0.dp)) {
                 Column(Modifier.padding(horizontal = 24.dp, vertical = 20.dp)) {

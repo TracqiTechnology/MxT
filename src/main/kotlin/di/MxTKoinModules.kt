@@ -411,7 +411,7 @@ fun mxTStoreAppModule(
                         val draftCar = DraftCar(car.id, projects.carDir(car.id))
                         val draftChanged = it == LogTool.MAF &&
                             draftChangesFkkvs(drafts, draftCar, session.calibration.state.value.definitionsInBin)
-                        resolveToolLogs(car, it, library, draftChangesFkkvs = draftChanged)
+                        resolveToolLogs(car, it, library, draftFuelDiffers = draftChanged)
                     }
                     FlowLogs(
                         logs = selection?.logs.orEmpty().map { FlowLog(it.id, it.revision, it.file) },
