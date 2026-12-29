@@ -320,6 +320,8 @@ class ProjectStore(val root: File) {
                     car.workingBin?.let { sameFile(File(it), bin) } == true -> car.hack5120
                     else -> null
                 } ?: car.hack5120For(resolvedParent),
+                handoffWindowSeconds = if (isDraftBin(carId, bin)) car.draftHandoffWindowSeconds
+                else car.revisions.firstOrNull { it.number == resolvedParent }?.handoffWindowSeconds,
             )
             val target = revisionBin(carId, number)
             try {
@@ -473,9 +475,14 @@ class ProjectStore(val root: File) {
         )
     }
 
-    /** A new draft made from revision [parent] starts with that revision's 5120-hack mode. */
+    /** A new draft made from revision [parent] starts with that revision's 5120-hack mode and handoff window. */
     fun startDraftHack5120(carId: String, parent: Int): Car =
-        updateCar(carId) { it.copy(draftHack5120 = it.hack5120For(parent)) }
+        updateCar(carId) { car ->
+            car.copy(
+                draftHack5120 = car.hack5120For(parent),
+                draftHandoffWindowSeconds = car.revisions.firstOrNull { it.number == parent }?.handoffWindowSeconds,
+            )
+        }
 
     /** Platform of the car's open file, using the current definition or the revision paired with that file. */
     fun platformOfOpenBin(car: Car): ResolvedProjectPlatform {

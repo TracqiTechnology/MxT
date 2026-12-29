@@ -973,12 +973,15 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             val before = bin()
             proof.assertShows("KFVPDKSD on opening", table.z, before, cells("kfvpdksd-original"))
             val shown = cells("kfvpdksd-calculated")
-            clickText("Write KFVPDKSD", startsWith = true)
+            // Both maps go in the one write where the definition has the steady one.
+            val steady = proof.xdf.tables.firstOrNull { it.name == "KFVPDKSE" }?.takeIf { proof.defines("KFVPDKSE") }
+            clickText("Write ", startsWith = true)
             val listed = confirmWrite()
             awaitWritten("kfvpdksd-write-status")
             val after = bin()
-            proof.wrote("Throttle pressure ratio from ${logs.size} logs", "KFVPDKSD", table, before, after, shown, direction = 0, listed = listed, movesAxes = true)
-            oracle.throttled(table, after)
+            proof.wrote("Throttle pressure ratio from ${logs.size} logs", "KFVPDKSD", table, before, after, shown, direction = 0, shares = listOfNotNull(steady), listed = listed, movesAxes = true)
+            // The logs' highest boost is what the steady map lets go at; the dynamic one may let go earlier.
+            oracle.throttled(steady ?: table, after)
         }
 
         /** The air mass meter curve from closed-loop trims: an engine asking for more fuel breathes more air than the curve says. */

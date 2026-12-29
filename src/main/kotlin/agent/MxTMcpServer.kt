@@ -394,6 +394,7 @@ class MxTMcpServer(
                 prop("apply_knock_retard", "boolean", "For kfzw: apply safe logged knock retard overlay")
                 prop("filter_base_spring_wgdc", "boolean", "For kfvpdksd: restrict to <=5% WGDC samples")
                 prop("smooth_ramp", "boolean", "For kfvpdksd: apply 2-cell smooth ramp at boost onset")
+                prop("window_s", "number", "For kfvpdksd: seconds after the request within which the dynamic map counts the boost (0.1 to 3.0, default 0.5)")
                 prop("v1", "number", "For map_5120: lower MAP voltage (default 0.4)")
                 prop("p1_hpa", "number", "For map_5120: lower MAP pressure hPa (default 200)")
                 prop("v2", "number", "For map_5120: upper MAP voltage (default 4.65)")

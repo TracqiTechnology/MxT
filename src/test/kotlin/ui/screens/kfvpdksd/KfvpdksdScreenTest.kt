@@ -161,6 +161,26 @@ class KfvpdksdScreenTest {
                 onNodeWithText("Needs the 0 % run").assertDoesNotExist()
                 onNodeWithTag("kfvpdksd-wgdc-warning").assertDoesNotExist()
                 onNodeWithTag("kfvpdksd-no-logs").assertDoesNotExist()
+                // This definition has no KFVPDKSE and the logs no pssol_w: both are said, and the write stays.
+                onNodeWithText("KFVPDKSE is not in this definition").assertExists()
+                onNodeWithText("No tip-ins in these logs").assertExists()
+                onNodeWithTag("kfvpdksd-cwldrpls").assertDoesNotExist()
+
+                // CWLDRPLS with two of its three bits switches the dynamic map partly off.
+                val cwldrpls = TableDefinition(
+                    tableName = "CWLDRPLS",
+                    tableDescription = "",
+                    xAxis = null,
+                    yAxis = null,
+                    zAxis = axis("z", 1, 0x1F0, "X"),
+                )
+                cal.updateState { state ->
+                    state.copy(tables = state.tables + (cwldrpls to Map3d(arrayOf(0.0), arrayOf(0.0), arrayOf(arrayOf(6.0)))))
+                }
+                waitForIdle()
+                onNodeWithTag("kfvpdksd-pill-primary").performClick()
+                waitForIdle()
+                onNodeWithText("CWLDRPLS 6: KFVPDKSD partly off").assertExists()
 
                 // Base-spring only still leaves these rows out, and then nothing is left to calculate from.
                 onNodeWithTag("kfvpdksd-filter-wgdc").performClick()
@@ -301,7 +321,7 @@ class KfvpdksdScreenTest {
                 onNodeWithTag("kfvpdksd-pill-chart").assertExists()
                 onNodeWithTag("kfvpdksd-pill-primary").assertExists()
                 onNodeWithTag("kfvpdksd-pill-sibling").assertExists()
-                onNode(hasText("Write KFVPDKSD to Rev. 1") and hasClickAction()).assertIsEnabled()
+                onNode(hasText("Write 2 maps to Rev. 1") and hasClickAction()).assertIsEnabled()
 
                 // #293: PSPVDKUG absent from definitions -> input visible; entering 1.0 refuses before Write
                 onNodeWithTag("kfvpdksd-pspvdkug-input").performTextReplacement("1.0")
@@ -314,7 +334,7 @@ class KfvpdksdScreenTest {
                 // Valid manual PSPVDKUG 0.90 re-enables Write
                 onNodeWithTag("kfvpdksd-pspvdkug-input").performTextReplacement("0.90")
                 waitForIdle()
-                onNode(hasText("Write KFVPDKSD to Rev. 1") and hasClickAction()).assertIsEnabled()
+                onNode(hasText("Write 2 maps to Rev. 1") and hasClickAction()).assertIsEnabled()
 
                 // #294: Switch to KFVPDKSD pill and edit calculated map to an unencodable cell value 99.0 -> caught before button!
                 onNodeWithTag("kfvpdksd-pill-primary").performClick()
@@ -322,7 +342,7 @@ class KfvpdksdScreenTest {
                 vm.editCalculatedMap(Map3d(vm.uiState.value.outputMap!!).also { it.zAxis[0][0] = 99.0 })
                 waitForIdle()
                 onNodeWithTag("kfvpdksd-reset").assertExists()
-                onNode(hasText("Write KFVPDKSD to Rev. 1") and hasClickAction()).assertIsNotEnabled()
+                onNode(hasText("Write 2 maps to Rev. 1") and hasClickAction()).assertIsNotEnabled()
                 val reason294 = onNodeWithTag("write-target-reason").fetchSemanticsNode()
                     .config[SemanticsProperties.Text].joinToString("") { it.text }
                 assertTrue("99" in reason294 && "storable range" in reason294, "Expected #294 refusal before button: '$reason294'")
@@ -330,7 +350,7 @@ class KfvpdksdScreenTest {
                 // Reset restores valid calculated map and re-enables Write
                 onNodeWithTag("kfvpdksd-reset").performClick()
                 waitForIdle()
-                onNode(hasText("Write KFVPDKSD to Rev. 1") and hasClickAction()).assertIsEnabled()
+                onNode(hasText("Write 2 maps to Rev. 1") and hasClickAction()).assertIsEnabled()
             }
             vm.close()
         } finally {

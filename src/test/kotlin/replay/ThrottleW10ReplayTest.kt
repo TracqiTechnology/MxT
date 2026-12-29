@@ -74,7 +74,7 @@ class ThrottleW10ReplayTest {
         const val ME7_PROFILE = "/profiles/MBox.mxtprofile.json"
         const val MED9_PROFILE = "/profiles/MED9_Golf_GTI_2_0_TFSI.mxtprofile.json"
         const val WDK_QUESTION = "Are you sure you want to write WDKUGDN to the binary?"
-        const val SD_QUESTION = "Are you sure you want to write KFVPDKSD to the binary?"
+        const val SD_QUESTION = "Are you sure you want to write KFVPDKSD and KFVPDKSE to the binary?"
         const val NO_SUGGESTION = "No data"
     }
 
@@ -139,18 +139,18 @@ class ThrottleW10ReplayTest {
                 val note = textsContaining("no WOT samples")
                 val pspvdkugNote = textsContaining("PSPVDKUG is not in")
 
-                // ── 4. Write: KFVPDKSE reads the same ratio axis, so both maps go in one write ──
-                onNodeWithText("Write KFVPDKSD to Rev. 1").performClick()
+                // ── 4. Write: both maps and the ratio axis they share, in one write ──
+                onNodeWithText("Write 2 maps to Rev. 1").performClick()
                 waitForIdle()
                 onNodeWithText(SD_QUESTION).assertExists()
                 val warning = if (exists("shared-axis-warning")) tagText("shared-axis-warning") else null
                 val listed = if (exists("shared-axis-affected-list")) tagText("shared-axis-affected-list") else null
-                onNode(hasText(if (warning == null) "Yes" else "Write anyway") and hasClickAction()).performClick()
+                onNode(hasText("Yes") and hasClickAction()).performClick()
                 waitForIdle()
                 val status = tagText("kfvpdksd-write-status")
                 assertEquals("Written successfully", status, "KFVPDKSD write status")
-                assertEquals(ThrottleW10.SHARED_AXIS_WARNING, warning, "the confirmation must announce the shared axis")
-                assertEquals("• KFVPDKSE", listed, "the confirmation must list the map that is rewritten with it")
+                assertEquals(null, warning, "both maps of the ratio axis are written by name: nothing else moves")
+                assertEquals(null, listed, "no other map goes along")
                 val written = s.bytes()
                 assertRatioBytes(afterWdkugdn, written)
                 AxisRescalerKfzwSession.assertGrid(
@@ -391,7 +391,7 @@ class ThrottleW10ReplayTest {
                     awaitScreen("the empty tool") { toolLogsLabel() == "No logs yet" }
                     assertEquals("No logs yet", toolLogsLabel(), "a revision without logs")
                     assertTrue(exists("kfvpdksd-no-logs"), "the page says it has no logs")
-                    onNodeWithText("Write KFVPDKSD to Rev. 1").assertDoesNotExist()
+                    onNode(hasText("Write ", substring = true) and hasClickAction()).assertDoesNotExist()
 
                     // A Zeitronix export is a log of the car that KFVPDKSD does not read: the screen names the file,
                     // what it is and what KFVPDKSD reads, and offers nothing to write.
@@ -401,7 +401,7 @@ class ThrottleW10ReplayTest {
                     awaitScreen("the reason for the Zeitronix log") { toolLogsLabel() == notRead }
                     assertEquals(notRead, toolLogsLabel(), "why the Zeitronix log is not read")
                     assertTrue(exists("kfvpdksd-no-logs"), "the page says it has no logs")
-                    onNodeWithText("Write KFVPDKSD to Rev. 1").assertDoesNotExist()
+                    onNode(hasText("Write ", substring = true) and hasClickAction()).assertDoesNotExist()
 
                     // Good logs afterwards: a suggestion appears.
                     importOnTool(chooser, good.listFiles()!!.toList())
@@ -588,10 +588,10 @@ class ThrottleW10ReplayTest {
                 importOnTool(chooser, logs.listFiles()!!.toList())
                 awaitScreen("a suggestion") { exists("kfvpdksd-calculated-cell-11-11") }
                 assertEquals(emptyList(), textsContaining("PSPVDKUG is not in"), "this definition has PSPVDKUG")
-                onNodeWithText("Write KFVPDKSD to Rev. 1").performClick()
+                onNodeWithText("Write 2 maps to Rev. 1").performClick()
                 waitForIdle()
                 onNodeWithText(SD_QUESTION).assertExists()
-                onNode(hasText("Write anyway") and hasClickAction()).performClick()
+                onNode(hasText("Yes") and hasClickAction()).performClick()
                 waitForIdle()
                 assertEquals("Written successfully", tagText("kfvpdksd-write-status"))
             }
@@ -627,7 +627,7 @@ class ThrottleW10ReplayTest {
                     assertTrue(!exists("kfvpdksd-wgdc-warning"), "no active-duty warning")
                     assertEquals(emptyList(), textsContaining("Active WGDC"), "no active-duty warning")
                     assertTrue(!textExists("Needs the 0 % run"), "no 0 % run is asked for")
-                    onNodeWithText("Write KFVPDKSD to Rev. 1").assertIsEnabled()
+                    onNodeWithText("Write 2 maps to Rev. 1").assertIsEnabled()
 
                     // Base-spring only still leaves the boosted rows out, and then there is nothing to calculate from.
                     onNodeWithTag("kfvpdksd-filter-wgdc").performClick()

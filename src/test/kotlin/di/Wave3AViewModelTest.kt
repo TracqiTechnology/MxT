@@ -379,8 +379,9 @@ class Wave3AViewModelTest {
 
             me7Vm.requestWrite()
             val pending = assertNotNull(me7Vm.uiState.value.pendingWrite)
-            assertEquals(1, pending.plan.impacts.size)
-            assertEquals("KFVPDKSE", pending.plan.impacts.first().affectedTables.first())
+            // KFVPDKSE is calculated and written itself; no other map goes along with the ratio axis.
+            assertEquals(listOf("KFVPDKSD", "KFVPDKSE"), me7Vm.uiState.value.changedMaps)
+            assertEquals(emptyList(), pending.plan.impacts)
 
             val outcome = me7Vm.confirmWrite()
             assertIs<BinWriteOutcome.Success>(outcome)

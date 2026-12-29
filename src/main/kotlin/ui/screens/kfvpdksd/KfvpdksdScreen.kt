@@ -26,6 +26,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -51,6 +53,7 @@ import ui.components.tq.Plate
 import ui.components.tq.TqButtonSize
 import ui.components.tq.TqOutlineButton
 import ui.components.tq.TqPillField
+import ui.components.tq.tqFocusRing
 import ui.components.tq.TqPrimaryButton
 import ui.components.tq.TqViewPills
 import ui.navigation.CarSection
@@ -59,6 +62,9 @@ import ui.screens.logs.LogTool
 import ui.screens.logs.ToolLogsBar
 import ui.screens.logs.rememberToolLogs
 import ui.theme.TqTheme
+import java.text.DecimalFormat
+import java.text.DecimalFormatSymbols
+import java.util.Locale
 import kotlin.math.abs
 
 private enum class ThrottlePill { CHART, PRIMARY, SIBLING }
@@ -120,17 +126,13 @@ fun KfvpdksdScreen(viewModel: KfvpdksdViewModel? = null) {
         is BinWriteOutcome.Error -> BinWriteStatus.Error(outcome.message)
     }
 
-    val chartSeries = remember(state.boostChartPoints, tq.violet) {
-        if (state.boostChartPoints.isEmpty()) emptyList()
-        else listOf(
-            ChartSeries(
-                name = "Boost (PSI)",
-                points = state.boostChartPoints,
-                color = tq.violet,
-                showLine = true,
-                showPoints = true,
-                showGaps = true
-            )
+    val chartSeries = remember(state.boostChartPoints, state.withinChartPoints, state.windowSeconds, tq.violet, tq.blue) {
+        fun series(name: String, points: List<Pair<Double, Double>>, color: Color) =
+            ChartSeries(name = name, points = points, color = color, showLine = true, showPoints = true, showGaps = true)
+        listOfNotNull(
+            state.boostChartPoints.takeIf { it.isNotEmpty() }?.let { series("Holds", it, tq.violet) },
+            state.withinChartPoints.takeIf { it.isNotEmpty() }
+                ?.let { series("Within ${DecimalFormat("0.##", DecimalFormatSymbols(Locale.ROOT)).format(state.windowSeconds)} s", it, tq.blue) },
         )
     }
 
@@ -170,7 +172,19 @@ fun KfvpdksdScreen(viewModel: KfvpdksdViewModel? = null) {
         )
     }
 
-    val bandTitle = if (siblingLabel != null) "$primaryLabel · $siblingLabel" else primaryLabel
+    // The band names the maps the write changes.
+    val bandTitle = state.changedMaps.takeIf { it.isNotEmpty() }?.joinToString(" · ")
+        ?: if (siblingLabel != null) "$primaryLabel · $siblingLabel" else primaryLabel
+    val bandWhat = when {
+        state.changedMaps.size > 1 -> "${state.changedMaps.size} maps"
+        else -> state.changedMaps.singleOrNull() ?: primaryLabel
+    }
+    // What each map is for, where there are two maps for two jobs.
+    val primaryTitle = when {
+        state.windowText != null -> "$primaryLabel · dynamic"
+        siblingLabel == null && primaryLabel.equals("KFVPDKSE", ignoreCase = true) -> "$primaryLabel · steady"
+        else -> primaryLabel
+    }
     // Without logs the page says so itself; the band only adds a refusal that no log would lift (MED9).
     val noLogs = state.kfvpdksdConfigured && !state.isLoading && !state.hasLogs &&
         (toolLogs == null || (toolLogs.logs.isEmpty() && !toolLogs.readingFiles))
@@ -202,17 +216,27 @@ fun KfvpdksdScreen(viewModel: KfvpdksdViewModel? = null) {
                 }
                 WriteBand(
                     title = bandTitle,
-                    what = state.mapLabel,
+                    what = bandWhat,
                     target = writeTarget,
                     enabled = state.canWrite,
                     idle = state.kfvpdksdConfigured && state.binLoaded && state.problem == null &&
-                        state.kfvpdksdResult == null,
+                        !state.hasResult,
                     writeRefused = !state.kfvpdksdConfigured,
                     pending = state.binReading || state.isLoading || toolLogs?.readingFiles == true,
                     reason = bandReason,
                     status = null,
                     onWrite = { vm.requestWrite(writeTarget) },
                     modifier = Modifier.testTag("kfvpdksd-write-band"),
+                    controls = {
+                        state.lowestRowNote?.let {
+                            Text(
+                                text = it,
+                                style = TqTheme.typography.bodySmall,
+                                color = tq.text2,
+                                modifier = Modifier.testTag("kfvpdksd-lowest-row"),
+                            )
+                        }
+                    },
                     options = {
                         if (state.kfvpdksdConfigured) {
                             TqOutlineButton(
@@ -370,6 +394,14 @@ fun KfvpdksdScreen(viewModel: KfvpdksdViewModel? = null) {
                 )
             }
 
+            state.tipInNote?.let {
+                Text(it, style = TqTheme.typography.bodySmall, color = tq.text2, modifier = Modifier.testTag("kfvpdksd-tip-in-note"))
+            }
+
+            state.steadyMissingNote?.let {
+                Text(it, style = TqTheme.typography.bodySmall, color = tq.text2, modifier = Modifier.testTag("kfvpdksd-steady-missing"))
+            }
+
             state.fillNote?.let { fillNote ->
                 Text(
                     text = fillNote,
@@ -393,10 +425,42 @@ fun KfvpdksdScreen(viewModel: KfvpdksdViewModel? = null) {
                 ThrottlePill.CHART -> {
                     if (chartSeries.isNotEmpty()) {
                         Plate(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "Boost by RPM",
+                                    style = TqTheme.typography.titleMedium,
+                                    color = tq.text,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                state.windowText?.let { text ->
+                                    var focused by remember { mutableStateOf(false) }
+                                    if (state.isWindowInvalid) {
+                                        Text(
+                                            text = "0.1 to 3.0",
+                                            style = TqTheme.typography.bodySmall,
+                                            color = tq.coral,
+                                            modifier = Modifier.testTag("kfvpdksd-window-invalid"),
+                                        )
+                                    }
+                                    Text("Within", style = TqTheme.typography.labelMedium, color = tq.text2)
+                                    TqPillField(
+                                        value = text,
+                                        onValueChange = vm::updateWindow,
+                                        modifier = Modifier.width(96.dp)
+                                            .onFocusChanged { focused = it.isFocused }
+                                            .tqFocusRing(focused, tq.text)
+                                            .testTag("kfvpdksd-window-input"),
+                                    )
+                                    Text("s", style = TqTheme.typography.labelMedium, color = tq.text2)
+                                }
+                            }
                             Box(modifier = Modifier.fillMaxWidth().height(320.dp)) {
                                 LineChart(
                                     series = chartSeries,
-                                    title = "Maximum Boost vs RPM",
                                     xAxisLabel = "RPM",
                                     yAxisLabel = "Boost (PSI)",
                                 )
@@ -425,8 +489,16 @@ fun KfvpdksdScreen(viewModel: KfvpdksdViewModel? = null) {
                     val rows = maxOf(original?.zAxis?.size ?: 0, calculated?.zAxis?.size ?: 0, 6)
                     val tableHeight = mapPanelTableHeight(rows)
                     Plate(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp)) {
+                        state.cwldrplsNote?.let {
+                            Text(
+                                text = it,
+                                style = TqTheme.typography.bodySmall,
+                                color = tq.text2,
+                                modifier = Modifier.padding(bottom = 8.dp).testTag("kfvpdksd-cwldrpls"),
+                            )
+                        }
                         OriginalAndCalculated(
-                            name = primaryLabel,
+                            name = primaryTitle,
                             original = original,
                             calculated = calculated,
                             onEdited = vm::editCalculatedMap,
@@ -442,42 +514,20 @@ fun KfvpdksdScreen(viewModel: KfvpdksdViewModel? = null) {
                     val sibling = state.siblingPair
                     if (sibling != null) {
                         val original = sibling.second
-                        val resampled = state.siblingPreviewMap.takeIf { state.hasResult }
-                        val rows = maxOf(original.zAxis.size, resampled?.zAxis?.size ?: 0, 6)
-                        val tableHeight = mapPanelTableHeight(rows)
+                        val calculated = state.steadyMap.takeIf { state.hasResult }
+                        val rows = maxOf(original.zAxis.size, calculated?.zAxis?.size ?: 0, 6)
                         Plate(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth().height(tableHeight),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                Column(Modifier.weight(1f)) {
-                                    Kicker("${sibling.first.tableName} (Original)", modifier = Modifier.padding(bottom = 6.dp))
-                                    MapTable(
-                                        map = original,
-                                        editable = false,
-                                        testTagPrefix = "kfvpdkse-original",
-                                        modifier = Modifier.fillMaxWidth().weight(1f),
-                                    )
-                                }
-                                Column(Modifier.weight(1f)) {
-                                    Kicker("${sibling.first.tableName} (Resampled)", modifier = Modifier.padding(bottom = 6.dp))
-                                    if (resampled != null) {
-                                        MapTable(
-                                            map = resampled,
-                                            editable = false,
-                                            testTagPrefix = "kfvpdkse-calculated",
-                                            ringed = { r, c -> cellDiffers(original, resampled, r, c) },
-                                            modifier = Modifier.fillMaxWidth().weight(1f),
-                                        )
-                                    } else {
-                                        Text(
-                                            text = "No data",
-                                            style = TqTheme.typography.bodySmall,
-                                            color = tq.text3,
-                                        )
-                                    }
-                                }
-                            }
+                            OriginalAndCalculated(
+                                name = "${sibling.first.tableName} · steady",
+                                original = original,
+                                calculated = calculated,
+                                onEdited = vm::editSteadyMap,
+                                onReset = if (state.isSteadyEdited) vm::resetSteadyEdits else null,
+                                onMapPasted = vm::pasteSteadyMap,
+                                tag = "kfvpdkse",
+                                modifier = Modifier.fillMaxWidth().height(mapPanelTableHeight(rows)),
+                                ringed = { r, c -> cellDiffers(original, calculated, r, c) },
+                            )
                         }
                     }
                 }

@@ -334,6 +334,11 @@ data class Revision(
      * BIN, so each revision has its own. null only in a `car.json` from before that; [ProjectStore] fills it in on load.
      */
     val hack5120: Boolean? = null,
+    /**
+     * Throttle Handoff's window in seconds: how long after the request the dynamic map counted the boost that is
+     * there. Kept with the file once written; null reads as the opening value.
+     */
+    val handoffWindowSeconds: Double? = null,
 ) {
     val locked: Boolean get() = number == 0
 }
@@ -376,6 +381,8 @@ data class Car(
     val hack5120: Boolean = false,
     /** 5120-hack mode of the open draft, which the revision takes when the draft is finished. */
     val draftHack5120: Boolean? = null,
+    /** Throttle Handoff's window of the open draft, which the revision takes when the draft is finished. */
+    val draftHandoffWindowSeconds: Double? = null,
     /**
      * True on a car started from a user's BIN or log until the user dismisses the "MxT copied <file> into this
      * car as Rev. 0" notice. Per-car state, so it lives here (D6) and survives a restart.

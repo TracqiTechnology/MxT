@@ -228,6 +228,8 @@ class Me7LogParser(
                 }
 
                 if (headersFound) {
+                    // Where this file's rows start in the joined columns (KFVPDKSD's tip-ins never run across it).
+                    val firstRow = map[Me7LogFileContract.Header.TIME_STAMP_COLUMN_HEADER]?.size ?: 0
                     while (iterator.hasNext()) {
                         val record = iterator.next()
                         try {
@@ -327,6 +329,12 @@ class Me7LogParser(
                                     val wgdc = if (wastegateDutyCycleIndex != -1 && wastegateDutyCycleIndex < record.size()) {
                                         parseLogDouble(record.get(wastegateDutyCycleIndex), currentDelimiter) ?: Double.NaN
                                     } else Double.NaN
+                                    // Optional, row-aligned pssol_w for the tip-ins: NaN where the log has none, and on a
+                                    // file's first row, so the joined columns show where the next log begins.
+                                    val rows = map[Me7LogFileContract.Header.TIME_STAMP_COLUMN_HEADER]!!.size
+                                    val request = if (rows != firstRow && requestedPressureIndex != -1 && requestedPressureIndex < record.size()) {
+                                        parseLogDouble(record.get(requestedPressureIndex), currentDelimiter) ?: Double.NaN
+                                    } else Double.NaN
 
                                     map[Me7LogFileContract.Header.TIME_STAMP_COLUMN_HEADER]!!.add(time)
                                     map[Me7LogFileContract.Header.RPM_COLUMN_HEADER]!!.add(rpm)
@@ -334,6 +342,7 @@ class Me7LogParser(
                                     map[Me7LogFileContract.Header.BAROMETRIC_PRESSURE_HEADER]!!.add(baro)
                                     map[Me7LogFileContract.Header.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER]!!.add(absBoost)
                                     map[Me7LogFileContract.Header.WASTEGATE_DUTY_CYCLE_HEADER]!!.add(wgdc)
+                                    map[Me7LogFileContract.Header.REQUESTED_PRESSURE_HEADER]!!.add(request)
                                 }
                                 LogType.PLSOL -> {
                                     val time = parseFiniteDouble(record, timeColumnIndex)
@@ -619,6 +628,7 @@ class Me7LogParser(
                 map[Me7LogFileContract.Header.BAROMETRIC_PRESSURE_HEADER] = mutableListOf()
                 map[Me7LogFileContract.Header.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER] = mutableListOf()
                 map[Me7LogFileContract.Header.WASTEGATE_DUTY_CYCLE_HEADER] = mutableListOf()
+                map[Me7LogFileContract.Header.REQUESTED_PRESSURE_HEADER] = mutableListOf()
             }
             LogType.OPTIMIZER -> {
                 map[Me7LogFileContract.Header.RELATIVE_REQUESTED_PRESSURE_HEADER] = mutableListOf()

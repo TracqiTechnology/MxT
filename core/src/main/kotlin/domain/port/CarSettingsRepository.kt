@@ -193,5 +193,12 @@ interface CarSettingsRepository {
     fun saveOptimizerSettings(settings: OptimizerSettings)
 
     fun setHack5120(enabled: Boolean)
+
+    /** Throttle Handoff's window of the open file (its draft's or its revision's), null when none was written. */
+    fun loadHandoffWindowSeconds(): Double?
+
+    /** Keeps [seconds] with the open file; call after its write succeeded, as a first write starts the draft. */
+    fun saveHandoffWindowSeconds(seconds: Double)
+
     fun loadWdkugdnLogHeaders(): WdkugdnLogHeaders
 }

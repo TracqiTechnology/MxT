@@ -22,7 +22,10 @@ import domain.model.fkkvs.FkkvsAnalyzer
 import domain.model.intaketemp.IntakeTempCalibrator
 import domain.model.intaketemp.IntakeTempLogs
 import domain.model.intaketemp.IntakeTempTables
+import domain.model.CalibrationDefaults
+import domain.session.changesStoredCells
 import domain.model.kfvpdksd.Kfvpdksd
+import domain.model.kfvpdksd.ThrottleHandoff
 import domain.model.krkte.KrkteCalculator
 import domain.model.ldrpid.BoostControlProposal
 import domain.model.ldrpid.LdrpidCalculator
@@ -225,43 +228,59 @@ internal object AgentMe7Calibrators {
             return errorObj(pspvdkug.reason, code = "unreadable_pspvdkug")
         }
 
+        val steady = if (ThrottleHandoff.isSteady(def)) null else ThrottleHandoff.steadyBeside(def, engine.mapList)
+        steady?.let { pairOf -> Kfvpdksd.layoutProblem(pairOf.first)?.let { return errorObj(it, code = "invalid_layout") } }
+        val window = args.dbl("window_s") ?: CalibrationDefaults.THROTTLE_HANDOFF_WINDOW_SECONDS
+        if (window !in CalibrationDefaults.THROTTLE_HANDOFF_WINDOW_MIN_SECONDS..CalibrationDefaults.THROTTLE_HANDOFF_WINDOW_MAX_SECONDS) {
+            return errorObj(
+                "window_s must be ${CalibrationDefaults.THROTTLE_HANDOFF_WINDOW_MIN_SECONDS} to " +
+                    "${CalibrationDefaults.THROTTLE_HANDOFF_WINDOW_MAX_SECONDS} seconds.",
+                code = "invalid_window",
+            )
+        }
+
         val log = engine.ensureMe7LogMap(Me7LogParser.LogType.KFVPDKSD)
         val wgdcSafety = Kfvpdksd.analyzeWgdcSafety(log)
         val maxWgdc = if (args.bool("filter_base_spring_wgdc", default = false)) 5.0 else null
-        val smoothCells = if (args.bool("smooth_ramp", default = false)) 2 else 0
+        val smooth = args.bool("smooth_ramp", default = false)
 
-        val achievedRatio = Kfvpdksd.parseRatio(log, baseMap.yAxis, maxWgdc)
+        val held = ThrottleHandoff.held(log, (steady ?: pair).second.yAxis, maxWgdc)
         val throttleCol = engine.currentLogHeaderConfig().me7[Me7LogFileContract.Header.THROTTLE_PLATE_ANGLE_HEADER]
             ?: Me7LogFileContract.Header.THROTTLE_PLATE_ANGLE_HEADER.defaultHeader
-        Kfvpdksd.ratioAxisProblem(achievedRatio, baseMap.xAxis, throttleCol)?.let { return errorObj(it, code = "no_wot_ratio") }
-        val rescaledX = AgentSharedCalibrators.snapAxisToStored(
-            engine,
-            def.xAxis,
-            RescaleAxis.rescaleAxis(baseMap.xAxis, achievedRatio.max())
-        )
-        val unsampled = Kfvpdksd.rowsWithoutWotSamples(log, baseMap.yAxis, maxWgdc)
+        Kfvpdksd.ratioAxisProblem(held.ratios, baseMap.xAxis, throttleCol)?.let { return errorObj(it, code = "no_wot_ratio") }
+        val maps = ThrottleHandoff.calculate(
+            pair, steady, log, maxWgdc, window, pspvdkug, smooth, engine.binWriteGateway,
+        ) { axis, values -> AgentSharedCalibrators.snapAxisToStored(engine, axis, values) }
 
-        val rawSuggestion = Kfvpdksd.generate(
-            achievedRatio = achievedRatio,
-            rpmAxis = baseMap.yAxis,
-            pressureRatioAxis = rescaledX,
-            throttled = engine.binWriteGateway.decodeRaw(def.zAxis, Kfvpdksd.throttledCounts(pspvdkug).toLong()),
-            open = engine.binWriteGateway.decodeRaw(def.zAxis, Kfvpdksd.OPEN_COUNTS.toLong()),
-            smoothTransitionCells = smoothCells,
+        val dynamicName = if (ThrottleHandoff.isSteady(def)) ThrottleHandoff.KFVPDKSE else "KFVPDKSD"
+        engine.pendingProposals[dynamicName] = def to maps.primary.map
+        if (steady != null) engine.pendingProposals[ThrottleHandoff.KFVPDKSE] = steady.first to maps.steady!!.map
+        val writes = listOfNotNull(
+            (def to maps.primary.map).takeIf { changesStoredCells(engine.binWriteGateway, def, baseMap, it.second) },
+            steady?.let { table ->
+                (table.first to maps.steady!!.map)
+                    .takeIf { changesStoredCells(engine.binWriteGateway, table.first, table.second, it.second) }
+            },
         )
-        val kept = Kfvpdksd.keepCurrentRows(def, baseMap, rescaledX, rawSuggestion, unsampled)
-        val outMap = Map3d(rescaledX, baseMap.yAxis, kept.kfvpdksd)
-
-        engine.pendingProposals["KFVPDKSD"] = def to outMap
-        val writeRes = if (apply || dryRun) {
-            engine.commitOrPreviewBatch(def to outMap, baseMap, dryRun = dryRun)
+        // Nothing changed writes nothing.
+        val writeRes = if ((apply || dryRun) && writes.isNotEmpty()) {
+            engine.commitMultiTableBatch(writes, dryRun = dryRun)
         } else null
 
         return okObj {
             put("calculator", "me7.kfvpdksd")
             put("map", def.tableName)
-            put("rescaled_ratio_axis", doubleArrayJson(rescaledX, 3))
-            put("unsampled_rpm_rows", JsonArray(unsampled.map { JsonPrimitive(baseMap.yAxis[it].toInt()) }))
+            steady?.let { put("steady_map", it.first.tableName) }
+            put("window_s", num(window, 2))
+            put("rescaled_ratio_axis", doubleArrayJson(maps.primary.map.xAxis, 3))
+            put("unsampled_rpm_rows", JsonArray(maps.primary.keptRows.map { JsonPrimitive(baseMap.yAxis[it].toInt()) }))
+            maps.tipInRows?.let {
+                put("tip_in_rows", it.measured)
+                put("rpm_rows", it.rows)
+                it.note?.let { note -> put("tip_in_note", note) }
+            }
+            ThrottleHandoff.cwldrplsNote(ThrottleHandoff.readCwldrpls(engine.mapList))?.let { put("cwldrpls_note", it) }
+            put("changed_maps", JsonArray(writes.map { JsonPrimitive(it.first.tableName) }))
             put("avg_wgdc_at_wot_pct", num(wgdcSafety.avgWgdcAtWot, 1))
             writeRes?.let { put("write_result", it) }
         }

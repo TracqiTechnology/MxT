@@ -246,7 +246,7 @@ class CorpusRealWorldQuirksReplayTest : ReplayTestBase() {
 
                     waitUntil(timeoutMillis = 30_000) { toolLogsLabel("tool-logs") == "1 log from Rev. 0" }
                     waitUntil(timeoutMillis = 60_000) {
-                        runCatching { onNode(hasText("Write KFVPDKSD to Rev. 1") and hasClickAction()).assertIsEnabled(); true }.getOrDefault(false)
+                        runCatching { onNode(hasText("Write 2 maps to Rev. 1") and hasClickAction()).assertIsEnabled(); true }.getOrDefault(false)
                     }
 
                     onNodeWithTag("kfvpdksd-pill-primary").performClick()
