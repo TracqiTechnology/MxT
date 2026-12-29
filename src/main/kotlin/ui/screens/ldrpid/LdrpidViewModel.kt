@@ -3,6 +3,7 @@ package ui.screens.ldrpid
 import domain.session.PidGainMap
 import domain.session.optimizePidGains
 
+import data.contract.LogHeaderConfig
 import data.contract.Me7LogFileContract
 import data.parser.xdf.TableDefinition
 import data.project.Revision
@@ -11,11 +12,14 @@ import domain.math.map.Map3d
 import domain.model.ldrpid.BoostControlProposal
 import domain.model.ldrpid.BoostTracking
 import domain.model.ldrpid.BoostRunMaps
+import domain.model.ldrpid.FileBoostRequest
 import domain.model.ldrpid.FixedDutyMeasurements
 import domain.model.ldrpid.FixedDutyMeasurements.LogProvenance
 import domain.model.ldrpid.FixedDutyRevision
 import domain.model.ldrpid.FixedDutyRun
 import domain.model.ldrpid.FixedDutySweep
+import domain.model.ldrpid.IlimitChannels
+import domain.model.ldrpid.IlimitMaps
 import domain.model.ldrpid.UnderboostFault
 import domain.model.ldrpid.UnderboostFaultMaps
 import domain.model.pidgains.OscillationRun
@@ -42,6 +46,7 @@ import domain.session.boostRunCutAxisScale
 import domain.session.calculateBoostRunCut
 import domain.session.copyBoostTwin
 import domain.session.planKfldimxWithTwin
+import domain.session.readBoostIlimitChannelsWithFiles
 import domain.session.restoreBoostOrientation
 import domain.session.CarSession
 import kotlinx.coroutines.CancellationException
@@ -275,6 +280,9 @@ data class LdrpidUiState(
     val kfldimxSampleCounts: Array<IntArray>? get() = proposal?.kfldimxSampleCounts
     val rowOutcomes: List<LdrpidCalculator.RowOutcome> get() = proposal?.measured?.rowOutcomes.orEmpty()
     val rowsWithoutTans: Int get() = proposal?.rowsWithoutTans ?: 0
+    val rowsWithoutWarmCoolant: Int get() = proposal?.rowsWithoutWarmCoolant ?: 0
+    val rowsWithoutBatteryVoltage: Int get() = proposal?.rowsWithoutBatteryVoltage ?: 0
+    val ilimitWarnings: List<String> get() = proposal?.ilimitWarnings.orEmpty()
     /** The shape of KFLDIMX says nothing about how the car runs, so every car with both maps has the choice. */
     val showsBoostStrategy: Boolean get() = kfldrlPair != null && kfldimxPair != null
     /** The maps are the linearization of the measured table, so what became of its rows is what the tuner sees. */
@@ -1760,11 +1768,46 @@ class LdrpidViewModel(
                     boostFiles.isEmpty() -> null
                     else -> try { read(kfldimxSlope, boostFiles) { _, _ -> } } catch (_: IllegalArgumentException) { null }
                 }
+                val ilimitRead = withContext(session.dispatchers.io) {
+                    val targetFiles = if (boostLogs != null) boostFiles else req.files
+                    val ws = session.workspace.state.value
+                    readBoostIlimitChannelsWithFiles(
+                        platform = session.context.family,
+                        files = targetFiles,
+                        headers = LogHeaderConfig(me7 = ws.logHeaders, med17 = ws.med17LogHeaders),
+                    )
+                }
+                val runFileKfldimxByRow = withContext(session.dispatchers.io) {
+                    val carId = req.source?.workspace?.openCarId
+                    val revisions = req.source?.workspace?.revisions.orEmpty().associateBy { it.number }
+                    val kfldimxDef = req.kfldimxScaled.first
+                    val byRevision = mutableMapOf<Int, Map3d?>()
+                    buildList<Map3d?> {
+                        for ((file, rowCount) in ilimitRead.rowsPerFile) {
+                            val rev = req.logsByRevision[file]
+                            val map = if (carId != null && rev != null && rev != UNASSIGNED_REVISION &&
+                                revisions[rev]?.hasOpenDefinition != false
+                            ) {
+                                byRevision.getOrPut(rev) {
+                                    session.calibration.findRevisionBin(carId, rev)?.let { bin ->
+                                        session.calibration.readTablesFromBin(bin, listOf(kfldimxDef))
+                                            .getOrNull()?.firstOrNull()?.second?.let { m ->
+                                                if (EcuCalibrationSnapshot.isRpmOnXAxis(m)) Map3d.transpose(m) else m
+                                            }
+                                    }
+                                }
+                            } else null
+                            repeat(rowCount) { add(map) }
+                        }
+                    }
+                }
+                val calSnapshot = session.calibration.state.value
+                val ilimitMaps = IlimitMaps.resolve(req.source?.tables ?: calSnapshot.tables)
                 val computed = withContext(session.dispatchers.default) {
                     val normalizedValues = parsedLogs.me7FormatValues
                     val boostValues = boostLogs?.me7FormatValues
                     val setup = session.settings.optimizerSettings.value
-                    val inputs = BoostControlProposal.inputs(
+                    val baseInputs = BoostControlProposal.inputs(
                         values = boostValues ?: normalizedValues,
                         kfldrl = if (context?.activeDuty != null) requireNotNull(context.originals).kfldrl.second
                             else req.kfldrlPair.second,
@@ -1785,9 +1828,23 @@ class LdrpidViewModel(
                             minThrottleAngle = setup.minThrottleAngle
                         )
                     )
+                    val maxFileRequestMbar = FileBoostRequest.maxRelativeMbar(
+                        platform = session.context.family,
+                        tables = req.source?.tables ?: calSnapshot.tables,
+                        selectedMaps = session.calibration.selectedMapAssignments(),
+                        hack5120 = req.carIs5120,
+                        pressureUnit = baseInputs.pressureUnit,
+                    )
+                    val inputs = baseInputs.copy(
+                        sweepLogs = sweepGroups,
+                        ilimitMaps = ilimitMaps,
+                        ilimitChannels = ilimitRead.channels,
+                        runFileKfldimxByRow = runFileKfldimxByRow,
+                        maxFileRequestMbar = maxFileRequestMbar,
+                    )
                     val drlWorking = inputs.kfldrl
                     val imxWorking = inputs.kfldimx
-                    val rawProposal = BoostControlProposal.propose(inputs.copy(sweepLogs = sweepGroups))
+                    val rawProposal = BoostControlProposal.propose(inputs)
                     val result = if (boostLogs == null) {
                         rawProposal.copy(
                             proposesKfldrl = false,

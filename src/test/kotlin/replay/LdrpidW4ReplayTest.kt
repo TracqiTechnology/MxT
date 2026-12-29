@@ -10,6 +10,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.unit.dp
+import data.model.EcuPlatform
 import domain.port.CalibrationMapSlot
 import org.junit.jupiter.api.Tag
 import replay.ComposeInteractions.editCell
@@ -38,6 +39,8 @@ import java.io.File
 import java.nio.file.Files
 import java.text.DecimalFormat
 import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.roundToInt
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -133,6 +136,7 @@ class LdrpidW4ReplayTest {
             assertSelectedMaps(pair)
             val stock = open.bytes()
             assertStockWords(pair, stock)
+            val imxOracle = buildImxOracle(pair, xdf, stock, pair.platform.logs.map(file))
 
             val directory = LdrpidW4Interactions.logDirectory(pair.platform.logs.map(file)).also { logs = it }
             val chooser = FakeFileChooser()
@@ -187,10 +191,10 @@ class LdrpidW4ReplayTest {
 
                 // ── 5. Write KFLDIMX ──
                 openView("KFLDIMX")
-                val imxShown = assertShownKfldimx("KFLDIMX after the edit", pair, boost, computed)
+                val imxShown = assertShownKfldimx("KFLDIMX after the edit", pair, boost, computed, imxOracle)
                 assertEquals("Written", write("KFLDIMX"), "KFLDIMX write status")
                 val afterImx = open.bytes()
-                assertWrittenKfldimx("KFLDIMX write", pair, imxShown, computed, afterImx)
+                assertWrittenKfldimx("KFLDIMX write", pair, imxShown, computed, afterImx, imxOracle)
                 assertOnlyChanged("KFLDIMX write", afterDrl, afterImx, imxBytes(pair))
                 open.awaitShownMatchesDisk()
                 awaitCleared()
@@ -203,7 +207,7 @@ class LdrpidW4ReplayTest {
                 assertEquals("Written", write("KFLDRL"), "second KFLDRL write status")
                 assertUnchanged("writing KFLDRL again", afterImx, open.bytes())
                 openView("KFLDIMX")
-                assertEquals(imxAxisTexts(pair), kfldimxAxis(), "KFLDIMX load axis before writing again")
+                assertEquals(imxAxisTexts(pair, imxOracle), kfldimxAxis(), "KFLDIMX load axis before writing again")
                 assertSameOrFromBin(
                     "KFLDIMX before writing again", kfldimxCells(), imxShown, computed,
                     wordsAt(afterImx, pair.platform.imxZ, IMX_COLS)
@@ -248,7 +252,7 @@ class LdrpidW4ReplayTest {
                     "KFLDRL reopened", kfldrlCells(), drlShown, expected.computed, wordsAt(image, pair.platform.drlZ, DRL_COLS)
                 )
                 openView("KFLDIMX")
-                assertEquals(imxAxisTexts(pair), kfldimxAxis(), "KFLDIMX load axis reopened")
+                assertEquals(imxAxisTexts(pair, imxOracle), kfldimxAxis(), "KFLDIMX load axis reopened")
                 assertSameOrFromBin(
                     "KFLDIMX reopened", kfldimxCells(), imxShown, expected.computed, wordsAt(image, pair.platform.imxZ, IMX_COLS)
                 )
@@ -441,45 +445,241 @@ class LdrpidW4ReplayTest {
 
     // ── KFLDIMX ───────────────────────────────────────────────────────────
 
+    /**
+     * Hand-derived KFLDIMX expectations for Decision 3 (I-limit correction subtraction + pressure axis reaching
+     * the file's boost request), computed directly from [RawXdf], the stock BIN bytes, and raw CSV rows.
+     */
+    private class ImxOracle(
+        val xWords: List<Int>,
+        val keptWords: Map<Int, List<Int>>,
+        val rowOffsets: List<Double>,
+        val axisMoved: Boolean,
+    )
+
+    private fun buildImxOracle(
+        pair: LdrpidW4.Pair,
+        xdfFile: File,
+        stock: ByteArray,
+        logFiles: List<File>,
+    ): ImxOracle {
+        val rawXdf = RawXdf(xdfFile)
+        val expected = pair.expected
+        val factor = pair.platform.imxXFactor
+
+        val xWords: List<Int> = if (pair.platform.ecu == EcuPlatform.MED17) {
+            val stdBaro = 1013.25
+            val ceilingAbs = rawXdf.tables.firstOrNull {
+                Regex("""^\s*PVDSRXABS\b""").containsMatchIn(it.description)
+            }?.z?.values(stock)?.singleOrNull()?.singleOrNull()
+            var maxAbs = Double.NEGATIVE_INFINITY
+            for (table in rawXdf.tables) {
+                if (!Regex("""^\s*KFVNTUXS\b""").containsMatchIn(table.description)) continue
+                val speeds = table.speedAxis(stock).values(stock).flatten()
+                for (rpm in speeds) {
+                    val ratio = table.at(stock, stdBaro, rpm)
+                    val absMbar = ratio * stdBaro
+                    val capped = if (ceilingAbs != null && ceilingAbs > stdBaro) minOf(absMbar, ceilingAbs) else absMbar
+                    if (capped > maxAbs) maxAbs = capped
+                }
+            }
+            val requestTop = if (maxAbs.isFinite() && maxAbs > stdBaro) ceil((maxAbs - stdBaro) / 100.0) * 100.0 else 0.0
+            val baseMin = expected.newImxX.first() * factor
+            val baseMax = expected.newImxX.last() * factor
+            val top = maxOf(baseMax, requestTop)
+            val interval = (top - baseMin) / (IMX_COLS - 1)
+            List(IMX_COLS) { i -> ((baseMin + interval * i) / factor).toInt() }
+        } else {
+            expected.newImxX
+        }
+        val axisMoved = xWords != expected.newImxX
+        val keptWords: Map<Int, List<Int>> = if (!axisMoved) {
+            expected.keptImx
+        } else {
+            val stockX = expected.stockImxX.map { it * factor }
+            val newX = xWords.map { it * factor }
+            expected.keptImx.keys.associateWith { row ->
+                val stockRow = expected.stockImx[row].map { it * DUTY_FACTOR }
+                newX.map { target ->
+                    val duty = when {
+                        target <= stockX.first() -> stockRow.first()
+                        target >= stockX.last() -> stockRow.last()
+                        else -> {
+                            val idx = stockX.indexOfLast { it <= target }.coerceIn(0, stockX.size - 2)
+                            val frac = (target - stockX[idx]) / (stockX[idx + 1] - stockX[idx])
+                            stockRow[idx] + frac * (stockRow[idx + 1] - stockRow[idx])
+                        }
+                    }
+                    (duty / DUTY_FACTOR).toInt()
+                }
+            }
+        }
+
+        val speeds = expected.rpm.map { it.toDouble() }
+        fun nearestRpm(rpm: Double) = speeds.indices.minWith(compareBy({ abs(speeds[it] - rpm) }, { -speeds[it] }))
+        fun findBySymbol(symbol: String): RawXdf.Table? = rawXdf.tables.firstOrNull { t ->
+            t.name.equals(symbol, ignoreCase = true) ||
+                t.description.trim().takeWhile { !it.isWhitespace() }.equals(symbol, ignoreCase = true)
+        }
+        val kfldiopu = findBySymbol("KFLDIOPU")
+        val kfldiopuHalf = kfldiopu?.otherAxis(stock)?.values(stock)?.flatten()?.maxOrNull()?.let { it < 650.0 } == true
+        val ldiata = findBySymbol("LDIATA")
+        val kfldiwl = findBySymbol("KFLDIWL")
+        val kfldibs = findBySymbol("KFLDIBS")
+        val stockImxTable = rawXdf.tables.firstOrNull { it.z.address == pair.platform.imxZ }
+
+        fun lookup1d(table: RawXdf.Table, x: Double): Double {
+            val axis = (table.x ?: table.y)!!.values(stock).flatten()
+            val vals = if (table.x != null) table.z.values(stock).first() else table.z.values(stock).map { it.first() }
+            val clamped = x.coerceIn(axis.min(), axis.max())
+            val i = axis.indexOfLast { it <= clamped }.coerceIn(0, axis.size - 2)
+            val span = axis[i + 1] - axis[i]
+            val f = if (span == 0.0) 0.0 else (clamped - axis[i]) / span
+            return vals[i] + (vals[i + 1] - vals[i]) * f
+        }
+        val kfldiwlWarm = kfldiwl?.let { t ->
+            val xs = t.x!!.values(stock).flatten()
+            val ys = t.y!!.values(stock).flatten()
+            t.z.values(stock)[ys.indices.maxBy { ys[it] }][xs.indices.maxBy { xs[it] }]
+        } ?: 0.0
+        val kfldiwlWarmThresh = kfldiwl?.y?.values(stock)?.flatten()?.maxOrNull() ?: 70.0
+        val kfldibsMv = (kfldibs?.otherAxis(stock)?.values(stock)?.flatten()?.maxOrNull() ?: 0.0) > 100.0
+        val kfldiopuStandalone = kfldiopu != null && kfldiwl == null && run {
+            val xs = kfldiopu.otherAxis(stock).values(stock).flatten()
+            val maxIdx = xs.indices.maxBy { xs[it] }
+            val z = kfldiopu.z.values(stock)
+            val onX = kfldiopu.speedAxis(stock) === kfldiopu.x
+            val colVals = if (onX) z[maxIdx] else z.map { it[maxIdx] }
+            colVals.all { abs(it) <= 0.5 }
+        }
+
+        val sums = DoubleArray(ROWS)
+        val counts = IntArray(ROWS)
+        val isMed17 = pair.platform.ecu == EcuPlatform.MED17
+        for (log in logFiles) {
+            val lines = log.readLines(Charsets.ISO_8859_1).map { line -> line.split(',').map(String::trim) }
+            val headerIdx = lines.indexOfFirst { row ->
+                row.any { it.contains("wdkba", ignoreCase = true) } &&
+                    row.any { it.contains("nmot", ignoreCase = true) }
+            }
+            if (headerIdx < 0) continue
+            val hdr = lines[headerIdx]
+            fun col(vararg tokens: String): Int = hdr.indexOfFirst { cell ->
+                tokens.any { tok ->
+                    cell.equals(tok, ignoreCase = true) || cell.contains("($tok)", ignoreCase = true)
+                }
+            }
+            val cWdk = col("wdkba")
+            val cRpm = col("nmot_w", "nmot")
+            val cPvd = if (isMed17) col("pvdg1_w", "pvd_w") else col("pvdks_w")
+            val cPus = if (isMed17) col("pu_w", "pus_w") else col("pus_w")
+            val cReq = if (isMed17) col("pvds_w") else col("plsol_w", "plsol")
+            val cTans = col("tans")
+            val cTmot = col("tmot")
+            val cUb = col("ubsq", "wub", "ub")
+            val cRef = col("ldimxr_w")
+            val cCorr = col("ldimxrk_w")
+            for (cells in lines.drop(headerIdx + 1)) {
+                val throttle = cells.getOrNull(cWdk)?.toDoubleOrNull() ?: continue
+                val rpm = cells.getOrNull(cRpm)?.toDoubleOrNull() ?: continue
+                val actual = cells.getOrNull(cPvd)?.toDoubleOrNull() ?: continue
+                val ambient = cells.getOrNull(cPus)?.toDoubleOrNull() ?: continue
+                if (throttle < 80.0 || actual <= ambient) continue
+                val req = cells.getOrNull(cReq)?.toDoubleOrNull() ?: Double.NaN
+                val tans = cells.getOrNull(cTans)?.toDoubleOrNull() ?: Double.NaN
+                val tmot = cells.getOrNull(cTmot)?.toDoubleOrNull() ?: Double.NaN
+                val ub = cells.getOrNull(cUb)?.toDoubleOrNull() ?: Double.NaN
+                val ldimxr = cells.getOrNull(cRef)?.toDoubleOrNull() ?: Double.NaN
+                val ldimxrk = cells.getOrNull(cCorr)?.toDoubleOrNull() ?: Double.NaN
+
+                val relReq = if (req.isFinite()) req - ambient else Double.NaN
+                val offset = if (ldimxr.isFinite() && stockImxTable != null && relReq.isFinite()) {
+                    val mapRel = if (pair.expected.label.contains("5120")) relReq * 0.5 else relReq
+                    val stat = ldimxr - stockImxTable.at(stock, mapRel, rpm)
+                    val adapt = if (ldimxrk.isFinite()) ldimxrk - ldimxr else 0.0
+                    stat + adapt
+                } else {
+                    val puTerm = when {
+                        kfldiopu == null -> 0.0
+                        kfldiwl != null -> if (tmot.isFinite() && (tmot >= 70.0 || tmot >= kfldiwlWarmThresh)) {
+                            kfldiopu.at(stock, if (kfldiopuHalf) ambient * 0.5 else ambient, rpm) + kfldiwlWarm
+                        } else 0.0
+                        kfldiopuStandalone -> kfldiopu.at(stock, if (kfldiopuHalf) ambient * 0.5 else ambient, rpm)
+                        else -> 0.0
+                    }
+                    val iatTerm = if (ldiata != null && tans.isFinite()) lookup1d(ldiata, tans) else 0.0
+                    val battTerm = if (kfldibs != null && ub.isFinite()) {
+                        val v = if (kfldibsMv && ub < 100.0) ub * 1000.0 else if (!kfldibsMv && ub > 100.0) ub / 1000.0 else ub
+                        kfldibs.at(stock, v, rpm)
+                    } else 0.0
+                    puTerm + iatTerm + battTerm
+                }
+                val idx = nearestRpm(rpm)
+                sums[idx] += offset
+                counts[idx]++
+            }
+        }
+        val measured = counts.indices.filter { counts[it] > 0 }
+        val means = DoubleArray(ROWS) { i -> if (counts[i] > 0) sums[i] / counts[i] else Double.NaN }
+        val offsets = List(ROWS) { i ->
+            if (counts[i] > 0) means[i]
+            else {
+                val lo = measured.lastOrNull { it < i }
+                val hi = measured.firstOrNull { it > i }
+                when {
+                    lo != null && hi != null -> means[lo] + (means[hi] - means[lo]) * (speeds[i] - speeds[lo]) / (speeds[hi] - speeds[lo])
+                    lo != null -> means[lo]
+                    hi != null -> means[hi]
+                    else -> 0.0
+                }
+            }
+        }
+        return ImxOracle(xWords, keptWords, offsets, axisMoved)
+    }
+
     private fun ComposeUiTest.kfldimxCells() = cells("ldrpid-kfldimx-calculated", ROWS, IMX_COLS)
 
     private fun ComposeUiTest.kfldimxAxis() = texts("ldrpid-kfldimx-x_cell_0_", IMX_COLS)
 
-    private fun imxAxisTexts(pair: LdrpidW4.Pair): List<String> =
+    private fun imxAxisTexts(pair: LdrpidW4.Pair, oracle: ImxOracle): List<String> =
         // #187: a zero breakpoint reads "0.00", the old "#.00" pattern showed it as ".00".
-        pair.expected.newImxX.map { DecimalFormat("0.00", java.text.DecimalFormatSymbols(java.util.Locale.ROOT)).format(it * pair.platform.imxXFactor) }
+        oracle.xWords.map { DecimalFormat("0.00", java.text.DecimalFormatSymbols(java.util.Locale.ROOT)).format(it * pair.platform.imxXFactor) }
 
     private fun ComposeUiTest.assertShownKfldimx(
         what: String,
         pair: LdrpidW4.Pair,
         boost: Boost,
-        computed: List<Int>
+        computed: List<Int>,
+        oracle: ImxOracle,
     ): List<List<String>> {
         val expected = pair.expected
-        val x = expected.newImxX.map { it * pair.platform.imxXFactor }
-        assertEquals(imxAxisTexts(pair), kfldimxAxis(), "$what: load axis (hPa)")
+        val x = oracle.xWords.map { it * pair.platform.imxXFactor }
+        assertEquals(imxAxisTexts(pair, oracle), kfldimxAxis(), "$what: load axis (hPa)")
         assertEquals(x.map(::cell), texts("ldrpid-kfldimx-calculated-x-", IMX_COLS), "$what: table load axis")
         assertEquals(expected.rpm.map { it.toString() }, texts("ldrpid-kfldimx-calculated-y-", ROWS), "$what: rpm axis")
         val shown = kfldimxCells()
         val tv = tvAxis(pair)
         var onLine = 0
         val wrong = (0 until ROWS).flatMap { row ->
+            val offset = oracle.rowOffsets[row]
             (0 until IMX_COLS).mapNotNull { col ->
                 val duty = shown[row][col].toDouble()
                 if (row !in computed) {
-                    val word = expected.keptImx.getValue(row)[col]
+                    val word = oracle.keptWords.getValue(row)[col]
                     return@mapNotNull wordShownAs(row, col, word, shown[row][col])
                         ?.let { "kept row $row col $col: shows $duty %, the BIN's row at ${x[col]} hPa is ${word * DUTY_FACTOR}" }
                 }
-                expected.literalImx.find { it.row == row && it.col == col }?.let { literal ->
-                    if (abs(duty - literal.word * DUTY_FACTOR) > SHOWN_TOLERANCE) {
-                        return@mapNotNull "row $row col $col: shows $duty %, the log rows give ${literal.word * DUTY_FACTOR}"
+                if (!oracle.axisMoved) {
+                    expected.literalImx.find { it.row == row && it.col == col }?.let { literal ->
+                        val want = (literal.word * DUTY_FACTOR - offset).coerceIn(0.0, 100.0)
+                        if (abs(duty - want) > SHOWN_TOLERANCE) {
+                            return@mapNotNull "row $row col $col: shows $duty %, the log rows less offset $offset give $want"
+                        }
                     }
                 }
                 val span = rowSpan(pair, row)
-                val loDuty = tv[span.first]
-                val hiDuty = tv[span.last]
-                // The line read backwards over the row's logged span, held at the ends.
+                val loDuty = (tv[span.first] - offset).coerceIn(0.0, 100.0)
+                val hiDuty = (tv[span.last] - offset).coerceIn(0.0, 100.0)
+                // The line read backwards over the row's logged span, held at the ends, less the row's I-limit offset.
                 val starts = listOf(-0.005, 0.005).map { (boost.linear[row][span.first] + it) * HPA_PER_PSI }
                 val ends = listOf(-0.005, 0.005).map { (boost.linear[row][span.last] + it) * HPA_PER_PSI }
                 val physicalPressure = x[col] * if (pair.expected.label.contains("5120")) 2.0 else 1.0
@@ -492,10 +692,12 @@ class LdrpidW4ReplayTest {
                     else "row $row (${expected.rpm[row]} rpm) at ${x[col]} hPa above logged span: shows $duty %, expected $hiDuty %"
                 }
                 if (physicalPressure <= starts.max() || physicalPressure >= ends.min()) return@mapNotNull null
-                val duties = starts.flatMap { a -> ends.map { b -> loDuty + (hiDuty - loDuty) * (physicalPressure - a) / (b - a) } }
+                val duties = starts.flatMap { a ->
+                    ends.map { b -> (tv[span.first] + (tv[span.last] - tv[span.first]) * (physicalPressure - a) / (b - a) - offset).coerceIn(0.0, 100.0) }
+                }
                 onLine++
                 if (duty >= duties.min() - SHOWN_TOLERANCE && duty <= duties.max() + SHOWN_TOLERANCE) null
-                else "row $row (${expected.rpm[row]} rpm) at ${x[col]} hPa: shows $duty %, the linearized loop needs " +
+                else "row $row (${expected.rpm[row]} rpm) at ${x[col]} hPa: shows $duty %, the linearized loop less offset needs " +
                     "${"%.3f".format(java.util.Locale.ROOT, (duties.min() + duties.max()) / 2)}"
             }
         }
@@ -509,25 +711,29 @@ class LdrpidW4ReplayTest {
         pair: LdrpidW4.Pair,
         shown: List<List<String>>,
         computed: List<Int>,
-        after: ByteArray
+        after: ByteArray,
+        oracle: ImxOracle,
     ) {
         val expected = pair.expected
         assertEquals(
-            expected.newImxX, List(IMX_COLS) { u16(after, pair.platform.imxX + it * 2) }, "$what: load axis words"
+            oracle.xWords, List(IMX_COLS) { u16(after, pair.platform.imxX + it * 2) }, "$what: load axis words"
         )
         val written = wordsAt(after, pair.platform.imxZ, IMX_COLS)
         val wrong = (0 until ROWS).flatMap { row ->
             if (row !in computed) {
-                listOfNotNull(
-                    "kept row $row holds ${written[row]}, the stock row at the new breakpoints is ${expected.keptImx[row]}"
-                        .takeIf { written[row] != expected.keptImx[row] }
-                )
+                val wantRow = oracle.keptWords.getValue(row)
+                val diff = written[row].indices.mapNotNull { col ->
+                    "kept row $row col $col holds ${written[row][col]}, stock at new breakpoints is ${wantRow[col]}"
+                        .takeIf { abs(written[row][col] - wantRow[col]) > 1 }
+                }
+                diff
             } else {
-                val literals = expected.literalImx.filter { it.row == row }.mapNotNull { literal ->
-                    // One count of room: the screen carries the boost in psi and the axis in hPa.
+                val offset = oracle.rowOffsets[row]
+                val literals = if (oracle.axisMoved) emptyList() else expected.literalImx.filter { it.row == row }.mapNotNull { literal ->
+                    val wantWord = ((literal.word * DUTY_FACTOR - offset).coerceIn(0.0, 100.0) / DUTY_FACTOR).roundToInt()
                     val word = written[row][literal.col]
-                    "row $row col ${literal.col} holds $word, the log rows give ${literal.word}"
-                        .takeIf { abs(word - literal.word) > 1 }
+                    "row $row col ${literal.col} holds $word, the log rows less offset give $wantWord"
+                        .takeIf { abs(word - wantWord) > 1 }
                 }
                 literals + (0 until IMX_COLS).mapNotNull { col -> wordShownAs(row, col, written[row][col], shown[row][col]) }
             }

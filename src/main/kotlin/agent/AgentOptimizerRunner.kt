@@ -11,12 +11,15 @@ import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
 import domain.model.ldrpid.BoostControlProposal
 import domain.model.ldrpid.BoostRunMaps
+import domain.model.ldrpid.FileBoostRequest
 import domain.model.ldrpid.FixedDutyRevision
+import domain.model.ldrpid.IlimitMaps
 import domain.model.ldrpid.KfldimxAxisConflict
 import domain.model.ldrpid.kfldimxAxisConflicts
 import domain.model.optimizer.MapDelta
 import domain.model.optimizer.OptimizerCalculator
 import domain.model.platform.CalibrationPlatformService
+import domain.session.readBoostIlimitChannelsWithFiles
 import ecu.api.EcuLogAdapter
 import ecu.shared.Me7StyleLogAdapter
 import ecu.shared.OptimizerBoostMaps
@@ -180,7 +183,29 @@ internal object AgentOptimizerRunner {
                 boostUnreadable = e.message
                 null
             }
-            boost = rows?.let { BoostControlProposal.inputs(it.me7FormatValues, drlPair.second, imxPair, engine.binWriteGateway) }
+            boost = rows?.let {
+                val ilimitMaps = IlimitMaps.resolve(engine.mapList)
+                val ilimitRead = readBoostIlimitChannelsWithFiles(
+                    engine.platform, engine.loadedLogFiles, engine.currentLogHeaderConfig(),
+                )
+                val pressureUnit = BoostControlProposal.pressureUnitOf(it.me7FormatValues)
+                val maxFileRequestMbar = FileBoostRequest.maxRelativeMbar(
+                    platform = engine.platform,
+                    tables = engine.mapList,
+                    selectedMaps = engine.activeCar()?.setup?.maps.orEmpty(),
+                    hack5120 = engine.hack5120,
+                    pressureUnit = pressureUnit,
+                )
+                BoostControlProposal.inputs(
+                    values = it.me7FormatValues,
+                    kfldrl = drlPair.second,
+                    kfldimx = imxPair,
+                    gateway = engine.binWriteGateway,
+                    ilimitMaps = ilimitMaps,
+                    ilimitChannels = ilimitRead.channels,
+                    maxFileRequestMbar = maxFileRequestMbar,
+                )
+            }
         }
         val result = requireNotNull(
             ecuModule.optimizer.analyze(

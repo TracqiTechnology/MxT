@@ -2,6 +2,7 @@ package domain.model.ldrpid
 
 import data.contract.Me7LogFileContract.Header
 import data.parser.xdf.TableDefinition
+import domain.math.Index
 import domain.math.map.Map3d
 import domain.model.me7.Hack5120Mode
 import domain.model.optimizer.OptimizerCalculator
@@ -25,6 +26,10 @@ import domain.port.BinWriteGateway
  *
  * The linearization has nothing to write when no rpm row can be linearized; the two steady-duty proposals have nothing
  * without duty, or without enough rows on their boost request.
+ *
+ * When the definition holds the ECU's integrator-limit offset maps (`KFLDIOPU`, `LDIATA`, `KFLDIWL`, `KFLDIBS`) or
+ * the logs carry `ldimxr_w` / `ldimxrk_w`, those additive controller-domain terms are subtracted from duty before
+ * solving `KFLDIMX` so the map stores the base limit alone.
  */
 object BoostControlProposal {
 
@@ -73,6 +78,16 @@ object BoostControlProposal {
         val sweepCurve: FixedDutyMeasurements.Curve? = null,
         /** ECU pressure units per physical hPa. Measured curves retain the ECU units used for fitting. */
         val pressureUnit: Double = 1.0,
+        /** WOT rows where `KFLDIOPU + KFLDIWL` was skipped because coolant was missing or cold. */
+        val rowsWithoutWarmCoolant: Int = 0,
+        /** WOT rows where `KFLDIBS` was skipped because battery voltage was missing. */
+        val rowsWithoutBatteryVoltage: Int = 0,
+        /** Non-blocking warnings about missing I-limit maps or non-zero `CWLDIMX`. */
+        val ilimitWarnings: List<String> = emptyList(),
+        /** Per-RPM controller-domain I-limit offset subtracted from linearized `KFLDIMX` (reused by [repropose]). */
+        val linearizedIlimitOffsetByRpm: List<Double> = emptyList(),
+        /** Maximum relative boost requested by the open file (reused by [repropose]). */
+        val maxFileRequestMbar: Double? = null,
     ) {
         fun kfldrlToWrite(typed: Map3d?, original: Map3d, binHoldsRun: Boolean): Map3d? =
             typed ?: kfldrl.takeIf { proposesKfldrl } ?: original.takeIf { binHoldsRun }
@@ -91,7 +106,13 @@ object BoostControlProposal {
         val storedLoad: (Double) -> Double = { it },
         /** What the file calls one hPa of the rows' pressures: see [pressureUnitOf]. */
         val pressureUnit: Double = pressureUnitOf(values),
-        val sweepLogs: List<FixedDutyMeasurements.LogGroup> = emptyList()
+        val sweepLogs: List<FixedDutyMeasurements.LogGroup> = emptyList(),
+        val ilimitMaps: IlimitMaps = IlimitMaps.EMPTY,
+        val ilimitChannels: IlimitChannels = IlimitChannels.EMPTY,
+        /** Per-row `KFLDIMX` from the revision that ran that log (RPM on Y), or null when unavailable. Never the draft. */
+        val runFileKfldimxByRow: List<Map3d?> = emptyList(),
+        /** Maximum relative boost requested by the open calibration (in KFLDIMX pressure units), or null when unknown. */
+        val maxFileRequestMbar: Double? = null,
     )
 
     /**
@@ -112,7 +133,11 @@ object BoostControlProposal {
         kfldrl: Map3d,
         kfldimx: Pair<TableDefinition, Map3d>,
         gateway: BinWriteGateway,
-        options: Options = Options()
+        options: Options = Options(),
+        ilimitMaps: IlimitMaps = IlimitMaps.EMPTY,
+        ilimitChannels: IlimitChannels = IlimitChannels.EMPTY,
+        runFileKfldimxByRow: List<Map3d?> = emptyList(),
+        maxFileRequestMbar: Double? = null,
     ): Inputs {
         val imxRpmOnX = EcuCalibrationSnapshot.isRpmOnXAxis(kfldimx.second)
         val loadAxis = if (imxRpmOnX) kfldimx.first.yAxis else kfldimx.first.xAxis
@@ -125,12 +150,28 @@ object BoostControlProposal {
                 if (loadAxis != null && loadAxis.address != 0 && loadAxis.sizeBits > 0) {
                     runCatching { gateway.storedValue(loadAxis, value) }.getOrNull()?.takeIf { it.isFinite() } ?: value
                 } else value
-            }
+            },
+            ilimitMaps = ilimitMaps,
+            ilimitChannels = ilimitChannels,
+            runFileKfldimxByRow = runFileKfldimxByRow,
+            maxFileRequestMbar = maxFileRequestMbar,
         )
     }
 
     fun propose(inputs: Inputs): Proposal =
-        propose(inputs.values, inputs.kfldrl, inputs.kfldimx, inputs.options, inputs.storedLoad, inputs.pressureUnit, inputs.sweepLogs)
+        propose(
+            values = inputs.values,
+            kfldrl = inputs.kfldrl,
+            kfldimx = inputs.kfldimx,
+            options = inputs.options,
+            storedLoad = inputs.storedLoad,
+            pressureUnit = inputs.pressureUnit,
+            sweepLogs = inputs.sweepLogs,
+            ilimitMaps = inputs.ilimitMaps,
+            ilimitChannels = inputs.ilimitChannels,
+            runFileKfldimxByRow = inputs.runFileKfldimxByRow,
+            maxFileRequestMbar = inputs.maxFileRequestMbar,
+        )
 
     fun propose(
         values: Map<Header, List<Double>>,
@@ -139,7 +180,11 @@ object BoostControlProposal {
         options: Options = Options(),
         storedLoad: (Double) -> Double = { it },
         pressureUnit: Double = pressureUnitOf(values),
-        sweepLogs: List<FixedDutyMeasurements.LogGroup> = emptyList()
+        sweepLogs: List<FixedDutyMeasurements.LogGroup> = emptyList(),
+        ilimitMaps: IlimitMaps = IlimitMaps.EMPTY,
+        ilimitChannels: IlimitChannels = IlimitChannels.EMPTY,
+        runFileKfldimxByRow: List<Map3d?> = emptyList(),
+        maxFileRequestMbar: Double? = null,
     ): Proposal {
         val pooled = pooledValues(values, options)
         val sweep = sweepLogs.takeIf { it.isNotEmpty() }?.let {
@@ -162,7 +207,8 @@ object BoostControlProposal {
             filterTransients = directSamples == null && options.filterTransients,
             allowExpandPastNative = options.allowExpandPastNative,
             maxEncodableX = options.maxEncodableX,
-            sweepCurve = sweep?.curve?.takeIf { directSamples != null }
+            sweepCurve = sweep?.curve?.takeIf { directSamples != null },
+            maxRequestMbar = maxFileRequestMbar,
         ).let {
             // Tracking figures are about what the car did, so they read the log as it was recorded.
             it.copy(
@@ -171,8 +217,22 @@ object BoostControlProposal {
                 )
             )
         }
-        return choose(values, pooled, kfldrl, kfldimx, measured, options, pressureUnit)
-            .copy(sweepCurve = sweep?.curve, pressureUnit = pressureUnit)
+        return choose(
+            values = values,
+            pooled = pooled,
+            kfldrl = kfldrl,
+            kfldimx = kfldimx,
+            measured = measured,
+            options = options,
+            pressureUnit = pressureUnit,
+            ilimitMaps = ilimitMaps,
+            ilimitChannels = ilimitChannels,
+            runFileKfldimxByRow = runFileKfldimxByRow,
+        ).copy(
+            sweepCurve = sweep?.curve,
+            pressureUnit = pressureUnit,
+            maxFileRequestMbar = maxFileRequestMbar,
+        )
     }
 
     /**
@@ -196,7 +256,8 @@ object BoostControlProposal {
             storedLoad = storedLoad,
             wastegateSpringPsi = options.wastegateSpringPsi?.times(previous.pressureUnit),
             allowExpandPastNative = options.allowExpandPastNative,
-            maxEncodableX = options.maxEncodableX
+            maxEncodableX = options.maxEncodableX,
+            maxRequestMbar = previous.maxFileRequestMbar,
         ).copy(
             logDiagnostics = previous.measured.logDiagnostics,
             nonLinearAmbient = previous.measured.nonLinearAmbient
@@ -206,7 +267,19 @@ object BoostControlProposal {
         ) {
             return previous.copy(measured = measured)
         }
-        return linearized(measured, previous.rowsWithoutTans, previous.correctedTo20C).copy(sweepCurve = previous.sweepCurve, pressureUnit = previous.pressureUnit)
+        return linearized(
+            measured = measured,
+            rowsWithoutTans = previous.rowsWithoutTans,
+            correctedTo20C = previous.correctedTo20C,
+            ilimitOffsetByRpm = previous.linearizedIlimitOffsetByRpm,
+            rowsWithoutWarmCoolant = previous.rowsWithoutWarmCoolant,
+            rowsWithoutBatteryVoltage = previous.rowsWithoutBatteryVoltage,
+            ilimitWarnings = previous.ilimitWarnings,
+        ).copy(
+            sweepCurve = previous.sweepCurve,
+            pressureUnit = previous.pressureUnit,
+            maxFileRequestMbar = previous.maxFileRequestMbar,
+        )
     }
 
     private fun pooledValues(values: Map<Header, List<Double>>, options: Options): LdrpidTansCorrection.Result =
@@ -221,13 +294,16 @@ object BoostControlProposal {
         measured: LdrpidCalculator.LdrpidResult,
         options: Options,
         pressureUnit: Double,
+        ilimitMaps: IlimitMaps,
+        ilimitChannels: IlimitChannels,
+        runFileKfldimxByRow: List<Map3d?>,
     ): Proposal {
         val (_, rowsWithoutTans, correctedTo20C) = pooled
         val strategy = OptimizerCalculator.resolveBoostControlMode(options.mode, kfldimx, kfldrl)
         fun kept(map: Map3d) = Array(map.yAxis.size) { IntArray(map.xAxis.size) }
         if (strategy == BoostControlMode.FEED_FORWARD_PRECONTROL) {
             val delta = OptimizerCalculator.suggestKfldrlFeedForwardDelta(
-                wotEntries(pooled.values, options.minThrottleAngle), kfldrl, kfldimx, options.toleranceMbar * pressureUnit, pressureUnit
+                wotEntries(pooled.values, options.minThrottleAngle).entries, kfldrl, kfldimx, options.toleranceMbar * pressureUnit, pressureUnit
             )
             val supported = delta.refusal == null && delta.sampleCounts.any { row -> row.any { it > 0 } }
             return Proposal(
@@ -246,10 +322,36 @@ object BoostControlProposal {
             )
         }
         if (!options.invertThroughKfldrl && !options.kfldimxFromSteadyDuty) {
-            return linearized(measured, rowsWithoutTans, correctedTo20C)
+            val summary = linearizedIlimitSummary(
+                values = values,
+                rpmAxis = measured.kfldimx.yAxis,
+                pressureUnit = pressureUnit,
+                minThrottleAngle = options.minThrottleAngle,
+                use20CForLdiata = options.correctTo20C && correctedTo20C,
+                ilimitMaps = ilimitMaps,
+                ilimitChannels = ilimitChannels,
+                runFileKfldimxByRow = runFileKfldimxByRow,
+            )
+            return linearized(
+                measured = measured,
+                rowsWithoutTans = rowsWithoutTans,
+                correctedTo20C = correctedTo20C,
+                ilimitOffsetByRpm = summary.offsetByRpm,
+                rowsWithoutWarmCoolant = summary.rowsWithoutWarmCoolant,
+                rowsWithoutBatteryVoltage = summary.rowsWithoutBatteryVoltage,
+                ilimitWarnings = ilimitMaps.warnings,
+            )
         }
         val inverted = options.invertThroughKfldrl
-        val entries = wotEntries(values, options.minThrottleAngle)
+        val wot = wotEntries(
+            values = values,
+            minThrottleAngle = options.minThrottleAngle,
+            pressureUnit = pressureUnit,
+            ilimitMaps = ilimitMaps,
+            ilimitChannels = ilimitChannels,
+            runFileKfldimxByRow = runFileKfldimxByRow,
+        )
+        val entries = wot.entries
         val zeroDuty = OptimizerCalculator.isZeroWgdcCondition(entries)
         val delta = if (zeroDuty || entries.isEmpty()) null else OptimizerCalculator.suggestKfldimxDelta(
             entries, null, kfldimx, options.overheadPercent,
@@ -268,20 +370,28 @@ object BoostControlProposal {
             kfldrlSampleCounts = kept(kfldrl),
             kfldimxSampleCounts = if (supported) delta!!.sampleCounts else kept(kfldimx),
             rowsWithoutTans = rowsWithoutTans,
-            correctedTo20C = correctedTo20C
+            correctedTo20C = correctedTo20C,
+            rowsWithoutWarmCoolant = wot.rowsWithoutWarmCoolant,
+            rowsWithoutBatteryVoltage = wot.rowsWithoutBatteryVoltage,
+            ilimitWarnings = ilimitMaps.warnings,
         )
     }
 
     private fun linearized(
         measured: LdrpidCalculator.LdrpidResult,
         rowsWithoutTans: Int,
-        correctedTo20C: Boolean
+        correctedTo20C: Boolean,
+        ilimitOffsetByRpm: List<Double> = emptyList(),
+        rowsWithoutWarmCoolant: Int = 0,
+        rowsWithoutBatteryVoltage: Int = 0,
+        ilimitWarnings: List<String> = emptyList(),
     ): Proposal {
         val supported = measured.rowOutcomes.any { !it.isKept }
+        val adjustedImx = subtractLinearizedOffsets(measured.kfldimx, measured.rowOutcomes, ilimitOffsetByRpm)
         return Proposal(
             BoostControlMode.BOSCH_LINEARIZED_PID, measured,
             kfldrl = measured.kfldrl,
-            kfldimx = measured.kfldimx,
+            kfldimx = adjustedImx,
             proposesKfldrl = supported,
             proposesKfldimx = supported,
             kfldrlNote = null,
@@ -289,9 +399,161 @@ object BoostControlProposal {
             kfldrlSampleCounts = measured.kfldrlSampleCounts,
             kfldimxSampleCounts = measured.kfldimxSampleCounts,
             rowsWithoutTans = rowsWithoutTans,
-            correctedTo20C = correctedTo20C
+            correctedTo20C = correctedTo20C,
+            rowsWithoutWarmCoolant = rowsWithoutWarmCoolant,
+            rowsWithoutBatteryVoltage = rowsWithoutBatteryVoltage,
+            ilimitWarnings = ilimitWarnings,
+            linearizedIlimitOffsetByRpm = ilimitOffsetByRpm,
         )
     }
+
+    private fun subtractLinearizedOffsets(
+        kfldimx: Map3d,
+        outcomes: List<LdrpidCalculator.RowOutcome>,
+        offsets: List<Double>,
+    ): Map3d {
+        if (offsets.isEmpty() || offsets.all { it == 0.0 }) return kfldimx
+        val z = Array(kfldimx.zAxis.size) { row ->
+            val keep = outcomes.getOrNull(row)?.isKept == true
+            val offset = offsets.getOrNull(row) ?: 0.0
+            if (keep || offset == 0.0) {
+                kfldimx.zAxis[row].copyOf()
+            } else {
+                Array(kfldimx.zAxis[row].size) { col ->
+                    (kfldimx.zAxis[row][col] - offset).coerceIn(0.0, 100.0)
+                }
+            }
+        }
+        return Map3d(kfldimx.xAxis, kfldimx.yAxis, z)
+    }
+
+    private class LinearizedIlimitSummary(
+        val offsetByRpm: List<Double>,
+        val rowsWithoutWarmCoolant: Int,
+        val rowsWithoutBatteryVoltage: Int,
+    )
+
+    private fun linearizedIlimitSummary(
+        values: Map<Header, List<Double>>,
+        rpmAxis: Array<Double>,
+        pressureUnit: Double,
+        minThrottleAngle: Double,
+        use20CForLdiata: Boolean,
+        ilimitMaps: IlimitMaps,
+        ilimitChannels: IlimitChannels,
+        runFileKfldimxByRow: List<Map3d?>,
+    ): LinearizedIlimitSummary {
+        if (rpmAxis.isEmpty() || (ilimitMaps == IlimitMaps.EMPTY && ilimitChannels.isEmpty())) {
+            return LinearizedIlimitSummary(emptyList(), 0, 0)
+        }
+        val rpm = values[Header.RPM_COLUMN_HEADER].orEmpty()
+        val throttle = values[Header.THROTTLE_PLATE_ANGLE_HEADER].orEmpty()
+        val actual = values[Header.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER].orEmpty()
+        val ambient = values[Header.BAROMETRIC_PRESSURE_HEADER].orEmpty()
+        val rows = listOf(rpm, throttle, actual, ambient).minOf { it.size }
+        val sums = DoubleArray(rpmAxis.size)
+        val counts = IntArray(rpmAxis.size)
+        var missingWarmCoolant = 0
+        var missingBatteryVoltage = 0
+
+        for (row in 0 until rows) {
+            val r = rpm[row]
+            val t = throttle[row]
+            val a = actual[row]
+            val b = ambient[row]
+            if (!r.isFinite() || !t.isFinite() || !a.isFinite() || !b.isFinite()) continue
+            if (t < minThrottleAngle || a <= b) continue
+            val terms = computeRowTerms(
+                values = values,
+                row = row,
+                pressureUnit = pressureUnit,
+                ilimitMaps = ilimitMaps,
+                ilimitChannels = ilimitChannels,
+                runFileKfldimx = runFileKfldimxByRow.getOrNull(row),
+                use20CForLdiata = use20CForLdiata,
+            )
+            if (terms.missingWarmCoolant) missingWarmCoolant++
+            if (terms.missingBatteryVoltage) missingBatteryVoltage++
+            val idx = Index.getInsertIndex(rpmAxis.toList(), r)
+            sums[idx] += terms.total
+            counts[idx]++
+        }
+
+        val measured = counts.indices.filter { counts[it] > 0 }
+        if (measured.isEmpty()) {
+            return LinearizedIlimitSummary(emptyList(), missingWarmCoolant, missingBatteryVoltage)
+        }
+        val means = DoubleArray(rpmAxis.size) { i -> if (counts[i] > 0) sums[i] / counts[i] else Double.NaN }
+        val offsets = List(rpmAxis.size) { i ->
+            if (counts[i] > 0) {
+                means[i]
+            } else {
+                val lo = measured.lastOrNull { it < i }
+                val hi = measured.firstOrNull { it > i }
+                when {
+                    lo != null && hi != null -> {
+                        val span = rpmAxis[hi] - rpmAxis[lo]
+                        val frac = if (span == 0.0) 0.0 else (rpmAxis[i] - rpmAxis[lo]) / span
+                        means[lo] + frac * (means[hi] - means[lo])
+                    }
+                    lo != null -> means[lo]
+                    hi != null -> means[hi]
+                    else -> 0.0
+                }
+            }
+        }
+        return LinearizedIlimitSummary(offsets, missingWarmCoolant, missingBatteryVoltage)
+    }
+
+    private fun computeRowTerms(
+        values: Map<Header, List<Double>>,
+        row: Int,
+        pressureUnit: Double,
+        ilimitMaps: IlimitMaps,
+        ilimitChannels: IlimitChannels,
+        runFileKfldimx: Map3d?,
+        use20CForLdiata: Boolean,
+    ): IlimitTerms.RowTerms {
+        if (ilimitMaps == IlimitMaps.EMPTY && ilimitChannels.isEmpty()) {
+            return IlimitTerms.RowTerms(staticTerms = 0.0, adaptation = 0.0)
+        }
+        val rpm = values[Header.RPM_COLUMN_HEADER]?.getOrNull(row) ?: Double.NaN
+        val baroRaw = values[Header.BAROMETRIC_PRESSURE_HEADER]?.getOrNull(row) ?: Double.NaN
+        val baroPhysicalHpa = if (baroRaw.isFinite() && pressureUnit > 0.0) baroRaw / pressureUnit else Double.NaN
+        val relReq = values[Header.RELATIVE_REQUESTED_PRESSURE_HEADER]?.getOrNull(row)?.takeIf { it.isFinite() }
+            ?: run {
+                val req = values[Header.REQUESTED_PRESSURE_HEADER]?.getOrNull(row) ?: Double.NaN
+                if (req.isFinite() && baroRaw.isFinite()) req - baroRaw else Double.NaN
+            }
+        val rawTans = values[Header.INTAKE_TEMPERATURE_HEADER]?.getOrNull(row) ?: Double.NaN
+        val tansForLookup = if (use20CForLdiata) 20.0 else rawTans
+        val input = IlimitTerms.RowInput(
+            rpm = rpm,
+            relReqInMapUnits = relReq,
+            baroPhysicalHpa = baroPhysicalHpa,
+            tansC = tansForLookup,
+            coolantC = ilimitChannels.coolantC.getOrNull(row) ?: Double.NaN,
+            batteryVoltage = ilimitChannels.batteryVoltage.getOrNull(row) ?: Double.NaN,
+            loggedIlimitRef = ilimitChannels.iLimitRef.getOrNull(row) ?: Double.NaN,
+            loggedIlimitCorr = ilimitChannels.iLimitCorr.getOrNull(row) ?: Double.NaN,
+            loggedIlimit = ilimitChannels.iLimit.getOrNull(row) ?: Double.NaN,
+        )
+        val raw = IlimitTerms.rowTerms(input, ilimitMaps, runFileKfldimx)
+        if (raw.usedLoggedRef && use20CForLdiata && ilimitMaps.ldiata != null && rawTans.isFinite()) {
+            // LdrpidTansCorrection already normalized boost to 20 °C; strip only the raw-vs-20 °C IAT delta
+            // from ldimxr_w so cold or hot intake air is not corrected twice.
+            val iatDelta = ilimitMaps.lookupLdiata(rawTans) - ilimitMaps.lookupLdiata(20.0)
+            val adjustedStatic = raw.staticTerms - iatDelta
+            return raw.copy(staticTerms = adjustedStatic, total = adjustedStatic + raw.adaptation)
+        }
+        return raw
+    }
+
+    private class WotExtraction(
+        val entries: List<OptimizerCalculator.WotLogEntry>,
+        val rowsWithoutWarmCoolant: Int,
+        val rowsWithoutBatteryVoltage: Int,
+    )
 
     /**
      * The full-throttle rows the steady-duty suggestions read. Boost Control's logs have no load channels, so these
@@ -299,8 +561,12 @@ object BoostControlProposal {
      */
     private fun wotEntries(
         values: Map<Header, List<Double>>,
-        minThrottleAngle: Double
-    ): List<OptimizerCalculator.WotLogEntry> {
+        minThrottleAngle: Double,
+        pressureUnit: Double = 1.0,
+        ilimitMaps: IlimitMaps = IlimitMaps.EMPTY,
+        ilimitChannels: IlimitChannels = IlimitChannels.EMPTY,
+        runFileKfldimxByRow: List<Map3d?> = emptyList(),
+    ): WotExtraction {
         val rpm = values[Header.RPM_COLUMN_HEADER].orEmpty()
         val throttle = values[Header.THROTTLE_PLATE_ANGLE_HEADER].orEmpty()
         val actual = values[Header.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER].orEmpty()
@@ -308,10 +574,25 @@ object BoostControlProposal {
         val ambient = values[Header.BAROMETRIC_PRESSURE_HEADER].orEmpty()
         val duty = values[Header.WASTEGATE_DUTY_CYCLE_HEADER].orEmpty()
         val relative = values[Header.RELATIVE_REQUESTED_PRESSURE_HEADER].orEmpty()
+        val tans = values[Header.INTAKE_TEMPERATURE_HEADER].orEmpty()
         val rows = listOf(rpm, throttle, actual, requested, ambient, duty).minOf { it.size }
-        return (0 until rows).mapNotNull { row ->
+        var missingWarmCoolant = 0
+        var missingBatteryVoltage = 0
+        val entries = (0 until rows).mapNotNull { row ->
             val inUse = listOf(rpm[row], actual[row], requested[row], ambient[row], duty[row]).all { it.isFinite() }
             if (!inUse || !(throttle[row] >= minThrottleAngle) || requested[row] <= 0.0) return@mapNotNull null
+            val terms = computeRowTerms(
+                values = values,
+                row = row,
+                pressureUnit = pressureUnit,
+                ilimitMaps = ilimitMaps,
+                ilimitChannels = ilimitChannels,
+                runFileKfldimx = runFileKfldimxByRow.getOrNull(row),
+                use20CForLdiata = false,
+            )
+            if (terms.missingWarmCoolant) missingWarmCoolant++
+            if (terms.missingBatteryVoltage) missingBatteryVoltage++
+            val rowTans = tans.getOrNull(row)?.takeIf { it.isFinite() }
             OptimizerCalculator.WotLogEntry(
                 rpm = rpm[row],
                 requestedLoad = 0.0,
@@ -321,8 +602,12 @@ object BoostControlProposal {
                 barometricPressure = ambient[row],
                 wgdc = duty[row],
                 throttleAngle = throttle[row],
-                loggedRelativeRequest = relative.getOrNull(row)?.takeIf { it.isFinite() }
+                intakeAirTemp = rowTans ?: 20.0,
+                loggedRelativeRequest = relative.getOrNull(row)?.takeIf { it.isFinite() },
+                loggedIntakeTemp = rowTans,
+                ilimitOffsetPct = terms.total,
             )
         }
+        return WotExtraction(entries, missingWarmCoolant, missingBatteryVoltage)
     }
 }

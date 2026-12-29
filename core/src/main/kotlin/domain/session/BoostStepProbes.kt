@@ -1,14 +1,17 @@
 package domain.session
 
+import data.contract.LogHeaderConfig
 import data.contract.Me7LogFileContract.Header
 import data.project.draft.WriteTarget
 import domain.math.map.Map3d
 import domain.model.optimizer.OptimizerCalculator.BoostControlMode
 import domain.model.ldrpid.BoostControlProposal
 import domain.model.ldrpid.BoostTracking
+import domain.model.ldrpid.FileBoostRequest
 import domain.model.ldrpid.FixedDutyMeasurements
 import domain.model.ldrpid.FixedDutyMeasurements.LogProvenance
 import domain.model.ldrpid.FixedDutyRevision
+import domain.model.ldrpid.IlimitMaps
 import domain.model.sharedaxis.SharedAxisWritePlanner
 import domain.model.simulator.plant.EcuCalibrationSnapshot
 import domain.port.CalibrationMapSlot.KFLDIMX
@@ -187,8 +190,48 @@ internal suspend fun StepInputs.analyzeBoostFlow(
         group?.let { FixedDutyMeasurements.LogGroup(kind, it) }
     }
     val sourceDrl = resolution.base?.maps?.kfldrl?.second.takeIf { resolution.heldDuty != null } ?: drl.second
+    val ilimitMaps = IlimitMaps.resolve(tables)
+    val logHeaders = LogHeaderConfig(me7 = workspace.logHeaders, med17 = workspace.med17LogHeaders)
+    val ilimitRead = readBoostIlimitChannelsWithFiles(
+        session.ecuModule.platform, selected.map { it.file }, logHeaders,
+    )
+    val revisionByFile = selected.associate { it.file to it.revision }
+    val revisionsByNumber = workspace.revisions.associateBy { it.number }
+    val imxByRevision = mutableMapOf<Int, Map3d?>()
+    val runFileKfldimxByRow = buildList<Map3d?> {
+        for ((file, count) in ilimitRead.rowsPerFile) {
+            val rev = revisionByFile[file]
+            val revImx = if (rev != null && rev >= 0 && revisionsByNumber[rev]?.hasOpenDefinition != false) {
+                imxByRevision.getOrPut(rev) {
+                    revisionBin(rev)?.let { revBin ->
+                        session.calibration.readTablesFromBin(revBin, listOf(imx.first))
+                            .getOrNull()?.firstOrNull()?.second?.let { m ->
+                                if (EcuCalibrationSnapshot.isRpmOnXAxis(m)) Map3d.transpose(m) else m
+                            }
+                    }
+                }
+            } else null
+            repeat(count) { add(revImx) }
+        }
+    }
+    val pressureUnit = BoostControlProposal.pressureUnitOf(values)
+    val maxFileRequestMbar = FileBoostRequest.maxRelativeMbar(
+        platform = session.ecuModule.platform,
+        tables = tables,
+        selectedMaps = session.calibration.selectedMapAssignments(),
+        hack5120 = hack5120,
+        pressureUnit = pressureUnit,
+    )
     val boost = BoostControlProposal.inputs(
-        values, sourceDrl, imx, session.binWriter, options,
+        values = values,
+        kfldrl = sourceDrl,
+        kfldimx = imx,
+        gateway = session.binWriter,
+        options = options,
+        ilimitMaps = ilimitMaps,
+        ilimitChannels = ilimitRead.channels,
+        runFileKfldimxByRow = runFileKfldimxByRow,
+        maxFileRequestMbar = maxFileRequestMbar,
     )
     return BoostFlowAnalysis(pooled, BoostControlProposal.propose(boost.copy(sweepLogs = sweepGroups)))
 }

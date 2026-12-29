@@ -200,10 +200,15 @@ internal object OptimizerMapSuggesters {
                 val pressureIdx = Index.equalBreakpoints(
                     kfldimxMap.xAxis, Index.getInsertIndex(kfldimxMap.xAxis.toList(), entry.relativeRequestedMbar)
                 ).first
-                val dutyForImx = if (invertThroughKfldrl && currentKfldrl != null) {
+                val controllerDuty = if (invertThroughKfldrl && currentKfldrl != null) {
                     invertKfldrlDuty(currentKfldrl, entry.rpm, entry.wgdc)
                 } else {
                     entry.wgdc
+                }
+                val dutyForImx = if (entry.ilimitOffsetPct != 0.0) {
+                    (controllerDuty - entry.ilimitOffsetPct).coerceIn(0.0, 100.0)
+                } else {
+                    controllerDuty
                 }
                 if (dutyForImx > steadyStateWgdc[rpmIdx][pressureIdx]) {
                     steadyStateWgdc[rpmIdx][pressureIdx] = dutyForImx

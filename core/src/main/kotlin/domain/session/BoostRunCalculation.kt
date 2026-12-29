@@ -1,6 +1,8 @@
 package domain.session
 
 import data.contract.LogHeaderConfig
+import data.contract.Me7LogFileContract
+import data.contract.Med17LogFileContract
 import data.model.EcuPlatform
 import data.parser.me7log.Me7LogParser
 import data.parser.med17log.Med17LogParser
@@ -183,6 +185,56 @@ fun calculateBoostSweepProducts(
 
 private data class BaselinePressure(val rpm: Double, val overAmbient: Double, val ambient: Double)
 
+data class BoostIlimitRead(
+    val channels: IlimitChannels,
+    /** Number of parsed rows contributed by each accepted log file, in the same order as `parseLdrpidLogs`. */
+    val rowsPerFile: List<Pair<File, Int>>,
+) {
+    companion object {
+        val EMPTY = BoostIlimitRead(IlimitChannels.EMPTY, emptyList())
+    }
+}
+
+/**
+ * Reads row-aligned optional I-limit channels (`tmot`, `ubsq`/`wub`, `ldimxr_w`, `ldimxrk_w`, `ldimx_w`) and per-file
+ * row counts for the same [files] and row selection as `parseLdrpidLogs`.
+ */
+fun readBoostIlimitChannelsWithFiles(
+    platform: EcuPlatform,
+    files: List<File>,
+    headers: LogHeaderConfig = LogHeaderConfig.DEFAULT,
+): BoostIlimitRead {
+    if (files.isEmpty()) return BoostIlimitRead.EMPTY
+    var combined = IlimitChannels.EMPTY
+    val rowsPerFile = mutableListOf<Pair<File, Int>>()
+    if (platform == EcuPlatform.MED17) {
+        for (file in files) {
+            val parser = Med17LogParser(headers.med17)
+            val parsed = runCatching {
+                parser.parseLogFile(Med17LogParser.LogType.LDRPID, file)
+            }.getOrNull() ?: continue
+            val count = parsed[Med17LogFileContract.Header.TIME_STAMP_COLUMN_HEADER]?.size ?: 0
+            if (count > 0) {
+                combined += parser.ilimitChannels
+                rowsPerFile += file to count
+            }
+        }
+        return BoostIlimitRead(combined, rowsPerFile)
+    }
+    for (file in files) {
+        val parser = Me7LogParser(headers.me7)
+        val parsed = runCatching {
+            parser.parseLogFile(Me7LogParser.LogType.LDRPID, file)
+        }.getOrNull() ?: continue
+        val count = parsed[Me7LogFileContract.Header.TIME_STAMP_COLUMN_HEADER]?.size ?: 0
+        if (count > 0) {
+            combined += parser.ilimitChannels
+            rowsPerFile += file to count
+        }
+    }
+    return BoostIlimitRead(combined, rowsPerFile)
+}
+
 /**
  * Reads row-aligned optional I-limit channels (`tmot`, `ubsq`/`wub`, `ldimxr_w`, `ldimxrk_w`, `ldimx_w`) for the
  * same [files] and row selection as `parseLdrpidLogs`.
@@ -191,24 +243,4 @@ fun readBoostIlimitChannels(
     platform: EcuPlatform,
     files: List<File>,
     headers: LogHeaderConfig = LogHeaderConfig.DEFAULT,
-): IlimitChannels {
-    if (files.isEmpty()) return IlimitChannels.EMPTY
-    if (platform == EcuPlatform.MED17) {
-        val validFiles = files.filter { file ->
-            runCatching {
-                Med17LogParser(headers.med17).parseLogFile(Med17LogParser.LogType.LDRPID, file)
-            }.isSuccess
-        }
-        if (validFiles.isEmpty()) return IlimitChannels.EMPTY
-        val parser = Med17LogParser(headers.med17)
-        parser.parseLogFiles(Med17LogParser.LogType.LDRPID, validFiles) { _, _ -> }
-        return parser.ilimitChannels
-    }
-    var combined = IlimitChannels.EMPTY
-    for (file in files) {
-        val parser = Me7LogParser(headers.me7)
-        parser.parseLogFile(Me7LogParser.LogType.LDRPID, file)
-        combined += parser.ilimitChannels
-    }
-    return combined
-}
+): IlimitChannels = readBoostIlimitChannelsWithFiles(platform, files, headers).channels

@@ -341,7 +341,8 @@ object LdrpidCalculator {
         storedLoad: (Double) -> Double,
         wastegateSpringPsi: Double? = null,
         allowExpandPastNative: Boolean = false,
-        maxEncodableX: Double? = null
+        maxEncodableX: Double? = null,
+        maxRequestMbar: Double? = null
     ): LdrpidResult {
         val measuredRows = counts.indices.filter { counts[it].sum() > 0 }
         val rising = measuredRows.filter { isLinearizable(nonLinear.zAxis[it], counts[it]) }.toSet()
@@ -394,7 +395,8 @@ object LdrpidCalculator {
             curves, linear.zAxis, kfldrlMap, kfldimxMap, nonLinear.xAxis, nonLinear.yAxis, storedLoad,
             allowExpandPastNative = allowExpandPastNative,
             maxEncodableX = maxEncodableX,
-            spans = spans
+            spans = spans,
+            maxRequestMbar = maxRequestMbar
         )
 
         val sourceCounts = Array(counts.size) { row ->
@@ -429,7 +431,8 @@ object LdrpidCalculator {
         storedLoad: (Double) -> Double = { it },
         wastegateSpringPsi: Double? = null,
         allowExpandPastNative: Boolean = false,
-        maxEncodableX: Double? = null
+        maxEncodableX: Double? = null,
+        maxRequestMbar: Double? = null
     ): LdrpidResult {
         val z = Array(edited.zAxis.size) { edited.zAxis[it].copyOf() }
         for (row in z.indices) {
@@ -450,7 +453,8 @@ object LdrpidCalculator {
             Map3d(edited.xAxis, edited.yAxis, z), counts, kfldrlMap, kfldimxMap, storedLoad,
             wastegateSpringPsi = wastegateSpringPsi,
             allowExpandPastNative = allowExpandPastNative,
-            maxEncodableX = maxEncodableX
+            maxEncodableX = maxEncodableX,
+            maxRequestMbar = maxRequestMbar
         )
     }
 
@@ -581,7 +585,8 @@ object LdrpidCalculator {
         storedLoad: (Double) -> Double = { it },
         allowExpandPastNative: Boolean = false,
         maxEncodableX: Double? = null,
-        spans: List<IntRange?>? = null
+        spans: List<IntRange?>? = null,
+        maxRequestMbar: Double? = null
     ): Map3d {
         if (linearTable.isEmpty() || linearTable[0].isEmpty() || nonLinearTable.isEmpty()) {
             return Map3d(kfldimxMap.xAxis, kfldimxMap.yAxis, emptyArray())
@@ -612,16 +617,25 @@ object LdrpidCalculator {
             (1 until kfldimxMap.xAxis.size).any { kfldimxMap.xAxis[it] == kfldimxMap.xAxis[it - 1] }
         val observedRangeOverlapsNative = nativeEnvelopeIsUsable &&
             observedMax > nativeMin && observedMin < nativeMax
+        val requestMax = maxRequestMbar?.takeIf { it.isFinite() && it > 0.0 }?.let { ceil(it / 100.0) * 100.0 }
         val min = if (observedRangeOverlapsNative) maxOf(observedMin, nativeMin) else observedMin
         val rawMax = when {
-            allowExpandPastNative && nativeEnvelopeIsUsable -> maxOf(observedMax, nativeMax)
-            observedRangeOverlapsNative -> minOf(observedMax, nativeMax)
-            else -> observedMax
+            allowExpandPastNative && nativeEnvelopeIsUsable ->
+                maxOf(observedMax, nativeMax, requestMax ?: Double.NEGATIVE_INFINITY)
+            requestMax != null && nativeEnvelopeIsUsable && requestMax > nativeMax ->
+                requestMax
+            observedRangeOverlapsNative ->
+                maxOf(minOf(observedMax, nativeMax), minOf(requestMax ?: Double.NEGATIVE_INFINITY, nativeMax))
+            else ->
+                maxOf(observedMax, requestMax ?: Double.NEGATIVE_INFINITY)
         }
         val max = if (maxEncodableX != null && maxEncodableX.isFinite() && maxEncodableX > min) {
             minOf(rawMax, maxEncodableX)
         } else rawMax
-        if (nativeHasRepeatedBreakpoint || (nativeEnvelopeIsUsable && !observedRangeOverlapsNative)) {
+        val requestExceedsNative = requestMax != null && nativeEnvelopeIsUsable && requestMax > nativeMax
+        if ((nativeHasRepeatedBreakpoint && !requestExceedsNative) ||
+            (nativeEnvelopeIsUsable && !observedRangeOverlapsNative && !requestExceedsNative)
+        ) {
             for (i in kfldimxXAxis.indices) {
                 kfldimxXAxis[i] = kfldimxMap.xAxis[i]
             }
@@ -767,7 +781,8 @@ object LdrpidCalculator {
         filterTransients: Boolean = false,
         allowExpandPastNative: Boolean = false,
         maxEncodableX: Double? = null,
-        sweepCurve: FixedDutyMeasurements.Curve? = null
+        sweepCurve: FixedDutyMeasurements.Curve? = null,
+        maxRequestMbar: Double? = null
     ): LdrpidResult {
         val pooled = pool(values, kfldrlMap, wastegateSpringPsi, filterTransients, sweepCurve)
         val measuredNonLinear = pooled.table
@@ -776,7 +791,8 @@ object LdrpidCalculator {
             measuredNonLinear, nonLinearCounts, kfldrlMap, kfldimxMap, storedLoad,
             wastegateSpringPsi = wastegateSpringPsi,
             allowExpandPastNative = allowExpandPastNative,
-            maxEncodableX = maxEncodableX
+            maxEncodableX = maxEncodableX,
+            maxRequestMbar = maxRequestMbar
         )
         return result.copy(
             logDiagnostics = analyzeLogDiagnostics(values, result.nonLinearOutput.yAxis, nonLinearCounts),

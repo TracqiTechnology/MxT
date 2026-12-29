@@ -222,6 +222,15 @@ private fun BoostHeader(state: LdrpidUiState, toolLogs: ToolLogs?, vm: LdrpidVie
         if (linView && state.rowsWithoutTans > 0) {
             Warning("${state.rowsWithoutTans} without tans", Modifier.testTag("ldrpid-without-tans"))
         }
+        if (linView && state.rowsWithoutWarmCoolant > 0) {
+            Warning("${state.rowsWithoutWarmCoolant} without warm coolant", Modifier.testTag("ldrpid-without-warm-coolant"))
+        }
+        if (linView && state.rowsWithoutBatteryVoltage > 0) {
+            Warning("${state.rowsWithoutBatteryVoltage} without battery voltage", Modifier.testTag("ldrpid-without-battery-voltage"))
+        }
+        if (linView && state.proposal != null && state.ilimitWarnings.isNotEmpty()) {
+            Warning(state.ilimitWarnings.joinToString(" · "), Modifier.testTag("ldrpid-ilimit-warning"))
+        }
         if (linView) {
             TqOutlineButton(
                 text = if (showOptions) "Hide options" else "Options",
