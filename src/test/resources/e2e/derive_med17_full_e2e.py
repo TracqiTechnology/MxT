@@ -92,11 +92,11 @@ def main():
     # Hand FRLFSDP on-time check at 5000 RPM, 150% load, manual 50% share,
     # PFI ref dP=4.0 bar, op rail=4.0 bar, manifold boost=1.5 bar -> op dP = 2.5 bar
     # effectivePortKrkte = pfi_krkte * sqrt(4.0 / 2.5)
-    # effectiveDirectKrkte = gdi_krkte * sqrt(240.0 / 240.0)
+    # effectiveDirectKrkte = gdi_krkte * sqrt(100.0 / 240.0) (#414: 100 bar Bosch GDI reference)
     pfi_k = pfi_880_raw / 96000.0
     gdi_k = gdi_570_raw / 96000.0
     eff_pfi = pfi_k * math.sqrt(4.0 / (4.0 - 1.5))
-    eff_gdi = gdi_k
+    eff_gdi = gdi_k * math.sqrt(100.0 / 240.0)
     port_ms = 150.0 * 0.50 * eff_pfi
     gdi_ms = 150.0 * 0.50 * eff_gdi
     window_ms = 120000.0 / 5000.0

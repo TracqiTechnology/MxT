@@ -335,12 +335,14 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
                 onNodeWithTag("pfi-calculate").performScrollTo().performClick()
                 waitForIdle()
                 val calcText = tagText("pfi-calculation-result")
+                // GDI defaults to 100 bar reference / 240 bar operating rail (#414):
+                // 0.021437 * sqrt(100 / 240) = 0.0138375 ms/% -> 150 * 0.5 * 0.0138375 = 1.0378 ms.
                 for (expectedLine in listOf(
                     "Available window: 24.00 ms",
-                    "Effective KRKATE: PFI 0.04982, GDI 0.02144",
+                    "Effective KRKATE: PFI 0.04982, GDI 0.01384",
                     "Port (PFI) on-time:   3.7364 ms",
-                    "Direct (GDI) on-time: 1.6078 ms",
-                    "Total on-time:        5.3442 ms"
+                    "Direct (GDI) on-time: 1.0378 ms",
+                    "Total on-time:        4.7742 ms"
                 )) {
                     assertTrue(expectedLine in calcText, "Step 2c FRLFSDP on-time check missing '$expectedLine' in:\n$calcText")
                 }
@@ -355,7 +357,7 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
                 onNodeWithTag("pfi-calculate").performScrollTo().performClick()
                 waitForIdle()
                 val absolute = tagText("pfi-calculation-result")
-                assertTrue("Effective KRKATE: PFI 0.04824, GDI 0.02144" in absolute, absolute)
+                assertTrue("Effective KRKATE: PFI 0.04824, GDI 0.01384" in absolute, absolute)
                 assertTrue("Port (PFI) on-time:   3.6177 ms" in absolute, absolute)
                 onNodeWithTag("pfi-pressure-mode-gauge").performScrollTo().performClick()
                 waitForIdle()
