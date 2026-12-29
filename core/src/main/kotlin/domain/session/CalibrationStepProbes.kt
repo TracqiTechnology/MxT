@@ -28,8 +28,7 @@ internal fun calibrationStepProbes(workflow: EcuWorkflowDescriptor): List<StepPr
         if (workflow.capabilities.hasFkkvsTab) add(ownership(INJECTORS, "FKKVS", emptyList(), "FKKVS"))
     }
     if (workflow.capabilities.hasMlhfmTable) {
-        add(mafProbe(openLoop = false))
-        add(mafProbe(openLoop = true))
+        add(mafProbe())
     }
     add(ownership(OPEN_LOOP, "Lambda Target", emptyList(), "LAMFA", "KFLBTS", "TABGBTS"))
     add(fuelTrimProbe())

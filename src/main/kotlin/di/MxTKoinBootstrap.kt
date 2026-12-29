@@ -37,7 +37,7 @@ import ui.screens.drivetrain.WheelsGearsViewModel
 import ui.screens.enginespeed.IdleViewModel
 import ui.screens.enginespeed.RevLimitViewModel
 import ui.screens.axisrescaler.AxisRescalerViewModel
-import ui.screens.closedloop.ClosedLoopViewModel
+import ui.screens.maf.MafViewModel
 import ui.screens.configuration.ConfigurationViewModel
 import ui.screens.dualinjection.DualInjectionViewModel
 import ui.screens.fueling.FuelingViewModel
@@ -53,7 +53,6 @@ import ui.screens.ldrpid.PidGainsViewModel
 import ui.screens.logger.LoggerViewModel
 import ui.screens.me7maps.Me7ProtectionViewModel
 import ui.screens.mlhfm.MlhfmViewModel
-import ui.screens.openloop.OpenLoopViewModel
 import ui.screens.plotter.LogPlotterViewModel
 import ui.screens.plsol.PlsolViewModel
 import ui.screens.range.RangeViewModel
@@ -178,12 +177,8 @@ internal inline fun <reified VM : Closeable> rememberCarScopedViewModel(
 }
 
 @Composable
-fun rememberClosedLoopViewModel(): ClosedLoopViewModel =
-    rememberCarScopedViewModel("standalone-cl")
-
-@Composable
-fun rememberOpenLoopViewModel(): OpenLoopViewModel =
-    rememberCarScopedViewModel("standalone-ol")
+fun rememberMafViewModel(): MafViewModel =
+    rememberCarScopedViewModel("standalone-maf")
 
 @Composable
 fun rememberFuelTrimViewModel(): FuelTrimViewModel =

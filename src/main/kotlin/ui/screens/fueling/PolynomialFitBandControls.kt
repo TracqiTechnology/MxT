@@ -16,7 +16,7 @@ import ui.components.tq.TqStepper
 
 /**
  * Shared polynomial-fit controls placed inside [ui.components.WriteBand]'s left `controls` slot
- * for Closed Loop and Open Loop MLHFM views (`WriteBand`, `ClosedLoopMlhfm`).
+ * for the MAF page's Correction card.
  */
 @Composable
 internal fun PolynomialFitBandControls(

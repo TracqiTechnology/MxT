@@ -32,6 +32,7 @@ interface EcuWorkflowDescriptor {
         INJECTORS,
         PFI_SHARE,
         FUEL_TRIM,
+        MAF,
         CLOSED_LOOP,
         OPEN_LOOP,
         MAP_SENSOR,

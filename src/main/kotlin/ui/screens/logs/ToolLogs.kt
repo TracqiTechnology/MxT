@@ -72,7 +72,11 @@ import data.project.Revision
 import data.project.revLabel
 import di.rememberAppProjectRepository
 import di.rememberCalibrationRepository
+import di.rememberBinWriteGateway
 import di.rememberCarLogLibrary
+import di.rememberDraftRepository
+import data.project.draft.DraftCar
+import domain.session.draftChangesFkkvs
 import domain.math.map.Map3d
 import domain.model.platform.CalibrationPlatform
 import domain.port.CarLogLibraryRepository
@@ -204,6 +208,10 @@ class ToolLogs internal constructor(
     internal val correctionExcluded: Set<String> = emptySet(),
     /** The open revision whose maps match the automatically selected correction source. */
     val matchingCorrectionParent: Int? = null,
+    /** Picked logs that only one of [choiceKey] and [mirrorKeys] has ticked. */
+    val tickedInOne: Int = 0,
+    internal val draftChangesFkkvs: Boolean = false,
+    internal val mirrorKeys: List<String> = emptyList(),
     val pidOptimizerBlock: String? = null,
     val pidOptimizerPending: Boolean = false,
 ) {
@@ -295,8 +303,8 @@ enum class LogTool(
     VE_MODEL("ve-model", LogConsumer.OPTIMIZER, scope = LogScope.ON_THE_CAR, oneScale = true),
     FUEL_TRIM("fuel-trim", LogConsumer.FUEL_TRIM, scope = LogScope.SINCE_FUEL_CHANGE),
     PLSOL("plsol", LogConsumer.PLSOL, scope = LogScope.AGREEING_REVISIONS),
-    CLOSED_LOOP("closed-loop", LogConsumer.CLOSED_LOOP, scope = LogScope.ON_THE_CAR),
-    OPEN_LOOP("open-loop", LogConsumer.OPEN_LOOP, scope = LogScope.ON_THE_CAR),
+    /** The MAF page's ME7 logs: what was ticked for Closed Loop and for Open Loop, before the two became one page. */
+    MAF("closed-loop", LogConsumer.CLOSED_LOOP, scope = LogScope.ON_THE_CAR),
     // A wideband log says nothing about the BIN it was recorded on.
     OPEN_LOOP_AFR("open-loop-afr", LogConsumer.OPEN_LOOP_AFR, scope = LogScope.EVERY_REVISION),
     KFVPDKSD("kfvpdksd", LogConsumer.KFVPDKSD, scope = LogScope.AGREEING_REVISIONS, oneScale = true),
@@ -312,9 +320,12 @@ enum class LogTool(
 
     val choiceKey: String get() = if (this == PID_GAINS) LDRPID.key else key
 
+    /** The other stored name whose ticks the tool reads and writes too. */
+    val mirrorKeys: List<String> get() = if (this == MAF) listOf("open-loop") else emptyList()
+
     val label: String
         get() = when (this) {
-            OPEN_LOOP_AFR -> "${CalibrationStepId.OPEN_LOOP.label} (Zeitronix)"
+            OPEN_LOOP_AFR -> "${CalibrationStepId.MAF.label} (Zeitronix)"
             SIMULATOR -> "Simulate"
             PID_GAINS -> "PID gains"
             else -> requireNotNull(step()).label
@@ -357,8 +368,7 @@ enum class LogTool(
         VE_MODEL -> CalibrationStepId.VE_MODEL
         FUEL_TRIM -> CalibrationStepId.FUEL_TRIM
         PLSOL -> CalibrationStepId.BOOST_REQUEST
-        CLOSED_LOOP -> CalibrationStepId.CLOSED_LOOP
-        OPEN_LOOP, OPEN_LOOP_AFR -> CalibrationStepId.OPEN_LOOP
+        MAF, OPEN_LOOP_AFR -> CalibrationStepId.MAF
         KFVPDKSD -> CalibrationStepId.THROTTLE_HANDOFF
         WDKUGDN -> CalibrationStepId.ALPHA_N
         DUAL_INJECTION -> CalibrationStepId.PFI_SHARE
@@ -398,6 +408,8 @@ fun resolveToolLogs(
     tool: LogTool,
     logLibrary: CarLogLibraryRepository,
     definitionPlatforms: Map<String, CalibrationPlatform> = emptyMap(),
+    /** The open draft's FKKVS is not its parent's (see [domain.session.draftChangesFkkvs]). */
+    draftChangesFkkvs: Boolean = false,
 ): ToolLogs {
     val scope = tool.scope(car.family)
 
@@ -422,7 +434,10 @@ fun resolveToolLogs(
     // Not the fallback: it is known only once the revisions are compared, and a pick made before that must stay.
     val choiceRevision = (if (scope == LogScope.ON_THE_CAR && tool != LogTool.PID_GAINS) reference else openRevision)
         ?: RevisionLogStore.UNASSIGNED_REVISION
-    val choice = logLibrary.getChoice(car.id, tool.choiceKey)?.takeIf { it.defaultRevision == choiceRevision }
+    val choices = (listOf(tool.choiceKey) + tool.mirrorKeys).map { key ->
+        logLibrary.getChoice(car.id, key)?.takeIf { it.defaultRevision == choiceRevision }
+    }
+    val choice = choices.filterNotNull().firstOrNull()
 
     val zone = ZoneId.systemDefault()
     val rangeDefaults = if (scope.pools) LogRange.defaults(car, listing.byRevision.values.flatten(), zone) else null
@@ -437,7 +452,7 @@ fun resolveToolLogs(
     val outsideDateRange = toolLogs.filterNot { LogRange.inRange(it, range, zone) }.mapTo(HashSet()) { it.id }
 
     val correctionGroup = when (tool) {
-        LogTool.CLOSED_LOOP, LogTool.OPEN_LOOP -> CorrectionMapGroup.FUELING
+        LogTool.MAF -> CorrectionMapGroup.FUELING
         LogTool.KFZW -> CorrectionMapGroup.IGNITION
         LogTool.VE_MODEL -> CorrectionMapGroup.VE
         LogTool.PID_GAINS -> CorrectionMapGroup.PID_GAINS
@@ -455,13 +470,17 @@ fun resolveToolLogs(
     }
     val correctionDiffers = comparesCorrection && !checkingCorrection &&
         sourceFingerprint != null && openFingerprint != null && sourceFingerprint != openFingerprint
-    val correctionReason = if (correctionDiffers) when (correctionGroup) {
+    // A draft that moved FKKVS has taken the error of the automatic logs out once already.
+    val draftDiffers = tool == LogTool.MAF && draftChangesFkkvs
+    val correctionReason = if (draftDiffers) ExclusionReason.CORRECTION_FUEL_DIFFERS else if (correctionDiffers) when (correctionGroup) {
         CorrectionMapGroup.FUELING -> ExclusionReason.CORRECTION_FUEL_DIFFERS
         CorrectionMapGroup.IGNITION -> ExclusionReason.IGNITION_DIFFERS
         CorrectionMapGroup.VE -> ExclusionReason.VE_DIFFERS
         CorrectionMapGroup.PID_GAINS, null -> null
     } else null
-    val correctionExcluded = if (tool != LogTool.PID_GAINS && (checkingCorrection || correctionReason != null)) {
+    val correctionExcluded = if (draftDiffers) {
+        toolLogs.mapTo(HashSet()) { it.id }
+    } else if (tool != LogTool.PID_GAINS && (checkingCorrection || correctionReason != null)) {
         sameEcuByRev[default].orEmpty().map { it.id }.toSet()
     } else emptySet()
 
@@ -521,10 +540,16 @@ fun resolveToolLogs(
     }
     val defaultPickedIds = defaultLogs.map { it.id }.toSet()
 
+    // Each stored name's ticks on their own: one picked by hand does not bring back the other's automatic logs.
+    val ticks = choices.map { picked ->
+        picked?.let { it.ids - (it.autoImportedIds intersect autoExcluded) } ?: defaultPickedIds
+    }
     val selected = if (choice != null) {
-        val included = choice.ids - (choice.autoImportedIds intersect autoExcluded)
+        val included = ticks.flatten().toSet()
         toolLogs.filter { it.id in included }
     } else defaultLogs
+    val tickedInOne = if (choice == null || ticks.size < 2) 0
+        else selected.count { log -> ticks.any { log.id !in it } }
     val selectedIds = selected.mapTo(HashSet()) { it.id }
     val comparePidGains = tool == LogTool.PID_GAINS && selected.isNotEmpty() &&
         (choice == null || selectedIds.all { it in choice.autoImportedIds })
@@ -634,6 +659,9 @@ fun resolveToolLogs(
         autoImportedIds = choice?.autoImportedIds.orEmpty(),
         correctionExcluded = correctionExcluded,
         matchingCorrectionParent = matchingCorrectionParent,
+        tickedInOne = tickedInOne,
+        draftChangesFkkvs = draftChangesFkkvs,
+        mirrorKeys = tool.mirrorKeys,
         pidOptimizerBlock = pidOptimizerBlock,
         pidOptimizerPending = pidOptimizerPending,
     )
@@ -670,9 +698,19 @@ fun rememberToolLogs(tool: LogTool): ToolLogs? {
     val definitionPlatforms = calibration.definitionPlatforms
     val choice = logLibrary.getChoice(current.id, tool.choiceKey)
     val default = logLibrary.defaultRevision(current)?.number
+    val mirrored = tool.mirrorKeys.map { logLibrary.getChoice(current.id, it) }
     val reloads = logLibrary.reloadCount(current.id, tool.choiceKey)
-    return remember(current, changes, choice, default, tool, reloads, logLibrary, definitionPlatforms) {
-        resolveToolLogs(current, tool, logLibrary, definitionPlatforms)
+    val drafts = rememberDraftRepository()
+    val draftVersion by drafts.version.collectAsState()
+    val written by rememberBinWriteGateway().commitCount.collectAsState()
+    val projectRoot = rememberAppProjectRepository()
+    val draftChanged = remember(current.id, tool, draftVersion, written, calibration.definitionsInBin) {
+        tool == LogTool.MAF && draftChangesFkkvs(
+            drafts, DraftCar(current.id, projectRoot.carDir(current.id)), calibration.definitionsInBin,
+        )
+    }
+    return remember(current, changes, choice, mirrored, default, tool, reloads, logLibrary, definitionPlatforms, draftChanged) {
+        resolveToolLogs(current, tool, logLibrary, definitionPlatforms, draftChanged)
     }
 }
 
@@ -839,7 +877,10 @@ internal fun importInto(
     logLibrary: CarLogLibraryRepository,
 ): List<ImportResult> {
     val results = logLibrary.import(logs.car, revision, files)
-    val choice = logLibrary.getChoice(logs.car.id, logs.choiceKey)?.takeIf { it.defaultRevision == logs.choiceRevision }
+    // Either name may hold the pick; a name without one reads the default logs, which the import joins by itself.
+    val choice = (listOf(logs.choiceKey) + logs.mirrorKeys).firstNotNullOfOrNull { key ->
+        logLibrary.getChoice(logs.car.id, key)?.takeIf { it.defaultRevision == logs.choiceRevision }
+    }
     if (choice != null && !logs.single) {
         val added = results.importedFor(logs.car)
         if (added.isNotEmpty()) {
@@ -848,6 +889,15 @@ internal fun importInto(
                 logs.choiceKey,
                 choice.copy(ids = choice.ids + added, autoImportedIds = choice.autoImportedIds + added),
             )
+            for (key in logs.mirrorKeys) {
+                val other = logLibrary.getChoice(logs.car.id, key)?.takeIf { it.defaultRevision == logs.choiceRevision }
+                    ?: continue
+                logLibrary.setChoice(
+                    logs.car.id,
+                    key,
+                    other.copy(ids = other.ids + added, autoImportedIds = other.autoImportedIds + added),
+                )
+            }
         }
     }
     return results
@@ -873,7 +923,7 @@ internal fun ChangeLogsDialog(logs: ToolLogs, onDismiss: () -> Unit) {
     val dateChanged = defaultRange != null && dateRange != car.logRange
     val preview = if (dateChanged) {
         val tool = LogTool.entries.first { it.key == logs.tool }
-        remember(logs, dateRange, logLibrary) { resolveToolLogs(car.copy(logRange = dateRange), tool, logLibrary, logs.definitionPlatforms) }
+        remember(logs, dateRange, logLibrary) { resolveToolLogs(car.copy(logRange = dateRange), tool, logLibrary, logs.definitionPlatforms, logs.draftChangesFkkvs) }
     } else {
         logs
     }
@@ -1273,7 +1323,7 @@ internal fun ChangeLogsDialog(logs: ToolLogs, onDismiss: () -> Unit) {
                             LogScope.AGREEING_REVISIONS, LogScope.SINCE_FUEL_CHANGE -> "Use the default logs"
                         },
                         onClick = {
-                            logLibrary.resetChoice(car.id, logs.choiceKey)
+                            (listOf(logs.choiceKey) + logs.mirrorKeys).forEach { logLibrary.resetChoice(car.id, it) }
                             onDismiss()
                         },
                         underline = true,
@@ -1311,13 +1361,12 @@ internal fun ChangeLogsDialog(logs: ToolLogs, onDismiss: () -> Unit) {
                                     resolveToolLogs(preview.car, tool, logLibrary, logs.definitionPlatforms).defaultPickedIds == picked
                                 }
                             if (matchesDefaults && stillAutomatic.isEmpty() && !manuallyPickedImport && !confirmedPidLogs) {
-                                logLibrary.resetChoice(car.id, logs.choiceKey)
+                                (listOf(logs.choiceKey) + logs.mirrorKeys).forEach { logLibrary.resetChoice(car.id, it) }
                             } else {
-                                logLibrary.setChoice(
-                                    car.id,
-                                    logs.choiceKey,
-                                    CarLogLibraryRepository.ToolLogChoice(logs.choiceRevision, picked + stillAutomatic, stillAutomatic),
+                                val chosen = CarLogLibraryRepository.ToolLogChoice(
+                                    logs.choiceRevision, picked + stillAutomatic, stillAutomatic,
                                 )
+                                (listOf(logs.choiceKey) + logs.mirrorKeys).forEach { logLibrary.setChoice(car.id, it, chosen) }
                             }
                         }
                         onDismiss()

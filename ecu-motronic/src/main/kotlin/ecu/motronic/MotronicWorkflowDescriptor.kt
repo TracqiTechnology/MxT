@@ -71,7 +71,7 @@ object MotronicWorkflowDescriptor : EcuWorkflowDescriptor {
     override val calibrationGroups: List<CalibrationGroup> = listOf(
         CalibrationGroup(
             CalibrationGroupId.FUELING,
-            listOf(CalibrationStepId.INJECTORS, CalibrationStepId.CLOSED_LOOP, CalibrationStepId.OPEN_LOOP)
+            listOf(CalibrationStepId.INJECTORS, CalibrationStepId.MAF)
         ),
         CalibrationGroup(
             CalibrationGroupId.AIR_MODEL,
@@ -100,8 +100,7 @@ object MotronicWorkflowDescriptor : EcuWorkflowDescriptor {
 
     override fun stepGuide(step: CalibrationStepId, view: String?): String = "technical/motronic/motronic-tuning-workflow.md" + when (step) {
         CalibrationStepId.INJECTORS -> "#fueling"
-        CalibrationStepId.CLOSED_LOOP -> "#closed-loop-and-open-loop-mlhfm-correction"
-        CalibrationStepId.OPEN_LOOP -> "#closed-loop-and-open-loop-mlhfm-correction"
+        CalibrationStepId.MAF -> "#maf-mlhfm-correction"
         CalibrationStepId.ALPHA_N -> "#kftlws-wdkugdn"
         CalibrationStepId.TORQUE_TIMING ->
             if (isTimingView(view)) "#kfzwopt-and-kfzw-ignition" else "#kfmdopt-kfmiop"

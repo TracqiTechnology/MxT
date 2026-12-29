@@ -5,6 +5,7 @@ import data.parser.xdf.AxisDefinition
 import data.parser.xdf.TableDefinition
 import data.project.MapAssignment
 import domain.math.map.Map3d
+import domain.model.maf.MafMaps
 import domain.port.CalibrationMapSlot
 import ecu.api.MapWriteTargetPolicy.CalibrationMapFamily
 import ecu.registry.EcuModules
@@ -65,6 +66,8 @@ object FuelChangeBoundary {
                 for (slot in catalog.gasolineSlots) record(slot.definition)
                 for (slot in catalog.ethanolSlots) record(slot.definition)
             }
+            // The factor on the MAF reading after MLHFM: the trims are learned with it as they are with MLHFM.
+            MafMaps.kfkhfm(tables)?.let { record(it.first) }
         }
 
         val defsPool = if (allDefinitions.isNotEmpty()) allDefinitions else tables.map { it.first }

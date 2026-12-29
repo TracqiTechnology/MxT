@@ -1,4 +1,4 @@
-package ui.screens.openloop
+package ui.screens.maf
 
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -64,8 +64,8 @@ private fun shiftText(seconds: Double): String =
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun OpenLoopAlignmentTab(
-    state: OpenLoopUiState,
+internal fun MafAlignmentTab(
+    state: MafUiState,
     selected: LogPairKey?,
     onSelect: (LogPairKey) -> Unit,
     onOffset: (LogPairKey, Double?) -> Unit,
@@ -75,7 +75,7 @@ internal fun OpenLoopAlignmentTab(
     val comparable = state.matches.logs.filter { it.widebands.isNotEmpty() }
     val key = selected?.takeIf { s -> comparable.any { m -> m.id == s.me7Id && m.widebands.any { it.id == s.widebandId } } }
         ?: comparable.firstOrNull()?.let { LogPairKey(it.id, it.widebands.first().id) }
-    val view = remember(state, key) { key?.let { OpenLoopUiMapper.mapAlignment(state, it) } }
+    val view = remember(state, key) { key?.let { MafPlots.alignment(state, it) } }
     if (key == null || view == null) {
         Plate(modifier = Modifier.fillMaxWidth()) {
             Column(
@@ -164,7 +164,7 @@ private fun OpenLoopLogMatch.bestWideband(current: String): String =
     aligned.firstOrNull { it.id == current }?.id ?: widebands.first().id
 
 @Composable
-private fun ShiftControls(view: OpenLoopAlignmentView, onOffset: (LogPairKey, Double?) -> Unit) {
+private fun ShiftControls(view: MafAlignmentView, onOffset: (LogPairKey, Double?) -> Unit) {
     val manual = (view.alignment as? LogAlignment.Aligned)?.manual
     var text by remember(view.key) { mutableStateOf(shiftText(view.shiftSeconds)) }
     // What the user types stays as typed; a step, Automatic or a new automatic match replaces it.
@@ -195,7 +195,7 @@ private fun ShiftControls(view: OpenLoopAlignmentView, onOffset: (LogPairKey, Do
 }
 
 @Composable
-private fun StepButton(step: Double, view: OpenLoopAlignmentView, onOffset: (LogPairKey, Double?) -> Unit) {
+private fun StepButton(step: Double, view: MafAlignmentView, onOffset: (LogPairKey, Double?) -> Unit) {
     val label = (if (step < 0) "−" else "+") + (if (abs(step) < 1) "0.1" else "1") + " s"
     TqOutlineButton(label, { onOffset(view.key, view.offsetSeconds + step) }, small = true, modifier = Modifier.testTag("ol-align-step$step"))
 }

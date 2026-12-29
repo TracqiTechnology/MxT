@@ -69,7 +69,7 @@ object Me7WorkflowDescriptor : EcuWorkflowDescriptor {
     override val calibrationGroups: List<CalibrationGroup> = listOf(
         CalibrationGroup(
             CalibrationGroupId.FUELING,
-            listOf(CalibrationStepId.INJECTORS, CalibrationStepId.CLOSED_LOOP, CalibrationStepId.OPEN_LOOP)
+            listOf(CalibrationStepId.INJECTORS, CalibrationStepId.MAF)
         ),
         CalibrationGroup(
             CalibrationGroupId.AIR_MODEL,
@@ -149,8 +149,7 @@ object Me7WorkflowDescriptor : EcuWorkflowDescriptor {
 
     override fun stepGuide(step: CalibrationStepId, view: String?): String = "documentation/me7-calibration-guide.md" + when (step) {
         CalibrationStepId.INJECTORS -> "#fueling-krkte--injector-scaling"
-        CalibrationStepId.CLOSED_LOOP -> "#closed-loop-mlhfm"
-        CalibrationStepId.OPEN_LOOP -> "#open-loop-mlhfm"
+        CalibrationStepId.MAF -> "#maf-mlhfm"
         CalibrationStepId.MAP_SENSOR -> "#limits--map"
         CalibrationStepId.VE_MODEL -> "#ve-model"
         CalibrationStepId.SIGNAL_CHAIN -> "#optimizer"
