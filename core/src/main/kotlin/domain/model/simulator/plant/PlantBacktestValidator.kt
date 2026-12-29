@@ -2,6 +2,8 @@ package domain.model.simulator.plant
 
 import domain.model.logplotter.VehicleDynoProfile
 import domain.model.simulator.fuel.InjectionReplayError
+import domain.model.simulator.replay.EcuReplay
+import domain.model.simulator.replay.EngineReplay
 import java.util.stream.Stream
 import kotlin.math.abs
 import kotlin.math.min
@@ -167,7 +169,10 @@ object PlantBacktestValidator {
         val stftError: Double = Double.NaN,
         val lambdaError: Double = Double.NaN,
         val ignitionError: Double = Double.NaN,
-        val pullTimeError: Double = Double.NaN
+        val pullTimeError: Double = Double.NaN,
+        /** The ECU half alone and the engine half alone, by signal. */
+        val ecuErrors: Map<String, Double> = emptyMap(),
+        val engineErrors: Map<String, Double> = emptyMap()
     )
 
     /**
@@ -186,6 +191,7 @@ object PlantBacktestValidator {
             val plant = EnginePlantCalibrator.calibrate(before.pulls.flatMap { it.samples }, base, runs.drop(i + 2), dynoProfile)
             val boostBefore = curve(before.pulls) { it.relativeBoostMbar }
             val loadBefore = curve(before.pulls) { it.actualLoadPct }
+            val targetBefore = curve(before.pulls) { it.targetLambda }
             runs[i].pulls.stream().map { pull ->
                 val replay = ClosedLoopEngineSimulator.replayPullOverLoggedRpm(plant, candidate, pull, base)
                 fun error(logged: (EngineLogSample) -> Double, predicted: (Int, EngineLogSample) -> Double): Double {
@@ -193,6 +199,9 @@ object PlantBacktestValidator {
                         .map { k -> (predicted(k, pull.samples[k]) - logged(pull.samples[k])).let { it * it } }.filter { it.isFinite() }
                     return if (squares.size >= 5) sqrt(squares.average()) else Double.NaN
                 }
+                // A pull run in another map slot than the revision's snapshot says nothing about either half.
+                val slot = candidate.ds1MapSwitchLabel
+                val ofThisSlot = slot == null || detectDs1MapSwitchLabel(listOf(pull.samples), slot) == slot
                 HeldOutPull(
                     runs[i].revision, pull, replay,
                     boostError = error({ it.relativeBoostMbar }) { k, s -> replay.steps[k].pvdksMbar - s.baroMbar },
@@ -204,7 +213,11 @@ object PlantBacktestValidator {
                     lambdaError = error({ it.actualLambda }) { k, _ -> replay.steps[k].predictedLambda },
                     ignitionError = error({ it.timingDeg }) { k, _ -> replay.steps[k].actualTimingDeg },
                     pullTimeError = dynamicPull(plant, candidate, pull, base).steps.lastOrNull()
-                        ?.let { abs(it.timeSec - pull.durationSec) } ?: Double.NaN
+                        ?.let { abs(it.timeSec - pull.durationSec) } ?: Double.NaN,
+                    ecuErrors = if (!ofThisSlot) emptyMap()
+                    else EcuReplay.errors(pull, EcuReplay.run(pull, candidate, base, targetBefore)),
+                    engineErrors = if (!ofThisSlot) emptyMap()
+                    else EngineReplay.errors(pull, EngineReplay.run(pull, plant, candidate, base))
                 )
             }
         }.toList()

@@ -509,51 +509,13 @@ object ClosedLoopEngineSimulator {
         // ── Link 3: Closed-Loop Bosch LDRPID <-> TurboPlantModel ───────
         val lde = plsol - pvdksIn
         val relSetpointMbar = (plsol - baro).coerceAtLeast(0.0)
-        val defaultThreshold = max(SimulatorDefaults.UMDYLDR_MIN_MBAR, relSetpointMbar * SimulatorDefaults.UMDYLDR_SHARE)
-        val dynamicThreshold = calibration.umdyldr ?: defaultThreshold
-
-        val maxWgdcPct = calibration.tvldmx ?: simAdapter.maxWgdcPct
-        val nextLditv: Double
-        val wgdc: Double
-        val imxLimit: Double
-        if (plant.turbo.isExternalBoostControl) {
-            val rawImx = calibration.kfldimxAt(rpm, relSetpointMbar, plsol)
-            val imxAmb = calibration.imxAmbOffsetAt(rpm, iat)
-            imxLimit = rawImx?.takeIf { it.isFinite() && it > 0.0 }
-                ?.let { (it + imxAmb).coerceIn(0.0, maxWgdcPct) } ?: 0.0
-            nextLditv = 0.0
-            wgdc = 0.0
-        } else {
-            // The I-term may go LDDIMXN above and LDDIMNN below its steady-state need: KFLDIMX plus the altitude
-            // (KFLDIOPU) and intake temperature (LDIATA) offsets, never past TVLDMX (LDRPID, me7-raw.txt:143580-143635
-            // and 144378-144380).
-            val rawImx = calibration.kfldimxAt(rpm, relSetpointMbar, plsol)?.takeIf { it.isFinite() && it >= 0.0 }
-            val need = (rawImx ?: maxWgdcPct) + calibration.imxAmbOffsetAt(rpm, iat) + calibration.imxAltitudeOffsetAt(rpm, baro)
-            imxLimit = (need + calibration.imxUpperMarginAt(rpm)).coerceIn(0.0, maxWgdcPct)
-            val lowerMargin = calibration.imxLowerMarginAt(rpm)
-            val lowerLimit = if (rawImx != null && lowerMargin != null) (need - lowerMargin).coerceIn(0.0, imxLimit)
-            else SimulatorDefaults.LOWER_LIMIT_PCT
-
-            control.boost.step(controlDt, lde, dynamicThreshold, lowerLimit, imxLimit) { mode, time, cycle, deviation, previous ->
-                simAdapter.computeClosedLoopPidStep(
-                    pidMode = mode,
-                    timeSec = time,
-                    dtSec = cycle,
-                    rpm = rpm,
-                    lde = deviation,
-                    prevLde = previous,
-                    // Only the floor under the I gain on overshoot uses it there. UMDYLDR switches on boost under the
-                    // request alone (me7-raw.txt:144361-144380), so it says nothing about boost over it.
-                    dynamicThreshold = defaultThreshold,
-                    calibration = calibration,
-                    physics = physics
-                )
-            }
-            nextLditv = control.boost.lditvPct
-
-            val ldtv = (control.boost.ldptvPct + nextLditv + control.boost.ldrdtvPct).coerceIn(0.0, maxWgdcPct)
-            wgdc = (calibration.kfldrlAt(rpm, ldtv) ?: ldtv).coerceIn(0.0, maxWgdcPct)
-        }
+        val boost = boostDuty(
+            control.boost, simAdapter, physics, calibration, rpm, plsol, pvdksIn, baro, iat, controlDt,
+            plant.turbo.isExternalBoostControl
+        )
+        val wgdc = boost.wgdcPct
+        val nextLditv = boost.lditvPct
+        val imxLimit = boost.limitPct
 
         // ── Link 4: Physical airflow & ECU measured load ───────────────
         // Past the request the ECU closes the throttle, and the engine gets the pressure and load asked for whatever the turbo makes.
@@ -742,6 +704,66 @@ object ClosedLoopEngineSimulator {
             // The dual-injection port has its own FKKVSPFI, which is not read.
             useFkkvs = !dual
         )
+    }
+
+    /** The duty the ECU's boost controller puts out, its I-part and its I-limit (%). */
+    internal data class BoostDuty(val wgdcPct: Double, val lditvPct: Double, val limitPct: Double)
+
+    /** Link 3 on the ECU's side: [controller] moves [controlDt] on with the pressure it reads. */
+    internal fun boostDuty(
+        controller: BoostController,
+        simAdapter: ecu.api.EcuSimulatorAdapter,
+        physics: ecu.api.EcuPhysicsModel,
+        calibration: EcuCalibrationSnapshot,
+        rpm: Double,
+        plsol: Double,
+        pressureMbar: Double,
+        baro: Double,
+        iat: Double,
+        controlDt: Double,
+        externalBoostControl: Boolean
+    ): BoostDuty {
+        val lde = plsol - pressureMbar
+        val relSetpointMbar = (plsol - baro).coerceAtLeast(0.0)
+        val defaultThreshold = max(SimulatorDefaults.UMDYLDR_MIN_MBAR, relSetpointMbar * SimulatorDefaults.UMDYLDR_SHARE)
+        val dynamicThreshold = calibration.umdyldr ?: defaultThreshold
+
+        val maxWgdcPct = calibration.tvldmx ?: simAdapter.maxWgdcPct
+        if (externalBoostControl) {
+            val rawImx = calibration.kfldimxAt(rpm, relSetpointMbar, plsol)
+            val imxAmb = calibration.imxAmbOffsetAt(rpm, iat)
+            val imxLimit = rawImx?.takeIf { it.isFinite() && it > 0.0 }
+                ?.let { (it + imxAmb).coerceIn(0.0, maxWgdcPct) } ?: 0.0
+            return BoostDuty(0.0, 0.0, imxLimit)
+        }
+        // The I-term may go LDDIMXN above and LDDIMNN below its steady-state need: KFLDIMX plus the altitude
+        // (KFLDIOPU) and intake temperature (LDIATA) offsets, never past TVLDMX (LDRPID, me7-raw.txt:143580-143635
+        // and 144378-144380).
+        val rawImx = calibration.kfldimxAt(rpm, relSetpointMbar, plsol)?.takeIf { it.isFinite() && it >= 0.0 }
+        val need = (rawImx ?: maxWgdcPct) + calibration.imxAmbOffsetAt(rpm, iat) + calibration.imxAltitudeOffsetAt(rpm, baro)
+        val imxLimit = (need + calibration.imxUpperMarginAt(rpm)).coerceIn(0.0, maxWgdcPct)
+        val lowerMargin = calibration.imxLowerMarginAt(rpm)
+        val lowerLimit = if (rawImx != null && lowerMargin != null) (need - lowerMargin).coerceIn(0.0, imxLimit)
+        else SimulatorDefaults.LOWER_LIMIT_PCT
+
+        controller.step(controlDt, lde, dynamicThreshold, lowerLimit, imxLimit) { mode, time, cycle, deviation, previous ->
+            simAdapter.computeClosedLoopPidStep(
+                pidMode = mode,
+                timeSec = time,
+                dtSec = cycle,
+                rpm = rpm,
+                lde = deviation,
+                prevLde = previous,
+                // Only the floor under the I gain on overshoot uses it there. UMDYLDR switches on boost under the
+                // request alone (me7-raw.txt:144361-144380), so it says nothing about boost over it.
+                dynamicThreshold = defaultThreshold,
+                calibration = calibration,
+                physics = physics
+            )
+        }
+        val lditv = controller.lditvPct
+        val ldtv = (controller.ldptvPct + lditv + controller.ldrdtvPct).coerceIn(0.0, maxWgdcPct)
+        return BoostDuty((calibration.kfldrlAt(rpm, ldtv) ?: ldtv).coerceIn(0.0, maxWgdcPct), lditv, imxLimit)
     }
 
     // ── Metrics & Takeaways ──────────────────────────────────────────────
