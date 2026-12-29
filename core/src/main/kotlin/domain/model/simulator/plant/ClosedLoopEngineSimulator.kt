@@ -114,7 +114,9 @@ data class SimulatedStep(
     val camAngleDeg: Double = Double.NaN,
     val exhaustTempC: Double = Double.NaN,
     /** Fuel the engine burns (g/s), from its air and the lambda it runs at. */
-    val fuelFlowGs: Double = Double.NaN
+    val fuelFlowGs: Double = Double.NaN,
+    /** False where no lambda controller acts, so that a log shows a trim of 1 and the wideband shows the whole error. */
+    val trimApplied: Boolean = true
 ) {
     val actualTimingDeg: Double get() = timingDeg - expectedKnockRetardDeg
 }
@@ -634,6 +636,7 @@ object ClosedLoopEngineSimulator {
             throttlePct = if (breathed < pvdksIn) Double.NaN else 100.0,
             camAngleDeg = plant.airflow.camAngleAt(rpm) ?: Double.NaN,
             exhaustTempC = exhaustTempC,
+            trimApplied = closedLoopWideband,
             fuelFlowGs = airflowKgH / 3.6 / (predictedLambda *
                 FuelingPlantModel.ethanolStoichAfr(conditions.ethanolPctOverride ?: plant.fueling.refEthanolPct)),
             outsideLogs = buildSet {

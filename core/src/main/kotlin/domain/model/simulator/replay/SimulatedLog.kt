@@ -59,7 +59,7 @@ object SimulatedLogs {
         Series("sim_mafAtCeiling", "") { flag(it.mafAtCeiling) },
         Series(Me7LogFileContract.REQUESTED_LAMBDA_LABEL, "λ") { it.targetLambda },
         Series(Me7LogFileContract.WIDE_BAND_O2_LABEL, "λ") { it.predictedLambda },
-        Series(Me7LogFileContract.STFT_COLUMN_LABEL, "", Med17LogFileContract.STFT_MIXED_COLUMN_LABEL) { 1.0 + it.predictedStftPct / 100.0 },
+        Series(Me7LogFileContract.STFT_COLUMN_LABEL, "", Med17LogFileContract.STFT_MIXED_COLUMN_LABEL) { trimOf(it) },
         Series(Me7LogFileContract.FUEL_INJECTOR_ON_TIME_LABEL, "ms", Med17LogFileContract.FUEL_INJECTOR_ON_TIME_PORT_LABEL) { it.injectionTimeMs },
         Series("sim_effectiveInjection", "ms") { it.effectiveInjectionMs },
         Series("sim_injectorDuty", "%") { it.injectorDutyPct },
@@ -80,6 +80,8 @@ object SimulatedLogs {
         Series("sim_overboostCut", "") { flag(it.overboostCut) },
         Series("sim_outsideLogs", "") { outside(it.outsideLogs) }
     )
+
+    private fun trimOf(step: SimulatedStep): Double = if (step.trimApplied) 1.0 + step.predictedStftPct / 100.0 else 1.0
 
     private fun channels(run: PullSimulationResult, name: (Series) -> String): List<LogChannel> = series(run).mapNotNull { series ->
         val values = DoubleArray(run.steps.size) { series.of(run.steps[it]) }
@@ -107,7 +109,7 @@ object SimulatedLogs {
             Me7LogFileContract.Header.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER to steps.map { it.pvdksMbar },
             Me7LogFileContract.Header.WASTEGATE_DUTY_CYCLE_HEADER to steps.map { it.wgdcPct },
             Me7LogFileContract.Header.SELECTED_GEAR_HEADER to steps.map { run.conditions.gear.toDouble() },
-            Me7LogFileContract.Header.STFT_COLUMN_HEADER to steps.map { 1.0 + it.predictedStftPct / 100.0 },
+            Me7LogFileContract.Header.STFT_COLUMN_HEADER to steps.map { trimOf(it) },
             Me7LogFileContract.Header.LTFT_COLUMN_HEADER to steps.map { 1.0 },
             Me7LogFileContract.Header.LAMBDA_CONTROL_ACTIVE_HEADER to steps.map { 0.0 },
             Me7LogFileContract.Header.REQUESTED_LAMBDA_HEADER to steps.map { it.targetLambda },
@@ -122,7 +124,7 @@ object SimulatedLogs {
     fun med17(run: PullSimulationResult, headers: Map<Med17LogFileContract.Header, String> = emptyMap()): SimulatedLog<Med17LogFileContract.Header> {
         val renamed = headers.entries.associate { it.key.header to it.value }
         val steps = run.steps
-        val trim = steps.map { 1.0 + it.predictedStftPct / 100.0 }
+        val trim = steps.map(::trimOf)
         val columns = listOf(
             Med17LogFileContract.Header.TIME_STAMP_COLUMN_HEADER to steps.map { it.timeSec },
             Med17LogFileContract.Header.RPM_COLUMN_HEADER to steps.map { it.rpm },
