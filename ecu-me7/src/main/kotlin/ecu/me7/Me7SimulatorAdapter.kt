@@ -2,6 +2,7 @@ package ecu.me7
 
 import domain.math.map.Map3d
 import domain.model.logplotter.VehicleDynoProfile
+import domain.model.simulator.checks.Me7TorqueMonitorSupport
 import domain.model.simulator.coverage.IgnitionAngles
 import domain.model.simulator.coverage.IgnitionRequest
 import domain.model.simulator.coverage.SimulatorDefaults
@@ -19,7 +20,7 @@ object Me7SimulatorAdapter : Me7StyleSimulatorAdapter(
     applyKftarx = true,
     // LDRPID's sample time (me7-raw.txt:144467).
     boostControllerCycleMs = 50.0
-) {
+), Me7TorqueMonitorSupport {
     override val throttleHoldsRequest: Boolean = true
 
     override fun unread(): Set<SimulatorInput> = emptySet()

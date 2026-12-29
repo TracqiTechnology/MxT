@@ -64,7 +64,7 @@ Select MED17 in **New car** and load its definition. The file lists identify **S
 - With a DS1 definition and a DS1 binary, the pages use switch tables where they exist. A car can have switched ignition and native fuel trim.
 - When the definition and binary differ, the car bar shows the mismatch beside the definition. The native tables remain available. DS1 switch writes require a binary that supports those targets. Moving a shared axis on a DS1 binary also includes the switch tables from the car's DS1 definition where they share that axis.
 
-A new MED17 car without a profile starts with gasoline density of 0.7135 g/cc and a stoichiometric AFR of 14.7. The 2.5 TFSI engine and injector defaults apply when the BIN contains an ECU part number with three uppercase letters or digits followed by `907404`. Cars without that evidence use the generic engine defaults. Each revision keeps its definition. Existing projects use saved strategy values when the binary evidence is inconclusive.
+A new MED17 car without a profile starts with gasoline density of 0.7135 g/cc and a stoichiometric AFR of 14.7. The 2.5 TFSI engine and injector defaults apply when the BIN contains an ECU part number with three uppercase letters or digits followed by `907404`. Cars without that evidence use the generic engine defaults. Each revision keeps its definition. Existing projects use saved strategy values when the binary evidence is inconclusive. A car made with a profile of your own starts with the densities in that profile. An engine size or cylinder count that was not set on the car the profile was saved from is not in it: on a new car it stays blank, and on a car that has one it is left alone.
 
 ---
 
@@ -551,7 +551,18 @@ Get WOT pulls across the full RPM range. DS1 logs need no log header setup: MxT 
    does
 5. Preview the draft on **Simulate**, which shows the predicted boost and load against their targets. **Simulator inputs**
    counts what it read from each BIN, and **Show list** names each map or constant with its address, or the default used in
-   its place, or that it is not modelled. A figure marked **default** rests on such a default in one of the two BINs
+   its place, or that it is not modelled. A figure marked **default** rests on such a default in one of the two BINs.
+
+   **Calibration diff** lists the maps that changed between the files. **Checks** runs the draft at four intake
+   temperatures and three ambient pressures in each offered gear. Select a result to open its worst case and select
+   it again to return to your previous view. The checks leave writes and exports available. The diamond marks
+   a condition outside the logs. On charts, the shaded error band comes from past revisions and **Beyond the logs**
+   marks the engine speeds outside recorded coverage.
+
+   The DS1 fuel and slot pickers appear when the chosen files have active switch calibration. The simulated target
+   lambda follows the selected fuel and slot. A stock definition opens Simulate without these pickers. The example
+   DS1 sweep on an Apple M3 Ultra Mac Studio took 0.128 s for 72 cases and 0.136 s with fit, each the median of five
+   runs. See the [checks and chart layout in the ME7 guide](me7-calibration-guide.md).
 
    The run takes from the car's logs:
 

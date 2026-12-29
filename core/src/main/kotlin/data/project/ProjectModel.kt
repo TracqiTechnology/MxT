@@ -234,14 +234,22 @@ internal fun ConfigurationProfile.withGasolineDensitiesFrom(existing: Configurat
     ),
 )
 
-/** Seed calculator defaults only when creating a new unconfigured MED17 car. */
+/** Seed calculator defaults only when creating a new unconfigured MED17 car; [own] is the tuner's profile it is made with. */
 internal fun CarSetup.forNewCar(
     family: EcuPlatform,
     profileName: String?,
     stockBin: File? = null,
     profileSource: String? = null,
+    own: ConfigurationProfile? = null,
 ): CarSetup {
     if (family != EcuPlatform.MED17 || settings != null) return this
+    if (own != null) {
+        // From the start, so that nothing saved before the maps load puts a default in place of its density.
+        return copy(
+            settings = ProfileCatalog.normalizeSettingsFromProfile(own),
+            hardware = hardware.copy(displacementUnset = !own.bringsDisplacement, cylindersUnset = !own.bringsCylinders),
+        )
+    }
     if (!profileName.isNullOrBlank() && profileName != Car.NO_PROFILE) {
         if (profileSource == Car.USER_PROFILE) return this
         val bundled = ProfileCatalog.loadBundledProfiles()

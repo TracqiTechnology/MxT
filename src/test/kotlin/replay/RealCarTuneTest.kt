@@ -1493,8 +1493,14 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
                 proof.saw("Simulator", what, numbers[0] - delta, numbers[0])
             }
             val seen = textUnder("sim-changed-maps")
-            for (map in listOf("KRKTE", "KFMIOP", "KFMIRL", "KFZW", "KFLDRL", "KFLDIMX").filter { it in proof.maps }) {
-                assertTrue(map in seen, "$name: $map was written but the simulator does not list it: $seen")
+            val simulatedMaps = listOf(
+                CalibrationMapSlot.KRKTE, CalibrationMapSlot.KFMIOP, CalibrationMapSlot.KFMIRL,
+                CalibrationMapSlot.KFZW, CalibrationMapSlot.KFLDRL, CalibrationMapSlot.KFLDIMX,
+            )
+            for (slot in simulatedMaps.filter { it.name in proof.maps }) {
+                val definition = projectFixture!!.findMap(slot)?.first ?: fail("$name: no definition for written $slot")
+                table(slot) // Check the resolved definition against the independent XDF and write proof.
+                assertTrue("${definition.tableName} (" in seen, "$name: the simulator does not list the written $slot definition")
             }
             // The peak card can sit on what the logged turbo makes at 0 % duty, so the tune is judged over the whole pull.
             follows("sim-chart-boost", "Base Boost", "Candidate Boost", "Simulated boost over the pull (mbar)", calibrated)

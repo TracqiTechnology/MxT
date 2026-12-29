@@ -35,8 +35,18 @@ class TurboDynamics internal constructor(
     /** The measured rows of duty and boost, by rising engine speed; empty where the line over duty is all there is. */
     val wastegate: List<WastegateRow> = emptyList(),
     /** The duty the wastegate stays at whatever is commanded; null where the ECU moves it. */
-    private val heldDutyPct: Double? = null
+    private val heldDutyPct: Double? = null,
+    private val observedByKnot: List<LoggedTurboRange?> = emptyList()
 ) {
+
+    internal data class LoggedTurboRange(val dutyPct: ClosedFloatingPointRange<Double>, val maxBoostMbar: Double)
+
+    /** The speeds, commanded duties and measured boost from which the turbo learned. */
+    fun wasLoggedAt(rpm: Double, dutyPct: Double, requestedBoostMbar: Double): Boolean {
+        val knot = gridIndexOf(KNOTS, rpm) ?: return false
+        val observed = observedByKnot.getOrNull(knot) ?: return false
+        return (heldDutyPct ?: dutyPct) in observed.dutyPct && requestedBoostMbar <= observed.maxBoostMbar
+    }
 
     /** Boost (mbar over ambient) the wastegate holds at [wgdcPct]. */
     fun gateBoostMbar(rpm: Double, wgdcPct: Double, iatC: Double = REFERENCE_IAT_C): Double {
@@ -48,7 +58,7 @@ class TurboDynamics internal constructor(
     }
 
     /** The same turbo with the line over duty alone, as where the logs measured no curve. */
-    fun withoutCurve(): TurboDynamics = TurboDynamics(theta, heldDutyPct = heldDutyPct)
+    fun withoutCurve(): TurboDynamics = TurboDynamics(theta, heldDutyPct = heldDutyPct, observedByKnot = observedByKnot)
 
     /** How fast boost climbs (mbar/s) at [absMbar] with the wastegate shut. */
     fun spoolMbarPerSec(rpm: Double, absMbar: Double, iatC: Double = REFERENCE_IAT_C): Double =
@@ -78,7 +88,7 @@ class TurboDynamics internal constructor(
     }
 
     /** The turbo when nothing the ECU commands moves the wastegate: held where it is at [wgdcPct]. */
-    internal fun fixedAt(wgdcPct: Double): TurboDynamics = TurboDynamics(theta, wastegate, wgdcPct)
+    internal fun fixedAt(wgdcPct: Double): TurboDynamics = TurboDynamics(theta, wastegate, wgdcPct, observedByKnot)
 
     private fun at(first: Int, rpm: Double): Double {
         val r = rpm.coerceIn(KNOTS.first(), KNOTS.last())
@@ -138,7 +148,7 @@ class TurboDynamics internal constructor(
 
     /** One pull as the fit needs it. Rows without duty or pressure are left out. */
     private class Trace(pull: LoggedWotPull, val weight: Double, curve: List<WastegateRow> = emptyList()) {
-        private val rows = pull.samples.filter {
+        val rows = pull.samples.filter {
             it.rpm.isFinite() && it.wgdcPct.isFinite() && it.actualMapMbar.isFinite() && it.baroMbar.isFinite() && it.timeSec.isFinite()
         }
         val size = rows.size
@@ -284,10 +294,19 @@ class TurboDynamics internal constructor(
             val line = if (own.isEmpty() || earlier.isEmpty()) shared else solve(own, shared, SAME_TURBO, BASE_PRIOR_WEIGHT, 8)
             // Only from this revision's logs: an earlier one may have run other hardware.
             val curve = WastegateCurve.measure(base)
-            if (curve.isEmpty()) return TurboDynamics(line)
+            val logged = all.flatMap { it.rows }.groupBy { gridIndexOf(KNOTS, it.rpm) }
+            val ranges = KNOTS.indices.map { knot ->
+                logged[knot]?.let { rows ->
+                    LoggedTurboRange(rows.minOf { it.wgdcPct }..rows.maxOf { it.wgdcPct }, rows.maxOf { it.relativeBoostMbar })
+                }
+            }
+            if (curve.isEmpty()) return TurboDynamics(line, observedByKnot = ranges)
             // Spool and lag again, against the wastegate the run will use. What the curve covers says nothing about the
             // line, which therefore stays where the line alone fitted it and goes on from the curve's ends.
-            return TurboDynamics(solve(traces(base, 1.0, curve), line, ANY_TURBO, BASE_PRIOR_WEIGHT, 8, held = LINE), curve)
+            return TurboDynamics(
+                solve(traces(base, 1.0, curve), line, ANY_TURBO, BASE_PRIOR_WEIGHT, 8, held = LINE),
+                curve, observedByKnot = ranges
+            )
         }
 
         private fun warmth(iatC: Double) = (iatC - REFERENCE_IAT_C) / 10.0
