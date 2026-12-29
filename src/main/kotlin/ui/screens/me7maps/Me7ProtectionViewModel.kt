@@ -8,6 +8,7 @@ import data.project.MapSensorPoints
 import data.project.revLabel
 import domain.math.map.Map3d
 import domain.model.me7.Hack5120Mode
+import domain.model.me7.LOWEST_MAP_SENSOR_RANGE_MBAR
 import domain.model.me7.MapSensorScalingResult
 import domain.model.me7.MapSensorWizard
 import domain.model.me7.carMapSensorConstants
@@ -241,6 +242,7 @@ class Me7ProtectionViewModel(
     private fun updatePoint(field: MapSensorField, value: String) {
         drafts.remove(MapSensorField.DSLGRAD)
         drafts.remove(MapSensorField.DSLOFS)
+        drafts.remove(MapSensorField.RANGE)
         typed(field, value)
         // Points that make a line are the car's sensor; anything else is still being typed.
         val points = typedPoints(_uiState.value)?.takeIf { it.makesALine } ?: return
@@ -748,6 +750,10 @@ class Me7ProtectionViewModel(
     private fun refusal(state: Me7ProtectionUiState): String? {
         if (!state.binLoaded) return "No BIN loaded"
         if (state.dslgradPair == null && state.dslofsPair == null) return "DSLGRAD and DSLOFS are not in this definition"
+        val rangeText = drafts[MapSensorField.RANGE]
+        if (rangeText != null && rangeText.parseDecimalOrNull()?.let { it >= LOWEST_MAP_SENSOR_RANGE_MBAR } != true) {
+            return "Range in mbar, from 1000"
+        }
         val points = typedPoints(state)
         if (MapSensorField.entries.any { it in drafts && it.ordinal in 1..4 } && (points == null || !points.makesALine)) {
             return "V2 above V1 · P2 above P1"

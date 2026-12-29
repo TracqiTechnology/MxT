@@ -234,7 +234,7 @@ private fun SensorCard(
 }
 
 private val FIELD_WIDTH = 132.dp
-private val UNIT_WIDTH = 80.dp
+private val UNIT_WIDTH = 96.dp
 
 @Composable
 private fun FieldRow(label: String, unit: String, value: @Composable () -> Unit) {

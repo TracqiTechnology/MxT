@@ -1,5 +1,14 @@
 package ui.screens.me7maps
 
+import javax.imageio.ImageIO
+import ui.components.tq.ScreenGround
+import androidx.compose.ui.test.requestFocus
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.graphics.toAwtImage
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -147,6 +156,9 @@ class MapSensorAndLimitMapsScreenTest {
         tmp: File,
         transform: (CalibrationState) -> CalibrationState,
         binName: String = "8D0907551M-0002.bin",
+        width: Int = 1100,
+        height: Int = 760,
+        dark: Boolean = true,
         test: androidx.compose.ui.test.ComposeUiTest.(Me7ProtectionViewModel) -> Unit
     ) {
         val (cal, binCopy) = load551MStock(tmp, binName)
@@ -164,10 +176,10 @@ class MapSensorAndLimitMapsScreenTest {
         val (scope, _) = MxTKoin.openCarScope(koinApp.koin, ctx, "map-sensor-ui")
         val vm = scope.get<Me7ProtectionViewModel> { parametersOf(ctx) }
         try {
-            runDesktopComposeUiTest(width = 1100, height = 760) {
+            runDesktopComposeUiTest(width = width, height = height) {
                 setContent {
                     androidx.compose.runtime.CompositionLocalProvider(LocalMxTKoin provides koinApp.koin) {
-                        MxTTheme(darkTheme = true) { Me7ProtectionScreen(viewModel = vm) }
+                        MxTTheme(darkTheme = dark) { ScreenGround { Me7ProtectionScreen(viewModel = vm) } }
                     }
                 }
                 waitForIdle()
@@ -181,6 +193,39 @@ class MapSensorAndLimitMapsScreenTest {
     }
 
     private val write = hasText("Write DSLGRAD + DSLOFS to Rev. 1") and hasClickAction()
+
+    @Test
+    fun `MAP Sensor fits 1100, 1440 and 2000 in light, and Tab goes down the levels`(@TempDir tmp: File) {
+        for ((width, height) in listOf(1100 to 800, 1440 to 940, 2000 to 1100)) {
+            withSensorPage(File(tmp, "$width").apply { mkdirs() }, { it }, width = width, height = height, dark = false) { _ ->
+                onNodeWithTag("map-wizard-range").performTextReplacement("3000")
+                waitForIdle()
+                onNodeWithTag("map-sensor-points").assertIsDisplayed()
+                onNodeWithTag("map-sensor-constants").assertIsDisplayed()
+                onNode(write).assertIsDisplayed().assertIsEnabled()
+                val folder = File("build/reports/map-sensor").apply { mkdirs() }
+                ImageIO.write(onRoot().captureToImage().toAwtImage(), "png", File(folder, "${width}x$height-light.png"))
+
+                onNodeWithTag("map-wizard-range").requestFocus()
+                for (next in listOf("v1", "p1", "v2", "p2", "dslgrad", "dslofs")) {
+                    onRoot().performKeyInput { pressKey(Key.Tab) }
+                    waitForIdle()
+                    onNodeWithTag("map-wizard-$next").assertIsFocused()
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `with only DSLGRAD defined the band shows the value the write takes`(@TempDir tmp: File) = withSensorPage(
+        tmp,
+        transform = { state -> state.copy(tables = state.tables.filterNot { it.first.tableName == "DSLOFS" }) },
+    ) { _ ->
+        onNodeWithTag("map-wizard-dslgrad").performTextReplacement("700")
+        waitForIdle()
+        onNodeWithText("700.00").assertExists()
+        onNode(hasText("Write DSLGRAD to Rev. 1") and hasClickAction()).assertIsEnabled()
+    }
 
     /** 1200 hPa/V with the stock -16.41 hPa: 463.59 hPa at 0.40 V and 5563.59 hPa at 4.65 V, no known sensor. */
     @Test

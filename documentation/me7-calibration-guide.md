@@ -480,7 +480,7 @@ A known range fills the points, and the points give the constants. A change high
 
 The range is the car's, the same value as **Setup → On the car → MAP sensor range**. With nothing saved the page opens on the sensor it reads from the BIN.
 
-<img src="/documentation/images/me7_limits_and_map.png" alt="ME7 MAP Sensor on draft Rev. 1, comparing the open file curve against the proposed sensor and 5,120 hPa limit">
+<img src="/documentation/images/me7_limits_and_map.png" alt="ME7 MAP Sensor on draft Rev. 1 with a 3000 mbar range typed: its two points, DSLGRAD and DSLOFS, the chart against the file and the write band">
 
 #### Limit Maps
 

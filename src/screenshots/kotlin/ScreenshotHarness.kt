@@ -64,6 +64,7 @@ import domain.port.SharedAxisWorkspace
 import ecu.api.CalibrationStrategy
 import domain.model.me7.MapSensorWizard
 import domain.model.me7.mapSensorPointsForRange
+import domain.model.me7.withMapSensorRange
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.flow.first
@@ -860,7 +861,11 @@ private fun captureMe7Documentation(onlyKit: Boolean = false) {
     captureIntakeTemp()
 
     // MAP Sensor, and Tools -> Limit Maps
+    harnessController.updateCarSetup(car.id) { it.copy(hardware = it.hardware.withMapSensorRange(3000.0)) }
     captureScreen("me7_limits_and_map.png") { AppBehindDialog(CalibrationStepId.MAP_SENSOR) }
+    harnessController.updateCarSetup(car.id) {
+        it.copy(hardware = it.hardware.copy(mapSensorRangeMbar = null, mapSensor = MapSensorWizard.STOCK_FILE_POINTS))
+    }
     captureScreen("tools/limit_maps.png") {
         MxTApp(NavigationState().also { it.navigateToTools(ToolsTab.LIMIT_MAPS) })
     }

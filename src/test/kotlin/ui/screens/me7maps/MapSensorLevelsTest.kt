@@ -190,4 +190,13 @@ class MapSensorLevelsTest {
         assertEquals(4100.0, settings.hardware.value.mapSensor?.p2Hpa)
         assertEquals(4000.0, settings.hardware.value.mapSensorRangeMbar)
     }
+
+    @Test
+    fun `a range typed in bar greys the write until it is in mbar`(@TempDir tmp: File) = page(tmp) { vm, _, _ ->
+        vm.updateRange("4000")
+        vm.updateRange("3")
+        assertEquals("Range in mbar, from 1000", vm.uiState.value.mapSensorRefusalReason)
+        vm.updateRange("3000")
+        assertNull(vm.uiState.value.mapSensorRefusalReason)
+    }
 }

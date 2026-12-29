@@ -83,7 +83,7 @@ fun Me7ProtectionScreen(
             WriteBandValue(
                 label = "DSLGRAD · In $inRevLabel",
                 before = twoDecimals(it),
-                after = twoDecimals(calcResult?.ecuDslgradHpaPerV ?: it),
+                after = twoDecimals(state.constants.dslgradHpaPerV ?: it),
                 unit = "hPa/V",
             )
         },
@@ -91,7 +91,7 @@ fun Me7ProtectionScreen(
             WriteBandValue(
                 label = "DSLOFS · In $inRevLabel",
                 before = twoDecimals(it),
-                after = twoDecimals(calcResult?.ecuDslofsHpa ?: it),
+                after = twoDecimals(state.constants.dslofsHpa ?: it),
                 unit = "hPa",
             )
         },

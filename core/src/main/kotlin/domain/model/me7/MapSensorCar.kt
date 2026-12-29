@@ -28,11 +28,11 @@ fun shownMapSensorRange(hardware: CarHardware): Double? {
 }
 
 /** A MAP sensor reads past the air around it: a smaller number is a range still being typed. */
-private const val LOWEST_RANGE_MBAR = 1000.0
+const val LOWEST_MAP_SENSOR_RANGE_MBAR = 1000.0
 
 /** A new range: typed points and constants go. */
 fun CarHardware.withMapSensorRange(rangeMbar: Double?): CarHardware =
-    if (rangeMbar != null && (rangeMbar == mapSensorRangeMbar || rangeMbar < LOWEST_RANGE_MBAR)) this
+    if (rangeMbar != null && (rangeMbar == mapSensorRangeMbar || rangeMbar < LOWEST_MAP_SENSOR_RANGE_MBAR)) this
     else copy(mapSensorRangeMbar = rangeMbar, mapSensor = rangeMbar?.let(::mapSensorPointsForRange), mapSensorConstants = null)
 
 /**

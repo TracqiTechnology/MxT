@@ -97,6 +97,32 @@ class PressureSensorsLayoutReplayTest : ReplayTestBase() {
         }
     }
 
+    /** The most the band can name at once: all eight changed, on the smallest window. */
+    @Test
+    fun allEightChangedLeaveTheCardsInReach() = withSyntheticCar { fixture, _, _ ->
+        runReplayUiTest(size = Size(1100f, 800f), density = Density(1f, 1f), paint = true) {
+            setContent {
+                fixture.ProvideKoin {
+                    MxTTheme(darkTheme = false) {
+                        ScreenGround(modifier = Modifier.padding(start = 232.dp)) { PressureSensorsScreen {} }
+                    }
+                }
+            }
+            waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) {
+                onAllNodes(hasText("Manifold")).fetchSemanticsNodes().isNotEmpty()
+            }
+            for (card in listOf("manifold", "throttle")) {
+                for ((field, text) in listOf("factor" to "1000", "offset" to "-100", "upper" to "4.8", "lower" to "0.5")) {
+                    onNodeWithTag("pressure-sensors-$card-$field").performScrollTo().performTextReplacement(text)
+                }
+            }
+            waitForIdle()
+            onNodeWithTag("pressure-sensors-manifold-factor").performScrollTo().assertIsDisplayed()
+            onNode(hasText("Write 8 values to Rev. 1") and hasClickAction()).assertIsDisplayed()
+            save(onRoot().captureToImage().toAwtImage(), "1100x800-light-all-eight")
+        }
+    }
+
     @Test
     fun whatCannotBeStoredGreysTheButtonAndSaysWhy() = page { _, _, _ ->
         onNodeWithTag("pressure-sensors-manifold-factor").performTextReplacement("0")

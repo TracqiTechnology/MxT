@@ -22,18 +22,20 @@ import replay.ComposeInteractions.editCell
 import support.PrivateTestData
 import support.RequiresPrivateTestData
 import support.runReplayUiTest
-import domain.math.map.Map3d
+import domain.model.med17.PressureSensorConstant
+import domain.model.med17.PressureSensorKey
+import domain.model.med17.PressureSensorPosition
+import domain.model.med17.resolvePressureSensors
 import domain.model.med17.highestSensorReadingMbar
 import ui.navigation.NavigationState
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 
 /** Boost Request's sensor warning leads to Pressure Sensors and back, in the running app. */
 @OptIn(ExperimentalTestApi::class)
 @RequiresPrivateTestData
 class BoostRequestSensorReplayTest : ReplayTestBase() {
-
-    private val OFFSETS = setOf("PThrVlvUs_pCnvnOffsSentB1_C", "PIntkVUs_pCnvnOffsSentB1_C", "PIntkVUs_ofsPSentSnsrCnvn_C")
 
     @Test
     fun theWarningOpensPressureSensorsKeepsTheTypedBoostAndClearsWithALargerSensor() = PublicLog.only(emptyList()) {
@@ -63,11 +65,13 @@ class BoostRequestSensorReplayTest : ReplayTestBase() {
             fun tables() = tune.fixture.calibration.state.value.tables
             // Sensors that read up to about 2100 mbar, so that 2500 is past them: every offset 900 hPa lower. The stored
             // limits stay, because Pressure Sensors does not write them.
-            val offsets = tables().filter { it.first.tableName in OFFSETS }
-            val stockOffsets = offsets.associate { it.first.tableName to it.second.zAxis[0][0] }
-            gateway.writeBatchToDraft(offsets.map { (definition, map) ->
-                definition to Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(map.zAxis[0][0] - 900.0)))
-            })
+            val sensors = resolvePressureSensors(tables(), tune.fixture.calibration.state.value.allTableDefinitions)
+            val stockOffsets = PressureSensorPosition.entries.associateWith { position ->
+                sensors.fields(position).single { it.key.constant == PressureSensorConstant.Offset }.value
+            }
+            gateway.writeBatchToDraft(assertNotNull(sensors.writes(stockOffsets.entries.associate { (position, offset) ->
+                PressureSensorKey(position, PressureSensorConstant.Offset) to offset - 900.0
+            })))
             waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) { (highestSensorReadingMbar(tables()) ?: 0.0) < 2200.0 }
             fun shown(tag: String) = onNodeWithTag(tag).fetchSemanticsNode().config
                 .getOrNull(SemanticsProperties.Text)?.joinToString("") { it.text }.orEmpty()
@@ -96,9 +100,10 @@ class BoostRequestSensorReplayTest : ReplayTestBase() {
 
             openSensorsByTheLink()
             val commits = gateway.commitCount.value
-            for ((field, symbol) in listOf("manifold" to "PIntkVUs_pCnvnOffsSentB1_C", "throttle" to "PThrVlvUs_pCnvnOffsSentB1_C")) {
-                onNodeWithTag("pressure-sensors-$field-offset").performScrollTo()
-                    .performTextReplacement(stockOffsets.getValue(symbol).toBigDecimal().toPlainString())
+            for ((position, offset) in stockOffsets) {
+                val card = if (position == PressureSensorPosition.Manifold) "manifold" else "throttle"
+                onNodeWithTag("pressure-sensors-$card-offset").performScrollTo()
+                    .performTextReplacement(offset.toBigDecimal().toPlainString())
             }
             waitForIdle()
             clickBandWrite("pressure-sensors-write-band")
