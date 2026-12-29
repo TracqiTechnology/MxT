@@ -3,6 +3,7 @@ package ecu.api
 import data.model.EcuPlatform
 import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
+import domain.model.lambdatarget.LambdaTargetResolver
 import domain.model.pidgains.OscillationSpec
 import domain.model.range.RangeSpec
 
@@ -50,7 +51,8 @@ interface EcuWorkflowDescriptor {
         IDLE,
         SPEED_LIMIT,
         WHEELS_GEARS,
-        TRACTION
+        TRACTION,
+        LAMBDA_TARGET
     }
 
     /** One calibration group in the rail and the ordered steps it shows. */
@@ -184,6 +186,9 @@ interface EcuWorkflowDescriptor {
 
     /** Steady-state oscillation run symbols and sample time, or null when not grounded for this family. */
     val oscillationRun: OscillationSpec? get() = null
+
+    /** Full-load lambda target resolver for this ECU family, or null when the family has no Lambda Target step. */
+    val lambdaTarget: LambdaTargetResolver? get() = null
 
     /** False hides a listed step for this file (e.g., PFI Share without port injection). Default true. */
     fun offersStep(step: CalibrationStepId, tables: List<Pair<TableDefinition, Map3d>>): Boolean = true

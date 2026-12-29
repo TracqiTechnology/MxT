@@ -40,6 +40,7 @@ val CalibrationStepId.label: String
         CalibrationStepId.MAF -> "MAF"
         CalibrationStepId.CLOSED_LOOP -> "Closed Loop"
         CalibrationStepId.OPEN_LOOP -> "Open Loop"
+        CalibrationStepId.LAMBDA_TARGET -> "Lambda Target"
         CalibrationStepId.MAP_SENSOR -> "MAP Sensor"
         CalibrationStepId.PRESSURE_SENSORS -> "Pressure Sensors"
         CalibrationStepId.VE_MODEL -> "VE Model"

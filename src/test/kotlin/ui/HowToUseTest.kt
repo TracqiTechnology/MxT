@@ -59,7 +59,7 @@ class HowToUseTest {
                 }
             }
         }
-        assertEquals(39, listedSteps, "17 steps on ME7, 9 on MED17, 8 on MED9 and 5 on Motronic")
+        assertEquals(41, listedSteps, "18 steps on ME7, 10 on MED17, 8 on MED9 and 5 on Motronic")
 
         val expectedAnchors = setOf(
             // ME7 (11 baseline tab anchors + VE Model + Signal Chain + Displacement)
@@ -67,6 +67,7 @@ class HowToUseTest {
             "documentation/me7-calibration-guide.md#displacement",
             "documentation/me7-calibration-guide.md#injectors",
             "documentation/me7-calibration-guide.md#maf-mlhfm",
+            "documentation/me7-calibration-guide.md#lambda-target",
             "documentation/me7-calibration-guide.md#plsol---pressure-to-load-conversion",
             "documentation/me7-calibration-guide.md#kfmiop-loadfill-to-torque",
             "documentation/me7-calibration-guide.md#kfzwop-optimal-ignition-timing",
@@ -86,6 +87,7 @@ class HowToUseTest {
             "documentation/med17-calibration-guide.md#fueling-krkate--injector-scaling",
             "documentation/med17-calibration-guide.md#dual-injection-krkate_pfi--krkate_gdi",
             "documentation/med17-calibration-guide.md#fuel-trim-rk_w-correction",
+            "documentation/med17-calibration-guide.md#lambda-target",
             "documentation/med17-calibration-guide.md#pressure-sensors",
             "documentation/med17-calibration-guide.md#plsol-pressure-to-load-conversion",
             "documentation/med17-calibration-guide.md#kflmiop-loadfill-to-torque",

@@ -39,6 +39,7 @@ import ui.screens.fueling.FuelingScreen
 import ui.screens.fueltrim.FuelTrimScreen
 import ui.screens.intaketemp.IntakeTempScreen
 import ui.screens.kfvpdksd.KfvpdksdScreen
+import ui.screens.lambdatarget.LambdaTargetScreen
 import ui.screens.ldrpid.LdrpidScreen
 import ui.screens.me7maps.Me7ProtectionScreen
 import ui.screens.signalchain.SignalChainScreen
@@ -119,6 +120,9 @@ fun CalibrationContent(navState: NavigationState, group: CalibrationGroupId) {
                         )
                         // Not listed by any workflow since the two loops became the MAF page; stored names remain.
                         CalibrationStepId.CLOSED_LOOP, CalibrationStepId.OPEN_LOOP -> Unit
+                        CalibrationStepId.LAMBDA_TARGET -> LambdaTargetScreen(
+                            onOpenSetup = { navState.openCarSection(CarSection.Setup) },
+                        )
                         CalibrationStepId.MAP_SENSOR -> Me7ProtectionScreen()
                         CalibrationStepId.VE_MODEL -> VeModelScreen()
                         CalibrationStepId.ALPHA_N -> WdkugdnScreen()

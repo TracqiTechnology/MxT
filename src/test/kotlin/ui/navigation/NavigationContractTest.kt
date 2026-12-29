@@ -281,6 +281,7 @@ class NavigationContractTest {
             LogTool.PLSOL to CalibrationStepId.BOOST_REQUEST,
             LogTool.MAF to CalibrationStepId.MAF,
             LogTool.OPEN_LOOP_AFR to CalibrationStepId.MAF,
+            LogTool.LAMBDA_TARGET to CalibrationStepId.LAMBDA_TARGET,
             LogTool.KFVPDKSD to CalibrationStepId.THROTTLE_HANDOFF,
             LogTool.WDKUGDN to CalibrationStepId.ALPHA_N,
             LogTool.DUAL_INJECTION to CalibrationStepId.PFI_SHARE,
@@ -294,10 +295,10 @@ class NavigationContractTest {
         )
         assertEquals(
             listOf("ldrpid", "optimizer", "ve-model", "fuel-trim", "plsol", "closed-loop",
-                "open-loop-afr", "kfvpdksd", "wdkugdn", "dual-injection", "fkkvs", "kfzw", "intake-temp", "gears", "range", "simulator", "pid-gains"),
+                "open-loop-afr", "lambda-target", "kfvpdksd", "wdkugdn", "dual-injection", "fkkvs", "kfzw", "intake-temp", "gears", "range", "simulator", "pid-gains"),
             LogTool.entries.map { it.key },
         )
-        assertEquals(17, LogTool.entries.size)
+        assertEquals(18, LogTool.entries.size)
         // The ticks stored under Open Loop's name are read and written with the MAF page's own.
         assertEquals(listOf("open-loop"), LogTool.MAF.mirrorKeys)
         for (tool in LogTool.entries) {

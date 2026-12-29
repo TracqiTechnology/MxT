@@ -75,6 +75,7 @@ class CalibrationStepsReplayTest : ReplayTestBase() {
                 CalibrationStepId.MAF -> inStepContent(hasTestTag("maf-tab-0"))
                 // No workflow lists them since they became the MAF page.
                 CalibrationStepId.CLOSED_LOOP, CalibrationStepId.OPEN_LOOP -> false
+                CalibrationStepId.LAMBDA_TARGET -> inStepContent(hasTestTag("lambda-target-page"))
                 CalibrationStepId.MAP_SENSOR -> inStepContent(hasTestTag("map-wizard-v1"))
                 CalibrationStepId.VE_MODEL -> inStepContent(hasTestTag("vemodel-write-band"))
                 CalibrationStepId.ALPHA_N -> inStepContent(hasTestTag("alphan-write-band"))

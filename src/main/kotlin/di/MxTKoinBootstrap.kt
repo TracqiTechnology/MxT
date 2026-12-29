@@ -48,6 +48,7 @@ import ui.screens.kfvpdksd.KfvpdksdViewModel
 import ui.screens.kfzw.KfzwViewModel
 import ui.screens.kfzwop.KfzwopViewModel
 import ui.screens.krkte.KrkteViewModel
+import ui.screens.lambdatarget.LambdaTargetViewModel
 import ui.screens.ldrpid.LdrpidViewModel
 import ui.screens.ldrpid.PidGainsViewModel
 import ui.screens.logger.LoggerViewModel
@@ -180,6 +181,10 @@ internal inline fun <reified VM : Closeable> rememberCarScopedViewModel(
 @Composable
 fun rememberMafViewModel(): MafViewModel =
     rememberCarScopedViewModel("standalone-maf")
+
+@Composable
+fun rememberLambdaTargetViewModel(): LambdaTargetViewModel =
+    rememberCarScopedViewModel("standalone-lambda-target", closeOnDispose = false)
 
 @Composable
 fun rememberFuelTrimViewModel(): FuelTrimViewModel =

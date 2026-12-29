@@ -632,6 +632,30 @@ private fun captureMe7Documentation(
     captureScreenWithLogData("workflow/me7-maf.png") {
         AppBehindDialog(CalibrationStepId.MAF)
     }
+
+    // ME7 Lambda Target (LAMFA)
+    captureScreenWithLogData(
+        filename = "me7_lambda_target.png",
+        readyTags = setOf("lambda-target-page", "lambda-target-write-band"),
+    ) {
+        AppBehindDialog(CalibrationStepId.LAMBDA_TARGET)
+    }
+    captureScreenWithLogData(
+        filename = "narrow/me7_lambda_target_1100.png",
+        width = 1100,
+        height = 800,
+        readyTags = setOf("lambda-target-page", "lambda-target-write-band"),
+    ) {
+        AppBehindDialog(CalibrationStepId.LAMBDA_TARGET)
+    }
+    captureScreenWithLogData(
+        filename = "narrow/me7_lambda_target_2000.png",
+        width = 2000,
+        height = 1100,
+        readyTags = setOf("lambda-target-page", "lambda-target-write-band"),
+    ) {
+        AppBehindDialog(CalibrationStepId.LAMBDA_TARGET)
+    }
     captureScreenWithLogData("maf.png", 1440, 1900) { MxTApp(maf()) }
     captureScreenWithLogData("narrow/maf_1100x1900.png", 1100, 1900) { MxTApp(maf()) }
     captureScreenWithLogData("wide/maf_2000x1900.png", 2000, 1900) { MxTApp(maf()) }
@@ -1292,6 +1316,28 @@ private fun captureMed17Documentation(med17Bin: File, med17Xdf: File) {
         ?: emptyList()
     useLogs(fuelTrimLogs)
     captureScreenWithLogData("med17/fuel_trim_med17.png") { AppBehindDialog(CalibrationStepId.FUEL_TRIM) }
+    captureScreenWithLogData(
+        filename = "med17/lambda_target_med17.png",
+        readyTags = setOf("lambda-target-page", "lambda-target-write-band"),
+    ) {
+        AppBehindDialog(CalibrationStepId.LAMBDA_TARGET)
+    }
+    captureScreenWithLogData(
+        filename = "narrow/med17_lambda_target_1100.png",
+        width = 1100,
+        height = 800,
+        readyTags = setOf("lambda-target-page", "lambda-target-write-band"),
+    ) {
+        AppBehindDialog(CalibrationStepId.LAMBDA_TARGET)
+    }
+    captureScreenWithLogData(
+        filename = "narrow/med17_lambda_target_2000.png",
+        width = 2000,
+        height = 1100,
+        readyTags = setOf("lambda-target-page", "lambda-target-write-band"),
+    ) {
+        AppBehindDialog(CalibrationStepId.LAMBDA_TARGET)
+    }
     captureScreenWithLogData("draft/fuel_trim_med17_draft.png", height = 1800) {
         AppBehindDialog(CalibrationStepId.FUEL_TRIM)
     }
