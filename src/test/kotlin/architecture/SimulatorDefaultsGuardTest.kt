@@ -36,7 +36,7 @@ class SimulatorDefaultsGuardTest {
             ),
             "simulator boost threshold" to linesOf(
                 "core/src/main/kotlin/domain/model/simulator/plant/ClosedLoopEngineSimulator.kt",
-                from = "val dynamicThreshold =", to = "val maxWgdcPct"
+                from = "val defaultThreshold =", to = "val maxWgdcPct"
             ),
             "simulator I-term limit" to linesOf(
                 "core/src/main/kotlin/domain/model/simulator/plant/ClosedLoopEngineSimulator.kt",

@@ -233,7 +233,7 @@ open class Me7StyleSimulatorAdapter(
         } else {
             q1DynPer100 * SimulatorDefaults.STATIONARY_SHARE
         }
-        // Past the switching threshold on overshoot the I-term is unwound by at least a share of the dynamic gain. The
+        // Past [dynamicThreshold] on overshoot the I-term is unwound by at least a share of the dynamic gain. The
         // function description has no such floor (me7-raw.txt:144361-144363): the coverage list shows it as a default.
         val effectiveStatI = if (pidMode == PidSimulator.PidMode.QUASI_STATIONARY && lde < -dynamicThreshold && prevLde <= 0.0) {
             max(ldrq1st, q1DynPer100 * SimulatorDefaults.OVERSHOOT_I_SHARE)

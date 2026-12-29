@@ -57,6 +57,18 @@ class EcuMapsFromBinTest {
         assertEquals(0, backToDynamic(5000.0))
     }
 
+    /** UMDYLDR switches on boost under the request; the simulator's own floor under the I gain acts on boost over it. */
+    @Test
+    fun `UMDYLDR does not change how an overshoot is unwound`() {
+        // Boost passes this request at about 3700 rpm and goes on rising.
+        fun over(umdyldr: Double) = run(stock.copy(ldrxn = curve(150.0), umdyldr = umdyldr)).steps.filter { it.ldeMbar < 0.0 }
+        val low = over(100.0)
+
+        val between = low.filter { it.ldeMbar < -100.0 && it.ldeMbar > -200.0 }
+        assertTrue(between.first().lditvPct - between.last().lditvPct > 10.0, "the pull has to unwind the I-term between the two thresholds")
+        assertEquals(low.map { it.lditvPct }, over(200.0).map { it.lditvPct })
+    }
+
     private fun limited(tvldmx: Double, lddimxn: Double?, lddimnn: Double?) = stock.copy(
         kfldimx = flat(arrayOf(0.0, 4000.0), 40.0),
         kfldiopu = flat(arrayOf(500.0, 1100.0), 5.0),
@@ -331,7 +343,10 @@ class EcuMapsFromBinTest {
 
         for (platform in listOf(EcuPlatform.ME7, EcuPlatform.MOTRONIC)) {
             val entry = coverage(platform).entries.single { it.name == "I-term unwind on overshoot" }
-            assertEquals(CoverageSource.Defaulted("at least 0.5 × dynamic I"), entry.source, platform.name)
+            assertEquals(
+                CoverageSource.Defaulted("at least 0.5 × dynamic I past 6.0 % of setpoint, at least 50.0 mbar"),
+                entry.source, platform.name
+            )
             assertTrue(SimulatedFigure.BOOST in entry.figures)
         }
         // MED9's one-mode controller has none.

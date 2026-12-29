@@ -20,7 +20,7 @@ object SimulatorDefaults {
     const val ME7_Q2 = 0.6
     /** The quasi-stationary gain as a share of the dynamic one, with no LDRQ0S or LDRQ1ST. */
     const val STATIONARY_SHARE = 0.35
-    /** The least share of the dynamic I gain that unwinds the I-term on an overshoot past the switching threshold. */
+    /** The least share of the dynamic I gain that unwinds the I-term on an overshoot past [UMDYLDR_SHARE] of the setpoint. */
     const val OVERSHOOT_I_SHARE = 0.5
 
     /** MED9 gains, % duty per 100 hPa. */
