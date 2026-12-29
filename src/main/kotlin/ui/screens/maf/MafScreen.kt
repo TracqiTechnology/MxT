@@ -41,7 +41,7 @@ import java.util.Locale
 import kotlin.math.abs
 
 private val VIEWS = listOf("MLHFM", "Correction", "Logs")
-private val KFKHFM_HEIGHT = 460.dp
+private val KFKHFM_HEIGHT = 390.dp
 
 private fun BinWriteOutcome?.toWriteStatus(): BinWriteStatus = when (this) {
     null -> BinWriteStatus.Idle
@@ -488,9 +488,9 @@ private fun LogsView(
                 Text(logs?.label ?: "No logs yet", style = TqTheme.typography.bodyMedium, color = tq.text2)
             } else {
                 Row(modifier = Modifier.fillMaxWidth()) {
-                    TqTableHeaderCell("Revision", modifier = Modifier.width(96.dp))
+                    TqTableHeaderCell("Revision", modifier = Modifier.width(128.dp))
                     TqTableHeaderCell("File", modifier = Modifier.weight(1f))
-                    TqTableHeaderCell("Duration", modifier = Modifier.width(96.dp), numeric = true)
+                    TqTableHeaderCell("Duration", modifier = Modifier.width(128.dp), numeric = true)
                     TqTableHeaderCell("Rows", modifier = Modifier.width(96.dp), numeric = true)
                 }
                 TqTableRowDivider()

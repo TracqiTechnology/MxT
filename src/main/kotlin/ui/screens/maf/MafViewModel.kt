@@ -378,7 +378,7 @@ class MafViewModel(
     fun onLogsChanged(signature: String, logs: List<StoredLog>, label: String) {
         val state = _uiState.value
         val onCar = state.housing.onCarMm
-        val key = "$signature|${state.hasMap}|$onCar|${state.startingMlhfm != null}|" +
+        val key = "$signature|${state.hasMap}|$onCar|${state.housing.fileUnknown}|${state.startingMlhfm != null}|" +
             session.settings.mlhfmHousingByCurve.value.hashCode()
         if (key == lastLogSignature) return
         lastLogSignature = key
@@ -396,7 +396,8 @@ class MafViewModel(
         change { it.copy(logProblem = null, openLoopProblem = null, skippedNote = null, readingLogs = true) }
         logLoadJob = viewModelScope.launch {
             try {
-                val counted = if (onCar == null) logs else logsOfHousing(logs, definition, onCar)
+                // Until the file's housing is said, nothing tells the logs apart, and nothing can be written either.
+                val counted = if (onCar == null || state.housing.fileUnknown) logs else logsOfHousing(logs, definition, onCar)
                 ensureActive()
                 change { it.copy(logsOfAnotherHousing = logs.size - counted.size) }
                 if (counted.isEmpty()) {

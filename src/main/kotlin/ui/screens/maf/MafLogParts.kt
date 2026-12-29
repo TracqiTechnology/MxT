@@ -103,9 +103,9 @@ internal fun LogSummaryRow(log: StoredLog) {
     } ?: "—"
     val rows = if (log.facts.rows > 0) String.format(Locale.ROOT, "%,d", log.facts.rows) else "—"
     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        TqTableCell(revLabel(log.revision), modifier = Modifier.width(96.dp))
+        TqTableCell(revLabel(log.revision), modifier = Modifier.width(128.dp))
         TqTableCell(log.name, modifier = Modifier.weight(1f))
-        TqTableCell(duration, modifier = Modifier.width(96.dp), numeric = true)
+        TqTableCell(duration, modifier = Modifier.width(128.dp), numeric = true)
         TqTableCell(rows, modifier = Modifier.width(96.dp), numeric = true)
     }
 }

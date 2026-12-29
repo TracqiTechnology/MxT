@@ -57,12 +57,15 @@ import domain.port.BinWriteOutcome
 import domain.port.CalibrationMapSlot
 import domain.port.CalibrationRepository
 import domain.port.CarLogLibraryRepository
+import domain.port.CarSettingsRepository
 import domain.port.DraftRepository
 import domain.port.ProjectWorkspaceRepository
 import domain.port.RecordingCoordinator
 import domain.port.SharedAxisWorkspace
 import ecu.api.CalibrationStrategy
 import domain.model.me7.MapSensorWizard.MapSensorPill
+import domain.model.mlhfm.HousingScaling
+import domain.model.mlhfm.MlhfmCurve
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.flow.first
@@ -299,7 +302,6 @@ fun main() {
         profileName = "VW Golf V GTI 2.0 TFSI — MED9.1",
         calibrationSteps = listOf(
             Triple("fueling", CalibrationStepId.INJECTORS, null),
-            Triple("closed_loop", CalibrationStepId.CLOSED_LOOP, null),
             Triple("kfmiop", CalibrationStepId.TORQUE_TIMING, "KFMIOP"),
             Triple("kfzw", CalibrationStepId.TORQUE_TIMING, "KFZW"),
             Triple("ldrpid", CalibrationStepId.BOOST_CONTROL, null),
@@ -319,7 +321,7 @@ fun main() {
         profileName = "VW/Audi 1.8T AGU — Motronic 3.8.3",
         calibrationSteps = listOf(
             Triple("fueling", CalibrationStepId.INJECTORS, null),
-            Triple("closed_loop", CalibrationStepId.CLOSED_LOOP, null),
+            Triple("maf", CalibrationStepId.MAF, null),
             Triple("kfmiop", CalibrationStepId.TORQUE_TIMING, "KFMDOPT"),
             Triple("wdkugdn", CalibrationStepId.ALPHA_N, null),
             Triple("ldrpid", CalibrationStepId.BOOST_CONTROL, null),
@@ -616,109 +618,54 @@ private fun captureMe7Documentation(onlyKit: Boolean = false) {
         AppBehindDialog(CalibrationStepId.INJECTORS)
     }
 
-    // Closed Loop MLHFM (all with R0's 3 logs)
-    captureScreenWithLogData("workflow/me7-closed-loop.png") {
-        AppBehindDialog(CalibrationStepId.CLOSED_LOOP)
+    // MAF (all with R0's 3 logs): tall enough for the curve, the two cards and KFKHFM.
+    fun maf(tab: Int = 0, correctionView: Int = 0, logView: Int = 0, fit: Int? = null) = carNavState().also {
+        it.mafTab = tab
+        it.mafCorrectionSubTab = correctionView
+        it.mafLogSubTab = logView
+        it.autoFitDegree = fit
+        it.openStep(CalibrationStepId.MAF)
     }
-    captureInteractive(
-        filename = "closed_loop_mlhfm_filter.png",
-        waitMs = 3500,
-        interact = { scene, frame ->
-            scene.clickText("Configure Filter", frame)
-            renderFor(scene, 500) { frame[0]++ }
-        },
-    ) {
-        val navState = carNavState()
-        navState.closedLoopTab = 0
-        navState.openStep(CalibrationStepId.CLOSED_LOOP)
-        MxTApp(navState)
+    // The stock curve was made for the stock housing, as a user answers once under MAF housing.
+    harnessCalibration.findMapByStorageKey(CalibrationMapSlot.MLHFM.storageKey, harnessCalibration.state.value.tables)
+        ?.let { (definition, curve) ->
+            harnessKoinApp.koin.get<CarSettingsRepository>()
+                .recordMlhfmHousing(HousingScaling.curveKey(definition, MlhfmCurve.toColumn(curve)), 73.0)
+        }
+    captureScreenWithLogData("workflow/me7-maf.png") {
+        AppBehindDialog(CalibrationStepId.MAF)
     }
-    captureScreenWithLogData("closed_loop_mlhfm_corrected_percentage.png") {
-        val navState = carNavState()
-        navState.closedLoopTab = 1
-        navState.closedLoopCorrectionSubTab = 0
-        navState.openStep(CalibrationStepId.CLOSED_LOOP)
-        MxTApp(navState)
-    }
-    captureScreenWithLogData("closed_loop_mlhfm_derivative.png") {
-        val navState = carNavState()
-        navState.closedLoopTab = 1
-        navState.closedLoopCorrectionSubTab = 1
-        navState.openStep(CalibrationStepId.CLOSED_LOOP)
-        MxTApp(navState)
-    }
-    captureScreenWithLogData("closed_loop_mlhfm_corrected.png") {
-        val navState = carNavState()
-        navState.closedLoopTab = 0
-        navState.openStep(CalibrationStepId.CLOSED_LOOP)
-        MxTApp(navState)
-    }
-    captureScreenWithLogData("closed_loop_mlhfm_corrected_best_fit.png") {
-        val navState = carNavState()
-        navState.closedLoopTab = 0
-        navState.autoFitDegree = 6
-        navState.openStep(CalibrationStepId.CLOSED_LOOP)
-        MxTApp(navState)
+    captureScreenWithLogData("maf.png", 1440, 1900) { MxTApp(maf()) }
+    captureScreenWithLogData("narrow/maf_1100x1900.png", 1100, 1900) { MxTApp(maf()) }
+    captureScreenWithLogData("wide/maf_2000x1900.png", 2000, 1900) { MxTApp(maf()) }
+    captureScreenWithLogData("maf_window_1440x900.png", 1440, 900) { MxTApp(maf()) }
+    captureScreenWithLogData("maf_best_fit.png", 1440, 1200) { MxTApp(maf(fit = 6)) }
+    captureScreenWithLogData("maf_correction.png") { MxTApp(maf(tab = 1)) }
+    captureScreenWithLogData("maf_derivative.png") { MxTApp(maf(tab = 1, correctionView = 1)) }
+    for ((button, file) in listOf("cl-configure-filter" to "maf_closed_loop_filter.png", "ol-configure-filter" to "maf_open_loop_filter.png")) {
+        captureInteractive(
+            filename = file,
+            waitMs = 3500,
+            interact = { scene, frame ->
+                scene.clickTag(button, frame)
+                renderFor(scene, 500) { frame[0]++ }
+            },
+        ) {
+            MxTApp(maf())
+        }
     }
 
-    // Open Loop MLHFM (needs paired ME7 + Zeitronix wideband logs; restore workflow logs immediately after)
+    // Open loop needs paired ME7 + Zeitronix wideband logs; the workflow logs are restored right after.
     val openLoopLogs = listOf(
         File("example/me7/logs/me7/log_typical_20181230_101420.csv"),
         File("example/me7/logs/ziet/zeitronix.csv"),
     )
     useLogs(openLoopLogs)
-    captureScreenWithLogData("open_loop_mlhfm.png") {
-        val navState = carNavState()
-        navState.openLoopTab = 2
-        navState.openLoopLogSubTab = 0
-        navState.openStep(CalibrationStepId.OPEN_LOOP)
-        MxTApp(navState)
-    }
-    captureScreenWithLogData("open_loop_mlhfm_airflow.png") {
-        val navState = carNavState()
-        navState.openLoopTab = 2
-        navState.openLoopLogSubTab = 1
-        navState.openStep(CalibrationStepId.OPEN_LOOP)
-        MxTApp(navState)
-    }
-    captureScreenWithLogData("open_loop_mlhfm_alignment.png") {
-        val navState = carNavState()
-        navState.openLoopTab = 2
-        navState.openLoopLogSubTab = 2
-        navState.openStep(CalibrationStepId.OPEN_LOOP)
-        MxTApp(navState)
-    }
-    captureScreenWithTwoPhaseLogData(
-        filename = "open_loop_mlhfm_correction.png",
-        loadPhase1 = { },
-        loadPhase2 = { },
-    ) {
-        val navState = carNavState()
-        navState.openLoopTab = 0
-        navState.openStep(CalibrationStepId.OPEN_LOOP)
-        MxTApp(navState)
-    }
-    captureScreenWithTwoPhaseLogData(
-        filename = "open_loop_mlhfm_correction_percentage.png",
-        loadPhase1 = { },
-        loadPhase2 = { },
-    ) {
-        val navState = carNavState()
-        navState.openLoopTab = 1
-        navState.openStep(CalibrationStepId.OPEN_LOOP)
-        MxTApp(navState)
-    }
-    captureScreenWithTwoPhaseLogData(
-        filename = "open_loop_mlhfm_correction_best_fit.png",
-        loadPhase1 = { },
-        loadPhase2 = { },
-    ) {
-        val navState = carNavState()
-        navState.openLoopTab = 0
-        navState.autoFitDegree = 6
-        navState.openStep(CalibrationStepId.OPEN_LOOP)
-        MxTApp(navState)
-    }
+    captureScreenWithLogData("maf_wideband.png", 1440, 1200) { MxTApp(maf()) }
+    captureScreenWithLogData("maf_correction_open_loop.png") { MxTApp(maf(tab = 1, correctionView = 2)) }
+    captureScreenWithLogData("maf_fueling.png", 1440, 1100) { MxTApp(maf(tab = 2)) }
+    captureScreenWithLogData("maf_airflow.png", 1440, 1100) { MxTApp(maf(tab = 2, logView = 1)) }
+    captureScreenWithLogData("maf_alignment.png", 1440, 1100) { MxTApp(maf(tab = 2, logView = 2)) }
     useLogs(workflowLogs)
 
     // PLSOL (with R0's logged WOT points on Load tab)
@@ -1692,7 +1639,7 @@ private fun captureLogsAndLogger() {
         captureScreen("logs/log_detail_$size.png", w, h) { MxTApp(NavigationState().also { it.openCarSection(CarSection.LogDetail(first.id)) }) }
         captureScreen("logs/log_detail_other_ecu_$size.png", w, h) { MxTApp(NavigationState().also { it.openCarSection(CarSection.LogDetail(otherEcu.id)) }) }
         captureScreen("logs/revisions_with_logs_$size.png", w, h) { MxTApp(NavigationState().also { it.navigateToCar(CarSection.Revisions) }) }
-        for ((name, step) in listOf("ldrpid" to CalibrationStepId.BOOST_CONTROL, "closed_loop" to CalibrationStepId.CLOSED_LOOP, "plsol" to CalibrationStepId.BOOST_REQUEST)) {
+        for ((name, step) in listOf("ldrpid" to CalibrationStepId.BOOST_CONTROL, "maf" to CalibrationStepId.MAF, "plsol" to CalibrationStepId.BOOST_REQUEST)) {
             captureScreenWithLogData("logs/${name}_logs_$size.png", w, h, loadData = { Thread.sleep(500) }) {
                 MxTApp(carNavState().also { it.openStep(step) })
             }

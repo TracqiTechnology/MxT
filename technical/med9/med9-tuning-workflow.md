@@ -14,8 +14,7 @@ MED9 follows ME7's torque-based structure and most of its map names, so MxT reus
 | Tab | On MED9 today |
 |---|---|
 | Fueling | Works. KRKATE calculator and injector scaling. The first sub-tab is still labelled "KRKTE". |
-| Closed Loop | **Refused.** It says MLHFM correction is not available on MED9. Reads no logs, writes nothing. |
-| Open Loop | **Refused**, same notice. Log import is still offered but produces no correction. |
+| MAF | **Not offered.** See [MAF correction](#maf-correction-not-available). |
 | PLSOL | Works. |
 | KFMIOP | Works. Handles the MED9 axis orientation. |
 | KFMIRL | Runs, but the result is **unverified on MED9** (see below). |
@@ -71,7 +70,6 @@ The profile names the columns MxT expects. They are ME7Logger names: RPM is `nmo
 
 | Tool | Columns it needs |
 |---|---|
-| Closed Loop (refused on MED9) | `TIME`, RPM, `fr_w`, `fra_w`, `uhfm_w`, `wdkba`, `B_lr`, `rl_w` |
 | KFVPDKSD / KFVPDKLD | `TIME`, RPM, `wdkba`, `pus_w`, `pvdks_w` |
 | PLSOL | `TIME`, `rl_w`, `pvdks_w`, `pus_w`, `wdkba` |
 | LDRPID | `TIME`, RPM, `wdkba`, `ldtvm`, `pus_w`, `pvdks_w`, `gangi`; the boost setpoint is `plsol_w`, else `plsol` (never `pssol_w`) |
@@ -100,17 +98,11 @@ The calculator has **no rail-pressure term**: it works from the nominal injector
 
 The HPFP is the limit for power on larger-turbo builds, because direct-injector flow follows rail pressure. MxT does not model or log the pump; verify rail pressure under load in your own logs.
 
-## Closed Loop and Open Loop (not available)
+## MAF correction (not available)
 
-<img src="/documentation/images/med9/closed_loop_med9.png" alt="Closed Loop on MED9: the notice that no MLHFM correction is available" width="800">
+MED9 has no **MAF** step. The ECU linearises its air mass meter with `MSHFMTPH`, a mass flow curve over the sensor's signal period, not an `MLHFM` curve over voltage, so MxT cannot calculate or write a correction. A profile that points the MLHFM slot at `MSHFMTPH` does not change this.
 
-Both tabs exist on MED9 but calculate nothing. They show this notice:
-
-> MLHFM correction is not available on MED9. This ECU linearises its air mass meter with MSHFMTPH, a mass flow curve over the sensor's signal period, not an MLHFM curve over voltage, so MxT cannot calculate or write a correction here.
-
-The sub-tabs stay disabled, Closed Loop offers no log import, and Open Loop accepts a log but never turns it into a correction. A profile that points the MLHFM slot at MSHFMTPH does not change this. A test (`MED9 closed and open loop say MSHFMTPH cannot be corrected and write nothing`) asserts that the BIN is unchanged.
-
-To correct MSHFMTPH (*MAF Mass Flow vs Period*, 256 points in the example XDF) use another tool. Log fuel trims and wideband AFR with the Data Logger and review them yourself.
+To correct `MSHFMTPH` (*MAF Mass Flow vs Period*, 256 points in the example XDF) use another tool. Log fuel trims and wideband AFR with the Data Logger and review them yourself.
 
 ## PLSOL (pressure to load)
 
@@ -243,7 +235,6 @@ For a turbo upgrade on MED9, in the order that respects the tools' dependencies:
 | Question | Look at |
 |---|---|
 | Which tabs and labels MED9 has | `Med9WorkflowDescriptor`, `ToolsTab`, `EcuPlatform` |
-| Why Closed and Open Loop refuse | `Med9MlhfmUnavailable`, `ClosedLoopScreen`, `OpenLoopScreen` |
 | KFMIOP axis orientation | `KfmiopAxisConvention`, `KfmiopScreen` |
 | KFVPDKLD refusal | `Kfvpdksd.layoutProblem`, replay test `ThrottleW10ReplayTest` |
 | Log kinds per ECU family | `LogPolicy`, `LogTool` |

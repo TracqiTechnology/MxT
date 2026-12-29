@@ -67,7 +67,9 @@ object FuelChangeBoundary {
                 for (slot in catalog.ethanolSlots) record(slot.definition)
             }
             // The factor on the MAF reading after MLHFM: the trims are learned with it as they are with MLHFM.
-            MafMaps.kfkhfm(tables)?.let { record(it.first) }
+            if (EcuModules.forPlatform(family).workflow.capabilities.hasMlhfmTable) {
+                MafMaps.kfkhfm(tables)?.let { record(it.first) }
+            }
         }
 
         val defsPool = if (allDefinitions.isNotEmpty()) allDefinitions else tables.map { it.first }
