@@ -463,7 +463,7 @@ class Me7KfmiopKfmirlHandoffReplayTest : KfmiopKfmirlHandoffReplayTest() {
     override val stockAnchorLastCol = 55.755462
     override val kfmiopAxesShared = true // KFZWOP/KFZWOP2 share 0x162E8 / 0x12B04
     override val oneWriteBand = "KFMIOP · KFMIRL · KFMDS · KFMRES · KFMRESK · KFDMDARO · KFDMDADP · MDNORM · KFMI_UM · " +
-        "KFZWOP · KFZWOP2 · KFZW_UM Write 12 maps to Rev. 1 WRITE 12 MAPS TO REV. 1"
+        "KFZWOP · KFZWOP2 · KFZW_UM Torque Monitor Write 12 maps to Rev. 1 WRITE 12 MAPS TO REV. 1"
 
     @Test
     fun oneWritePutsBothMapsInTheFile() = oneWritePutsBothMapsInTheFileFlow()
