@@ -337,18 +337,7 @@ internal class DefinitionMenuActions(
 
     fun loadProfile(file: File) = report("Failed to load profile") {
         val profile = workspace.loadProfileFromFile(file).getOrThrow()
-        val car = workspace.state.value
-        val otherFamily = EcuPlatform.entries.any { it.name == profile.ecuPlatform && it != car.openCarFamily }
-        // Another family's profile is refused, and nothing of it is kept.
-        if (otherFamily) return@report workspace.applyProfileToCar(profile)
-        val earlier = car.userProfiles.firstOrNull { it.name.trim() == profile.name.trim() }
-        // Written before the car changes: a list that cannot be written leaves the car as it was. An earlier
-        // profile of the name is written as it is, and replaced only after the car's write. After a failed
-        // write there may be no room to put it back.
-        workspace.addUserProfile(earlier ?: profile)
-        val refusal = workspace.applyProfileToCar(profile)
-        if (refusal == null && earlier != null) workspace.addUserProfile(profile)
-        refusal
+        workspace.loadProfileIntoCar(profile)
     }
 
     fun canSaveProfile(car: Car?): Boolean = car != null
