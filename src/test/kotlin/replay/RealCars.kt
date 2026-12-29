@@ -196,7 +196,7 @@ object RealCars {
                 nativeTrims
             "MED9" -> listOf("KRKTE") + boost - setOf("KFLDRL", "KFLDIMX") + simulator - // its logs hold too little boost data for LDRPID
                 (if ("first definition" in pair.label) setOf("KFZWOP") else emptySet())
-            "Motronic" -> listOf(if (pair.isKp) "FGAT0 factor (not writable)" else "MLHFM") // each 06A906018CG definition has one of the two
+            "Motronic" -> listOf(if (pair.isKp) "FGAT0 read-only" else "MLHFM") // each 06A906018CG definition has one of the two
             else -> error("no required maps for ${pair.platform}")
         }
     }
