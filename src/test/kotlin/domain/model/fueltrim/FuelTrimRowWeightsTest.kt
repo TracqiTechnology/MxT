@@ -78,4 +78,31 @@ class FuelTrimRowWeightsTest {
         val remaining = assertNotNull(fuelTrimResidualFactor(rows, weights, ETHANOL, setOf(2, 5), threshold) { 1.0 }.multiplier)
         assertEquals(1.08, remaining, 1e-12)
     }
+
+    @Test
+    fun `unknown blend rows do not qualify minority sample counts on their own but contribute once known rows meet the minimum`() {
+        val log = mapOf(
+            H.RPM_COLUMN_HEADER to List(8) { 2200.0 },
+            H.ROW_MAP_SWITCH_HEADER to listOf(1.0, 1.0, 1.0, 2.0, 5.0, 2.0, 2.0, 2.0),
+            H.ROW_FUEL_BLEND_HEADER to listOf(0.0, 0.0, 0.0, 100.0, 100.0, Double.NaN, Double.NaN, Double.NaN),
+        )
+        val weights = FuelTrimRowWeights.from(log, null)
+        val factors = listOf(1.00, 1.00, 1.00, 1.20, 1.20, 1.08, 1.08, 1.08)
+        val accepted = factors.mapIndexed { index, factor -> FuelTrimAcceptedRow(index, 2200.0, 60.0, factor) }
+        val settings = FuelTrimSettings(minimumSamples = 2, trimThresholdPercent = 3.0)
+
+        // Without switch 5's known ethanol row, known ethanol weight is 1.0 (< 2), even though 3 unknown-blend rows exist.
+        assertEquals(
+            FuelTrimSharedFuels(GASOLINE, null),
+            FuelTrimSharedFuels.from(accepted.filterNot { it.index == 4 }, weights, minimumSamples = 2),
+        )
+        // With switch 5 included, global known ethanol weight reaches 2.0, so ETHANOL qualifies globally...
+        assertEquals(FuelTrimSharedFuels(GASOLINE, ETHANOL), FuelTrimSharedFuels.from(accepted, weights, minimumSamples = 2))
+        // ...yet switch 2 alone still has only 1.0 known ethanol weight (< 2), so unknown-blend rows on switch 2 must not satisfy minimumSamples.
+        assertEquals(FuelTrimResidual(null, false), fuelTrimResidualFactor(accepted, weights, ETHANOL, setOf(2), settings) { 1.0 })
+        // When both switches 2 and 5 are picked, known ethanol weight is 2.0 (>= 2), and the 3 unknown-blend rows on switch 2 contribute in full:
+        // (2 * 1.20 + 3 * 1.08) / 5 = 5.64 / 5 = 1.128.
+        val combined = assertNotNull(fuelTrimResidualFactor(accepted, weights, ETHANOL, setOf(2, 5), settings) { 1.0 }.multiplier)
+        assertEquals(1.128, combined, 1e-12)
+    }
 }
