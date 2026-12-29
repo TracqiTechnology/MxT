@@ -1083,7 +1083,12 @@ Each map comes from its step page's own calculation, described in that page's se
 3. MAP Tolerance, KFLDIMX Overhead and Min Throttle Angle are on **Setup**, under **Signal Chain Parameters**
 4. In the write band, tick the steps to write and press **Write**. The confirmation names every map and carries the
    warnings of the pages. All of it goes into the draft in one write, or nothing does
-5. Preview the draft on **Simulate**, which shows the predicted boost and load against their targets
+5. Preview the draft on **Simulate**, which shows the predicted boost and load against their targets. **Simulator inputs**
+   counts what it read from each BIN, and **Show list** names each map or constant with its address, or the default used in
+   its place, or that it is not modelled. A figure marked **default** rests on such a default in one of the two BINs.
+   Where a run stays over the KFDLULS overboost limit long enough, the pull chart marks those steps and says from which
+   speed the cut starts; the run does not react to it. The intake cam angle is read under the column named on
+   **Setup → Log Headers**
 6. Flash, log again, and work on the next link
 
 **Collect WOT logs** with `nmot`, `wdkba`, `ldtvm`, `pus_w`, `pvdks_w`, `pssol_w`, `rlsol_w` and `rl_w`, across the full
