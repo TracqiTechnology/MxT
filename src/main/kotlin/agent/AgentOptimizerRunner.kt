@@ -8,6 +8,7 @@ import agent.AgentJson.str
 import agent.AgentJson.strList
 import data.parser.bin.BinParser
 import data.parser.xdf.TableDefinition
+import domain.math.storedAtOrBelow
 import domain.math.map.Map3d
 import domain.model.ldrpid.BoostControlProposal
 import domain.model.ldrpid.BoostRunMaps
@@ -282,7 +283,14 @@ internal object AgentOptimizerRunner {
                 fun registerPid(name: String, pidNorm: ecu.api.EcuMapCatalog.NormalizedPidMap, suggested: Map3d?) {
                     val pair = pidNorm.pair
                     if (pair == null || suggested == null) return
-                    val denormFull = pidNorm.writeDenormalize(suggested)
+                    var denormFull = pidNorm.writeDenormalize(suggested)
+                    // The D gain is held at or below 0.6 of the P gain, so it is never stored upwards.
+                    if (name == "KFLDRQ2") {
+                        val axis = pair.first.zAxis
+                        denormFull = Map3d(denormFull.xAxis, denormFull.yAxis, denormFull.zAxis.map { row ->
+                            Array(row.size) { c -> storedAtOrBelow(axis, row[c]) { engine.binWriteGateway.storedValue(axis, it) } }
+                        }.toTypedArray())
+                    }
                     stagedProposals[name] = pair.first to denormFull
                     if (name in wantedTargets) {
                         proposedWrites += pair.first to Map3d(emptyArray(), emptyArray(), denormFull.zAxis)

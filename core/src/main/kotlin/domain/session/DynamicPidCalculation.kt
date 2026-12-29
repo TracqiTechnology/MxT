@@ -4,9 +4,9 @@ import data.contract.Me7LogFileContract.Header
 import data.parser.xdf.AxisDefinition
 import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
+import domain.math.storedAtOrBelow
 import domain.model.ldrpid.BoostTracking
 import domain.model.ldrpid.FixedDutyMeasurements
-import domain.model.ldrpid.StorableFloor
 import domain.model.me7.Hack5120Mode
 import domain.model.optimizer.PidGainOptimizer
 import domain.model.pidgains.DynamicGains
@@ -58,6 +58,7 @@ fun calculateDynamicPid(
     storedValue: (AxisDefinition, Double) -> Double,
 ): DynamicPidResult {
     fun stored(entry: PidGainEntry, map: Map3d): Map3d = storedPidGain(entry, map, storedValue)
+    fun floored(entry: PidGainEntry, map: Map3d): Map3d = flooredPidGain(entry, map, storedValue)
     fun is2d(map: Map3d): Boolean = map.xAxis.size > 1 && map.yAxis.size > 1
     if (state.holdsOscillationRun) {
         return DynamicPidResult(emptyMap(), emptyMap(), state.edited, state.declined, state.lastSuggested)
@@ -111,7 +112,7 @@ fun calculateDynamicPid(
                 if (frP != null) {
                     val realFileP = scaleZ(entry.table.second, pScale)
                     val realLowered = lowerDynamicP(realFileP, frP, state.factorState, operatingPoints, pRpmOnX)
-                    val suggestion = stored(entry, scaleZ(realLowered, 1.0 / pScale))
+                    val suggestion = floored(entry, scaleZ(realLowered, 1.0 / pScale))
                     suggest(entry.symbol, suggestion, PidGainMethod.FR_SWEEP)
                     // The D limit follows the P gain the same write stores.
                     pMapForD = scaleZ(edited[entry.symbol]?.let { stored(entry, it) } ?: suggestion, pScale)
@@ -123,7 +124,7 @@ fun calculateDynamicPid(
             }
             PidGainRole.DYNAMIC_I -> {
                 if (state.optimization?.suggestedKfldrq1 != null) {
-                    suggest(entry.symbol, stored(entry, state.optimization.suggestedKfldrq1!!), PidGainMethod.OPTIMIZER)
+                    suggest(entry.symbol, floored(entry, state.optimization.suggestedKfldrq1!!), PidGainMethod.OPTIMIZER)
                 } else {
                     methods[entry.symbol] = PidGainMethod.FILE_ONLY
                 }
@@ -155,10 +156,10 @@ fun calculateDynamicPid(
                         rpmOnXAxis = dRpmOnX
                     )
                     val cappedInNormScale = scaleZ(capped, normZScale / dScale)
-                    val suggestion = stored(entry, normD?.writeDenormalize(cappedInNormScale) ?: cappedInNormScale)
+                    val suggestion = floored(entry, normD?.writeDenormalize(cappedInNormScale) ?: cappedInNormScale)
                     suggest(entry.symbol, suggestion, PidGainMethod.FR_SWEEP)
                 } else if (state.optimization?.suggestedKfldrq2 != null) {
-                    suggest(entry.symbol, stored(entry, state.optimization.suggestedKfldrq2!!), PidGainMethod.OPTIMIZER)
+                    suggest(entry.symbol, floored(entry, state.optimization.suggestedKfldrq2!!), PidGainMethod.OPTIMIZER)
                 } else {
                     methods[entry.symbol] = PidGainMethod.FILE_ONLY
                 }
@@ -175,9 +176,7 @@ fun calculateDynamicPid(
 }
 
 /**
- * [map] as the BIN reads it back once written, floored to a storable count so an upper limit (FR sweep P/D cap,
- * I-limit hold/trim, load-step change cap, or maximum encodable value) is never exceeded even when the writer rounds
- * to the nearest count, and a written suggestion equals the file.
+ * [map] as the BIN reads it back once written, rounded to the nearest storable step of the definition in use.
  */
 fun storedPidGain(
     entry: PidGainEntry,
@@ -189,7 +188,27 @@ fun storedPidGain(
         map.xAxis.clone(),
         map.yAxis.clone(),
         Array(map.zAxis.size) { r ->
-            Array(map.zAxis[r].size) { c -> StorableFloor.floor(axis, map.zAxis[r][c], storedValue) }
+            Array(map.zAxis[r].size) { c -> storedValue(axis, map.zAxis[r][c]) }
+        }
+    )
+}
+
+/**
+ * Floors each cell to the highest storable count at or below it so an upper cap
+ * (`LDRQ0DY <= frP`, `KFLDRQ2 <= 0.6 * LDRQ0DY`, I-limit hold/trim, or load-step change cap)
+ * is never exceeded when [BinWriter] rounds to nearest.
+ */
+private fun flooredPidGain(
+    entry: PidGainEntry,
+    map: Map3d,
+    storedValue: (AxisDefinition, Double) -> Double,
+): Map3d {
+    val axis = entry.table.first.zAxis
+    return Map3d(
+        map.xAxis.clone(),
+        map.yAxis.clone(),
+        Array(map.zAxis.size) { r ->
+            Array(map.zAxis[r].size) { c -> storedAtOrBelow(axis, map.zAxis[r][c]) { storedValue(axis, it) } }
         }
     )
 }

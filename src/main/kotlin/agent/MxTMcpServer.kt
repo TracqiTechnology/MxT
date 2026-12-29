@@ -320,9 +320,10 @@ class MxTMcpServer(
         )
         tool(
             name = "mxt_dyno",
-            description = "Run WOT pull detection, Virtual Dyno HP/TQ estimation (Wheel & Crank), SAE J1349 / STD J607 logged-data-gated correction, and arbitrary speed/RPM ET timers (e.g. 60–90 mph, 60–130 mph across shifts, FATS).",
+            description = "Run WOT pull detection, Virtual Dyno HP/TQ estimation (Wheel & Crank), SAE J1349 / STD J607 logged-data-gated correction, and arbitrary speed/RPM ET timers (e.g. 60–90 mph, 60–130 mph across shifts, FATS). Vehicle, gearing, tyre and correction settings are saved with the open car, except with log_paths or persist=false; values no car can have are refused.",
             properties = {
                 prop("log_paths", "array", "Optional override list of log files/folders (defaults to session logs)")
+                prop("persist", "boolean", "Save changed settings with the open car (default true)")
                 prop("vehicle_preset", "string", "Preset name substring: 'B5 S4', 'RS3', 'B5 RS4', 'Golf R'")
                 prop("curb_weight_lb", "number", "Vehicle curb weight in lb")
                 prop("curb_weight_kg", "number", "Vehicle curb weight in kg")
@@ -353,7 +354,7 @@ class MxTMcpServer(
         )
         tool(
             name = "mxt_aggregate_sets",
-            description = "Aggregate and statistically compare multiple multi-log sets (e.g. 2.7T Engine vs 2.8T Engine, or Revision Set A vs Set B) with RPM-binned Mean ± 1σ WHP/WTQ/Crank HP, custom ET distributions, Welch's t-test p-values, and live SAE on/off.",
+            description = "Aggregate and statistically compare multiple multi-log sets (e.g. 2.7T Engine vs 2.8T Engine, or Revision Set A vs Set B) with RPM-binned Mean ± 1σ WHP/WTQ/Crank HP, custom ET distributions, Welch's t-test p-values, and live SAE on/off. Settings given here apply to this call only and are not saved.",
             properties = {
                 prop("cohorts", "array", "Array of cohorts: [{ name, folders?: [...], files?: [...], revisions?: [...], car_id?: '...' }]")
                 prop("correction_standard", "string", "UNCORRECTED, SAE_J1349, or STD_J607")

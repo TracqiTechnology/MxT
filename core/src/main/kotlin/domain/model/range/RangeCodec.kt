@@ -9,8 +9,8 @@ import kotlin.math.sign
 /**
  * The values one integer axis (or table body) can store, rounded half away from zero.
  *
- * [BinWriter] cuts a fraction of a count toward zero, which on a negative ignition angle is toward advance, so
- * every breakpoint and cell of a stretch is rounded here before the writer sees it.
+ * Every breakpoint and cell of a stretch is rounded here, so that what is interpolated and shown is what the file
+ * will hold.
  */
 class RangeCodec private constructor(private val axis: AxisDefinition) {
 

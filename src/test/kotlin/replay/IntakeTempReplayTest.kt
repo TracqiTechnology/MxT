@@ -157,9 +157,9 @@ class IntakeTempReplayTest : ProjectReplayTest() {
             for (rpm in rows) for (c in 2..7) assertEquals(factor(bytes, rpm, c), factor(now, rpm, c), 0.0, "$rpm rpm, warm column $c")
             for (c in 0..7) for (rpm in listOf(1000, 1500)) assertEquals(factor(bytes, rpm, c), factor(now, rpm, c), 0.0, "$rpm rpm, column $c")
             val trim = ldiata.z.values(now).flatten()
-            // -5.48 and -2.93 % in steps of 0.64, which the writer cuts to whole ones.
-            assertEquals(-8 * 0.64, trim[0], 1e-9)
-            assertEquals(-4 * 0.64, trim[1], 1e-9)
+            // -5.48 and -2.93 % in steps of 0.64, rounded to the nearest count (-8.56 -> -9, -4.58 -> -5; #452).
+            assertEquals(-9 * 0.64, trim[0], 1e-9)
+            assertEquals(-5 * 0.64, trim[1], 1e-9)
             assertEquals(ldiata.z.values(bytes).flatten().drop(2), trim.drop(2))
             assertOnly(bytes, now, kftarx, ldiata)
 

@@ -588,7 +588,9 @@ fun LogPlotterScreen(
             if (state.setupDrawerOpen) {
                 DynoSetupDrawer(
                     profile = dynoProfile,
-                    onProfileChange = vm::updateDynoProfile,
+                    onProfileChange = vm::previewDynoProfile,
+                    onProfileSettled = vm::settleDynoProfile,
+                    onPresetChosen = vm::updateDynoProfile,
                     units = units,
                     onUnitsChange = vm::updateUnits,
                     etRanges = etRanges,
