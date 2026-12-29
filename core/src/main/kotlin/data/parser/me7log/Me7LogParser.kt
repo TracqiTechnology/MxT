@@ -66,6 +66,19 @@ class Me7LogParser(
             return "No usable log data in $source. $detail Column names are set in Setup → Log Headers."
         }
 
+        /** pssol_w of a KFVPDKSD row that has none: an absolute pressure is never negative, and parsed values are finite. */
+        const val NO_REQUEST = -1.0
+
+        /**
+         * The KFVPDKSD request column also shows where each log begins in the joined columns: a file's first row holds
+         * its pssol_w below [NO_REQUEST]. [requestOf] reads the value back, also of any other row.
+         */
+        fun asFirstRequest(request: Double): Double = if (request < 0) NO_REQUEST else NO_REQUEST - 1.0 - request
+
+        fun isFirstRequest(stored: Double): Boolean = stored < NO_REQUEST
+
+        fun requestOf(stored: Double): Double = if (isFirstRequest(stored)) NO_REQUEST - 1.0 - stored else stored
+
         /**
          * Short note for a load that other files fed (#307): names each skipped file and the configured
          * columns it lacks, or null when every file had all required columns.
@@ -243,6 +256,8 @@ class Me7LogParser(
                 }
 
                 if (headersFound) {
+                    // Where this file's rows start in the joined columns (KFVPDKSD's tip-ins never run across it).
+                    val firstRow = map[Me7LogFileContract.Header.TIME_STAMP_COLUMN_HEADER]?.size ?: 0
                     while (iterator.hasNext()) {
                         val record = iterator.next()
                         try {
@@ -342,6 +357,14 @@ class Me7LogParser(
                                     val wgdc = if (wastegateDutyCycleIndex != -1 && wastegateDutyCycleIndex < record.size()) {
                                         parseLogDouble(record.get(wastegateDutyCycleIndex), currentDelimiter) ?: Double.NaN
                                     } else Double.NaN
+                                    // Optional, row-aligned pssol_w for the tip-ins: [NO_REQUEST] where the log has none. A
+                                    // file's first row is marked as one, see [asFirstRequest].
+                                    val logged = if (requestedPressureIndex != -1 && requestedPressureIndex < record.size()) {
+                                        parseLogDouble(record.get(requestedPressureIndex), currentDelimiter)
+                                            ?.takeIf { it.isFinite() && it >= 0 } ?: NO_REQUEST
+                                    } else NO_REQUEST
+                                    val rows = map[Me7LogFileContract.Header.TIME_STAMP_COLUMN_HEADER]!!.size
+                                    val request = if (rows == firstRow) asFirstRequest(logged) else logged
 
                                     map[Me7LogFileContract.Header.TIME_STAMP_COLUMN_HEADER]!!.add(time)
                                     map[Me7LogFileContract.Header.RPM_COLUMN_HEADER]!!.add(rpm)
@@ -349,6 +372,7 @@ class Me7LogParser(
                                     map[Me7LogFileContract.Header.BAROMETRIC_PRESSURE_HEADER]!!.add(baro)
                                     map[Me7LogFileContract.Header.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER]!!.add(absBoost)
                                     map[Me7LogFileContract.Header.WASTEGATE_DUTY_CYCLE_HEADER]!!.add(wgdc)
+                                    map[Me7LogFileContract.Header.REQUESTED_PRESSURE_HEADER]!!.add(request)
                                 }
                                 LogType.PLSOL -> {
                                     val time = parseFiniteDouble(record, timeColumnIndex)
@@ -634,6 +658,7 @@ class Me7LogParser(
                 map[Me7LogFileContract.Header.BAROMETRIC_PRESSURE_HEADER] = mutableListOf()
                 map[Me7LogFileContract.Header.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER] = mutableListOf()
                 map[Me7LogFileContract.Header.WASTEGATE_DUTY_CYCLE_HEADER] = mutableListOf()
+                map[Me7LogFileContract.Header.REQUESTED_PRESSURE_HEADER] = mutableListOf()
             }
             LogType.OPTIMIZER -> {
                 map[Me7LogFileContract.Header.RELATIVE_REQUESTED_PRESSURE_HEADER] = mutableListOf()

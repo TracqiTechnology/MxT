@@ -50,6 +50,16 @@ object Med17SimulatorAdapter : EcuSimulatorAdapter, SimulatedEcu {
     override fun unread(): Set<SimulatorInput> =
         setOf(SimulatorInput.LDRQ0S, SimulatorInput.LDRQ1ST, SimulatorInput.KFZW2, SimulatorInput.KFZWOP2, SimulatorInput.KFLDIOPU)
 
+    /**
+     * With `fupsrls_w` the request comes from it and `pbrints_w`, or from the DS1 boost target, not from KFURL, KFPRG and
+     * KFPBRK; without it from those, and neither of the others is read.
+     */
+    override fun bypassedInputs(snapshot: EcuCalibrationSnapshot, rpm: Double, hasFupsrls: Boolean): Set<SimulatorInput> {
+        if (!hasFupsrls) return setOf(SimulatorInput.PBRINTS)
+        val modelled = setOf(SimulatorInput.KFURL, SimulatorInput.KFPRG, SimulatorInput.KFPBRK, SimulatorInput.CAM_ANGLE)
+        return if (snapshot.ds1BoostTargetAt(rpm) != null) modelled + SimulatorInput.PBRINTS else modelled
+    }
+
     override fun nameOf(input: SimulatorInput): String = when (input) {
         SimulatorInput.KFMIRL -> "KFLMIRL"
         SimulatorInput.KFMIOP -> "KFLMIOP"

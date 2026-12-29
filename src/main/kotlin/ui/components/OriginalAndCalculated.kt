@@ -79,9 +79,11 @@ internal fun SideBySideTables(
     outputLabel: String,
     outputMap: Map3d?,
     modifier: Modifier = Modifier,
-    tag: String = "kfmiop"
-) = TwoTables(inputLabel, inputMap, "$tag-input", outputLabel, outputMap, modifier) {
-    MapTable(map = it, editable = false, testTagPrefix = "$tag-output")
+    tag: String = "kfmiop",
+    decimals: Int = 2,
+    ringed: ((row: Int, col: Int) -> Boolean)? = null,
+) = TwoTables(inputLabel, inputMap, "$tag-input", outputLabel, outputMap, modifier, decimals = decimals) {
+    MapTable(map = it, editable = false, testTagPrefix = "$tag-output", decimals = decimals, ringed = ringed)
 }
 
 @Composable

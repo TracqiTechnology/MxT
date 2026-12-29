@@ -50,6 +50,7 @@ import ui.components.BoundedWriteStatusLine
 import ui.components.ChartSeries
 import ui.components.LineChart
 import ui.components.MapTable
+import ui.components.OriginalAndCalculated
 import ui.components.TypedCellActions
 import ui.components.mapTableHeight
 import ui.components.WriteBand
@@ -120,7 +121,6 @@ private fun BinWriteOutcome?.toWriteStatus(): BinWriteStatus = when (this) {
  * Intake Temp: single scrollable page with the `Boost against intake temperature` chart,
  * the `Load` / `Limits` panel, and four separate map panels (`KFTARX`, `LDIATA`, `FWFTBRTA`,
  * `KFLDRL`), each showing the file's table beside the editable one and its own `WriteBand`.
- * The panels draw the pair themselves: `OriginalAndCalculated` takes no `decimals`.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -685,59 +685,19 @@ private fun MapPanelPlate(
             val decimals = if (table.current.zAxis.all { row -> row.all { it in 0.0..3.0 } }) 4 else 2
             val tableHeight = mapPanelTableHeight(table.current.zAxis.size)
             val edits = state.editedMaps[map]?.let { CellEdits.between(table.proposed, it) }
-            Row(
+            OriginalAndCalculated(
+                name = map.name,
+                original = table.current,
+                calculated = effectiveProposed,
+                onEdited = onEditMap,
+                onReset = onResetMap.takeIf { state.isMapEdited(map) },
+                tag = "iat-${map.name}",
                 modifier = Modifier.fillMaxWidth().height(tableHeight),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().height(28.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = "${map.name} (Original)",
-                            style = TqTheme.typography.labelMedium,
-                            color = tq.text2,
-                        )
-                    }
-                    MapTable(
-                        map = table.current,
-                        editable = false,
-                        decimals = decimals,
-                        testTagPrefix = "iat-${map.name}-original",
-                        modifier = Modifier.fillMaxWidth().weight(1f),
-                    )
-                }
-                Column(Modifier.weight(1f)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().height(28.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = "${map.name} (Calculated, Editable)",
-                            style = TqTheme.typography.labelMedium,
-                            color = tq.primaryText,
-                        )
-                        if (state.isMapEdited(map)) TypedCellActions(edits?.count ?: 0, "iat-${map.name}", onResetMap)
-                    }
-                    if (effectiveProposed != null) {
-                        MapTable(
-                            map = effectiveProposed,
-                            editable = true,
-                            decimals = decimals,
-                            onMapChanged = onEditMap,
-                            onMapPasted = onPasteMap,
-                            testTagPrefix = "iat-${map.name}-calculated",
-                            ringed = { r, c -> cellDiffers(table.current, effectiveProposed, r, c) },
-                            typed = edits?.let { it::isTyped },
-                            modifier = Modifier.fillMaxWidth().weight(1f),
-                        )
-                    } else {
-                        Text("No data", style = TqTheme.typography.bodySmall, color = tq.text3)
-                    }
-                }
-            }
+                decimals = decimals,
+                onMapPasted = onPasteMap,
+                ringed = { r, c -> effectiveProposed != null && cellDiffers(table.current, effectiveProposed, r, c) },
+                edits = edits,
+            )
         }
 
         Spacer(Modifier.height(10.dp))

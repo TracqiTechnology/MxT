@@ -223,9 +223,10 @@ object ThrottleW10 {
      *   1250:         31128, 31128, 31128, 31293, 31785, then 32768 from old point 5 (1.2493) on.
      * New point 0 is old point 0 (31128). New point 1 = 1.2587 lies past old point 5 (1.2493), and every later new
      * point is past it too, so all three rows are 31128 then 32768. (#162 moved the axis: before it, 1250 rpm held
-     * 32278, between two counts.)
+     * 32278, between two counts.) 800 rpm is the lowest row, which may not reach PSPVDKUG (FR me7-raw.txt:142861):
+     * its cells of 32768 become [THROTTLED].
      */
-    private val UNSAMPLED_ROWS: List<IntArray> = listOf(row(31128), row(31128), row(31128))
+    private val UNSAMPLED_ROWS: List<IntArray> = listOf(row(31128, fill = THROTTLED), row(31128), row(31128))
 
     /** The suggestion shows the value before the writer truncates it; every one is an exact count here. */
     fun suggestedText(row: Int, column: Int, factor: Double): String =
@@ -253,8 +254,14 @@ object ThrottleW10 {
         "TTTTTTTTTTTO"  // 6500  3.9112
     )
 
-    val KFVPDKSD_NEW: List<IntArray> =
-        UNSAMPLED_ROWS + KFVPDKSD_PATTERN.map { r -> IntArray(12) { if (r[it] == 'T') THROTTLED else OPEN } }
+    private val SAMPLED_ROWS: List<IntArray> =
+        KFVPDKSD_PATTERN.map { r -> IntArray(12) { if (r[it] == 'T') THROTTLED else OPEN } }
+
+    /**
+     * The dynamic map. These two logs hold two tip-ins, one at 1750 and one at 4000 rpm (a separate reading of the
+     * CSVs), and a row takes two to be measured: no row is, so it holds what the steady map holds where calculated.
+     */
+    val KFVPDKSD_NEW: List<IntArray> = UNSAMPLED_ROWS + SAMPLED_ROWS
 
     /**
      * Median and maximum achieved ratio (same formula, same rows) of each rpm breakpoint with data. Whatever
@@ -268,55 +275,34 @@ object ThrottleW10 {
     )
 
     /**
-     * KFVPDKSE after "Write anyway": SharedAxisBatch resamples it onto the new breakpoints, linearly inside the
-     * old axis range (1.05 .. 1.6) and holding the edge value outside it; the writer truncates. Point 0 is
-     * unchanged. Point 1 = 1.258687 lies between old x5 = 1.249280 and x6 = 1.279292,
-     * t = 0.31343; point 2 = 1.519997 between old x10 = 1.499136 and x11 = 1.599054,
-     * t = 0.20878; points 3 up are past 1.6 and take old column 11 (32768 in every row).
-     * SharedAxisBatch is given the calculated points, not the truncated words stored for them.
+     * The steady map: the calculation from the boost held, so rows 1500 rpm up are [KFVPDKSD_PATTERN]. The rows without
+     * a WOT sample keep their current values, resampled onto the new breakpoints, linearly inside the old axis range
+     * (1.05 .. 1.6) and holding the edge value outside it; the writer rounds. Stock rows 800, 1000 and 1250 rpm
+     * (`xxd -s 0x1558a -l 72`). Point 0 is unchanged. Point 1 = 1.258687 lies between old x5 = 1.249280 and
+     * x6 = 1.279292, t = 0.31343; point 2 = 1.519997 between old x10 = 1.499136 and x11 = 1.599054, t = 0.20878;
+     * points 3 up are past 1.6 and take old column 11 (32768 in every row). The lowest row may not reach PSPVDKUG.
      */
     val KFVPDKSE_NEW: List<IntArray> = listOf(
-        row(31128, 32768),
+        row(31128, fill = THROTTLED),
         row(31128, 32768),
         row(31128, 31560),
-        row(31128, 31149),
-        row(31128, 31128, 31990),
-        row(31128, 31128, 32009),
-        row(31128, 31128, 32019),
-        row(31128, 31128, 31886),
-        row(31128, 31128, 31743),
-        row(31128, 31128, 32218),
-        row(31128, 31231),
-        row(31128, 31663)
-    )
+    ) + SAMPLED_ROWS
 
     /**
      * The same through the 2019 KP ([KFVPDK_X_NEW_KP]): with 1/16384 per count the old axis runs 1.050 .. 1.6, new
      * point 1 = 1.259247 (t = 0.30795 between old x5 = 1.25 and x6) and new point 2 = 1.520503 (t = 0.20508 past old x10).
      */
     val KFVPDKSE_NEW_KP: List<IntArray> = listOf(
-        row(31128, 32768),
+        row(31128, fill = THROTTLED),
         row(31128, 32768),
         row(31128, 31558),
-        row(31128, 31149),
-        row(31128, 31128, 31987),
-        row(31128, 31128, 32006),
-        row(31128, 31128, 32015),
-        row(31128, 31128, 31882),
-        row(31128, 31128, 31739),
-        row(31128, 31128, 32216),
-        row(31128, 31229),
-        row(31128, 31659)
-    )
+    ) + SAMPLED_ROWS
 
     // ── on-screen texts ──────────────────────────────────────────────────────────────────
 
     /** Logs with no full-throttle row that reaches past the first ratio breakpoint give no axis to rescale to. */
     const val NO_WOT_REASON = "No suggestion: these logs hold no WOT sample (wdkba above 80) with a pressure ratio above 1.05, " +
         "the first ratio breakpoint of KFVPDKSD."
-
-    const val SHARED_AXIS_WARNING = "Warning: this write changes the x-axis stored at an address shared by 1 other map(s). " +
-        "Confirming includes the listed maps in the same write, resampled onto the new breakpoints:"
 
     // The column names are the MBox profile's log headers; its time column is "TIME" (ME7Logger's alias row).
     private const val NEEDS = "KFVPDKSD needs a log with the columns TIME, nmot, wdkba, pus_w and pvdks_w."

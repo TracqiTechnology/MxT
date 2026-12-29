@@ -65,6 +65,8 @@ enum class SimulatorInput(
     KFLDIMX("KFLDIMX", CONTROL, "${D.ME7_MAX_WGDC_PCT} %", presentIn = { it.kfldimx != null }),
     LDIATA("LDIATA", CONTROL, "${D.LDIATA_PCT} %", presentIn = { it.imxAmbOffset != null }),
     KFLDIOPU("KFLDIOPU", CONTROL, "${D.KFLDIOPU_PCT} %", presentIn = { it.kfldiopu != null }),
+    KFLDIWL("KFLDIWL", CONTROL, "${D.KFLDIWL_PCT} %", presentIn = { it.kfldiwl != null }),
+    COOLANT_TEMPERATURE("coolant temperature (log)", CONTROL, "warm engine"),
     LDDIMXN("LDDIMXN", CONTROL, "${D.LDDIMXN_PCT} % margin", presentIn = { it.lddimxn != null }),
     LDDIMNN("LDDIMNN", CONTROL, "lower limit ${D.LOWER_LIMIT_PCT} %", presentIn = { it.lddimnn != null }),
     TVLDMX("TVLDMX", CONTROL, "${D.ME7_MAX_WGDC_PCT} %", presentIn = { it.tvldmx != null }),
