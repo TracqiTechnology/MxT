@@ -1,9 +1,13 @@
 package domain.model.simulator.plant
 
 import domain.model.logplotter.VehicleDynoProfile
+import domain.model.simulator.coverage.LoggedInputs
+import domain.model.simulator.coverage.SimulatedEcu
+import domain.model.simulator.coverage.SimulatedFigure
 import domain.model.simulator.fuel.InjectionReplayError
 import domain.model.simulator.replay.EcuReplay
 import domain.model.simulator.replay.EngineReplay
+import ecu.registry.EcuModules
 import java.util.stream.Stream
 import kotlin.math.abs
 import kotlin.math.min
@@ -172,7 +176,8 @@ object PlantBacktestValidator {
         val pullTimeError: Double = Double.NaN,
         /** The ECU half alone and the engine half alone, by signal. */
         val ecuErrors: Map<String, Double> = emptyMap(),
-        val engineErrors: Map<String, Double> = emptyMap()
+        val engineErrors: Map<String, Double> = emptyMap(),
+        val ecuDefaultedFigures: Set<SimulatedFigure> = emptySet()
     )
 
     /**
@@ -189,6 +194,7 @@ object PlantBacktestValidator {
             if (trainCal == null || testCal == null) return@flatMap Stream.empty<HeldOutPull>()
             val (base, candidate) = trainCal.reconcilePairForComparison(testCal)
             val plant = EnginePlantCalibrator.calibrate(before.pulls.flatMap { it.samples }, base, runs.drop(i + 2), dynoProfile)
+            val ecu = EcuModules.forPlatform(candidate.platform).simulator as SimulatedEcu
             val boostBefore = curve(before.pulls) { it.relativeBoostMbar }
             val loadBefore = curve(before.pulls) { it.actualLoadPct }
             val targetBefore = curve(before.pulls) { it.targetLambda }
@@ -202,6 +208,18 @@ object PlantBacktestValidator {
                 // A pull run in another map slot than the revision's snapshot says nothing about either half.
                 val slot = candidate.ds1MapSwitchLabel
                 val ofThisSlot = slot == null || detectDs1MapSwitchLabel(listOf(pull.samples), slot) == slot
+                val samples = pull.samples
+                val ecuDefaultedFigures = if (ofThisSlot) {
+                    val inputs = LoggedInputs(
+                        camAngle = samples.any { it.camAngleDeg.isFinite() },
+                        camFactor = samples.any { it.camFactor.isFinite() },
+                        knockFallback = samples.any { it.knockFallback == true },
+                        exhaustTemperature = samples.any { it.egtC.isFinite() },
+                        fupsrls = samples.any { it.fupsrls.isFinite() && it.fupsrls > 0.01 },
+                        pbrints = samples.any { it.pbrintsMbar.isFinite() }
+                    )
+                    ecu.coverage(candidate, inputs).defaultedFigures()
+                } else emptySet()
                 HeldOutPull(
                     runs[i].revision, pull, replay,
                     boostError = error({ it.relativeBoostMbar }) { k, s -> replay.steps[k].pvdksMbar - s.baroMbar },
@@ -217,7 +235,8 @@ object PlantBacktestValidator {
                     ecuErrors = if (!ofThisSlot) emptyMap()
                     else EcuReplay.errors(pull, EcuReplay.run(pull, candidate, base, targetBefore)),
                     engineErrors = if (!ofThisSlot) emptyMap()
-                    else EngineReplay.errors(pull, EngineReplay.run(pull, plant, candidate, base))
+                    else EngineReplay.errors(pull, EngineReplay.run(pull, plant, candidate, base)),
+                    ecuDefaultedFigures = ecuDefaultedFigures
                 )
             }
         }.toList()

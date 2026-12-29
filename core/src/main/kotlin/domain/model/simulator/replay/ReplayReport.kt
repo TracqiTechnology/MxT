@@ -1,5 +1,6 @@
 package domain.model.simulator.replay
 
+import domain.model.simulator.coverage.SimulatedFigure
 import domain.model.simulator.plant.HeldOutAccuracy
 import domain.model.simulator.plant.PlantBacktestValidator.HeldOutPull
 
@@ -12,14 +13,20 @@ interface ReplaySignal {
 }
 
 /** What the ECU half is scored on: its own functions, fed what the car's sensors read. */
-enum class EcuSignal(override val key: String, override val title: String, override val unit: String, override val decimals: Int) : ReplaySignal {
-    REQUESTED_LOAD("requestedLoad_pct", "load request", "%", 1),
-    MANIFOLD_REQUEST("manifoldRequest_mbar", "manifold request", "mbar", 0),
-    BOOST_REQUEST("boostRequest_mbar", "boost request", "mbar", 0),
-    WASTEGATE_DUTY("wastegateDuty_pts", "duty", "pts", 1),
-    SPARK("spark_deg", "spark", "°", 1),
-    LAMBDA_TARGET("lambdaTarget_lambda", "λ target", "λ", 3),
-    PORT_INJECTION("portInjection_ms", "port time", "ms", 2)
+enum class EcuSignal(
+    override val key: String,
+    override val title: String,
+    override val unit: String,
+    override val decimals: Int,
+    val figure: SimulatedFigure
+) : ReplaySignal {
+    REQUESTED_LOAD("requestedLoad_pct", "load request", "%", 1, SimulatedFigure.LOAD),
+    MANIFOLD_REQUEST("manifoldRequest_mbar", "manifold request", "mbar", 0, SimulatedFigure.BOOST),
+    BOOST_REQUEST("boostRequest_mbar", "boost request", "mbar", 0, SimulatedFigure.BOOST),
+    WASTEGATE_DUTY("wastegateDuty_pts", "duty", "pts", 1, SimulatedFigure.WASTEGATE_DUTY),
+    SPARK("spark_deg", "spark", "°", 1, SimulatedFigure.IGNITION),
+    LAMBDA_TARGET("lambdaTarget_lambda", "λ target", "λ", 3, SimulatedFigure.LAMBDA),
+    PORT_INJECTION("portInjection_ms", "port time", "ms", 2, SimulatedFigure.INJECTION)
 }
 
 /** What the engine half is scored on: the engine model, fed what the ECU commanded. */
@@ -39,11 +46,18 @@ enum class EngineSignal(override val key: String, override val title: String, ov
 data class ReplayReport(
     val closedLoop: HeldOutAccuracy?,
     val ecu: Map<String, Double> = emptyMap(),
-    val engine: Map<String, Double> = emptyMap()
+    val engine: Map<String, Double> = emptyMap(),
+    val ecuSignalsUsingDefaults: Set<EcuSignal> = emptySet()
 ) {
     companion object {
-        fun of(pulls: List<HeldOutPull>, closedLoop: HeldOutAccuracy?) =
-            ReplayReport(closedLoop, median(pulls.map { it.ecuErrors }), median(pulls.map { it.engineErrors }))
+        fun of(pulls: List<HeldOutPull>, closedLoop: HeldOutAccuracy?): ReplayReport {
+            val scoredWithDefaults = EcuSignal.entries.filterTo(mutableSetOf()) { signal ->
+                pulls.any { pull ->
+                    signal.figure in pull.ecuDefaultedFigures && pull.ecuErrors[signal.key]?.isFinite() == true
+                }
+            }
+            return ReplayReport(closedLoop, median(pulls.map { it.ecuErrors }), median(pulls.map { it.engineErrors }), scoredWithDefaults)
+        }
 
         /** The median pull of each signal, over the pulls that have it. */
         fun median(pulls: List<Map<String, Double>>): Map<String, Double> =

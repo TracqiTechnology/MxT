@@ -114,7 +114,7 @@ fun SimulatorScreen(onOpenPlotter: (PlotterRun) -> Unit = {}) {
             }
         }
         if (comparison != null) {
-            ReplayErrorBadges(state.replay, comparison.defaultedFigures())
+            ReplayErrorBadges(state.replay)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 TqOutlineButton(
                     "Open this run in the Plotter",

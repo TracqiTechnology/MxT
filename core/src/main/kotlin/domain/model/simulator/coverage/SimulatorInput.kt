@@ -3,6 +3,7 @@ package domain.model.simulator.coverage
 import domain.model.simulator.coverage.SimulatedFigure.BOOST
 import domain.model.simulator.coverage.SimulatedFigure.FUEL_TRIM
 import domain.model.simulator.coverage.SimulatedFigure.IGNITION
+import domain.model.simulator.coverage.SimulatedFigure.INJECTION
 import domain.model.simulator.coverage.SimulatedFigure.KNOCK
 import domain.model.simulator.coverage.SimulatedFigure.LAMBDA
 import domain.model.simulator.coverage.SimulatedFigure.LOAD
@@ -90,7 +91,7 @@ enum class SimulatorInput(
     // Listed in KRKTE's place where the BIN holds both.
     KRKTE_PFI("KRKTE_PFI", FUEL),
     KRKTE_GDI("KRKTE_GDI", FUEL),
-    TVUB("TVUB", FUEL, "${D.TVUB_MS} ms", presentIn = { it.tvub != null }),
+    TVUB("TVUB", FUEL + INJECTION, "${D.TVUB_MS} ms", presentIn = { it.tvub != null }),
     FKKVS("FKKVS", FUEL, presentIn = { it.fkkvs != null }),
     KFKHFM("KFKHFM", FUEL, presentIn = { it.kfkhfm != null }),
     RKW("RKW", FUEL, presentIn = { it.rkw != null || it.rkwTables.isNotEmpty() }),

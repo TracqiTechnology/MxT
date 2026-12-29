@@ -14,7 +14,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import domain.model.simulator.coverage.SimulatedFigure
 import domain.model.simulator.replay.EcuSignal
 import domain.model.simulator.replay.EngineSignal
 import domain.model.simulator.replay.ReplayReport
@@ -28,7 +27,7 @@ import java.util.Locale
 /** How far each half of the simulator was from the logs on its own; a half with nothing to score shows nothing. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun ReplayErrorBadges(report: ReplayReport?, defaulted: Set<SimulatedFigure>) {
+internal fun ReplayErrorBadges(report: ReplayReport?) {
     report ?: return
     if (report.ecu.isEmpty() && report.engine.isEmpty()) return
     FlowRow(
@@ -36,7 +35,7 @@ internal fun ReplayErrorBadges(report: ReplayReport?, defaulted: Set<SimulatedFi
         horizontalArrangement = Arrangement.spacedBy(10.dp, androidx.compose.ui.Alignment.End),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        ReplayBadge("ECU", EcuSignal.entries, report.ecu, defaulted.isNotEmpty(), "sim-replay-ecu")
+        ReplayBadge("ECU", EcuSignal.entries, report.ecu, report.ecuSignalsUsingDefaults.isNotEmpty(), "sim-replay-ecu")
         ReplayBadge("Engine", EngineSignal.entries, report.engine, defaulted = false, "sim-replay-engine")
     }
 }
