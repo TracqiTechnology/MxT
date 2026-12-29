@@ -224,6 +224,17 @@ fun main() {
         return
     }
 
+    if (System.getenv("MXT_AIR_MODEL_DOCS_ONLY") == "1") {
+        initProjectStore(File(ProjectStore.appDataDir(), "air-model-me7"))
+        try {
+            captureMe7Documentation(onlyAirModel = true)
+        } finally {
+            harnessController.closeCar()
+            harnessKoinApp.close()
+        }
+        return
+    }
+
     if (System.getenv("MXT_SCREENSHOTS_KIT") == "1") {
         initProjectStore(File(ProjectStore.appDataDir(), "kit-me7"))
         captureMe7Documentation(onlyKit = true)
@@ -445,7 +456,11 @@ private fun capturePlatformDocumentation() {
  * uses the single ME7 example car ("2000 Audi S4 551M" under "You"), with draft R1 open for every
  * Calibration capture and R0's logs read wherever a tool uses logs.
  */
-private fun captureMe7Documentation(onlyKit: Boolean = false, onlyInjectors: Boolean = false) {
+private fun captureMe7Documentation(
+    onlyKit: Boolean = false,
+    onlyInjectors: Boolean = false,
+    onlyAirModel: Boolean = false,
+) {
     println("\n--- ME7 Documentation Screenshots ---")
     val carName = "2000 Audi S4 551M"
     val bin = File("example/me7/bin/8D0907551M-0002.bin")
@@ -459,7 +474,7 @@ private fun captureMe7Documentation(onlyKit: Boolean = false, onlyInjectors: Boo
         partNumber = "8D0907551M",
     )
 
-    if (!onlyKit && !onlyInjectors) {
+    if (!onlyKit && !onlyInjectors && !onlyAirModel) {
         // Start screen: customer list with "You" (1 car · ME7) and "Without a customer"
         captureScreen("workflow/start.png") {
             MxTApp(NavigationState().also { it.navigateToChooseCustomer() })
@@ -517,6 +532,17 @@ private fun captureMe7Documentation(onlyKit: Boolean = false, onlyInjectors: Boo
     if (onlyInjectors) {
         openDraft()
         captureInjectorsDocumentation()
+        return
+    }
+
+    if (onlyAirModel) {
+        openDraft()
+        captureVeModelAndAlphaN()
+        for (width in listOf(1100, 1440, 2000)) {
+            captureAirModelFocus("ve_model", CalibrationStepId.VE_MODEL, "vemodel-view-kfurl", width)
+            captureAirModelFocus("alpha_n", CalibrationStepId.ALPHA_N, "alphan-view-wdkugdn", width)
+            captureDisplacement("narrow/displacement_$width.png", width, focus = true)
+        }
         return
     }
 
@@ -2257,8 +2283,67 @@ private fun captureVeModelAndAlphaN() {
     }
 
     // Alpha-N: WDKUGDN beside the file's, and below it MAF vs throttle model (with R0's logs)
-    captureScreen("wdkugdn.png") { AppBehindDialog(CalibrationStepId.ALPHA_N) }
-    captureScreenWithLogData("alpha_n.png", height = 1700) { AppBehindDialog(CalibrationStepId.ALPHA_N) }
+    captureScreenWithLogData("wdkugdn.png", readyTags = setOf("alphan-diagnostic-result")) {
+        AppBehindDialog(CalibrationStepId.ALPHA_N)
+    }
+    captureScreenWithLogData("alpha_n.png", height = 1700, readyTags = setOf("alphan-diagnostic-result")) {
+        AppBehindDialog(CalibrationStepId.ALPHA_N)
+    }
+    captureDisplacement("displacement.png", 1480)
+}
+
+private fun captureAirModelFocus(name: String, step: CalibrationStepId, tag: String, width: Int) {
+    val ready = if (step == CalibrationStepId.VE_MODEL) "vemodel-view-kfurl" else "alphan-diagnostic-result"
+    captureInteractive(
+        filename = "narrow/${name}_$width.png",
+        width = width,
+        readyTags = setOf(tag, ready),
+        interact = { scene, frame ->
+            if (step == CalibrationStepId.VE_MODEL) {
+                scene.clickTag(tag, frame)
+                scene.awaitTag("vemodel-kfurl-calculated-root", frame)
+            }
+            scene.requestFocus(tag, frame)
+        },
+    ) { AppBehindDialog(step) }
+}
+
+private fun captureDisplacement(filename: String, width: Int, focus: Boolean = false) {
+    val car = checkNotNull(harnessController.openCar.value)
+    val field = "displacement-litres"
+    try {
+        captureInteractive(
+            filename = filename,
+            width = width,
+            readyTags = setOf(field, "displacement-kumsrl", "displacement-kisrm"),
+            interact = { scene, frame ->
+                scene.setTagText(field, "3.0", frame)
+                check(waitFor(timeoutMs = 15_000) {
+                    scene.render((frame[0]++) * 16_000_000L)
+                    scene.allNodes().any { "Write 2 maps to Rev. 1" in it.nodeTexts() }
+                }) { "Displacement did not offer both constants" }
+                if (focus) scene.requestFocus(field, frame)
+            },
+        ) { AppBehindDialog(CalibrationStepId.DISPLACEMENT) }
+    } finally {
+        harnessController.updateCarSetup(car.id) { it.copy(settings = car.setup.settings, hardware = car.setup.hardware) }
+    }
+}
+
+private fun Scene.awaitTag(tag: String, frame: IntArray) {
+    check(waitFor(timeoutMs = 15_000) {
+        render((frame[0]++) * 16_000_000L)
+        tag in taggedNodes()
+    }) { "Missing $tag" }
+}
+
+private fun Scene.requestFocus(tag: String, frame: IntArray) {
+    val request = taggedNodes().getValue(tag).config.getOrNull(SemanticsActions.RequestFocus)?.action
+    check(request?.invoke() == true) { "Could not focus $tag" }
+    check(waitFor(timeoutMs = 15_000) {
+        render((frame[0]++) * 16_000_000L)
+        taggedNodes().getValue(tag).config.getOrNull(SemanticsProperties.Focused) == true
+    }) { "$tag did not take focus" }
 }
 
 private fun captureIntakeTemp() {

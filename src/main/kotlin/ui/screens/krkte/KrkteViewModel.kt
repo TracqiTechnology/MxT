@@ -1,9 +1,11 @@
 package ui.screens.krkte
 
+import data.model.EcuPlatform
 import data.parser.xdf.TableDefinition
 import data.project.revLabel
 import data.project.draft.WriteTarget
 import domain.math.map.Map3d
+import domain.model.displacement.DisplacementCalculation
 import domain.model.krkte.InjectorConsumption
 import domain.model.krkte.KrkteCalculator
 import domain.model.presets.FuelPreset
@@ -242,6 +244,9 @@ class KrkteViewModel(
 
     fun updateDisplacement(value: String) {
         value.parseDecimalOrNull()?.takeIf { it > 0.0 }?.let { v ->
+            if (session.context.family == EcuPlatform.ME7) {
+                DisplacementCalculation.rememberBeforeChange(session.calibration.state.value, session.settings, v, session.binWriter)
+            }
             savePrefs { it.copy(displacement = v) }
         }
         mutateAndProject { it.copy(displacement = value) }
