@@ -161,7 +161,7 @@ fun calculateDynamicPid(
                     val suggestion = floored(entry, normD?.writeDenormalize(cappedInNormScale) ?: cappedInNormScale)
                     suggest(entry.symbol, suggestion, PidGainMethod.FR_SWEEP)
                 } else if (state.optimization?.suggestedKfldrq2 != null) {
-                    suggest(entry.symbol, stored(entry, state.optimization.suggestedKfldrq2!!), PidGainMethod.OPTIMIZER)
+                    suggest(entry.symbol, floored(entry, state.optimization.suggestedKfldrq2!!), PidGainMethod.OPTIMIZER)
                 } else {
                     methods[entry.symbol] = PidGainMethod.FILE_ONLY
                 }
