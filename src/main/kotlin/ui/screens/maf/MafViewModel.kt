@@ -596,7 +596,7 @@ class MafViewModel(
         return try {
             val fit = MafFit(degree, monotone, mlofsKgH)
             state.copy(
-                calculation = made.copy(correction = fit.of(correction), fit = fit),
+                calculation = made.copy(correction = fit.of(correction), fit = fit, fitWritten = false),
                 editedMlhfm = null,
                 polynomialDegreeText = degree.toString(),
                 fitError = null,

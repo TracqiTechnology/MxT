@@ -261,15 +261,21 @@ class MafTypedCellsReplayTest : ReplayTestBase() {
             page.readPickedLogs()
             page.fit(degree = 4, monotone = false)
             assertEquals(BinWriteOutcome.Success, page.write())
-            page.readAgain(checkNotNull(MafPublicCar.draft(car)))
+            val draft = checkNotNull(MafPublicCar.draft(car))
+            val written = checkNotNull(page.readAgain(draft).shownMlhfm)
             page.vm.updatePolynomialDegreeText("3")
             page.vm.fitPolynomial()
             val asked = checkNotNull(page.vm.uiState.value.shownMlhfm)
+            assertNotEquals(written, asked, "the page shows the fit asked for")
+            assertEquals("3", page.vm.uiState.value.polynomialDegreeText)
 
             // The page takes its inputs again without any of them having changed the curve.
             page.vm.saveClosedLoopSettings(page.vm.uiState.value.closedSettings)
-
             assertEquals(asked, page.await("the page is settled") { !it.calculating }.shownMlhfm)
+
+            assertEquals(BinWriteOutcome.Success, page.write())
+            assertNothingToWrite(page, page.readAgain(draft))
+            assertEquals("3", page.vm.uiState.value.polynomialDegreeText)
         }
     }
 
