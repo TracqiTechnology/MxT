@@ -1,21 +1,16 @@
 package ui.screens.dualinjection
 
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -27,19 +22,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import di.rememberDualInjectionViewModel
 import data.project.draft.WriteTarget
+import di.rememberDualInjectionViewModel
 import domain.math.map.Map3d
-import domain.model.presets.EnginePresets
-import domain.model.presets.FuelPresets
-import domain.model.presets.InjectorPreset
-import domain.model.presets.InjectorPresets
-import domain.model.presets.InjectorType
-import domain.model.pfi.Med17InjectorCalculator
 import domain.port.BinWriteOutcome
 import kotlinx.coroutines.delay
-import ui.components.MapSwitchPicker
 import ui.components.OriginalAndCalculated
 import ui.components.PageWithWriteBand
 import ui.components.WriteBand
@@ -52,7 +42,6 @@ import ui.components.tq.StatusDot
 import ui.components.tq.StatusKind
 import ui.components.tq.TqButtonSize
 import ui.components.tq.TqOutlineButton
-import ui.components.tq.TqPicker
 import ui.components.tq.TqPillField
 import ui.components.tq.TqViewPills
 import ui.screens.logs.LogTool
@@ -60,27 +49,18 @@ import ui.screens.logs.rememberToolLogs
 import ui.theme.TqTheme
 import java.util.Locale
 import kotlin.math.abs
-import kotlin.math.roundToInt
-
-private val AFTERMARKET_PFI_PRESETS = listOf(
-    InjectorPreset("Bosch EV14 440 cc/min @ 3 bar", 440.0, 3.0, "EA855 2.5T", InjectorType.PFI),
-    InjectorPreset("Bosch EV14 550 cc/min @ 3 bar", 550.0, 3.0, "EA855 2.5T", InjectorType.PFI),
-    InjectorPreset("Bosch EV14 850 cc/min @ 3 bar", 850.0, 3.0, "EA855 2.5T", InjectorType.PFI),
-    InjectorPreset("Bosch EV14 980 cc/min @ 3 bar", 980.0, 3.0, "EA855 2.5T", InjectorType.PFI),
-    InjectorPreset("ID1300x 1300 cc/min @ 3 bar", 1300.0, 3.0, "EA855 2.5T", InjectorType.PFI),
-)
 
 /**
  * MED17 `CalibrationStepId.INJECTORS` screen (`Med17Injectors` artboard).
  *
- * Views: `Port Injector`, `Direct Injector`, `Dead Time` (with `Port Injector` and `Dead Time`
+ * Views: `Direct Injector`, `Port Injector`, `Dead Time` (with `Port Injector` and `Dead Time`
  * hidden automatically when the loaded definition lacks port injection). Calculates E0 and E100
  * constants live via `Med17InjectorCalculator` and writes atomically from the pinned `WriteBand`.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun Med17InjectorsScreen(
-    initialView: Med17InjectorsView = Med17InjectorsView.PORT_INJECTOR,
+    initialView: Med17InjectorsView = Med17InjectorsView.DIRECT_INJECTOR,
     onOpenSetup: (() -> Unit)? = null,
     viewModel: DualInjectionViewModel? = null,
 ) {
@@ -93,8 +73,8 @@ fun Med17InjectorsScreen(
     val availableViews = remember(state.hasPortInjection) {
         if (state.hasPortInjection) {
             listOf(
-                Med17InjectorsView.PORT_INJECTOR,
                 Med17InjectorsView.DIRECT_INJECTOR,
+                Med17InjectorsView.PORT_INJECTOR,
                 Med17InjectorsView.DEAD_TIME,
             )
         } else {
@@ -134,13 +114,13 @@ fun Med17InjectorsScreen(
         band = {
             Box(modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp)) {
                 when (activeView) {
-                    Med17InjectorsView.PORT_INJECTOR -> PortInjectorWriteBand(
+                    Med17InjectorsView.DIRECT_INJECTOR -> DirectInjectorWriteBand(
                         state = state,
                         writeTarget = writeTarget,
                         revLabelUpper = revLabelUpper,
                         vm = vm,
                     )
-                    Med17InjectorsView.DIRECT_INJECTOR -> DirectInjectorWriteBand(
+                    Med17InjectorsView.PORT_INJECTOR -> PortInjectorWriteBand(
                         state = state,
                         writeTarget = writeTarget,
                         revLabelUpper = revLabelUpper,
@@ -173,28 +153,30 @@ fun Med17InjectorsScreen(
             )
 
             when (activeView) {
-                Med17InjectorsView.PORT_INJECTOR -> {
-                    if (!state.port.hasDefinition && state.binLoaded && !state.binReading) {
-                        MissingDefinitionPlate(
-                            mapName = "KRKATE_PFI",
-                            onOpenSetup = onOpenSetup,
-                        )
-                    }
-                    InjectorCalculatorPlates(
-                        isPort = true,
-                        state = state,
-                        vm = vm,
-                    )
-                }
                 Med17InjectorsView.DIRECT_INJECTOR -> {
                     if (!state.direct.hasDefinition && state.binLoaded && !state.binReading) {
                         MissingDefinitionPlate(
-                            mapName = "KRKATE_GDI",
+                            mapName = "KRKATE",
+                            reason = state.direct.missingMapReason,
                             onOpenSetup = onOpenSetup,
                         )
                     }
                     InjectorCalculatorPlates(
                         isPort = false,
+                        state = state,
+                        vm = vm,
+                    )
+                }
+                Med17InjectorsView.PORT_INJECTOR -> {
+                    if (!state.port.hasDefinition && state.binLoaded && !state.binReading) {
+                        MissingDefinitionPlate(
+                            mapName = "KRKATE_PFI",
+                            reason = state.port.missingMapReason,
+                            onOpenSetup = onOpenSetup,
+                        )
+                    }
+                    InjectorCalculatorPlates(
+                        isPort = true,
                         state = state,
                         vm = vm,
                     )
@@ -221,6 +203,9 @@ private fun InjectorCalculatorPlates(
     val errorMessage = (if (isPort) state.port.errorMessage else state.direct.errorMessage) ?: state.hardwareError
     val cylDisp = if (isPort) state.port.result?.cylinderDisplacementDm3 else state.direct.result?.cylinderDisplacementDm3
     val warnings = if (isPort) state.port.result?.warnings.orEmpty() else state.direct.result?.warnings.orEmpty()
+    val nativeOnly = if (isPort) state.port.isNativeOnly else state.direct.isNativeOnly
+    val activeE0TrimFactor = if (isPort) state.port.activeE0TrimFactor else state.direct.activeE0TrimFactor
+    val activeE100TrimFactor = if (isPort) state.port.activeE100TrimFactor else state.direct.activeE100TrimFactor
 
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
         val twoColumns = maxWidth >= 760.dp
@@ -232,16 +217,19 @@ private fun InjectorCalculatorPlates(
                 modifier = mod,
             )
         }
-        val nativeOnly = if (isPort) state.port.isNativeOnly else state.direct.isNativeOnly
         val rightPlates: @Composable (Modifier) -> Unit = { mod ->
             Column(modifier = mod, verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                FuelInputsPlate(inputs = engineFuel, nativeOnly = nativeOnly, vm = vm)
+                FuelInputsPlate(
+                    inputs = engineFuel,
+                    nativeOnly = nativeOnly,
+                    activeE0TrimFactor = activeE0TrimFactor,
+                    activeE100TrimFactor = activeE100TrimFactor,
+                    vm = vm,
+                )
                 InjectorSpecsPlate(
                     isPort = isPort,
                     flowRate = flowRate,
                     ratedPressure = ratedPressure,
-                    fuel = engineFuel,
-                    nativeOnly = nativeOnly,
                     errorMessage = errorMessage,
                     warnings = warnings,
                     vm = vm,
@@ -278,36 +266,10 @@ private fun EngineInputsPlate(
     modifier: Modifier = Modifier,
 ) {
     val colors = TqTheme.colors
-    var presetsOpen by remember { mutableStateOf(false) }
 
     Plate(modifier = modifier, contentPadding = PaddingValues(20.dp)) {
         Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("Engine", style = TqTheme.typography.titleMedium, color = colors.text)
-                Box {
-                    TqPicker(
-                        value = "Apply engine preset",
-                        expanded = presetsOpen,
-                        onExpandedChange = { presetsOpen = it },
-                        size = TqButtonSize.SMALL,
-                        modifier = Modifier.testTag("med17-engine-preset"),
-                    ) {
-                        EnginePresets.all.forEach { preset ->
-                            DropdownMenuItem(
-                                text = { Text("${preset.name} (${preset.displacementCc / 1000.0} L · ${preset.cylinderCount} cyl)") },
-                                onClick = {
-                                    vm.applyEnginePreset(preset)
-                                    presetsOpen = false
-                                },
-                            )
-                        }
-                    }
-                }
-            }
+            Text("Engine", style = TqTheme.typography.titleMedium, color = colors.text)
 
             LabeledPillRow(
                 label = "Air Density",
@@ -358,61 +320,15 @@ private fun EngineInputsPlate(
 private fun FuelInputsPlate(
     inputs: Med17EngineFuelInputs,
     nativeOnly: Boolean,
+    activeE0TrimFactor: Double,
+    activeE100TrimFactor: Double,
     vm: DualInjectionViewModel,
 ) {
     val colors = TqTheme.colors
-    var presetsOpen by remember { mutableStateOf(false) }
 
     Plate(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(20.dp)) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("Fuel", style = TqTheme.typography.titleMedium, color = colors.text)
-                Box {
-                    TqPicker(
-                        value = "Presets",
-                        expanded = presetsOpen,
-                        onExpandedChange = { presetsOpen = it },
-                        size = TqButtonSize.SMALL,
-                        modifier = Modifier.testTag("med17-fuel-preset"),
-                    ) {
-                        if (nativeOnly) {
-                            FuelPresets.all.forEach { preset ->
-                                DropdownMenuItem(
-                                    text = { Text("Set fuel → ${preset.name} (${preset.densityGPerCc} / ${preset.stoichAfr})") },
-                                    onClick = {
-                                        vm.updateNativeDensity(DualInjectionHelpers.formatCompact(preset.densityGPerCc))
-                                        vm.updateNativeAfr(DualInjectionHelpers.formatCompact(preset.stoichAfr))
-                                        presetsOpen = false
-                                    },
-                                )
-                            }
-                        } else {
-                            FuelPresets.all.forEach { preset ->
-                                DropdownMenuItem(
-                                    text = { Text("Set E0 → ${preset.name} (${preset.densityGPerCc} / ${preset.stoichAfr})") },
-                                    onClick = {
-                                        vm.applyE0FuelPreset(preset)
-                                        presetsOpen = false
-                                    },
-                                )
-                            }
-                            FuelPresets.all.forEach { preset ->
-                                DropdownMenuItem(
-                                    text = { Text("Set E100 → ${preset.name} (${preset.densityGPerCc} / ${preset.stoichAfr})") },
-                                    onClick = {
-                                        vm.applyE100FuelPreset(preset)
-                                        presetsOpen = false
-                                    },
-                                )
-                            }
-                        }
-                    }
-                }
-            }
+            Text("Fuel", style = TqTheme.typography.titleMedium, color = colors.text)
 
             if (nativeOnly) {
                 FuelRow(
@@ -452,8 +368,40 @@ private fun FuelInputsPlate(
                         FuelField(inputs.e100Afr, vm::updateE100Afr, "med17-e100-afr"),
                     ),
                 )
+                if (abs(activeE0TrimFactor - 1.0) >= 1e-6) {
+                    TrimFactorRow(
+                        label = "Fuel trim factor · E0",
+                        factor = activeE0TrimFactor,
+                        tag = "med17-trim-factor-e0",
+                    )
+                }
+                if (abs(activeE100TrimFactor - 1.0) >= 1e-6) {
+                    TrimFactorRow(
+                        label = "Fuel trim factor · E100",
+                        factor = activeE100TrimFactor,
+                        tag = "med17-trim-factor-e100",
+                    )
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun TrimFactorRow(label: String, factor: Double, tag: String) {
+    val colors = TqTheme.colors
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, style = TqTheme.typography.bodyMedium, color = colors.text2)
+        Text(
+            text = DualInjectionHelpers.formatTrimFactor(factor),
+            style = TqTheme.typography.monoNumbers,
+            color = colors.amber,
+            modifier = Modifier.testTag(tag),
+        )
     }
 }
 
@@ -469,11 +417,11 @@ private fun FuelRow(label: String, unit: String, fields: List<FuelField>) {
     ) {
         Text(label, style = TqTheme.typography.bodyMedium, color = colors.text2, modifier = Modifier.weight(1.1f))
         fields.forEachIndexed { index, field ->
+            val fuelSuffix = if (fields.size == 1) "" else if (index == 0) " E0" else " E100"
             TqPillField(
                 value = field.value,
                 onValueChange = field.onValueChange,
-                // The column head names the fuel on screen; a screen reader needs it on the field.
-                modifier = Modifier.weight(1f).testTag(field.tag).semantics { contentDescription = "$label ${if (index == 0) "E0" else "E100"}" },
+                modifier = Modifier.weight(1f).testTag(field.tag).semantics { contentDescription = "$label$fuelSuffix" },
             )
         }
         Text(unit, style = TqTheme.typography.bodySmall, color = colors.text3, modifier = Modifier.width(36.dp))
@@ -485,70 +433,22 @@ private fun InjectorSpecsPlate(
     isPort: Boolean,
     flowRate: String,
     ratedPressure: String,
-    fuel: Med17EngineFuelInputs,
-    nativeOnly: Boolean,
     errorMessage: String?,
     warnings: List<String>,
     vm: DualInjectionViewModel,
 ) {
     val colors = TqTheme.colors
-    var presetsOpen by remember { mutableStateOf(false) }
-    var adjustmentsOpen by remember { mutableStateOf(false) }
-    if (adjustmentsOpen) {
-        AdjustmentsDialog(fuel = fuel, nativeOnly = nativeOnly, vm = vm, onDismiss = { adjustmentsOpen = false })
-    }
-    val presets = remember(isPort) {
-        if (isPort) InjectorPresets.byType(InjectorType.PFI) + AFTERMARKET_PFI_PRESETS
-        else InjectorPresets.byType(InjectorType.GDI)
-    }
 
     Plate(
         modifier = Modifier.fillMaxWidth(),
         contentPadding = PaddingValues(20.dp),
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    if (isPort) "Port Injector" else "Direct Injector",
-                    style = TqTheme.typography.titleMedium,
-                    color = colors.text,
-                )
-                TqOutlineButton(
-                    text = adjustmentsLabel(fuel, nativeOnly),
-                    onClick = { adjustmentsOpen = true },
-                    size = TqButtonSize.SMALL,
-                    modifier = Modifier.testTag("med17-injector-adjustments"),
-                )
-                Box {
-                    TqPicker(
-                        value = "Presets",
-                        expanded = presetsOpen,
-                        onExpandedChange = { presetsOpen = it },
-                        size = TqButtonSize.SMALL,
-                        modifier = Modifier.testTag("med17-injector-preset"),
-                    ) {
-                        presets.forEach { preset ->
-                            // A direct injector's flow is its flow at the pressure KRKATE_GDI is calibrated at.
-                            val pressure = if (isPort) preset.fuelPressureBar else Med17InjectorCalculator.DEFAULT_GDI_REFERENCE_PRESSURE_BAR
-                            DropdownMenuItem(
-                                text = { Text("${preset.name} (${preset.flowRateCcPerMin} cc/min @ $pressure bar)") },
-                                onClick = {
-                                    if (isPort) {
-                                        vm.applyPortInjectorPreset(preset.flowRateCcPerMin, preset.fuelPressureBar)
-                                    } else {
-                                        vm.applyDirectInjectorPreset(preset.flowRateCcPerMin)
-                                    }
-                                    presetsOpen = false
-                                },
-                            )
-                        }
-                    }
-                }
-            }
+            Text(
+                if (isPort) "Port Injector" else "Direct Injector",
+                style = TqTheme.typography.titleMedium,
+                color = colors.text,
+            )
 
             LabeledPillRow(
                 label = "Injector Size",
@@ -582,70 +482,6 @@ private fun InjectorSpecsPlate(
                     StatusDot(StatusKind.Warn, size = 8.dp)
                     Text(warn, style = TqTheme.typography.bodySmall, color = colors.warn)
                 }
-            }
-        }
-    }
-}
-
-/** What the offset and blend button says: what is not neutral, since it changes what gets written. */
-private fun adjustmentsLabel(fuel: Med17EngineFuelInputs, nativeOnly: Boolean): String {
-    val parts = listOfNotNull(
-        fuel.offsetPercent.takeIf { it != 0f }?.let { String.format(Locale.ROOT, "Offset %+.0f %%", it) },
-        fuel.blendPercent.takeIf { nativeOnly && it != 0 }?.let { "E$it" },
-    )
-    return if (parts.isEmpty()) "Blend & offset..." else parts.joinToString(" · ")
-}
-
-@Composable
-private fun AdjustmentsDialog(
-    fuel: Med17EngineFuelInputs,
-    nativeOnly: Boolean,
-    vm: DualInjectionViewModel,
-    onDismiss: () -> Unit,
-) {
-    val colors = TqTheme.colors
-    ToolDialog(
-        title = "Blend & offset",
-        onDismiss = onDismiss,
-        tag = "med17-adjustments-dialog",
-        maxWidth = 560.dp,
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                String.format(Locale.ROOT, "Injector offset %+.0f %%", fuel.offsetPercent),
-                style = TqTheme.typography.bodyMedium,
-                color = colors.text,
-                modifier = Modifier.weight(1f).testTag("med17-offset-value"),
-            )
-            TqOutlineButton(text = "Reset", onClick = { vm.setInjectorOffset(0f) }, size = TqButtonSize.SMALL)
-        }
-        Slider(
-            value = fuel.offsetPercent,
-            onValueChange = vm::setInjectorOffset,
-            valueRange = -25f..25f,
-            steps = 49,
-            modifier = Modifier.testTag("med17-offset-slider").semantics { contentDescription = "Injector offset" },
-        )
-        if (nativeOnly) {
-            Text("Ethanol E${fuel.blendPercent}", style = TqTheme.typography.bodyMedium, color = colors.text)
-            Slider(
-                value = fuel.blendPercent.toFloat(),
-                onValueChange = { vm.applyFuelBlend((it / 5f).roundToInt() * 5) },
-                valueRange = 0f..100f,
-                steps = 19,
-                modifier = Modifier.testTag("med17-blend-slider").semantics { contentDescription = "Ethanol blend" },
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                DialogField("E0 density (g/cc)", fuel.e0Density, vm::updateE0Density, Modifier.weight(1f), "med17-e0-density")
-                DialogField("E0 A/F ratio", fuel.e0Afr, vm::updateE0Afr, Modifier.weight(1f), "med17-e0-afr")
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                DialogField("E100 density (g/cc)", fuel.e100Density, vm::updateE100Density, Modifier.weight(1f), "med17-e100-density")
-                DialogField("E100 A/F ratio", fuel.e100Afr, vm::updateE100Afr, Modifier.weight(1f), "med17-e100-afr")
             }
         }
     }
@@ -697,6 +533,7 @@ private fun DeadTimeContent(
     if (!port.hasTvubDefinition) {
         MissingDefinitionPlate(
             mapName = "TVUB_PFI",
+            reason = port.tvubMissingReason,
             onOpenSetup = onOpenSetup,
         )
         return
@@ -783,32 +620,30 @@ private fun PortInjectorWriteBand(
     )
     val reason = when {
         state.binReading || state.rereadPending -> "Waiting for the BIN to re-read"
-        !port.hasDefinition -> "KRKATE_PFI is not in this definition"
+        !port.hasDefinition -> port.missingMapReason ?: "KRKATE_PFI is not in this definition"
         port.errorMessage != null -> port.errorMessage
         else -> null
+    }
+    val changedCount = vm.portInjectorChangedCount(state)
+    val what = if (port.catalog.hasSwitchSlots) {
+        val count = if (changedCount > 0) changedCount else port.catalog.totalSwitchSlots
+        "KRKATE_PFI × $count"
+    } else {
+        "KRKATE_PFI"
     }
 
     WriteBand(
         title = "KRKATE_PFI",
-        what = "KRKATE_PFI",
+        what = what,
         target = writeTarget,
         onWrite = { vm.writePortInjector(writeTarget) },
-        enabled = state.canWritePortKrkte && vm.portInjectorHasChanges(state),
+        enabled = state.canWritePortKrkte,
+        alwaysWrite = true,
         values = values,
         pending = state.binReading || state.rereadPending,
         reason = reason,
         status = port.writeOutcome.toWriteStatus(),
         modifier = Modifier.testTag("med17-port-write-band"),
-        options = {
-            MapSwitchPicker(
-                switches = port.switches,
-                selected = port.selectedSwitch,
-                all = port.allSwitches,
-                onSelect = vm::selectPortMapSwitch,
-                onAll = vm::setAllPortMapSwitches,
-                allLabel = "All ${port.switches.size} map switches",
-            )
-        },
     )
 }
 
@@ -831,32 +666,30 @@ private fun DirectInjectorWriteBand(
     )
     val reason = when {
         state.binReading || state.rereadPending -> "Waiting for the BIN to re-read"
-        !direct.hasDefinition -> "KRKATE_GDI is not in this definition"
+        !direct.hasDefinition -> direct.missingMapReason ?: "KRKATE is not in this definition"
         direct.errorMessage != null -> direct.errorMessage
         else -> null
     }
+    val changedCount = vm.directInjectorChangedCount(state)
+    val what = if (direct.catalog.hasSwitchSlots) {
+        val count = if (changedCount > 0) changedCount else direct.catalog.totalSwitchSlots
+        "KRKATE × $count"
+    } else {
+        "KRKATE"
+    }
 
     WriteBand(
-        title = "KRKATE_GDI",
-        what = "KRKATE_GDI",
+        title = "KRKATE",
+        what = what,
         target = writeTarget,
         onWrite = { vm.writeDirectInjector(writeTarget) },
-        enabled = state.canWriteDirectKrkte && vm.directInjectorHasChanges(state),
+        enabled = state.canWriteDirectKrkte,
+        alwaysWrite = true,
         values = values,
         pending = state.binReading || state.rereadPending,
         reason = reason,
         status = direct.writeOutcome.toWriteStatus(),
         modifier = Modifier.testTag("med17-direct-write-band"),
-        options = {
-            MapSwitchPicker(
-                switches = direct.switches,
-                selected = direct.selectedSwitch,
-                all = direct.allSwitches,
-                onSelect = vm::selectDirectMapSwitch,
-                onAll = vm::setAllDirectMapSwitches,
-                allLabel = "All ${direct.switches.size} map switches",
-            )
-        },
     )
 }
 
@@ -887,7 +720,7 @@ private fun DeadTimeWriteBand(
     }
     val reason = when {
         state.binReading || state.rereadPending -> "Waiting for the BIN to re-read"
-        !port.hasTvubDefinition -> "TVUB_PFI is not in this definition"
+        !port.hasTvubDefinition -> port.tvubMissingReason ?: "TVUB_PFI is not in this definition"
         port.tvubError != null -> port.tvubError
         else -> null
     }
@@ -959,6 +792,7 @@ private fun sampleAt14v(map: Map3d): Double? {
 internal fun MissingDefinitionPlate(
     mapName: String,
     onOpenSetup: (() -> Unit)?,
+    reason: String? = null,
 ) {
     val colors = TqTheme.colors
     Plate(
@@ -978,7 +812,7 @@ internal fun MissingDefinitionPlate(
             ) {
                 StatusDot(StatusKind.Warn, size = 8.dp)
                 Text(
-                    "$mapName is not in this definition",
+                    reason ?: "$mapName is not in this definition",
                     style = TqTheme.typography.bodyMedium,
                     color = colors.text,
                 )

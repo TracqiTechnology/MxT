@@ -374,29 +374,27 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             awaitApp(slot)
         }
 
-        /** MED17: another port injector and a few percent of fuel, written to the constant and every map switch. */
+        /** MED17: another port injector, written to all 20 map-switch slots on DS1 (never native) or the single native constant on stock. */
         private fun SkikoComposeUiTest.med17Injectors() {
             showInjectorsView("port")
             val table = table(CalibrationMapSlot.KRKTE_PFI)
+            val primaryTable = proof.slots("KRKATEPFI", "Gasoline").firstOrNull() ?: table
             val before = bin()
-            val held = table.z.values(before)[0][0]
-            assertBandBefore("med17-port-write-band", proof.slots("KRKATEPFI", "Gasoline").firstOrNull() ?: table, before)
-            if (!RealCars.isBig(pair)) tickAllMapSwitches()
-            assertFormula("med17-port-write-band", referenceBar = 3.0, offset = 0.0)
+            val held = primaryTable.z.values(before)[0][0]
+            assertBandBefore("med17-port-write-band", primaryTable, before)
+            assertFormula("med17-port-write-band", referenceBar = 3.0)
 
             val oldSize = number(valueOf(onNodeWithTag("med17-injector-flow")))
             val oldResult = number(writeBandAfter("med17-port-write-band").first())
             typeInjectorField("med17-injector-flow", "%.1f".format(Locale.ROOT, oldSize * (1 + tune.by(0.25))))
-            val offset = tune.by(5.0)
-            setInjectorOffset(offset.toFloat())
             val (e0, e100) = offered("med17-port-write-band")
             val sizeShown = number(valueOf(onNodeWithTag("med17-injector-flow")))
-            assertEquals(oldResult * oldSize / sizeShown * (1 + offset / 100), e0, oldResult * 0.002, "$name: open time is inverse to injector size, plus the fuel offset")
+            assertEquals(oldResult * oldSize / sizeShown, e0, oldResult * 0.002, "$name: open time is inverse to injector size")
 
-            writeInjectorBand("KRKATE_PFI")
+            writeInjectorBand(if (RealCars.isBig(pair)) "KRKATE_PFI" else "KRKATE_PFI × 20")
             val after = bin()
-            assertEquals(e0, table.z.values(after)[0][0], table.z.oneCount(after) * 0.51 + 5.1e-5, "$name: ${table.name} in the BIN against the screen's result")
-            proof.injectorWrite("Injectors ${"%+.0f".format(Locale.ROOT, tune.by(25.0))} %, fuel ${"%+.0f".format(Locale.ROOT, offset)} %", "KRKATEPFI", table, before, after, e0, e100, direction = (table.z.values(after)[0][0] - held).sign.toInt())
+            assertEquals(e0, primaryTable.z.values(after)[0][0], primaryTable.z.oneCount(after) * 0.51 + 5.1e-5, "$name: ${primaryTable.name} in the BIN against the screen's result")
+            proof.injectorWrite("Injectors ${"%+.0f".format(Locale.ROOT, tune.by(25.0))} %", "KRKATEPFI", table, before, after, e0, e100, direction = (primaryTable.z.values(after)[0][0] - held).sign.toInt())
             awaitApp(CalibrationMapSlot.KRKTE_PFI)
         }
 
@@ -415,23 +413,22 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
          * hold: air 1.2929 g/dm3 x cylinder volume / (100 x 1/60000 min/ms x AFR x cc/min x density), times the
          * square root of rated over reference pressure. MxT takes 1.6667e-5 for 1/60000, 2e-5 apart.
          */
-        private fun SkikoComposeUiTest.assertFormula(band: String, referenceBar: Double, offset: Double) {
+        private fun SkikoComposeUiTest.assertFormula(band: String, referenceBar: Double) {
             fun field(tag: String) = number(valueOf(onNodeWithTag(tag)))
             val cylinder = field("med17-displacement") / field("med17-cylinders")
             val flow = field("med17-injector-flow")
             val rated = field("med17-injector-rated-pressure")
             val (e0, e100) = offered(band)
             val fuels = if (RealCars.isBig(pair)) {
-                // The bundled MED17 profiles specify 0.755 g/cc. The handoff sets 0.7135 g/cc without a profile.
-                val density = if (tune == Tune.MORE) 0.755 else 0.7135
+                val density = 0.7135
                 assertEquals(density to 14.7, field("med17-fuel-density") to field("med17-fuel-afr"), "$name: the project's fuel")
                 listOf(Triple("fuel", density, 14.7))
             } else {
-                listOf(Triple("E0", 0.755, 14.7), Triple("E100", 0.789, 9.0))
+                listOf(Triple("E0", 0.7135, 14.7), Triple("E100", 0.789, 9.0))
             }
             for ((value, fuel) in listOfNotNull(e0, e100).zip(fuels)) {
                 val (label, density, afr) = fuel
-                val formula = 1.2929 * cylinder / (100 * (1.0 / 60000) * afr * flow * density) * sqrt(rated / referenceBar) * (1 + offset / 100)
+                val formula = 1.2929 * cylinder / (100 * (1.0 / 60000) * afr * flow * density) * sqrt(rated / referenceBar)
                 assertEquals(formula, value, formula * 1e-4 + 5e-7, "$name: $label KRKATE for $flow cc/min rated at $rated bar")
             }
         }
@@ -896,12 +893,11 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
                 val band = if (port) "med17-port-write-band" else "med17-direct-write-band"
                 val native = if (port) "KRKATEPFI" else "KRKATE"
                 val table = table(slot)
+                val primaryTable = proof.slots(native, "Gasoline").firstOrNull() ?: table
                 val before = bin()
-                val held = table.z.values(before)[0][0]
-                assertBandBefore(band, proof.slots(native, "Gasoline").firstOrNull() ?: table, before)
-                if (!RealCars.isBig(pair)) tickAllMapSwitches()
-                // The offset typed for the port injector is one for both.
-                assertFormula(band, referenceBar = if (port) 3.0 else 100.0, offset = tune.by(5.0))
+                val held = primaryTable.z.values(before)[0][0]
+                assertBandBefore(band, primaryTable, before)
+                assertFormula(band, referenceBar = if (port) 3.0 else 100.0)
                 // The constant comes from the injector size, so the change is measured on what the page offers for the one entered.
                 val (baseE0, baseE100) = offered(band)
                 val size = number(valueOf(onNodeWithTag("med17-injector-flow")))
@@ -910,12 +906,13 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
                 val (e0, e100) = offered(band)
                 assertEquals(baseE0 * factor, e0, baseE0 * 1e-4 + 1e-6, "$name: ${table.name} for ${"%.0f".format(size * flow)} cc at ${rated * pressure} bar")
                 if (baseE100 != null) assertEquals(baseE100 * factor, assertNotNull(e100), baseE100 * 1e-4 + 1e-6, "$name: ${table.name} on ethanol")
-                writeInjectorBand("KRKATE_${if (port) "PFI" else "GDI"}")
+                val writeBase = if (port) "KRKATE_PFI" else "KRKATE"
+                writeInjectorBand(if (RealCars.isBig(pair)) writeBase else "$writeBase × 20")
                 val after = bin()
-                proof.injectorWrite("Port and direct injectors", native, table, before, after, e0, e100, direction = (table.z.values(after)[0][0] - held).sign.toInt())
-                assertEquals(e0, table.z.values(after)[0][0], table.z.oneCount(after) * 0.51 + 5.1e-5, "$name: ${table.name} holds the value the page offers")
+                proof.injectorWrite("Port and direct injectors", native, table, before, after, e0, e100, direction = (primaryTable.z.values(after)[0][0] - held).sign.toInt())
+                assertEquals(e0, primaryTable.z.values(after)[0][0], primaryTable.z.oneCount(after) * 0.51 + 5.1e-5, "$name: ${primaryTable.name} holds the value the page offers")
                 // Against the page's own value before the change: without a car profile the page starts at another injector size than the BIN's.
-                assertEquals(-tune.sign, (table.z.values(after)[0][0] - baseE0).sign.toInt(), "$name: a bigger injector needs a smaller ${table.name}")
+                assertEquals(-tune.sign, (primaryTable.z.values(after)[0][0] - baseE0).sign.toInt(), "$name: a bigger injector needs a smaller ${primaryTable.name}")
                 awaitApp(slot)
                 if (port) med17DeadTimes(0.05)
             }
@@ -1528,7 +1525,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
                     tab("FUELING")
                     if (med17) {
                         showInjectorsView("port")
-                        assertBandBefore("med17-port-write-band", table(slot), finished)
+                        assertBandBefore("med17-port-write-band", proof.slots("KRKATEPFI", "Gasoline").firstOrNull() ?: table(slot), finished)
                     } else if (pair.platform == "Motronic") {
                         assertFgat0Shown(finished)
                     } else {

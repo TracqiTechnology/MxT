@@ -388,7 +388,7 @@ class DomainAuditImprovementsTest {
         assertTrue(rich.directOnTimeMs > base.directOnTimeMs, "Richer lambda (0.78) must increase direct on-time")
 
         val reverse = PfiShareCalculator.reverseCalculate(
-            targetDiOnTimeMs = 4.0,
+            targetDiOnTimeMs = 2.5,
             rpmBins = PfiShareCalculator.DEFAULT_2D_RPM_BINS,
             loadBins = PfiShareCalculator.EXTENDED_2D_LOAD_BINS,
             portKrkte = pfiKrkte,

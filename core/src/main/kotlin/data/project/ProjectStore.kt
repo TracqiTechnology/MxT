@@ -207,7 +207,7 @@ class ProjectStore(val root: File) {
                 workingBin = (if (workingBinIsR0) revisionBin(id, 0) else workingBin).absolutePath,
                 definitions = definitions, profileName = profileName,
                     profileSource = profileSource.takeIf { !profileName.isNullOrEmpty() },
-                partNumber = partNumber, setup = setup.forNewCar(family, profileName, stockBin), createdAt = now, copyNoticePending = copyNoticePending,
+                partNumber = partNumber, setup = setup.forNewCar(family, profileName, stockBin, profileSource), createdAt = now, copyNoticePending = copyNoticePending,
                 revisions = listOf(
                     Revision(
                         0, r0Name, null, "R0.bin", stockBin.name, null, false, now,
@@ -251,7 +251,7 @@ class ProjectStore(val root: File) {
                     id = id, customerId = customerId, name = name.trim(), family = family,
                     workingBin = workingBin, definitions = definitions, profileName = profileName,
                     profileSource = profileSource.takeIf { !profileName.isNullOrEmpty() },
-                    partNumber = partNumber, setup = setup.forNewCar(family, profileName), createdAt = Instant.now().toString(),
+                    partNumber = partNumber, setup = setup.forNewCar(family, profileName, profileSource = profileSource), createdAt = Instant.now().toString(),
                     definitionLibrary = listOfNotNull(initialDef),
                 )
             )

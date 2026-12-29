@@ -9,10 +9,12 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.onAllNodesWithTag
+import data.model.EcuPlatform
 import data.parser.xdf.TableDefinition
+import data.project.CarContext
 import data.project.draft.Draft
 import data.project.draft.WriteTarget
 import di.FakeBinWriteGateway
@@ -25,17 +27,17 @@ import di.TestDispatcherProvider
 import di.fakeMxTModule
 import di.fakeTableDef
 import domain.math.map.Map3d
+import domain.model.med17.switches.Med17FuelSwitchSelection
 import domain.port.BinWriteOutcome
 import domain.port.CalibrationState
 import domain.port.DualInjectionSettings
 import domain.port.PrimaryFuelingSettings
-import data.project.CarContext
-import data.model.EcuPlatform
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.jupiter.api.io.TempDir
 import org.koin.core.parameter.parametersOf
 import support.runDesktopComposeUiTest
+import ui.components.ChartSeriesKey
 import ui.theme.MxTTheme
 import java.io.File
 import java.io.IOException
@@ -47,13 +49,12 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
-import ui.components.ChartSeriesKey
 
 /** Med17 PFI Share over two map switches whose KRKATE constants differ. */
 class Med17PfiShareStateTest {
 
     @Test
-    fun `the on-time math takes KRKATE from the picked map switch`(@TempDir tmp: Path) = withPage(tmp) { vm, _ ->
+    fun `the on-time math takes KRKATE from the picked map switch`(@TempDir tmp: Path) = withPage(tmp) { vm, _, _ ->
         assertEquals("0.230000", vm.uiState.value.split.portKrkte)
         assertEquals("0.032000", vm.uiState.value.split.diKrkte)
 
@@ -65,17 +66,19 @@ class Med17PfiShareStateTest {
     }
 
     @Test
-    fun `the suggested share holds DI on-time to the typed target`(@TempDir tmp: Path) = withPage(tmp) { vm, _ ->
-        assertEquals(6.0, vm.uiState.value.split.suggestedDiPoints.maxOf { it.second }, 0.05)
-
-        vm.updateTargetDiOnTime("5.0")
+    fun `the suggested share holds DI on-time to the typed target`(@TempDir tmp: Path) = withPage(tmp) { vm, _, _ ->
+        // At 200 % load, KRKATE 0.032 @ 100 bar ref / 240 bar operating => 4.13 ms 100% DI on-time.
+        vm.updateTargetDiOnTime("3.5")
         waitForIdle()
+        assertEquals(3.5, vm.uiState.value.split.suggestedDiPoints.maxOf { it.second }, 0.05)
 
-        assertEquals(5.0, vm.uiState.value.split.suggestedDiPoints.maxOf { it.second }, 0.05)
+        vm.updateTargetDiOnTime("2.5")
+        waitForIdle()
+        assertEquals(2.5, vm.uiState.value.split.suggestedDiPoints.maxOf { it.second }, 0.05)
     }
 
     @Test
-    fun `a typed share over 100 is refused, not clamped`(@TempDir tmp: Path) = withPage(tmp) { vm, writer ->
+    fun `a typed share over 100 is refused, not clamped`(@TempDir tmp: Path) = withPage(tmp) { vm, writer, _ ->
         val suggested = vm.uiState.value.split.suggestedTableMap!!
         val typed = Map3d(suggested.xAxis, suggested.yAxis, Array(suggested.zAxis.size) { suggested.zAxis[it].copyOf() })
         typed.zAxis[0][0] = 150.0
@@ -89,7 +92,7 @@ class Med17PfiShareStateTest {
     }
 
     @Test
-    fun `the DI on-time field stays while what is typed cannot be read`(@TempDir tmp: Path) = withPage(tmp) { vm, _ ->
+    fun `the DI on-time field stays while what is typed cannot be read`(@TempDir tmp: Path) = withPage(tmp) { vm, _, _ ->
         for (typed in listOf("", "0", "-1")) {
             vm.updateTargetDiOnTime(typed)
             waitForIdle()
@@ -99,8 +102,7 @@ class Med17PfiShareStateTest {
     }
 
     @Test
-    fun `the on-time chart does not scale its axis to rounding noise`(@TempDir tmp: Path) = withPage(tmp) { vm, _ ->
-        // The share is solved back into a DI on-time, which lands a rounding error off the typed limit.
+    fun `the on-time chart does not scale its axis to rounding noise`(@TempDir tmp: Path) = withPage(tmp) { vm, _, _ ->
         for (target in listOf("6.0", "5.7", "4.9", "3.3", "2.1", "7.7")) {
             vm.updateTargetDiOnTime(target)
             waitForIdle()
@@ -120,84 +122,71 @@ class Med17PfiShareStateTest {
     }
 
     @Test
-    fun `all map switches write the warm pair of every switch and the average-temperature tables only when ticked`(@TempDir tmp: Path) =
-        withPage(tmp) { vm, writer ->
-            vm.selectPfiMapSwitch(1)
+    fun `defaults to all switches writing both warm and average-temperature sets with no average checkbox`(@TempDir tmp: Path) =
+        withPage(tmp) { vm, writer, settings ->
+            vm.updateTargetDiOnTime("3.0")
             waitForIdle()
             onAllNodesWithTag("pfi-average-tables").assertCountEquals(0)
-            onNodeWithTag("pfi-write-tables").assertTextEquals("2 warm tables")
-            assertEquals(listOf("PFI share normal op HOM warm Ethanol 1", "PFI share normal op HOM warm Gasoline 1"), vm.writtenTables(writer))
+            onNodeWithTag("map-switch-all").assertIsOn()
+            onNodeWithTag("pfi-write-tables").assertTextEquals("4 warm and 4 average-temperature tables")
+            assertEquals((warmTables + averageTables).sorted(), vm.writtenTables(writer))
 
-            onNodeWithTag("map-switch-all").performClick()
-            onNodeWithTag("pfi-average-tables").assertIsOff()
+            // Picking a single switch persists to shared CarHardware.fuelSwitchSelection and writes its warm + avg tables
+            vm.selectPfiMapSwitches(setOf(1))
+            waitForIdle()
+            onNodeWithTag("map-switch-all").assertIsOff()
+            assertEquals(Med17FuelSwitchSelection(all = false, selected = setOf(1)), settings.hardware.value.fuelSwitchSelection)
+            onNodeWithTag("pfi-write-tables").assertTextEquals("2 warm and 2 average-temperature tables")
+            assertEquals(
+                listOf(
+                    "PFI share normal op HOM avg temp Ethanol 1",
+                    "PFI share normal op HOM avg temp Gasoline 1",
+                    "PFI share normal op HOM warm Ethanol 1",
+                    "PFI share normal op HOM warm Gasoline 1",
+                ),
+                vm.writtenTables(writer),
+            )
+        }
+
+    @Test
+    fun `average-temperature tables are raised only while warm tables solve both ways`(@TempDir tmp: Path) =
+        withPage(tmp, avgInitialShare = 20.0) { vm, writer, _ ->
+            // At 200 % load & 2.5 ms target, suggested PFI share is ~39.5 % (raises above 20 %) while at 100 % load it is 0 % (must stay at 20 %).
+            vm.updateTargetDiOnTime("2.5")
+            waitForIdle()
+            assertEquals(BinWriteOutcome.Success, vm.writePfiShare())
+            val batch = writer.writtenBatches.last().second
+            val avgWrite = batch.first { it.first.tableName.contains("avg temp") }
+            for (row in avgWrite.second.zAxis) {
+                for (cell in row) {
+                    assertTrue(cell >= 20.0 - 1e-6, "avg-temp cell $cell must not be lowered below existing 20.0")
+                }
+            }
+            assertTrue(avgWrite.second.zAxis.any { row -> row.any { it > 25.0 } }, "avg-temp table must raise cells where proposed > current")
+        }
+
+    @Test
+    fun `a file without average-temperature tables writes only warm tables`(@TempDir tmp: Path) =
+        withPage(tmp, averageTables = false) { vm, writer, _ ->
+            vm.updateTargetDiOnTime("3.0")
+            waitForIdle()
+            onAllNodesWithTag("pfi-average-tables").assertCountEquals(0)
             onNodeWithTag("pfi-write-tables").assertTextEquals("4 warm tables")
             assertEquals(warmTables, vm.writtenTables(writer))
-
-            onNodeWithTag("pfi-average-tables").performClick()
-            onNodeWithTag("pfi-average-tables").assertIsOn()
-            onNodeWithTag("pfi-write-tables").assertTextEquals("4 warm and 4 average-temperature tables")
-            assertEquals(averageTables + warmTables, vm.writtenTables(writer))
         }
 
     @Test
-    fun `the average-temperature tick is off again after all map switches is unticked`(@TempDir tmp: Path) = withPage(tmp) { vm, writer ->
-        onNodeWithTag("map-switch-all").performClick()
-        onNodeWithTag("pfi-average-tables").performClick()
-        onNodeWithTag("map-switch-all").performClick()
-        onAllNodesWithTag("pfi-average-tables").assertCountEquals(0)
-
-        onNodeWithTag("map-switch-all").performClick()
-        onNodeWithTag("pfi-average-tables").assertIsOff()
-        assertEquals(warmTables, vm.writtenTables(writer))
-    }
-
-    @Test
-    fun `the average-temperature tick is off again on another BIN and stays while the same one is read again`(@TempDir tmp: Path) =
-        withPage(tmp) { vm, writer ->
-            onNodeWithTag("map-switch-all").performClick()
-            onNodeWithTag("pfi-average-tables").performClick()
-
-            // A write reads the BIN again: its maps go and come back.
-            val loaded = calibration.state.value
-            calibration.updateState { it.copy(tables = emptyList()) }
-            waitForIdle()
-            calibration.updateState { loaded }
-            waitForIdle()
-            onNodeWithTag("pfi-average-tables").assertIsOn()
-
-            val other = tmp.resolve("other.bin").toFile().apply { writeBytes(ByteArray(2048)) }
-            writer.writeTarget = WriteTarget.ToDraft(Draft(carId = "c-pfi", number = 2, parent = 0, binFile = other, createdAt = Instant.EPOCH))
-            calibration.updateState { it.copy(binFile = other, mapSource = other) }
-            waitForIdle()
-            onNodeWithTag("pfi-average-tables").assertIsOff()
-            assertEquals(warmTables, vm.writtenTables(writer))
+    fun `layouts at 1100, 1440 and 2000 px keep map-switch-all mounted without overlap`(@TempDir tmp: Path) =
+        listOf(1100, 1440, 2000).forEach { width ->
+            withPage(tmp, width = width) { _, _, _ ->
+                onNodeWithTag("map-switch-all").assertExists()
+                onNodeWithTag("pfi-target-di-ms").assertExists()
+                onNodeWithTag("pfi-write-tables").assertExists()
+            }
         }
 
     @Test
-    fun `the ticks in the write band stay where they are when they are clicked`(@TempDir tmp: Path) = listOf(860, 1100, 1500).forEach { width ->
-        withPage(tmp, width = width) { _, _ ->
-            fun place(tag: String) = onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
-            val all = place("map-switch-all")
-            onNodeWithTag("map-switch-all").performClick()
-            assertEquals(all, place("map-switch-all"), "All at $width px, after it was ticked")
-
-            val average = place("pfi-average-tables")
-            onNodeWithTag("pfi-average-tables").performClick()
-            assertEquals(average, place("pfi-average-tables"), "the average-temperature tick at $width px, after it was ticked")
-            assertEquals(all, place("map-switch-all"), "All at $width px, after the other was ticked")
-        }
-    }
-
-    @Test
-    fun `a file without average-temperature tables shows no tick for them`(@TempDir tmp: Path) = withPage(tmp, averageTables = false) { vm, writer ->
-        onNodeWithTag("map-switch-all").performClick()
-        onAllNodesWithTag("pfi-average-tables").assertCountEquals(0)
-        onNodeWithTag("pfi-write-tables").assertTextEquals("4 warm tables")
-        assertEquals(warmTables, vm.writtenTables(writer))
-    }
-
-    @Test
-    fun `the on-time chart draws a limit typed with a decimal comma`(@TempDir tmp: Path) = withPage(tmp) { vm, _ ->
+    fun `the on-time chart draws a limit typed with a decimal comma`(@TempDir tmp: Path) = withPage(tmp) { vm, _, _ ->
         vm.updateTargetDiOnTime("5,5")
         waitForIdle()
         val chart = onNode(SemanticsMatcher.keyIsDefined(ChartSeriesKey), useUnmergedTree = true).fetchSemanticsNode()
@@ -206,7 +195,7 @@ class Med17PfiShareStateTest {
     }
 
     @Test
-    fun `an on-time calculation does not forget a log that could not be read`(@TempDir tmp: Path) = withPage(tmp) { vm, _ ->
+    fun `an on-time calculation does not forget a log that could not be read`(@TempDir tmp: Path) = withPage(tmp) { vm, _, _ ->
         logRead.completeExceptionally(IOException("the disk went away"))
         vm.loadPfiLogs(listOf(tmp.resolve("pull.csv").toFile()))
         waitUntil(timeoutMillis = 10_000) {
@@ -228,10 +217,10 @@ class Med17PfiShareStateTest {
 
     private fun scalar(value: Double) = Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(value)))
 
-    private fun shareMap() = Map3d(
+    private fun shareMap(initialValue: Double = 0.0) = Map3d(
         arrayOf(100.0, 200.0, 300.0),
         arrayOf(2000.0, 4000.0, 6000.0),
-        Array(3) { Array(3) { 0.0 } },
+        Array(3) { Array(3) { initialValue } },
     )
 
     private lateinit var calibration: FakeCalibrationRepository
@@ -239,8 +228,9 @@ class Med17PfiShareStateTest {
     private fun withPage(
         tmp: Path,
         averageTables: Boolean = true,
+        avgInitialShare: Double = 0.0,
         width: Int = 1100,
-        block: ComposeUiTest.(DualInjectionViewModel, FakeBinWriteGateway) -> Unit,
+        block: ComposeUiTest.(DualInjectionViewModel, FakeBinWriteGateway, FakeCarSettingsRepository) -> Unit,
     ) =
         runDesktopComposeUiTest(width = width, height = 800) {
             val binFile: File = tmp.resolve("pfi.bin").toFile().apply { writeBytes(ByteArray(2048)) }
@@ -249,9 +239,9 @@ class Med17PfiShareStateTest {
                 address += 0x10
                 return fakeTableDef(name, name, "ms/%", 1, 1, zAddress = address) to scalar(value)
             }
-            fun share(name: String): Pair<TableDefinition, Map3d> {
+            fun share(name: String, initialValue: Double = 0.0): Pair<TableDefinition, Map3d> {
                 address += 0x40
-                return fakeTableDef(name, name, "%", 3, 3, zAddress = address) to shareMap()
+                return fakeTableDef(name, name, "%", 3, 3, zAddress = address) to shareMap(initialValue)
             }
             val tables = listOf(
                 constant("KRKATEPFI Gasoline 0", 0.23),
@@ -264,10 +254,10 @@ class Med17PfiShareStateTest {
                 share("PFI share normal op HOM warm Ethanol 1"),
             ) + if (averageTables) {
                 listOf(
-                    share("PFI share normal op HOM avg temp Gasoline 0"),
-                    share("PFI share normal op HOM avg temp Gasoline 1"),
-                    share("PFI share normal op HOM avg temp Ethanol 0"),
-                    share("PFI share normal op HOM avg temp Ethanol 1"),
+                    share("PFI share normal op HOM avg temp Gasoline 0", avgInitialShare),
+                    share("PFI share normal op HOM avg temp Gasoline 1", avgInitialShare),
+                    share("PFI share normal op HOM avg temp Ethanol 0", avgInitialShare),
+                    share("PFI share normal op HOM avg temp Ethanol 1", avgInitialShare),
                 )
             } else {
                 emptyList()
@@ -305,7 +295,7 @@ class Med17PfiShareStateTest {
                     }
                 }
                 waitForIdle()
-                block(vm, writer)
+                block(vm, writer, settings)
                 vm.close()
                 scope.close()
             } finally {

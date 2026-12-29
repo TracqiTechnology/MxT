@@ -95,8 +95,9 @@ fun CalibrationContent(navState: NavigationState, group: CalibrationGroupId) {
                         CalibrationStepId.INJECTORS -> if (workflow.capabilities.hasDualInjection) {
                             Med17InjectorsScreen(
                                 initialView = when (navState.dualInjectionTab) {
-                                    1 -> Med17InjectorsView.DIRECT_INJECTOR
-                                    else -> Med17InjectorsView.PORT_INJECTOR
+                                    1 -> Med17InjectorsView.PORT_INJECTOR
+                                    2 -> Med17InjectorsView.DEAD_TIME
+                                    else -> Med17InjectorsView.DIRECT_INJECTOR
                                 },
                                 onOpenSetup = { navState.openCarSection(CarSection.Setup) },
                             )

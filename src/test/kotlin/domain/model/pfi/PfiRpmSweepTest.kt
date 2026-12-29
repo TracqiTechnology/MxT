@@ -24,7 +24,8 @@ class PfiRpmSweepTest {
             loadPercent = 100.0,
             pfiShareCurve = curve,
             portKrkte = 0.05,
-            directKrkte = 0.04
+            directKrkte = 0.04,
+            pressureContext = InjectionPressureContext(mode = PressureCompensationMode.ALREADY_COMPENSATED),
         )
 
         assertEquals(3, rows.size, "Should have rows at 2000, 3000, 4000")
@@ -121,7 +122,8 @@ class PfiRpmSweepTest {
             pfiShareCurve = curve,
             portKrkte = 0.05,
             directKrkte = 0.04,
-            diMaxOnTimeMs = 6.0
+            diMaxOnTimeMs = 6.0,
+            pressureContext = InjectionPressureContext(mode = PressureCompensationMode.ALREADY_COMPENSATED),
         )
 
         // At 5% PFI, DI on-time = 200 * 0.95 * 0.04 = 7.6 ms → over 6.0 limit
@@ -146,7 +148,8 @@ class PfiRpmSweepTest {
             pfiShareCurve = curve,
             portKrkte = 0.05,
             directKrkte = 0.06,
-            diMaxOnTimeMs = 6.0
+            diMaxOnTimeMs = 6.0,
+            pressureContext = InjectionPressureContext(mode = PressureCompensationMode.ALREADY_COMPENSATED),
         )
 
         for (row in rows) {
@@ -244,7 +247,8 @@ class PfiRpmSweepTest {
             rpmBins = doubleArrayOf(3000.0),
             loadBins = doubleArrayOf(50.0, 100.0, 200.0),
             portKrkte = 0.05,
-            directKrkte = 0.04
+            directKrkte = 0.04,
+            pressureContext = InjectionPressureContext(mode = PressureCompensationMode.ALREADY_COMPENSATED),
         )
 
         // At load=50: totalFuel = 50 * 0.04 = 2.0 ms → requiredDi = min(4.0, 2.0) = 2.0 → pfiShare = 0%
