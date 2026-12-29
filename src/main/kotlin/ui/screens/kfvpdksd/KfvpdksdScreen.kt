@@ -41,6 +41,7 @@ import ui.components.LineChart
 import ui.components.MapPickerDialog
 import ui.components.MapTable
 import ui.components.OriginalAndCalculated
+import ui.components.SideBySideTables
 import ui.components.PageWithWriteBand
 import ui.components.SharedAxisConfirmationText
 import ui.components.WriteBand
@@ -507,38 +508,17 @@ fun KfvpdksdScreen(viewModel: KfvpdksdViewModel? = null) {
                         val rows = maxOf(original.zAxis.size, resampled?.zAxis?.size ?: 0, 6)
                         val tableHeight = mapPanelTableHeight(rows)
                         Plate(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp)) {
-                            Row(
+                            SideBySideTables(
+                                inputLabel = "${sibling.first.tableName} (Original)",
+                                inputMap = original,
+                                outputLabel = "${sibling.first.tableName} (Resampled)",
+                                outputMap = resampled,
                                 modifier = Modifier.fillMaxWidth().height(tableHeight),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                Column(Modifier.weight(1f)) {
-                                    Kicker("${sibling.first.tableName} (Original)", modifier = Modifier.padding(bottom = 6.dp))
-                                    MapTable(
-                                        map = original,
-                                        editable = false,
-                                        testTagPrefix = "kfvpdkse-original",
-                                        modifier = Modifier.fillMaxWidth().weight(1f),
-                                    )
-                                }
-                                Column(Modifier.weight(1f)) {
-                                    Kicker("${sibling.first.tableName} (Resampled)", modifier = Modifier.padding(bottom = 6.dp))
-                                    if (resampled != null) {
-                                        MapTable(
-                                            map = resampled,
-                                            editable = false,
-                                            testTagPrefix = "kfvpdkse-calculated",
-                                            ringed = { r, c -> cellDiffers(original, resampled, r, c) },
-                                            modifier = Modifier.fillMaxWidth().weight(1f),
-                                        )
-                                    } else {
-                                        Text(
-                                            text = "No data",
-                                            style = TqTheme.typography.bodySmall,
-                                            color = tq.text3,
-                                        )
-                                    }
-                                }
-                            }
+                                tag = "kfvpdkse",
+                                ringed = { r, c -> resampled != null && cellDiffers(original, resampled, r, c) },
+                                inputTag = "kfvpdkse-original",
+                                outputTag = "kfvpdkse-calculated",
+                            )
                         }
                     }
                 }
