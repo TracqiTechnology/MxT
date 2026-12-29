@@ -19,6 +19,7 @@ import support.RealWiringTestBase.Companion.ME7_PROFILE
 import support.TestCarFixture
 import ui.components.MapCellCommit
 import ui.screens.me7maps.Me7ProtectionViewModel
+import ui.screens.torquetiming.TorqueTimingPill
 import ui.screens.torquetiming.TorqueTimingViewModel
 import java.io.File
 import kotlin.test.assertContentEquals
@@ -160,6 +161,31 @@ class TorqueTimingStepProbeTest {
                 assertFalse(state.batchSummary.canWrite)
                 assertEquals(peak, state.kfmiopState.writableKfmiop?.zAxis?.get(peakRow)?.get(peakCol))
                 assertContentEquals(written, draft.readBytes())
+            }
+        }
+
+    @Test
+    fun `an rpm breakpoint typed between two stored steps shows the stored one after the write`(@TempDir tmp: File) =
+        withCar(tmp) { fixture, draft ->
+            withPage(fixture) { _, _, vm, _ ->
+                val speeds = iop.speedAxis(draft.readBytes())
+                val typed = speeds.values(draft.readBytes()).flatten().toTypedArray()
+                assertEquals(1520.0, typed[4])
+                typed[4] = 1533.3
+                vm.selectPill(TorqueTimingPill.KFMIOP)
+                vm.updateActiveRpmAxis(arrayOf(typed))
+
+                val before = fixture.calibration.state.value.readCommit
+                vm.requestWrite()
+                assertEquals(BinWriteOutcome.Success, vm.confirmWrite(), vm.uiState.value.batchSummary.refusal)
+                fixture.awaitCalibrationState { it.readCommit > before && !it.isRereadPending && !it.isReading }
+                val stored = speeds.values(draft.readBytes()).flatten().toTypedArray()
+                assertEquals(1533.25, stored[4], "the axis is stored in steps of 0.25 rpm")
+
+                val shown = vm.uiState.await { it.kfmiopState.normalizedKfmiop?.yAxis.contentEquals(stored) }.kfmiopState
+                assertContentEquals(stored, shown.editedYAxis[0], "KFMIOP")
+                assertContentEquals(stored, shown.kfmirl.rpmAxis[0], "KFMIRL")
+                assertFalse(vm.uiState.value.batchSummary.canWrite)
             }
         }
 

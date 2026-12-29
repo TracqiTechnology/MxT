@@ -599,8 +599,13 @@ class KfmiopViewModel(
         }
         rebuildState { prev ->
             if (outcome is BinWriteOutcome.Success) {
+                // The file rounds: from here on the typed rpm axis is the one it holds.
+                val storedRpm = writtenMapSnapshot?.takeUnless { isScalar }?.let { written ->
+                    prev.kfmiopPair?.first?.let { asStored(KfmiopAxisConvention.denormalize(written, prev.storedRpmOnX), it, prev.storedRpmOnX).yAxis }
+                }
                 prev.copy(
                     writeOutcome = outcome,
+                    editedYAxis = storedRpm?.let { arrayOf(it) } ?: prev.editedYAxis,
                     userActedOnKfmiop = false,
                     kfmiopEdits = prev.kfmiopEdits.takeIf { writtenMapSnapshot == null },
                     kfmirl = if (!isScalar && writtenKfmirl != null) prev.kfmirl.copy(edits = null) else prev.kfmirl,
