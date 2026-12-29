@@ -68,7 +68,7 @@ fun CarSectionContent(section: CarSection, car: Car, nav: NavigationState) {
                 onOpenPlotter = { logId -> nav.openCarSection(CarSection.Plotter(logId)) },
             )
         }
-        is CarSection.Plotter -> WithDraftBanner(nav) { LogPlotterScreen(car, section.initialLogId) }
+        is CarSection.Plotter -> WithDraftBanner(nav) { LogPlotterScreen(car, section.initialLogId, section.run) }
         is CarSection.Calibration -> WithDraftBanner(nav) {
             Column(modifier = Modifier.fillMaxSize()) {
                 CopyNotice(car)
@@ -83,7 +83,7 @@ fun CarSectionContent(section: CarSection, car: Car, nav: NavigationState) {
         CarSection.Simulate -> WithDraftBanner(nav) {
             if (isConfigured) {
                 AutoApplyProfile(navState = nav, onlyWhenRecorded = true)
-                SimulatorScreen()
+                SimulatorScreen(onOpenPlotter = { run -> nav.navigateToPlotter(run = run) })
             } else ConfigurationRequiredPlaceholder()
         }
         CarSection.Tools -> WithDraftBanner(nav) { ToolsContent(navState = nav) }

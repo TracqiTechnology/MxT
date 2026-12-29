@@ -66,12 +66,13 @@ import kotlin.math.abs
 fun LogPlotterScreen(
     car: Car,
     initialLogId: String? = null,
+    run: PlotterRun? = null,
 ) {
     val tq = TqTheme.colors
     val fileChooser = LocalFileChooser.current
     val projectRepo = rememberAppProjectRepository()
     val vm = rememberLogPlotterViewModel()
-    vm.bindCar(car, initialLogId)
+    vm.bindCar(car, initialLogId, run)
     val state by vm.uiState.collectAsState()
     var importingBin by remember(car.id) { mutableStateOf<File?>(null) }
     var importError by remember(car.id) { mutableStateOf<String?>(null) }
@@ -236,6 +237,7 @@ fun LogPlotterScreen(
             logsByRevision = state.logsByRevision,
             revisionCreatedAt = state.revisionCreatedAt,
             externalLogs = state.externalLogs,
+            runTables = state.runTables,
             selectedLogIds = state.selectedLogIds,
             loadedLogIds = tablesById.keys,
             isLoadingLogs = state.isLoadingLogs,

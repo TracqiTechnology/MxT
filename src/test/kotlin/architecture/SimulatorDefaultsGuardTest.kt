@@ -40,7 +40,7 @@ class SimulatorDefaultsGuardTest {
             ),
             "simulator I-term limit" to linesOf(
                 "core/src/main/kotlin/domain/model/simulator/plant/ClosedLoopEngineSimulator.kt",
-                from = "// The I-term may go", to = "// ── Link 4"
+                from = "// The I-term may go", to = "// ── Metrics & Takeaways"
             )
         )
     }

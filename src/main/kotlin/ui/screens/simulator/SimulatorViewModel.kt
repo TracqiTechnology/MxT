@@ -15,6 +15,11 @@ import domain.model.simulator.checks.ConditionChecksGateway
 import domain.model.simulator.plant.DraftPrediction
 import domain.model.simulator.plant.BinComparisonResult
 import domain.model.simulator.plant.HeldOutAccuracy
+import domain.model.simulator.plant.PullSimulationResult
+import domain.model.logplotter.LogTable
+import domain.model.simulator.replay.ReplayReport
+import domain.model.logplotter.PlotterRun
+import java.util.UUID
 import domain.port.CalibrationState
 import domain.port.ProjectWorkspaceState
 import domain.port.SimulationBinChoice
@@ -97,6 +102,8 @@ data class SimulatorUiState(
     val prediction: DraftPrediction? = null,
     val absoluteBoost: Boolean = false,
     val accuracy: AccuracyCheck = AccuracyCheck.NotPossible,
+    /** Each half of the simulator scored on its own, from the same check as [accuracy]; null until it has run. */
+    val replay: ReplayReport? = null,
     val checks: ChecksState = ChecksState.NotRun,
     val openedCheck: CheckId? = null
 ) {
@@ -550,6 +557,7 @@ class SimulatorViewModel(
                             } else {
                                 _uiState.value.ds1MapSwitchLabel
                             }
+                            completed = request to result
                             _uiState.update {
                                 it.copy(
                                     comparison = result,
@@ -560,6 +568,7 @@ class SimulatorViewModel(
                                         )
                                     } else null,
                                     accuracy = if (checkable) AccuracyCheck.Running else AccuracyCheck.NotPossible,
+                                    replay = null,
                                     selectedGear = syncedGear,
                                     ds1MapSwitchLabel = syncedDs1,
                                     isRunning = false,
@@ -571,9 +580,9 @@ class SimulatorViewModel(
                     }
                     if (!checkable) return@launch
                     delay(CHECK_AFTER_MS)
-                    val accuracy = withContext(session.dispatchers.io) { checkAccuracy(request, camAngleColumn) }
+                    val (accuracy, replay) = withContext(session.dispatchers.io) { checkAccuracy(request, camAngleColumn) }
                     synchronized(stateLock) {
-                        if (runId == runSequence) _uiState.update { it.copy(accuracy = accuracy) }
+                        if (runId == runSequence) _uiState.update { it.copy(accuracy = accuracy, replay = replay) }
                     }
                 } catch (e: CancellationException) {
                     throw e
@@ -584,6 +593,7 @@ class SimulatorViewModel(
                                 it.copy(
                                     errorMessage = e.message ?: e::class.simpleName ?: "Simulation failed",
                                     accuracy = AccuracyCheck.NotPossible,
+                                    replay = null,
                                     isRunning = false
                                 )
                             }
@@ -592,6 +602,27 @@ class SimulatorViewModel(
                 }
             }
         }
+    }
+
+    /** What [SimulatorUiState.comparison] was run from, for the Plotter's labels. */
+    private var completed: Pair<SimulationRunRequest, BinComparisonResult>? = null
+
+    /** The pair on screen as the Plotter shows a run; null while there is none or the next is being worked out. */
+    fun plotterRun(): PlotterRun? {
+        val (request, result) = synchronized(stateLock) { completed?.takeIf { it.second === _uiState.value.comparison && !_uiState.value.isRunning } }
+            ?: return null
+        val ws = session.workspace.state.value
+        val carId = ws.openCarId ?: return null
+        fun side(id: String, choice: SimulationBinChoice?, side: String, pull: PullSimulationResult): LogTable {
+            val revision = choice?.id?.removePrefix("rev-")?.toIntOrNull()
+            val name = revision?.let(::revLabel) ?: choice?.label ?: "BIN"
+            return PlotterRun.table(id, "$name · simulated $side", revision, request.platform, pull, ws.logHeaders)
+        }
+        return PlotterRun(
+            carId, UUID.randomUUID().toString(),
+            base = side(PlotterRun.BASE_ID, request.baseChoice, "base", result.baseResult),
+            candidate = side(PlotterRun.CANDIDATE_ID, request.candidateChoice, "candidate", result.candidateResult)
+        )
     }
 
     /** Called under stateLock after the comparison is ready. Condition changes leave this job alone. */
@@ -621,15 +652,13 @@ class SimulatorViewModel(
     }
 
     /** The comparison stands without the check, so one that fails says so in its place. */
-    private fun checkAccuracy(request: SimulationRunRequest, camAngleColumn: String): AccuracyCheck = try {
-        val gateway = session.simulator
-        val accuracy = if (gateway is ConfiguredColumnsGateway) gateway.heldOutAccuracy(request, camAngleColumn)
-        else gateway.heldOutAccuracy(request)
-        accuracy?.let(AccuracyCheck::Done) ?: AccuracyCheck.NotPossible
+    private fun checkAccuracy(request: SimulationRunRequest, camAngleColumn: String): Pair<AccuracyCheck, ReplayReport?> = try {
+        val report = session.simulator.replayReport(request, camAngleColumn)
+        (report.closedLoop?.let(AccuracyCheck::Done) ?: AccuracyCheck.NotPossible) to report
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        AccuracyCheck.Failed(e.message ?: e::class.simpleName ?: "failed")
+        AccuracyCheck.Failed(e.message ?: e::class.simpleName ?: "failed") to null
     }
 
     private fun buildBinChoices(

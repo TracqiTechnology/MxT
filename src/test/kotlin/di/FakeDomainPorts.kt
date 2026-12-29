@@ -60,6 +60,7 @@ import domain.model.simulator.plant.ClosedLoopEngineSimulator
 import domain.model.simulator.plant.EcuCalibrationSnapshot
 import domain.model.simulator.plant.EnginePlantCalibrator
 import domain.model.simulator.plant.HeldOutAccuracy
+import domain.model.simulator.replay.ReplayReport
 import data.adapter.DefaultA2lToolsGateway
 import data.adapter.DefaultCalibrationExportGateway
 import data.adapter.DefaultRamSnifferGateway
@@ -1005,6 +1006,12 @@ class FakeSimulationGateway(
     }
 
     override fun heldOutAccuracy(request: SimulationRunRequest): HeldOutAccuracy? = accuracy(request)
+
+    /** The two replay halves a check finds; none unless a test sets them. */
+    var replayErrors: Pair<Map<String, Double>, Map<String, Double>> = emptyMap<String, Double>() to emptyMap()
+
+    override fun replayReport(request: SimulationRunRequest, camAngleColumn: String) =
+        ReplayReport(heldOutAccuracy(request), ecu = replayErrors.first, engine = replayErrors.second)
 
     companion object {
         fun defaultComparison(request: SimulationRunRequest): BinComparisonResult {

@@ -396,7 +396,7 @@ internal fun MultiPullComparisonPlate(
                 ) {
                     Box(Modifier.size(9.dp).background(col))
                     Text(
-                        text = "${p.revision?.let { "${revLabel(it)} · " } ?: ""}Pull ${p.pullNumber} · ${ordinalGear(p.gear)}",
+                        text = "${p.runSide ?: ((p.revision?.let { "${revLabel(it)} · " } ?: "") + "Pull ${p.pullNumber}")} · ${ordinalGear(p.gear)}",
                         fontSize = 12.sp,
                         fontFamily = TqFonts.Mono,
                         fontWeight = FontWeight.SemiBold,

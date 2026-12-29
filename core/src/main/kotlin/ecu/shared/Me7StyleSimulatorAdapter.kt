@@ -60,36 +60,50 @@ open class Me7StyleSimulatorAdapter(
         referenceBase: EcuCalibrationSnapshot,
         plant: EnginePlantModel,
         conditions: SimulationConditions
-    ): EcuSimulatorAdapter.TargetLoadResult {
+    ): EcuSimulatorAdapter.TargetLoadResult = loadCeiling(
+        rpm, iatC, calibration, referenceBase, plant.airflow.knockFallbackAt(rpm), conditions.targetLoadOverridePct,
+        if (plant.airflow.hasLoggedWotRlsol) plant.airflow.baselineWotLoadAt(rpm) else null
+    )
+
+    private fun candidateLoadTarget(rpm: Double, iatC: Double, calibration: EcuCalibrationSnapshot, fallback: Boolean): Double? {
         // Under the knock fallback LDRXNZK and KFTARXZK stand in for LDRXN and KFTARX (me7-raw.txt:141860-141892).
-        val fallback = plant.airflow.knockFallbackAt(rpm)
         val rawCandLdrxn = (if (fallback) calibration.ldrxnzkAt(rpm) else null) ?: calibration.ldrxnAt(rpm)
-        val candLdrxn = if (rawCandLdrxn != null && applyKftarx) {
+        return if (rawCandLdrxn != null && applyKftarx) {
             val kftarxScale = (if (fallback) calibration.kftarxzkAt(rpm, iatC) else null)
                 ?: calibration.kftarxAt(rpm, iatC) ?: SimulatorDefaults.KFTARX
             rawCandLdrxn * kftarxScale
         } else rawCandLdrxn
+    }
 
+    private fun loadCeiling(
+        rpm: Double,
+        iatC: Double,
+        calibration: EcuCalibrationSnapshot,
+        referenceBase: EcuCalibrationSnapshot,
+        fallback: Boolean,
+        overridePct: Double?,
+        loggedBaselineLoad: Double?
+    ): EcuSimulatorAdapter.TargetLoadResult {
+        val candLdrxn = candidateLoadTarget(rpm, iatC, calibration, fallback)
         val baseIrlMax = referenceBase.kfmirlMaxLoadAt(rpm)
         val candIrlMax = calibration.kfmirlMaxLoadAt(rpm)
 
         var torqueCapped = false
         val uncappedTarget = when {
-            conditions.targetLoadOverridePct != null -> conditions.targetLoadOverridePct
+            overridePct != null -> overridePct
             candLdrxn != null -> candLdrxn
-            plant.airflow.hasLoggedWotRlsol -> {
-                val baseWot = plant.airflow.baselineWotLoadAt(rpm)
+            loggedBaselineLoad != null -> {
                 val irlScale = if (baseIrlMax != null && candIrlMax != null && baseIrlMax > 20.0) {
                     (candIrlMax / baseIrlMax).coerceIn(0.6, 1.8)
                 } else 1.0
-                baseWot * irlScale
+                loggedBaselineLoad * irlScale
             }
             candIrlMax != null -> candIrlMax
             else -> SimulatorDefaults.TARGET_LOAD_PCT
         }.coerceIn(40.0, 480.0)
 
         val enforceMe7TorqueCap = candLdrxn != null ||
-            conditions.targetLoadOverridePct != null ||
+            overridePct != null ||
             (baseIrlMax != null && candIrlMax != null && candIrlMax < baseIrlMax * 0.98)
 
         var rlsol = uncappedTarget
@@ -129,7 +143,26 @@ open class Me7StyleSimulatorAdapter(
         conditions: SimulationConditions
     ): EcuSimulatorAdapter.TargetPressureResult {
         val veScale = interpolateGrid(plant.airflow.rpmGrid, plant.airflow.veScaleByRpm, rpm).coerceIn(0.50, 1.85)
-        val camDeg = plant.airflow.camAngleAt(rpm)
+        return pressures(
+            rpm, rlsol, pvdksIn, baroMbar, iatC, cltC, calibration, me7Cal, plant.airflow.camAngleAt(rpm), veScale,
+            conditions.targetLoadOverridePct == null
+        )
+    }
+
+    private fun pressures(
+        rpm: Double,
+        rlsol: Double,
+        pvdksIn: Double,
+        baroMbar: Double,
+        iatC: Double,
+        cltC: Double,
+        calibration: EcuCalibrationSnapshot,
+        me7Cal: Me7Simulator.CalibrationSet,
+        camDeg: Double?,
+        /** What stands in for KFURL where the BIN has none. */
+        veScale: Double,
+        applyCeiling: Boolean
+    ): EcuSimulatorAdapter.TargetPressureResult {
         val ecuKfurl = if (calibration.kfurl != null) {
             me7Cal.kfurlAt(rpm, camDeg)
         } else {
@@ -150,7 +183,7 @@ open class Me7StyleSimulatorAdapter(
         // (logs: pssol_w / plsol_w 1.000, 10th to 90th percentile 1.000 to 1.003).
         var plsol = rawPssol
 
-        if (conditions.targetLoadOverridePct == null) {
+        if (applyCeiling) {
             var pressureCeiling = 5500.0
             calibration.kfldhbnAt(rpm, iatC)?.let { pr -> pressureCeiling = min(pressureCeiling, baroMbar * pr) }
             if (plsol > pressureCeiling) {
@@ -158,6 +191,21 @@ open class Me7StyleSimulatorAdapter(
             }
         }
         return EcuSimulatorAdapter.TargetPressureResult(plsol = plsol, pssol = plsol, ecuKfurl = ecuKfurl)
+    }
+
+    override fun setpointsFromSensors(
+        inputs: EcuSimulatorAdapter.SensorInputs,
+        calibration: EcuCalibrationSnapshot,
+        referenceBase: EcuCalibrationSnapshot,
+        me7Cal: Me7Simulator.CalibrationSet
+    ): EcuSimulatorAdapter.Setpoints? {
+        if (candidateLoadTarget(inputs.rpm, inputs.iatC, calibration, inputs.knockFallback) == null) return null
+        val load = loadCeiling(inputs.rpm, inputs.iatC, calibration, referenceBase, inputs.knockFallback, null, null).rlsol
+        val pressure = pressures(
+            inputs.rpm, load, inputs.pressureMbar, inputs.baroMbar, inputs.iatC, inputs.coolantC, calibration, me7Cal,
+            inputs.camAngleDeg, 1.0, true
+        )
+        return EcuSimulatorAdapter.Setpoints(load, pressure.pssol, pressure.plsol)
     }
 
     override fun computeEcuMeasuredLoad(
