@@ -1194,7 +1194,7 @@ ME7 has two of these maps. `KFVPDKSE` is the steady map, the one used in ordinar
 * **KFVPDKSE** from the boost held at each RPM at full throttle: the mean of the highest 5 % of `pvdks_w / pus_w` above 80 ° plate.
 * **KFVPDKSD** from the boost that is there within a window after it is asked for, 0.5 s as opened. A **tip-in** starts where `pssol_w` passes `pvdks_w` from below; the ratio is read one window later, at full or part throttle. A row needs two tip-ins (their median is used), a row without them between two measured rows is filled by RPM, and one below or above the measured rows takes the steady value. It never lets go later than the steady map.
 
-A tip-in is not counted if the log ends or has a gap of 1 s or more inside the window, if the request falls below its starting value (a lift), or if it never rises 100 hPa above the boost (cruise). Tip-ins never run from one log into the next.
+A tip-in is not counted if the log ends or has a gap of 1 s or more inside the window, if the request falls below its starting value (a lift), or if it never rises 100 hPa above the boost (cruise). With **Base-spring only** ticked, one that reads a row above 5 % duty is not counted either. Tip-ins never run from one log into the next.
 
 At the lowest RPM row neither calculated map reaches `PSPVDKUG` (the start functions are disturbed otherwise). `CWLDRPLS` can switch the dynamic map off: MxT says so beside `KFVPDKSD` when it is not 0.
 
