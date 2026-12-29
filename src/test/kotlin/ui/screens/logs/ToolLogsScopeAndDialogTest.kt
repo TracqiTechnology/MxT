@@ -1356,4 +1356,54 @@ class ToolLogsScopeAndDialogTest {
         assertEquals("No rl_w →", formatContribution(LogTool.KFZW, log, null, listOf("rl_w"), others = 0))
         assertEquals("No knock channels →", formatContribution(LogTool.KFZW, log, null, listOf("dwkrz"), others = 0))
     }
+
+    @Test
+    fun `ToolLogsBar controls stay stationary when late facts, pending text, and warnings change`() {
+        val car = twoRevisionCar("stationary-bar")
+        val log1 = me7Log(car.id, 2, "pull_1.csv", hasTans = true)
+        val log2 = me7Log(car.id, 1, "pull_2.csv", hasTans = false)
+        val lib = FakeCarLogLibraryRepository().apply {
+            putLogs(car.id, 1, listOf(log2))
+            putLogs(car.id, 2, listOf(log1))
+            snapshotProvider = { CarLogAnalysisSnapshot(ready = false) }
+        }
+        val koinApp = koinApplication {
+            modules(fakeMxTModule(dispatchers = DefaultDispatcherProvider, logLibrary = lib))
+        }
+        try {
+            var logsState by mutableStateOf(resolveToolLogs(car, LogTool.LDRPID, lib))
+            var factsState by mutableStateOf<String?>(null)
+            runDesktopComposeUiTest(width = 1100, height = 800) {
+                setContent {
+                    CompositionLocalProvider(LocalMxTKoin provides koinApp.koin) {
+                        MxTTheme(darkTheme = true) {
+                            Box(Modifier.fillMaxSize().padding(16.dp)) {
+                                ToolLogsBar(logsState, facts = factsState)
+                            }
+                        }
+                    }
+                }
+                waitForIdle()
+                val changeBefore = onNodeWithTag("tool-logs-change").fetchSemanticsNode().boundsInWindow
+                val importBefore = onNodeWithTag("tool-logs-import").fetchSemanticsNode().boundsInWindow
+                val reloadBefore = onNodeWithTag("tool-logs-reload").fetchSemanticsNode().boundsInWindow
+
+                // Background analysis completes: facts appear, pending clears, left-out badges arrive.
+                lib.snapshotProvider = { CarLogAnalysisSnapshot(ready = true, boostDiffersRevisions = setOf(1)) }
+                logsState = resolveToolLogs(car, LogTool.LDRPID, lib)
+                factsState = "8,000 WOT rows · 34°–40° · 2.45 bar"
+                waitForIdle()
+
+                val changeAfter = onNodeWithTag("tool-logs-change").fetchSemanticsNode().boundsInWindow
+                val importAfter = onNodeWithTag("tool-logs-import").fetchSemanticsNode().boundsInWindow
+                val reloadAfter = onNodeWithTag("tool-logs-reload").fetchSemanticsNode().boundsInWindow
+
+                assertEquals(changeBefore, changeAfter, "Change logs link must not move when load ends")
+                assertEquals(importBefore, importAfter, "Import logs link must not move when load ends")
+                assertEquals(reloadBefore, reloadAfter, "Reload link must not move when load ends")
+            }
+        } finally {
+            koinApp.close()
+        }
+    }
 }
