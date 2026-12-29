@@ -431,7 +431,7 @@ class KfmiopViewModel(
             }
             return
         }
-        clearWrittenTorqueMaps()
+        writtenCalculatedMap = null
         value.parseDecimalOrNull()?.takeIf { it > 0.0 }?.let { parsed ->
             val current = session.settings.loadKfmiopSettings()
             session.settings.saveKfmiopSettings(current.copy(maxMapPressure = parsed))
@@ -440,7 +440,7 @@ class KfmiopViewModel(
     }
 
     fun updateDesiredMaxBoostPressure(value: String) {
-        clearWrittenTorqueMaps()
+        writtenCalculatedMap = null
         value.parseDecimalOrNull()?.takeIf { it > 0.0 }?.let { parsed ->
             val current = session.settings.loadKfmiopSettings()
             session.settings.saveKfmiopSettings(current.copy(maxBoostPressure = parsed))
@@ -922,7 +922,8 @@ class KfmiopViewModel(
                 maxLoad = currentScalarValue.takeIf { isScalar },
                 typedMaxLoad = editedScalarValue,
                 kfmirl = kfmirlPair,
-                written = writtenKfmirl,
+                // A target typed back to the file's torque surface keeps its previously written inverse.
+                written = writtenKfmirl.takeIf { isScalar || writtenLayout != null || stored == normalizedKfmiop },
                 storedRpmOnX = kfmirlStoredRpmOnX,
                 torqueMaximum = kfmirlTorqueMaximum,
                 guessed = listOfNotNull(
