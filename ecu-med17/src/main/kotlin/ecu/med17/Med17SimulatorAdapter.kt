@@ -43,9 +43,12 @@ object Med17SimulatorAdapter : EcuSimulatorAdapter, SimulatedEcu {
             KFZW, KFZW2, KFZWOP, KFZWOP2, TORQUE_INTERVENTIONS, LATE_LIMIT, EGR_LAMBDA_TIMING, BANK2_OFFSET, CONTINUOUS_CAM
         )
 
-    /** The quasi-stationary gains stay coupled to the dynamic ones, and ignition is one KFZW lookup. */
+    /**
+     * The quasi-stationary gains stay coupled to the dynamic ones, ignition is one KFZW lookup, and what KFLDIOPU holds
+     * depends on the codeword CWLDIMX (MED17.1.62 FR, LDRPID), so it is not added to the I-term limit.
+     */
     override fun unread(): Set<SimulatorInput> =
-        setOf(SimulatorInput.LDRQ0S, SimulatorInput.LDRQ1ST, SimulatorInput.KFZW2, SimulatorInput.KFZWOP2)
+        setOf(SimulatorInput.LDRQ0S, SimulatorInput.LDRQ1ST, SimulatorInput.KFZW2, SimulatorInput.KFZWOP2, SimulatorInput.KFLDIOPU)
 
     override fun nameOf(input: SimulatorInput): String = when (input) {
         SimulatorInput.KFMIRL -> "KFLMIRL"
