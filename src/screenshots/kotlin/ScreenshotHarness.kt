@@ -1014,7 +1014,7 @@ private fun captureSimulatorDocumentation(layoutEvidence: Boolean = false) {
         }
         harnessController.markRevisionOnTheCar(0)
         useLogs(logs.take(2))
-        val revision = projectStore.importRevision(car.id, stock, "Stock road test", flashedOn = null, onTheCar = true)
+        val revision = projectStore.importRevision(car.id, stock, "551M comparison base", flashedOn = null, onTheCar = true)
         harnessController.openRevision(revision.number)
         awaitWorkflowBin(projectStore.revisionBin(car.id, revision.number))
         useLogs(logs.drop(2))

@@ -1102,7 +1102,7 @@ Each map comes from its step page's own calculation, described in that page's se
    The candidate trace carries a band for each signal the past-revision check measured. **Beyond the logs** shades
    the engine speeds where a model used inputs outside its recorded coverage.
 
-   The public 551M example on an Apple M3 Ultra Mac Studio took 5.57 s for the 60 cases once fitted and 5.69 s
+   The public 551M example on an Apple M3 Ultra Mac Studio took 5.39 s for the 60 cases once fitted and 5.49 s
    including fit, each the median of five runs.
 
    <img src="/documentation/images/workflow/me7-simulate.png" alt="ME7 Simulate showing 60 conditions with the I-term case open and measured error bands below">

@@ -546,8 +546,8 @@ Get WOT pulls across the full RPM range. DS1 logs need no log header setup: MxT 
 
    The DS1 fuel and slot pickers appear when the chosen files have active switch calibration. The simulated target
    lambda follows the selected fuel and slot. A stock definition opens Simulate without these pickers. The example
-   DS1 sweep on an Apple M3 Ultra Mac Studio took 0.156 s for 72 cases and 0.160 s with fit. The ME7 guide shows the
-   [checks and chart layout](me7-calibration-guide.md).
+   DS1 sweep on an Apple M3 Ultra Mac Studio took 0.128 s for 72 cases and 0.136 s with fit, each the median of five
+   runs. See the [checks and chart layout in the ME7 guide](me7-calibration-guide.md).
 
    The run takes from the car's logs:
 
