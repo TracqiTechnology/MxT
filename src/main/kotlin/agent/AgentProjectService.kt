@@ -669,8 +669,6 @@ internal object AgentProjectService {
         engine.joinedDefinitions = if (binary != CalibrationPlatform.MED17_DS1) emptySet()
             else parsed.drop(defs.distinct().size).mapTo(HashSet()) { it.first }
         readAxisFamilies(engine, bytes)
-        engine.cachedPlant = null
-        engine.cachedPlantKey = null
         return platforms
     }
 
@@ -736,8 +734,6 @@ internal object AgentProjectService {
                 engine.hack5120 = CalibrationPlatformService.effectiveHack5120(engine.binaryPlatform, car = hack5120 ?: before)
             }
             readAxisFamilies(engine, bytes)
-            engine.cachedPlant = null
-            engine.cachedPlantKey = null
         }
         followHack5120(engine, before)
     }

@@ -42,10 +42,10 @@ class SimulatorCamHeaderPrecedenceTest {
         )
 
         val gateway = PlantSimulationGateway()
-        val withDefault = gateway.runComparison(request, "wnwsrm_w")
+        val withDefault = gateway.runComparison(request.copy(camAngleColumn = "wnwsrm_w"))
         assertEquals(0.0, assertNotNull(withDefault.plant.airflow.camAngleAt(4000.0)), 1e-9)
 
-        val withOverride = gateway.runComparison(request, "wnwi_w")
+        val withOverride = gateway.runComparison(request.copy(camAngleColumn = "wnwi_w"))
         assertEquals(22.0, assertNotNull(withOverride.plant.airflow.camAngleAt(4000.0)), 1e-9)
         // At 22 deg cam row KFURL is 0.120 (+20% VE), lowering required pssol vs 0.100 row on the same load target.
         val pssolDefault = withDefault.candidateResult.steps.first { it.rpm >= 4000.0 }.pssolMbar

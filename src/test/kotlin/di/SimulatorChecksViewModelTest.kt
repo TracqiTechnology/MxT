@@ -62,7 +62,7 @@ class SimulatorChecksViewModelTest {
             override fun runComparison(request: SimulationRunRequest) = FakeSimulationGateway.defaultComparison(request)
             override fun heldOutAccuracy(request: SimulationRunRequest) = null
             override fun runChecks(
-                request: SimulationRunRequest, camAngleColumn: String, gears: List<Int>, isActive: () -> Boolean
+                request: SimulationRunRequest, gears: List<Int>, isActive: () -> Boolean
             ): ConditionChecks {
                 val sweep = Sweep(request, isActive)
                 cases.put(sweep)

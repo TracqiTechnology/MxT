@@ -114,10 +114,25 @@ Copy [`documentation/skills/mxt-ecu-tuner/SKILL.md`](skills/mxt-ecu-tuner/SKILL.
 | `mxt_calibrate_me7` | Run ME7 calibrators: `krkte`, `mlhfm` (closed-loop, and open-loop with the Zeitronix log of the same drive: other pairs are refused; + polynomial fit), `plsol`, `kfmiop`, `kfmirl`, `kfzw`, `kfzwop`, `kfvpdksd`, `wdkugdn`, `ldrpid`, `map_5120`, `fkkvs`, `torque_monitor` (after `kfmiop` is written: `KFMI_UM`, `KFMIZUFIL`, `KFMIZUOF`), `intake_temp` (load and boost in cold air from the loaded logs; optional `peak_load_pct`), `protection`. Supports `dry_run` and `apply_to_draft`. |
 | `mxt_calibrate_med17` | Run MED17 calibrators: `fuel_trim` (closed-loop + WOT wideband + bulk RKW apply), `dual_injection` (PFI/GDI scaling, rail droop check, reverse PFI split → `PFI_SPLIT_WARM`), `kfmiop`, `kfmirl`, `kfzw`, `kfzwop`, `plsol`. Supports `dry_run` and `apply_to_draft`. |
 | `mxt_optimize` | Run the 6-phase boost & load optimizer (`WOT detection → pressure error → KFLDRL → KFLDIMX → KFPBRK/KFURL/KFPRG → mechanical limits & chain diagnosis`). Supports `dry_run` and `apply_to_draft`. `KFLDRL` and `KFLDIMX` are the Boost Control page's proposal for `boost_control_mode`: `BOSCH` (also `BOSCH_LINEARIZED_PID`, `KFLDIMX`) or `FEED_FORWARD` (also `FEED_FORWARD_PRECONTROL`, `KFLDRL`). The mode is the argument when given, else the open car's saved choice, else Bosch PID; it is never picked from the maps. `AUTO` or an empty value counts as not given; any other unknown value is refused before anything is analysed or written. The result reports `boost_control_mode` and `boost_control_mode_source` (`argument`, `saved_choice` or `default`). `kfldimx_from_steady_duty` (CLI `optimize --kfldimx-from-steady-duty`) is the tick on Boost Control: KFLDIMX is the duty the logs held on request and KFLDRL stays the file's. It is off by default and does nothing under feed-forward. `invert_through_kfldrl` (CLI `optimize --invert-through-kfldrl`) is the tick "Invert through KFLDRL" on Boost Control: the file's KFLDRL is taken as the linearization and KFLDIMX alone is worked out upstream of it. It is off by default and does nothing under feed-forward. Without either, logs from which no rpm row can be linearized propose neither map, and a warning says so. |
-| `mxt_simulate` | Run the **50 Hz closed-loop plant simulator** (`mode="plant"`, comparing Base vs Draft BIN calibrated to the loaded pull logs, with lambda from a Zeitronix log loaded with `afr_path` or `--afr` when it is of the same drive), the **4-link static chain** (`mode="static"`), or the **PID boost transient simulator** (`mode="pid"`). |
+| `mxt_simulate` | Run the **50 Hz closed-loop plant simulator** (`mode="plant"`), the **4-link static chain** (`mode="static"`), or the **PID boost transient simulator** (`mode="pid"`). See [`mxt_simulate`](#mxt_simulate). |
 | `mxt_write_map` | Write explicit `z_values`, `x_axis`, `y_axis`, or individual cell `edits` to the open draft BIN (or stage a calculated preview). Enforces draft-only safety, shared-axis sibling resampling, automatic ME7 checksum updates, and `BinWriter` round-trip verification. |
 | `mxt_checksum` | Verify or fix Bosch ME7.1/ME7.5 flash checksums natively (`verify` or `fix`: calibration CRC32s, Main ROM word-sum + complement, and all 16 KB Multipoint blocks). Refuses in-place overwrite of immutable `revisions/` BINs; fail-closed on RSA-signed images. |
 | `mxt_export` | Export any loaded or calculated map to CSV, export a dyno CSV, or generate an XDF patch. |
+
+### `mxt_simulate`
+
+`mode="plant"` answers as the Simulate page does, from the same run of the simulator:
+
+- **Car:** its applied profile (bundled or your own) gives displacement, cylinders and map names; its saved map assignments, boost control choice and Setup → Log Headers intake cam angle column apply.
+- **BINs:** `candidate_bin` defaults to the open draft, else the open BIN. `base_bin` defaults to the draft's parent, else the revision on the car, else the oldest revision. Without a car it is the loaded BIN.
+- **Logs:** an open car gives the logs the page picks on its own, including what it learns from the car's other revisions. ECU logs you load with `mxt_logs` replace them; after `open_car` with `load_logs=false` none are read until you load some. A Zeitronix log loaded with `afr_path` or `--afr` is read beside them and gives lambda when it is of the same drive.
+- **DS1 slot:** without `map_switch` the slot the logs ran in is used, and `Gasoline 0` where they give none. `map_switch` overrides the logs.
+
+Beside the figures of `base`, `candidate` and `delta`, the answer has:
+
+- `map_changes`: every map the two BINs differ in, also those the simulator does not read, with `changed_cells`, `total_cells`, `axis_changed`, `max_signed_delta` and `mean_signed_delta`. `changed_maps_count` is its length.
+- `coverage.base` and `coverage.candidate`: the maps read from the BIN (`from_bin`), those a default stands in for (`defaulted`, with `default_value`) and those left out (`not_modelled`), each with the `figures` that rest on it.
+- `defaulted_figures`: the figures that rest on at least one default in either BIN (e.g. `LAMBDA`, `BOOST`).
 
 ### 4 Live Resources
 

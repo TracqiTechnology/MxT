@@ -40,7 +40,6 @@ interface ConditionChecksGateway : SimulationGateway {
     /** Null if cancelled or if neither a pull nor a static check is available. */
     fun runChecks(
         request: SimulationRunRequest,
-        camAngleColumn: String,
         gears: List<Int>,
         isActive: () -> Boolean
     ): ConditionChecks?

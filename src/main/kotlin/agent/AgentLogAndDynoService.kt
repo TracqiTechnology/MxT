@@ -185,8 +185,6 @@ internal object AgentLogAndDynoService {
         }
         engine.cachedMe7LogMap = null
         engine.cachedMed17LogMap = null
-        engine.cachedPlant = null
-        engine.cachedPlantKey = null
     }
 
     fun analyzeMechanicalAndRailLimits(engine: MxTAgentEngine): JsonObject {

@@ -8,7 +8,6 @@ import data.project.Car
 import data.project.MapAssignment
 import data.project.revLabel
 import data.parser.csv.WithheldCsvMap
-import domain.model.simulator.ConfiguredColumnsGateway
 import domain.model.simulator.checks.CheckId
 import domain.model.simulator.checks.ConditionChecks
 import domain.model.simulator.checks.ConditionChecksGateway
@@ -25,6 +24,7 @@ import domain.port.ProjectWorkspaceState
 import domain.port.SimulationBinChoice
 import domain.port.SimulationLogRef
 import domain.port.SimulationRunRequest
+import domain.port.defaultSimulationLogs
 import domain.session.CarSession
 import ecu.registry.EcuModules
 import kotlinx.coroutines.CancellationException
@@ -484,7 +484,8 @@ class SimulatorViewModel(
                     selectedMaps = selectedMaps,
                     revisionBins = ws.revisions.filter { it.hasOpenDefinition }
                         .mapNotNull { rev -> binChoices.firstOrNull { it.id == "rev-${rev.number}" }?.let { rev.number to it } }.toMap(),
-                    feedForward = feedForward
+                    feedForward = feedForward,
+                    camAngleColumn = camAngleColumn
                 )
                 val nextChecksKey = ChecksKey(
                     runKey.copy(baroText = "", iatText = "", selectedGear = 0),
@@ -545,9 +546,7 @@ class SimulatorViewModel(
             simulationJob = viewModelScope.launch {
                 try {
                     val result = withContext(session.dispatchers.io) {
-                        val gateway = session.simulator
-                        (gateway as? ConfiguredColumnsGateway)?.runComparison(request, camAngleColumn)
-                            ?: gateway.runComparison(request)
+                        session.simulator.runComparison(request)
                     }.withReasons(session.calibration.state.value.withheldDefinitions)
                     synchronized(stateLock) {
                         if (runId == runSequence) {
@@ -580,7 +579,7 @@ class SimulatorViewModel(
                     }
                     if (!checkable) return@launch
                     delay(CHECK_AFTER_MS)
-                    val (accuracy, replay) = withContext(session.dispatchers.io) { checkAccuracy(request, camAngleColumn) }
+                    val (accuracy, replay) = withContext(session.dispatchers.io) { checkAccuracy(request) }
                     synchronized(stateLock) {
                         if (runId == runSequence) _uiState.update { it.copy(accuracy = accuracy, replay = replay) }
                     }
@@ -632,7 +631,7 @@ class SimulatorViewModel(
         _uiState.update { it.copy(checks = ChecksState.Running) }
         checksJob = viewModelScope.launch(session.dispatchers.default) {
             val state = try {
-                gateway.runChecks(key.request, key.run.camAngleColumn, key.gears) { isActive }
+                gateway.runChecks(key.request, key.gears) { isActive }
                     ?.let(ChecksState::Done) ?: ChecksState.NotRun
             } catch (e: CancellationException) {
                 throw e
@@ -652,8 +651,8 @@ class SimulatorViewModel(
     }
 
     /** The comparison stands without the check, so one that fails says so in its place. */
-    private fun checkAccuracy(request: SimulationRunRequest, camAngleColumn: String): Pair<AccuracyCheck, ReplayReport?> = try {
-        val report = session.simulator.replayReport(request, camAngleColumn)
+    private fun checkAccuracy(request: SimulationRunRequest): Pair<AccuracyCheck, ReplayReport?> = try {
+        val report = session.simulator.replayReport(request)
         (report.closedLoop?.let(AccuracyCheck::Done) ?: AccuracyCheck.NotPossible) to report
     } catch (e: CancellationException) {
         throw e
@@ -707,19 +706,7 @@ class SimulatorViewModel(
     ): List<SimulationLogRef> {
         if (input == null) return emptyList()
         if (input.customised) return input.selectedLogs
-
-        // A wideband log alone calibrates nothing.
-        fun List<SimulationLogRef>.orNone() = takeIf { logs -> logs.any { it.kind != LogKind.WIDEBAND_CSV } }.orEmpty()
-        val fromBase = baseRevNumber?.let { input.sameEcuLogsByRevision[it] }.orEmpty().orNone()
-        if (fromBase.isNotEmpty()) return fromBase
-        if (input.selectedLogs.orNone().isNotEmpty()) return input.selectedLogs
-
-        val candidates = input.sameEcuLogsByRevision.entries
-            .mapNotNull { (rev, list) -> list.orNone().takeIf { it.isNotEmpty() }?.let { rev to it } }
-        val prior = baseRevNumber?.let { b ->
-            candidates.filter { it.first <= b }.maxByOrNull { it.first }
-        }
-        return (prior ?: candidates.maxByOrNull { it.first })?.second.orEmpty()
+        return defaultSimulationLogs(input.sameEcuLogsByRevision, input.selectedLogs, baseRevNumber)
     }
 
     private fun sameFile(a: File, b: File): Boolean =

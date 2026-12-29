@@ -1,9 +1,12 @@
 package agent
 
+import agent.AgentJson.bool
 import agent.AgentJson.errorObj
 import agent.AgentJson.num
 import agent.AgentJson.okObj
+import agent.AgentJson.str
 import data.adapter.FileBinWriteGateway
+import data.adapter.PlantSimulationGateway
 import data.contract.LogHeaderConfig
 import data.contract.Me7LogFileContract
 import data.logs.RevisionLogStore
@@ -28,13 +31,14 @@ import domain.model.logplotter.LogTable
 import domain.model.logplotter.PullFilterConfig
 import domain.model.logplotter.VehicleDynoProfile
 import domain.model.optimizer.MapDelta
-import domain.model.simulator.plant.EnginePlantModel
 import domain.port.BinWriteGateway
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import java.io.Closeable
@@ -158,9 +162,12 @@ class MxTAgentEngine(
     internal val pendingProposals: MutableMap<String, Pair<TableDefinition, Map3d>> = linkedMapOf()
     internal val latestDeltas: MutableMap<String, Pair<TableDefinition, MapDelta>> = linkedMapOf()
 
-    /** Cached calibrated 50 Hz plant model (invalidated when base BIN, switch, or logs change). */
-    internal var cachedPlant: EnginePlantModel? = null
-    internal var cachedPlantKey: String? = null
+    /** As the Simulate page's: it keeps what it has read of the logs from one `mxt_simulate` to the next. */
+    internal val simulationGateway = PlantSimulationGateway()
+
+    /** The session was told which ECU logs to read, as ticking them on the page does; else a car's own are picked. */
+    internal var logsPicked = false
+        private set
 
     /** As the app does for a draft: puts [definitionId] in use on car [carId], with its map assignments. */
     private fun useDefinition(carId: String, definitionId: String?) {
@@ -253,12 +260,22 @@ class MxTAgentEngine(
     // ── Service Delegates ─────────────────────────────────────────────────
 
     fun listCarsResource(): JsonObject = AgentProjectService.listCarsResource(this)
-    fun project(args: JsonObject): JsonObject = AgentProjectService.project(this, args)
+    fun project(args: JsonObject): JsonObject = AgentProjectService.project(this, args).also {
+        if (it.succeeded && args.str("action") == "open_car" && !args.bool("load_logs", default = true)) logsPicked = true
+    }
     internal fun diffDraft(): JsonObject = AgentProjectService.diffDraft(this)
     fun loadEcu(args: JsonObject): JsonObject = AgentProjectService.loadEcu(this, args)
     fun inspectMap(args: JsonObject): JsonObject = AgentMapWriteService.inspectMap(this, args)
     fun writeMap(args: JsonObject): JsonObject = AgentMapWriteService.writeMap(this, args)
-    fun logs(args: JsonObject): JsonObject = AgentLogAndDynoService.logs(this, args)
+    fun logs(args: JsonObject): JsonObject = AgentLogAndDynoService.logs(this, args).also {
+        // A wideband log loaded on its own picks no ECU log.
+        val named = listOf("path", "paths", "revision").any { key -> key in args }
+        if (it.succeeded && args.str("action").equals("load", ignoreCase = true) && named && loadedLogFiles.isNotEmpty()) {
+            logsPicked = true
+        }
+    }
+
+    private val JsonObject.succeeded: Boolean get() = this["ok"]?.jsonPrimitive?.booleanOrNull == true
     fun dyno(args: JsonObject): JsonObject = AgentLogAndDynoService.dyno(this, args)
     fun aggregateSets(args: JsonObject): JsonObject = AgentLogAndDynoService.aggregateSets(this, args)
     fun simulate(args: JsonObject): JsonObject = AgentSimulationAndExportService.simulate(this, args)
@@ -362,16 +379,10 @@ class MxTAgentEngine(
     internal fun currentLogHeaderConfig(): LogHeaderConfig {
         val car = activeCar()
         val settings = car?.setup?.settings
-        val explicitProfile = if (
-            car != null &&
-            !car.profileName.isNullOrBlank() &&
-            car.profileName != data.project.Car.NO_PROFILE
-        ) {
-            bundledProfiles.firstOrNull { it.name == car.profileName && it.ecuPlatform == car.family.name }
-        } else null
+        val profile = car?.profileFrom(bundledProfiles, store.loadUserProfiles())
         return LogHeaderConfig.fromMaps(
-            me7Overrides = explicitProfile?.logHeaders.orEmpty() + settings?.logHeaders.orEmpty(),
-            med17Overrides = explicitProfile?.med17LogHeaders.orEmpty() + settings?.med17LogHeaders.orEmpty(),
+            me7Overrides = profile?.logHeaders.orEmpty() + settings?.logHeaders.orEmpty(),
+            med17Overrides = profile?.med17LogHeaders.orEmpty() + settings?.med17LogHeaders.orEmpty(),
         )
     }
 
@@ -417,13 +428,12 @@ class MxTAgentEngine(
         withheldMaps = emptyList()
         loadedLogFiles.clear()
         loadedAfrFiles.clear()
+        logsPicked = false
         loadedLogTables = emptyList()
         cachedMe7LogMap = null
         cachedMed17LogMap = null
         pendingProposals.clear()
         latestDeltas.clear()
-        cachedPlant = null
-        cachedPlantKey = null
     }
 
     override fun close() {
@@ -432,7 +442,7 @@ class MxTAgentEngine(
     }
 
     companion object {
-        private val bundledProfiles by lazy { data.profile.ProfileCatalog.loadBundledProfiles() }
+        internal val bundledProfiles by lazy { data.profile.ProfileCatalog.loadBundledProfiles() }
 
         private val DISPLAY_ALIAS_REGEX = Regex(
             """(?<![a-z])(psi|afr|bar|mbar|g/sec|g/s|cc/min)(?![a-z])""",

@@ -470,7 +470,7 @@ class MxTMcpServer(
                 prop("baro_mbar", "number", "Ambient barometric pressure mbar")
                 prop("iat_c", "number", "Intake air temperature °C")
                 prop("gear", "integer", "Simulated gear (default auto from logs)")
-                prop("map_switch", "string", "MED17 DS1 map-switch slot label (e.g. 'Gasoline 0', 'Ethanol 2')")
+                prop("map_switch", "string", "MED17 DS1 map-switch slot label (e.g. 'Gasoline 0', 'Ethanol 2'); plant mode default: the slot the logs ran in, else Gasoline 0")
                 prop("ethanol_pct", "number", "What-If ethanol content override 0..100% for flex-fuel simulation")
                 prop("injector_flow_ratio", "number", "What-If physical injector swap ratio (e.g. 1.36)")
                 prop("target_load_pct", "number", "What-If max target load override %")

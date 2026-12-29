@@ -1,12 +1,13 @@
 package domain.port
 
-import domain.model.logplotter.VehicleDynoProfile
+import data.contract.Me7LogFileContract
 import data.logs.LogKind
 import data.model.EcuPlatform
 import data.parser.xdf.TableDefinition
 import data.profile.ConfigurationProfile
 import data.project.MapAssignment
 import domain.math.map.Map3d
+import domain.model.logplotter.VehicleDynoProfile
 import domain.model.simulator.plant.BinComparisonResult
 import domain.model.simulator.plant.HeldOutAccuracy
 import domain.model.simulator.replay.ReplayReport
@@ -66,8 +67,35 @@ data class SimulationRunRequest(
     /** The car's saved boost-control strategy choice; false is Bosch PID. */
     val feedForward: Boolean = false,
     /** The car's own dyno setup; null is the platform's preset. */
-    val dynoProfile: VehicleDynoProfile? = null
+    val dynoProfile: VehicleDynoProfile? = null,
+    /** The intake cam angle column Setup → Log Headers names. */
+    val camAngleColumn: String = Me7LogFileContract.Header.INTAKE_CAM_ANGLE_HEADER.defaultHeader,
+    /** Engine speed the pull starts and ends at (rpm); null takes them from the logs. */
+    val startRpmOverride: Double? = null,
+    val endRpmOverride: Double? = null,
+    /** Ethanol in the fuel of a what-if (%); null is the fuel the logs ran on. */
+    val ethanolPctOverride: Double? = null
 )
+
+/**
+ * The logs Simulate reads where none were picked by hand: the base revision's, else [open] (those of the open
+ * revision), else the newest revision's at or below the base, else the newest of all. A wideband log alone calibrates
+ * nothing.
+ */
+fun defaultSimulationLogs(
+    byRevision: Map<Int, List<SimulationLogRef>>,
+    open: List<SimulationLogRef>,
+    baseRevision: Int?
+): List<SimulationLogRef> {
+    fun List<SimulationLogRef>.orNone() = takeIf { logs -> logs.any { it.kind != LogKind.WIDEBAND_CSV } }.orEmpty()
+    val fromBase = baseRevision?.let { byRevision[it] }.orEmpty().orNone()
+    if (fromBase.isNotEmpty()) return fromBase
+    if (open.orNone().isNotEmpty()) return open
+
+    val candidates = byRevision.entries.mapNotNull { (rev, list) -> list.orNone().takeIf { it.isNotEmpty() }?.let { rev to it } }
+    val prior = baseRevision?.let { base -> candidates.filter { it.first <= base }.maxByOrNull { it.first } }
+    return (prior ?: candidates.maxByOrNull { it.first })?.second.orEmpty()
+}
 
 /**
  * Domain port executing closed-loop plant calibration and Base-vs-Candidate BIN comparison.
@@ -81,10 +109,6 @@ interface SimulationGateway {
      */
     fun heldOutAccuracy(request: SimulationRunRequest): HeldOutAccuracy?
 
-    /**
-     * [heldOutAccuracy] with each half of the simulator scored on its own beside it. [camAngleColumn] is the intake cam
-     * angle column Setup → Log Headers names.
-     */
-    fun replayReport(request: SimulationRunRequest, camAngleColumn: String): ReplayReport =
-        ReplayReport(heldOutAccuracy(request))
+    /** [heldOutAccuracy] with each half of the simulator scored on its own beside it. */
+    fun replayReport(request: SimulationRunRequest): ReplayReport = ReplayReport(heldOutAccuracy(request))
 }

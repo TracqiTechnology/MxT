@@ -1,0 +1,155 @@
+package replay
+
+import agent.MxTAgentEngine
+import data.model.EcuPlatform
+import data.profile.ProfileCatalog
+import data.project.Car
+import data.project.CarContext
+import data.project.CarDefinitions
+import data.project.ProjectStore
+import di.MxTKoin
+import domain.model.simulator.plant.BinComparisonResult
+import domain.port.CarLogLibraryRepository
+import domain.port.SimulationLogRef
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.double
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import org.koin.core.parameter.parametersOf
+import support.TestCarFixture
+import ui.screens.logs.LogTool
+import ui.screens.logs.resolveToolLogs
+import ui.screens.simulator.SimulatorToolLogsInput
+import ui.screens.simulator.SimulatorViewModel
+import java.io.File
+import kotlin.math.abs
+import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
+
+/**
+ * The Simulate page and `mxt_simulate` on one car in one store: the same BINs, the same logs, the same profile. The car
+ * has a user profile with another displacement than the bundled one of its name, and its drive and the wideband log of
+ * that drive are filed under two revisions.
+ */
+class SimulatorAgentParityReplayTest : ReplayTestBase() {
+
+    private class Car3(val root: File, val id: String)
+
+    private fun car(dir: File, displacement: Double): Car3 {
+        val root = File(dir, "store-$displacement")
+        val store = ProjectStore(root)
+        fun copy(path: String, name: String = File(path).name) = ReplayFixtures.file(path).copyTo(File(dir, "$displacement-$name"))
+
+        val bundled = ProfileCatalog.loadBundledProfiles().single { "MBox" in it.name && it.ecuPlatform == "ME7" }
+        val profile = bundled.copy(primaryFueling = bundled.primaryFueling.copy(displacement = displacement))
+        store.saveUserProfile(profile)
+        val stock = copy("example/me7/bin/8D0907551M-0002.bin")
+        val car = store.createCar(
+            store.addCustomer("Shop").id, "S4", EcuPlatform.ME7, stock,
+            CarDefinitions(xdf = copy("example/me7/xdf/8D0907551M-20190711.xdf").absolutePath), profile.name, null,
+            profileSource = Car.USER_PROFILE,
+        )
+        // Rev. 1: LDRXN at 120 % at every rpm (raw 5120), and the desired idle speed, which the simulator does not read.
+        val low = File(dir, "$displacement-low.bin").apply {
+            writeBytes(stock.readBytes().also { bytes ->
+                for (cell in 0 until 16) {
+                    bytes[0x1DCF4 + 2 * cell] = 0x00
+                    bytes[0x1DCF4 + 2 * cell + 1] = 0x14
+                }
+                bytes[0x19A7C] = (bytes[0x19A7C] + 1).toByte()
+            })
+        }
+        store.importRevision(car.id, low, "Low load", null, onTheCar = false, parent = 0)
+        store.updateCar(car.id) { saved ->
+            saved.copy(
+                workingBin = store.revisionBin(car.id, 1).absolutePath,
+                activeRevision = 1,
+                revisions = saved.revisions.map { it.copy(onTheCar = it.number == 0) },
+                setup = saved.setup.copy(feedForward = true),
+            )
+        }
+        ReplayFixtures.file("example/me7/logs/me7/log_typical_20181230_101420.csv")
+            .copyTo(File(store.revisionLogDir(car.id, 0), "drive.csv"))
+        ReplayFixtures.file("example/me7/logs/ziet/zeitronix.csv")
+            .copyTo(File(store.revisionLogDir(car.id, 1), "zeitronix.csv"))
+        return Car3(root, car.id)
+    }
+
+    /** What the Simulate page shows for [car] as it opens: its logs as the screen hands them over. */
+    private fun page(car: Car3): BinComparisonResult {
+        val fixture = TestCarFixture(root = car.root, deleteRootOnClose = false)
+        fixture.controller.openCar(car.id)
+        val open = assertNotNull(fixture.openCar)
+        val context = CarContext.forCar(open)
+        val (scope, _) = MxTKoin.openCarScope(fixture.koin, context)
+        try {
+            awaitFlow(fixture.calibration.state, "the BIN's maps") { state -> state.tables.any { it.first.tableName == "KFMIRL" } }
+            val library = scope.get<CarLogLibraryRepository>()
+            library.listCar(open)
+            val logs = resolveToolLogs(open, LogTool.SIMULATOR, library)
+            fun refs(list: List<data.logs.StoredLog>) = list.map { SimulationLogRef(it.id, it.sha256, it.revision, it.file, kind = it.facts.kind) }
+            return scope.get<SimulatorViewModel> { parametersOf(context) }.use { page ->
+                page.onToolLogsChanged(
+                    SimulatorToolLogsInput(logs.reloads, logs.customised, refs(logs.logs), logs.sameEcuAvailable.mapValues { refs(it.value) })
+                )
+                val state = awaitFlow(page.uiState, "Simulate comparison") {
+                    it.errorMessage != null || (!it.isRunning && (it.comparison?.plant?.summary?.totalSamples ?: 0) > 0)
+                }
+                assertNotNull(state.comparison, state.errorMessage)
+            }
+        } finally {
+            scope.close()
+            fixture.close()
+        }
+    }
+
+    private fun agent(car: Car3): JsonObject = MxTAgentEngine(storeRoot = car.root).use { engine ->
+        fun call(tool: String, args: Map<String, String>) =
+            engine.callTool(tool, buildJsonObject { args.forEach { (k, v) -> put(k, v) } })
+                .also { kotlin.test.assertTrue(it["ok"]!!.jsonPrimitive.boolean, "$it") }
+        call("mxt_project", mapOf("action" to "open_car", "car_id" to car.id))
+        call("mxt_simulate", mapOf("mode" to "plant"))
+    }
+
+    private fun JsonObject.figure(side: String, key: String) = getValue(side).jsonObject.getValue(key).jsonPrimitive.double
+
+    @Test
+    fun `the agent gives the page's power, boost and lambda for a profile of another displacement`(@TempDir dir: File) {
+        val car = car(dir, 3.1)
+        val page = page(car)
+        assertEquals(3.1, page.plant.baseCalibration.displacementLiters, 1e-9)
+        val answer = agent(car)
+
+        for ((side, result) in listOf("base" to page.baseResult, "candidate" to page.candidateResult)) {
+            fun same(key: String, expected: Double, decimals: Int) {
+                val actual = answer.figure(side, key)
+                // The answer rounds to [decimals].
+                kotlin.test.assertTrue(abs(expected - actual) <= 0.5 * Math.pow(10.0, -decimals.toDouble()) + 1e-9, "$side $key: page $expected, agent $actual")
+            }
+            same("peak_hp", result.metrics.peakPowerHp, 1)
+            same("peak_boost_mbar", result.metrics.peakBoostMbar, 0)
+            same("worst_lean_lambda_error", result.metrics.worstLeanLambdaError, 4)
+            same("mean_stft_pct", result.metrics.meanStftPct, 2)
+            same("predicted_lambda_at_peak_hp", result.steps.maxBy { it.powerHp }.predictedLambda, 3)
+        }
+        assertEquals(
+            page.plant.summary.totalSamples, answer.getValue("calibrated_from_samples").jsonPrimitive.double.toInt(),
+        )
+        assertEquals(
+            page.mapChanges.map { it.mapName }.toSet(),
+            answer.getValue("map_changes").jsonArray.map { it.jsonObject.getValue("map").jsonPrimitive.content }.toSet(),
+        )
+        kotlin.test.assertTrue("NLLM" in page.mapChanges.map { it.mapName })
+
+        // The same car at the bundled profile's 2.7 L gives other figures, so the two cannot agree on the default.
+        val bundled = agent(car(dir, 2.7))
+        assertNotEquals(bundled.figure("base", "peak_hp"), answer.figure("base", "peak_hp"))
+    }
+}

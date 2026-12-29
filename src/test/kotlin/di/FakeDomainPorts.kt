@@ -1004,7 +1004,7 @@ class FakeSimulationGateway(
     /** The two replay halves a check finds; none unless a test sets them. */
     var replayErrors: Pair<Map<String, Double>, Map<String, Double>> = emptyMap<String, Double>() to emptyMap()
 
-    override fun replayReport(request: SimulationRunRequest, camAngleColumn: String) =
+    override fun replayReport(request: SimulationRunRequest) =
         ReplayReport(heldOutAccuracy(request), ecu = replayErrors.first, engine = replayErrors.second)
 
     companion object {
