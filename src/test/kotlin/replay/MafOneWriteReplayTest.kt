@@ -61,7 +61,7 @@ class MafOneWriteReplayTest : ReplayTestBase() {
                 page.vm.changedMaps(state).map { it.first.tableName }.toSet(),
             )
             assertEquals(StepStatus.READY, page.dot())
-            assertEquals(BinWriteOutcome.Success, page.vm.write())
+            assertEquals(BinWriteOutcome.Success, page.write())
         }
 
         val written = checkNotNull(MafPublicCar.draft(car)).readBytes()
@@ -104,7 +104,7 @@ class MafOneWriteReplayTest : ReplayTestBase() {
         MafPublicCar.Page(car).use { page ->
             page.readPickedLogs()
             page.await("the proposal is made") { it.proposal.mlmax != null && !it.calculating && !it.readingLogs }
-            assertEquals(BinWriteOutcome.Success, page.vm.write())
+            assertEquals(BinWriteOutcome.Success, page.write())
             val draft = checkNotNull(MafPublicCar.draft(car))
             val first = draft.readBytes()
 
@@ -114,7 +114,7 @@ class MafOneWriteReplayTest : ReplayTestBase() {
             }
 
             assertEquals(emptyList(), page.vm.changedMaps(reread).map { it.first.tableName })
-            assertNull(page.vm.write())
+            assertNull(page.write())
             assertContentEquals(first, draft.readBytes())
         }
     }
@@ -132,7 +132,7 @@ class MafOneWriteReplayTest : ReplayTestBase() {
                 page.await("both loops are corrected from") {
                     it.correction?.open != null && it.correction?.closed != null && !it.calculating && !it.readingLogs
                 }
-                assertEquals(BinWriteOutcome.Success, page.vm.write())
+                assertEquals(BinWriteOutcome.Success, page.write())
 
                 page.awaitDot(StepStatus.DONE)
             }
@@ -168,7 +168,7 @@ class MafOneWriteReplayTest : ReplayTestBase() {
             val state = page.await("the proposal is made") { it.proposal.mlmax != null && !it.calculating && !it.readingLogs }
 
             assertEquals(emptyList(), page.vm.changedMaps(state).map { it.first.tableName })
-            assertNull(page.vm.write())
+            assertNull(page.write())
         }
 
         assertNull(MafPublicCar.draft(car), "no draft was opened")
@@ -188,7 +188,7 @@ class MafOneWriteReplayTest : ReplayTestBase() {
 
                 assertNull(state.correction)
                 assertEquals(listOf("MLHFM"), page.vm.changedMaps(state).map { it.first.tableName })
-                assertEquals(BinWriteOutcome.Success, page.vm.write())
+                assertEquals(BinWriteOutcome.Success, page.write())
             }
 
             val written = checkNotNull(MafPublicCar.draft(car)).readBytes()
@@ -233,7 +233,7 @@ class MafOneWriteReplayTest : ReplayTestBase() {
             MafPublicCar.Page(car).use { page ->
                 page.readPickedLogs()
                 page.await("the starting curve is shown") { it.startingMlhfm != null && !it.readingLogs }
-                assertEquals(BinWriteOutcome.Success, page.vm.write())
+                assertEquals(BinWriteOutcome.Success, page.write())
                 val draft = checkNotNull(MafPublicCar.draft(car))
                 val written = draft.readBytes()
                 page.await("the draft is read again") {
@@ -244,7 +244,7 @@ class MafOneWriteReplayTest : ReplayTestBase() {
 
                 assertEquals(emptyList(), page.vm.changedMaps(state).map { it.first.tableName })
                 assertNull(state.correction)
-                assertNull(page.vm.write())
+                assertNull(page.write())
                 assertContentEquals(written, draft.readBytes())
                 assertNotEquals(StepStatus.READY, page.dot())
             }

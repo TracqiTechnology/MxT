@@ -385,6 +385,23 @@ class MlhfmHousingViewModelTest {
     }
 
     @Test
+    fun `a typed point is not left by hand when the BIN is read back before the write returns`() = runTest {
+        mafPage(onCarMm = null, inFileMm = null, trims = trimmedByTenPercent, target = draft) {
+            pickLogs(vm)
+            val typed = curve { if (it == 5) 250.0 else 44.0 * (it + 1) }
+            vm.editMlhfm(typed)
+            // The write's commit is one more than the count it starts at; the read of it is delivered first.
+            gateway.beforeWriteBatchToDraft = { calibration.publishReread(CalibrationMapSlot.MLHFM, definition to typed) }
+
+            assertEquals(BinWriteOutcome.Success, vm.write())
+            advanceUntilIdle()
+
+            assertNull(vm.uiState.value.editedMlhfm, "Written, so no longer pending")
+            assertFlows({ if (it == 5) 250.0 else 44.0 * (it + 1) }, vm.uiState.value.effectiveMlhfm?.flows(), "The typed point stays")
+        }
+    }
+
+    @Test
     fun `an edit made over the starting curve goes when the housing changes`() = runTest {
         mafPage(onCarMm = 90.0, inFileMm = 60.0) {
             val edit = curve { 7.0 * (it + 1) }

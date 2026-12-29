@@ -9,6 +9,7 @@ import data.project.draft.DraftCar
 import di.MxTKoin
 import domain.model.mlhfm.HousingScaling
 import domain.model.mlhfm.MlhfmCurve
+import domain.port.BinWriteOutcome
 import domain.port.CalibrationMapSlot
 import domain.session.CarFlowService
 import domain.session.StepStatus
@@ -144,6 +145,19 @@ object MafPublicCar {
             vm.onLogsChanged(picked.logs.joinToString { it.id }, picked.logs, picked.label)
             val wideband = resolveToolLogs(car.car, LogTool.OPEN_LOOP_AFR, library)
             vm.onAfrLogsChanged(wideband.signature, wideband.files)
+        }
+
+        /**
+         * Writes as a tuner does, once the page takes a write. A reread delivered late makes the page calculate again
+         * for a moment, and it refuses to write meanwhile.
+         */
+        fun write(): BinWriteOutcome? {
+            var outcome: BinWriteOutcome? = null
+            await("the page takes a write") {
+                outcome = vm.write()
+                (outcome as? BinWriteOutcome.Error)?.message !in setOf("Reading the logs", "Reading the BIN…")
+            }
+            return outcome
         }
 
         fun await(what: String, condition: (MafUiState) -> Boolean): MafUiState {

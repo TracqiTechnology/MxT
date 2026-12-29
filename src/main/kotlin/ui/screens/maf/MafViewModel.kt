@@ -642,6 +642,10 @@ class MafViewModel(
         val mlhfm = state.nativeMlhfm ?: return null
         val curve = state.shownMlhfm ?: return null
         if (batch.isEmpty()) return null
+        // Known before the write: the BIN can be read back while it is still running.
+        synchronized(lock) {
+            submitted = SubmittedEdits(session.binWriter.commitCount.value + 1, state.editedMlhfm, state.kfkhfmEdits)
+        }
         val outcome = mafHousing.write(
             definition = mlhfm.first,
             curve = curve,
@@ -650,16 +654,17 @@ class MafViewModel(
             edit = null,
             succeeded = { it == BinWriteOutcome.Success },
         ) { session.binWriter.writeBatchToDraft(batch, asked = asked) }
-        if (outcome == BinWriteOutcome.Success) remember(state)
-        change { it.copy(writeOutcome = outcome, rereadPending = mafHousing.rereadPending(it.calibration, it.housing)) }
-        // The BIN may have been read back while the edits were being remembered.
-        if (outcome == BinWriteOutcome.Success) applyInputs()
+        if (outcome == BinWriteOutcome.Success) remember(state) else synchronized(lock) { submitted = null }
+        change {
+            val landed = it.copy(writeOutcome = outcome, rereadPending = mafHousing.rereadPending(it.calibration, it.housing))
+            // A proposal made from the reread before the typed cells were remembered is made again.
+            if (outcome == BinWriteOutcome.Success) landed.withProposal() else landed
+        }
         return outcome
     }
 
     /** Keeps what was typed into the maps just written from [state], by the value each cell took. */
     private fun remember(state: MafUiState) = synchronized(lock) {
-        submitted = SubmittedEdits(session.binWriter.commitCount.value, state.editedMlhfm, state.kfkhfmEdits)
         val source = state.source() ?: return@synchronized
         val cells = buildList {
             val curve = state.editedMlhfm

@@ -58,7 +58,7 @@ class MafTypedCellsReplayTest : ReplayTestBase() {
             page.vm.editKfkhfm(shown)
             assertEquals(2, page.vm.uiState.value.kfkhfmEdits?.count)
 
-            assertEquals(BinWriteOutcome.Success, page.vm.write())
+            assertEquals(BinWriteOutcome.Success, page.write())
             draft = checkNotNull(MafPublicCar.draft(car))
             val reread = page.readAgain(draft)
 
@@ -82,7 +82,7 @@ class MafTypedCellsReplayTest : ReplayTestBase() {
             val curve = Map3d(checkNotNull(state.shownMlhfm)).also { it.zAxis[205][0] = raw * 0.1 }
             page.vm.editMlhfm(curve)
 
-            assertEquals(BinWriteOutcome.Success, page.vm.write())
+            assertEquals(BinWriteOutcome.Success, page.write())
             draft = checkNotNull(MafPublicCar.draft(car))
             val reread = page.readAgain(draft)
 
@@ -103,7 +103,7 @@ class MafTypedCellsReplayTest : ReplayTestBase() {
             val state = page.await("the file's curve is shown") { it.shownMlhfm != null && it.tables.kfkhfm != null }
             page.vm.editMlhfm(Map3d(checkNotNull(state.shownMlhfm)).also { it.zAxis[205][0] = raw * 0.1 })
 
-            assertEquals(BinWriteOutcome.Success, page.vm.write())
+            assertEquals(BinWriteOutcome.Success, page.write())
             val reread = page.readAgain(checkNotNull(MafPublicCar.draft(car)))
 
             assertNull(reread.editedMlhfm)
@@ -203,7 +203,7 @@ class MafTypedCellsReplayTest : ReplayTestBase() {
         val shown = Map3d(checkNotNull(state.shownKfkhfm)).also { it.zAxis[6][4] = raw * 0.007813 }
         vm.editKfkhfm(shown)
         assertEquals(1, vm.uiState.value.kfkhfmEdits?.count, "the typed value differs from the proposal")
-        assertEquals(BinWriteOutcome.Success, vm.write())
+        assertEquals(BinWriteOutcome.Success, write())
         val draft = checkNotNull(MafPublicCar.draft(car))
         readAgain(draft)
         return draft
@@ -234,7 +234,7 @@ class MafTypedCellsReplayTest : ReplayTestBase() {
             it.proposal.mlmax != null && !it.readingLogs && !it.calculating
         }
         assertNothingToWrite(page, state)
-        assertNull(page.vm.write())
+        assertNull(page.write())
         assertContentEquals(written, draft.readBytes())
     }
 
