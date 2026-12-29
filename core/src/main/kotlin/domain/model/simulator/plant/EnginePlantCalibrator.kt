@@ -40,7 +40,8 @@ object EnginePlantCalibrator {
         samples: List<EngineLogSample>,
         baseCalibration: EcuCalibrationSnapshot,
         history: List<RevisionPulls> = emptyList(),
-        dynoProfile: VehicleDynoProfile = VehicleDynoProfile.defaultFor(baseCalibration.platform)
+        /** The car's own dyno setup; null is the platform's preset and gear ratios. */
+        dynoProfile: VehicleDynoProfile? = null
     ): EnginePlantModel {
         val warnings = mutableListOf<String>()
         val notes = mutableListOf<String>()
@@ -60,7 +61,8 @@ object EnginePlantCalibrator {
         val fueling = fitFuelingPlant(samples, baseCalibration.platform, warnings)
         val measuredWot = wotSamples.count { it.actualLambda.isFinite() }
         if (measuredWot > 0) notes += "Full-throttle lambda measured by a wideband on $measuredWot of ${wotSamples.size} rows."
-        val dyno = fitDynoPlant(pulls, wotSamples, baseCalibration, dynoProfile, refBaro, refIat, warnings)
+        val vehicle = dynoProfile ?: VehicleDynoProfile.defaultFor(baseCalibration.platform)
+        val dyno = fitDynoPlant(pulls, wotSamples, baseCalibration, vehicle, refBaro, refIat, warnings).copy(vehicle = dynoProfile)
         val knock = fitKnockEnvelope(samples)
             .copy(history = KnockHistory.of(listOf(pulls) + history.filter { it.pulls.isNotEmpty() }.map { it.pulls }), refIatC = refIat)
 

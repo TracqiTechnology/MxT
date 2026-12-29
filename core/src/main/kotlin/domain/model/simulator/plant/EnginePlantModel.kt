@@ -1,5 +1,6 @@
 package domain.model.simulator.plant
 
+import domain.model.logplotter.VehicleDynoProfile
 import domain.model.simulator.coverage.SimulatorDefaults
 import data.model.EcuPlatform
 import domain.model.mlhfm.MlhfmCurve
@@ -403,7 +404,9 @@ data class DynoPlantModel(
     val calibratedGear: Int,
     val calibratedFromLoggedTorque: Boolean,
     val calibratedFromLoggedPulls: Boolean,
-    val platform: EcuPlatform = EcuPlatform.ME7
+    val platform: EcuPlatform = EcuPlatform.ME7,
+    /** The car's own dyno setup, whose gearbox the other gears run on; null is the platform's. */
+    val vehicle: VehicleDynoProfile? = null
 ) {
     /**
      * Predicts brake torque (Nm) from cylinder load and ignition timing relative to MBT (`KFZWOP`).
@@ -434,7 +437,7 @@ data class DynoPlantModel(
     /** Predicts `d(RPM)/dt` (RPM/s) during a WOT pull in [gear]. */
     fun predictRpmAccel(rpm: Double, torqueNm: Double, gear: Int = calibratedGear): Double {
         val rpmK = rpm / 1000.0
-        val ratioScale = gearRatioScale(platform, calibratedGear, gear)
+        val ratioScale = gearRatioScale(platform, calibratedGear, gear, vehicle)
         // Reflected aero drag torque at crank scales as (r_ref / r_gear)^3 (v^2 * 1/r), rolling as (r_ref / r_gear)
         val dragNm = dragBaseNm * ratioScale + dragQuadCoeff * rpmK * rpmK * ratioScale.pow(3)
         val netTorque = (torqueNm - dragNm).coerceAtLeast(15.0)
@@ -459,9 +462,11 @@ data class DynoPlantModel(
             return kotlin.math.exp(-0.00044 * delta * delta).coerceIn(0.25, 1.0)
         }
 
-        /** Returns `r_ref / r_target` using the platform module's default drivetrain gear ratios. */
-        fun gearRatioScale(platform: EcuPlatform, refGear: Int, targetGear: Int): Double {
+        /** `r_ref / r_target` of [vehicle]'s gearbox, or of the platform module's default ratios without one. */
+        fun gearRatioScale(platform: EcuPlatform, refGear: Int, targetGear: Int, vehicle: VehicleDynoProfile? = null): Double {
             if (refGear <= 0 || targetGear <= 0 || refGear == targetGear) return 1.0
+            val own = vehicle?.totalRatioForGear(refGear)?.let { ref -> vehicle.totalRatioForGear(targetGear)?.let { ref / it } }
+            if (own != null) return own.coerceIn(0.35, 2.8)
             val ratios = ecu.registry.EcuModules.forPlatform(platform).simulator.defaultGearRatios()
             val rRef = ratios.getOrElse(refGear) { ratios[0] }
             val rTgt = ratios.getOrElse(targetGear) { ratios[0] }
