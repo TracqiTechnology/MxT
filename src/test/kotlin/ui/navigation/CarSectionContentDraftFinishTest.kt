@@ -120,9 +120,14 @@ class CarSectionContentDraftFinishTest {
             val onDraft = shown.state.value
             fixture.drafts.finish(DraftCar(carId, fixture.store.carDir(carId)), "Stage 1")
             assertTrue(!onDraft.binFile.exists(), "Finish removed the draft's BIN")
+            // The car's state follows on whichever thread is passing on its last change, so it can come after finish() returns.
+            val revisionBin = fixture.store.revisionBin(carId, 1).absolutePath
+            waitUntil("the car is on the revision", timeoutMillis = 15_000) {
+                fixture.workspace.state.value.let { it.revisions.size == 2 && it.binFile.absolutePath == revisionBin }
+            }
             val finished = fixture.workspace.state.value
             assertEquals(1 to 2, onDraft.revisions.size to finished.revisions.size, "Finish registered the revision")
-            assertEquals(fixture.store.revisionBin(carId, 1).absolutePath, finished.binFile.absolutePath, "the car is on it")
+            assertEquals(revisionBin, finished.binFile.absolutePath, "the car is on it")
             val registered = onDraft.copy(revisions = finished.revisions)
 
             shown.state.value = registered
