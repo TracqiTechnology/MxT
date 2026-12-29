@@ -141,6 +141,19 @@ private fun TqKrkteScreen(
                 values = bandValues.takeIf { showKrkteValue }.orEmpty() + listOfNotNull(consumptionValue),
                 reason = state.writeReason,
                 controls = {
+                    if (state.usesFgat0) {
+                        state.binValue?.let { value ->
+                            Column {
+                                Text("In ${state.activeRevisionLabel}", style = TqTheme.typography.labelSmall, color = tq.text2)
+                                Text(
+                                    String.format(Locale.ROOT, "%.6f", value),
+                                    style = TqTheme.typography.monoNumbers,
+                                    color = tq.text,
+                                    modifier = Modifier.testTag("fgat0-bin-value"),
+                                )
+                            }
+                        }
+                    }
                     state.consumptionMax?.let {
                         Text(
                             "KVB holds at most ${String.format(Locale.ROOT, "%.2f", it)} cm³/min",

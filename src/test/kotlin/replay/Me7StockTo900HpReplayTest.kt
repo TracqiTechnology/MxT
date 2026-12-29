@@ -319,20 +319,6 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
                 val diskKrkteR1 = findDiskMap(parseFromDisk(r1, defs), CalibrationMapSlot.KRKTE, "KRKTE R1").zAxis[0][0]
                 assertEquals(r1KrkteFr, diskKrkteR1, 0.0002, "R1 KRKTE round-trip on disk")
 
-                // ── R1 Step 1b: Fueling -> Injector Scaling sub-tab (TVUB + Pressure) ─
-                openView("Injector Scaling")
-                InjectionW7.run { field("Flow Rate (cc/min)", 0) }.performScrollTo().performTextReplacement("349")
-                InjectionW7.run { field("Flow Rate (cc/min)", 1) }.performScrollTo().performTextReplacement("850")
-                InjectionW7.run { field("Fuel Pressure (bar, gauge)", 1) }.performScrollTo().performTextReplacement("4.0")
-                InjectionW7.run { field("Dead Time @ 14V (ms)", 1) }.performScrollTo().performTextReplacement("0.85")
-                InjectionW7.run { field("TVUB Voltage Table (optional)", 0) }.performScrollTo()
-                    .performTextReplacement("6.0:2.8, 8.0:1.9, 10.0:1.3, 12.0:1.0, 14.0:0.85, 16.0:0.7")
-                safeClickText("Calculate")
-                waitUntil(timeoutMillis = WAIT_MS) {
-                    runCatching { onNodeWithText("KRKTE Scaling Result").assertExists() }.isSuccess
-                }
-                openView("KRKTE")
-
                 // ── R1 Step 2: Closed Loop MLHFM across 4 real ME7 logs + filter + poly fit ─
                 openStep(CalibrationStepId.CLOSED_LOOP)
                 importOnTool(chooser, listOf(logMe7, logWot1, logWot2, logWot3))
@@ -453,18 +439,6 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
                 assertTrue(bandHasText("krkte-write-band", "Written successfully"), "R2 KRKTE write status")
                 val diskKrkteR2 = findDiskMap(parseFromDisk(r2, defs), CalibrationMapSlot.KRKTE, "KRKTE R2").zAxis[0][0]
                 assertEquals(expectedKrkte900Hp, diskKrkteR2, 0.0002, "R2 900HP E85 KRKTE round-trip on disk")
-
-                // ── R2 Step 6b: Injector Scaling 900 HP check (349 -> 1700cc @ 4.5 bar) ─
-                openView("Injector Scaling")
-                InjectionW7.run { field("Flow Rate (cc/min)", 0) }.performScrollTo().performTextReplacement("349")
-                InjectionW7.run { field("Flow Rate (cc/min)", 1) }.performScrollTo().performTextReplacement("1700")
-                InjectionW7.run { field("Fuel Pressure (bar, gauge)", 1) }.performScrollTo().performTextReplacement("4.5")
-                InjectionW7.run { field("Dead Time @ 14V (ms)", 1) }.performScrollTo().performTextReplacement("1.15")
-                safeClickText("Calculate")
-                waitUntil(timeoutMillis = WAIT_MS) {
-                    runCatching { onNodeWithText("KRKTE Scaling Result").assertExists() }.isSuccess
-                }
-                openView("KRKTE")
 
                 // ── R2 Step 7: PLSOL multi-log auto-fill + extreme 900 HP sweep ──
                 openStep(CalibrationStepId.BOOST_REQUEST)

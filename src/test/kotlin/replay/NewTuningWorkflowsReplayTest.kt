@@ -11,6 +11,7 @@ import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -215,30 +216,25 @@ class NewTuningWorkflowsReplayTest : ProjectReplayTest() {
             val lamfaAfter = Me7ProtectionMaps.resolve(parseFromDisk(r1, defs), Me7MapSpec.LAMFA)!!.second
             assertEquals(0.85, lamfaAfter.zAxis[0][0], 0.02, "LAMFA written value on disk")
 
-            // 6) Fueling -> Injector Scaling -> TVUB + TEMIN writes
+            // 6) Independent TVUB and TEMIN writes.
             openStep(CalibrationStepId.INJECTORS)
-            safeClick("fueling-tab-injector-scaling")
-            InjectionW7.run { field("Flow Rate (cc/min)", 0) }.performScrollTo().performTextReplacement("349")
-            InjectionW7.run { field("Flow Rate (cc/min)", 1) }.performScrollTo().performTextReplacement("850")
-            InjectionW7.run { field("Dead Time @ 14V (ms)", 1) }.performScrollTo().performTextReplacement("0.85")
-            InjectionW7.run { field("TVUB Voltage Table (optional)", 0) }.performScrollTo()
-                .performTextReplacement("8.0:2.20, 10.0:1.45, 12.0:1.05, 14.0:0.85, 16.0:0.65")
-            safeClickText("Calculate")
-
+            safeClick("fueling-tab-tvub")
+            safeReplace("fueling-tvub-input", "0.85")
             val tvubBefore = stockDiskMaps.first { (d, _) -> d.tableName.equals("TVUB", ignoreCase = true) }.second
-            safeClick("fueling-write-tvub")
+            safeClickText("Write TVUB to Rev. 1")
             confirmYes()
-            waitUntil(timeoutMillis = WAIT_MS) { tagText("fueling-tvub-write-status") == "Written successfully" }
+            waitUntil(timeoutMillis = WAIT_MS) { onAllNodesWithText("Written successfully").fetchSemanticsNodes().isNotEmpty() }
             val tvubAfter = parseFromDisk(r1, defs).first { (d, _) -> d.tableName.equals("TVUB", ignoreCase = true) }.second
             assertTrue(
                 tvubAfter.zAxis[0].indices.any { c -> abs(tvubAfter.zAxis[0][c] - tvubBefore.zAxis[0][c]) > 0.05 },
                 "TVUB values must change on disk after write"
             )
 
+            safeClick("fueling-tab-temin")
             safeReplace("fueling-temin-input", "0.35")
-            safeClick("fueling-write-temin")
+            safeClickText("Write 2 maps to Rev. 1")
             confirmYes()
-            waitUntil(timeoutMillis = WAIT_MS) { tagText("fueling-temin-write-status") == "Written successfully" }
+            waitUntil(timeoutMillis = WAIT_MS) { onAllNodesWithText("Written successfully").fetchSemanticsNodes().isNotEmpty() }
             val teminAfter = parseFromDisk(r1, defs).first { (d, _) -> d.tableName.equals("TEMIN", ignoreCase = true) }.second
             assertEquals(0.35, teminAfter.zAxis[0][0], 0.03, "TEMIN scalar written to disk")
 

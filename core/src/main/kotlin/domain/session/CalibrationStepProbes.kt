@@ -1,5 +1,6 @@
 package domain.session
 
+import domain.model.injector.InjectorTables
 import domain.model.krkte.InjectorConsumption
 import domain.model.krkte.KrkteCalculator
 import domain.model.me7.Me7ProtectionMaps
@@ -21,12 +22,13 @@ internal fun calibrationStepProbes(workflow: EcuWorkflowDescriptor): List<StepPr
         add(pfiShareProbe())
     } else {
         if (workflow.capabilities.usesFgat0InsteadOfKrkte) {
-            add(ownership(INJECTORS, workflow.nomenclature.fuelingPrimaryTabLabel, emptyList(), "FGAT0"))
+            add(ownership(INJECTORS, workflow.nomenclature.fuelingPrimaryTabLabel, emptyList(), "FGAT0", "KHFM"))
         } else {
             add(krkteProbe(workflow.nomenclature.fuelingPrimaryTabLabel))
         }
-        add(ownership(INJECTORS, "Injector Scaling", emptyList(), "KHFM", "TVUB", "TEMIN"))
-        if (workflow.capabilities.hasFkkvsTab) add(ownership(INJECTORS, "FKKVS", emptyList(), "FKKVS"))
+        add(injectorOwnership("TVUB", listOf("TVUB", "TVUBAT")))
+        add(injectorOwnership("TEMIN", listOf("TEMIN"), companions = listOf("TEMINVA")))
+        add(injectorOwnership("FKKVS", listOf("FKKVS")))
     }
     if (workflow.capabilities.hasMlhfmTable) {
         add(mafProbe(openLoop = false))
@@ -91,6 +93,14 @@ private fun krkteProbe(view: String) = StepProbe(
             }
         }
     },
+)
+
+private fun injectorOwnership(view: String, symbols: List<String>, companions: List<String> = emptyList()) = StepProbe(
+    stop = FlowStop(INJECTORS, view),
+    maps = { inputs -> listOfNotNull(InjectorTables.find(inputs.tables, *symbols.toTypedArray())?.first) +
+        companions.mapNotNull { InjectorTables.find(inputs.tables, it)?.first }
+    },
+    offered = { InjectorTables.find(it.tables, *symbols.toTypedArray()) != null },
 )
 
 internal fun ownership(

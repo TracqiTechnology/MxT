@@ -24,7 +24,7 @@ object Med9WorkflowDescriptor : EcuWorkflowDescriptor {
         kfzwopLabel = "KFZWOP",
         kfvpdksdLabel = "KFVPDKLD",
         wdkugdnLabel = "WDKUGDN",
-        fuelingTooltip = "KRKATE Calculator & Injector Scaling",
+        fuelingTooltip = "KRKATE and injector tables",
         kfzwLoadAxisLabel = "Load (%)",
         plsolSubtitle = "Requested Boost"
     )
