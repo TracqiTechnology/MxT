@@ -250,6 +250,47 @@ fun main() {
         return
     }
 
+    if (System.getenv("MXT_SCREENSHOTS_THROTTLE") == "1") {
+        initProjectStore(File(ProjectStore.appDataDir(), "throttle-me7"))
+        try {
+            captureMe7Documentation(onlyThrottle = true)
+        } finally {
+            harnessController.closeCar()
+            harnessKoinApp.close()
+        }
+        return
+    }
+
+    if (System.getenv("MXT_TORQUE_TIMING_DOCS_ONLY") == "1") {
+        initProjectStore(File(ProjectStore.appDataDir(), "torque-timing-me7"))
+        try {
+            captureMe7Documentation(onlyTorqueTiming = true)
+        } finally {
+            harnessController.closeCar()
+            harnessKoinApp.close()
+        }
+        initProjectStore(File(ProjectStore.appDataDir(), "torque-timing-med9"))
+        try {
+            captureOtherPlatform(
+                platform = EcuPlatform.MED9,
+                dir = "med9",
+                carName = "Golf V GTI 2.0 TFSI",
+                xdf = File("example/med9/1K090711S.xdf"),
+                bin = File("example/med9/MED9_STOCK.bin"),
+                profileName = "VW Golf V GTI 2.0 TFSI — MED9.1",
+                calibrationSteps = listOf(
+                    Triple("kfmiop", CalibrationStepId.TORQUE_TIMING, "KFMIOP"),
+                    Triple("kfzw", CalibrationStepId.TORQUE_TIMING, "KFZW"),
+                ),
+                toolsTabs = emptyList(),
+            )
+        } finally {
+            harnessController.closeCar()
+            harnessKoinApp.close()
+        }
+        return
+    }
+
     if (System.getenv("MXT_SCREENSHOTS_KIT") == "1") {
         initProjectStore(File(ProjectStore.appDataDir(), "kit-me7"))
         captureMe7Documentation(onlyKit = true)
@@ -491,6 +532,8 @@ private fun captureMe7Documentation(
     onlyInjectors: Boolean = false,
     onlyAirModel: Boolean = false,
     onlyBoostControl: Boolean = false,
+    onlyThrottle: Boolean = false,
+    onlyTorqueTiming: Boolean = false,
 ) {
     println("\n--- ME7 Documentation Screenshots ---")
     val carName = "2000 Audi S4 551M"
@@ -505,7 +548,7 @@ private fun captureMe7Documentation(
         partNumber = "8D0907551M",
     )
 
-    if (!onlyKit && !onlyInjectors && !onlyAirModel && !onlyBoostControl) {
+    if (!onlyKit && !onlyInjectors && !onlyAirModel && !onlyBoostControl && !onlyThrottle && !onlyTorqueTiming) {
         // Start screen: customer list with "You" (1 car · ME7) and "Without a customer"
         captureScreen("workflow/start.png") {
             MxTApp(NavigationState().also { it.navigateToChooseCustomer() })
@@ -553,12 +596,24 @@ private fun captureMe7Documentation(
         tables.first { it.tableName == "KFPRG" && "1/2 value" !in it.tableDescription },
     )
 
+    if (onlyTorqueTiming) {
+        openDraft()
+        captureTorqueTimingTables(layoutEvidence = true)
+        return
+    }
+
     val logDir = File("example/me7/logs/me7")
     val workflowLogs = listOf("log_typical_20200922_105012.csv", "log_typical_20180722_131032.csv", "me7logger.csv")
         .map { File(logDir, it) }
     check(harnessLogs.defaultRevision(car)?.number == 0)
     useLogs(workflowLogs)
     check(harnessLogs.list(car.id, 0).size == workflowLogs.size)
+
+    if (onlyThrottle) {
+        openDraft()
+        captureThrottleHandoffLayouts()
+        return
+    }
 
     if (onlyInjectors) {
         openDraft()
@@ -744,66 +799,7 @@ private fun captureMe7Documentation(
         MxTApp(navState)
     }
 
-    // Torque & Timing unified page + Boost charts + Write Confirmation dialog on draft R1
-    captureScreen("workflow/me7-calibration.png") { AppBehindDialog(CalibrationStepId.TORQUE_TIMING, "KFMIOP") }
-    captureInteractive(
-        filename = "kfmiop_boost.png",
-        waitMs = 600,
-        interact = { scene, frame ->
-            scene.clickTag("torque-timing-mode-charts", frame)
-            renderFor(scene, 600) { frame[0]++ }
-        },
-    ) {
-        AppBehindDialog(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
-    }
-    captureInteractive(
-        filename = "dialogs/write_confirmation.png",
-        waitMs = 600,
-        interact = { scene, frame ->
-            // A higher sensor and boost ceiling than the file's, so that KFMIOP has something to write.
-            scene.setTagText("kfmiop-target-map-pressure", "2550", frame)
-            scene.setTagText("kfmiop-target-boost-pressure", "2100", frame)
-            renderFor(scene, 500) { frame[0]++ }
-            // The band's button, "Write ... to Rev. 1".
-            scene.clickTextInTag("torque-timing-write-band", "to Rev.", frame, exact = false)
-            renderFor(scene, 500) { frame[0]++ }
-            check(scene.allNodes().any { node -> node.nodeTexts().any { it.endsWith("to Rev. 1?") } }) {
-                "No write question: " + scene.allNodes().flatMap { it.nodeTexts() }.filter { "Rev." in it || "Nm" in it }
-            }
-        },
-    ) {
-        AppBehindDialog(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
-    }
-
-    // KFMIRL, KFZWOP, KFZW (original beside calculated) + Knock pill
-    captureInteractive(
-        filename = "kfmirl.png",
-        waitMs = 600,
-        interact = { scene, frame ->
-            scene.clickTag("torque-timing-pill-kfmirl", frame)
-            renderFor(scene, 500) { frame[0]++ }
-        },
-    ) {
-        AppBehindDialog(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
-    }
-    captureInteractive(
-        filename = "kfzwop.png",
-        waitMs = 600,
-        interact = { scene, frame ->
-            renderFor(scene, 500) { frame[0]++ }
-        },
-    ) {
-        AppBehindDialog(CalibrationStepId.TORQUE_TIMING, "KFZWOP")
-    }
-    captureInteractive(
-        filename = "kfzw.png",
-        waitMs = 600,
-        interact = { scene, frame ->
-            renderFor(scene, 500) { frame[0]++ }
-        },
-    ) {
-        AppBehindDialog(CalibrationStepId.TORQUE_TIMING, "KFZW")
-    }
+    captureTorqueTimingTables()
     captureInteractive(
         filename = "kfzw_knock.png",
         waitMs = 3500,
@@ -1508,6 +1504,32 @@ private fun captureMed17NewCar(filename: String, med17Bin: File, med17Xdf: File,
     writeImage(filename, data.bytes)
     scene.close()
     println(" done")
+}
+
+/** Each Throttle Handoff view in Rev. 1 before its write, and the window field with keyboard focus, per width. */
+private fun captureThrottleHandoffLayouts() {
+    val window = "kfvpdksd-window-input"
+    for ((width, height) in listOf(1100 to 800, 1440 to 900, 2000 to 1100)) {
+        for (view in listOf("chart", "primary", "sibling", "focus")) {
+            val file = "throttle/${view}_${width}x$height.png"
+            captureInteractive(
+                filename = file,
+                width = width,
+                height = height,
+                readyTags = setOf(window, "kfvpdksd-write-band"),
+                interact = { scene, frame ->
+                    check(waitFor(timeoutMs = 15_000) {
+                        scene.render((frame[0]++) * 16_000_000L)
+                        scene.allNodes().any { "Write 2 maps to Rev. 1" in it.nodeTexts() }
+                    }) { "$file has no suggestion for both maps" }
+                    if (view == "primary" || view == "sibling") scene.clickTag("kfvpdksd-pill-$view", frame)
+                    if (view == "focus") scene.requestFocus(window, frame)
+                },
+            ) {
+                AppBehindDialog(CalibrationStepId.THROTTLE_HANDOFF)
+            }
+        }
+    }
 }
 
 /** Each injector view in Rev. 1, before its own write. Light captures include keyboard focus at each supported width. */
@@ -2526,6 +2548,56 @@ private fun carNavState(): NavigationState =
 /** The timing page with KFZW on it. */
 private fun timingState() = carNavState().also {
     it.openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
+}
+
+private fun captureTorqueTimingTables(layoutEvidence: Boolean = false) {
+    val car = checkNotNull(harnessController.openCar.value)
+    val step = CalibrationStepId.TORQUE_TIMING
+    val field = "kfmiop-target-boost-pressure"
+    fun capture(file: String, view: String, tag: String) = captureInteractive(
+        filename = file, readyTags = setOf(tag),
+    ) { AppBehindDialog(step, view) }
+    try {
+        harnessController.updateCarSetup(car.id) { setup ->
+            setup.copy(hardware = setup.hardware.copy(mapSensorRangeMbar = 3000.0, mapSensor = mapSensorPointsForRange(3000.0)))
+        }
+        capture("workflow/me7-calibration.png", "KFMIOP", "kfmiop-output-root")
+        capture("kfmirl.png", "KFMIRL", "kfmirl-calculated-root")
+        capture("kfzwop.png", "KFZWOP", "kfzwop-calculated-root")
+        capture("kfzw.png", "KFZW", "kfzw-calculated-root")
+        captureInteractive(
+            filename = "dialogs/write_confirmation.png",
+            readyTags = setOf("kfmiop-output-root"),
+            interact = { scene, frame ->
+                scene.clickTextInTag("torque-timing-write-band", "to Rev.", frame, exact = false)
+                scene.awaitTag("write-confirm-yes", frame)
+            },
+        ) { AppBehindDialog(step, "KFMIOP") }
+        captureInteractive(
+            filename = "kfmiop_monitor_follower.png",
+            readyTags = setOf("torque-monitor-include-offset"),
+            interact = { scene, frame ->
+                scene.clickTag("torque-monitor-include-offset", frame)
+                val tag = "torque-monitor-kfmi_um-calculated-root"
+                scene.awaitTag(tag, frame)
+                val table = scene.taggedNodes().getValue(tag)
+                val scroll = generateSequence(table.parent) { it.parent }
+                    .firstNotNullOf { it.config.getOrNull(SemanticsActions.ScrollBy)?.action }
+                check(scroll(0f, table.positionInRoot.y - 185f))
+            },
+        ) { AppBehindDialog(step, "KFMIOP") }
+        if (layoutEvidence) {
+            for (width in listOf(1100, 1440, 2000)) {
+                captureInteractive(
+                    filename = "narrow/torque_timing_${width}.png", width = width, height = if (width == 1100) 800 else 1080,
+                    readyTags = setOf(field, "kfmiop-output-root"),
+                    interact = { scene, frame -> scene.requestFocus(field, frame) },
+                ) { AppBehindDialog(step, "KFMIOP") }
+            }
+        }
+    } finally {
+        harnessController.updateCarSetup(car.id) { it.copy(hardware = car.setup.hardware, settings = car.setup.settings) }
+    }
 }
 
 @Composable

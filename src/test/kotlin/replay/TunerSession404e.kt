@@ -476,15 +476,33 @@ object TunerSession404e {
      * The BIN after the KFZW write, from the pre-write file: load[15] 475 / 0.0234375 = 20266.67,
      * rounded to nearest count (#452): 20267 = `2b 4f` (reads back 475.01); rpm[19] 9000 / 0.25 = 36000 =
      * `a0 8c`; z column 15 as derived per row; columns 0..14 and every other byte unchanged. Row 19
-     * (now 9000) keeps the values of the old 7000 row: rpm past the old end is held. Every map that
-     * shares the two axes keeps its bytes, since both new breakpoints lie past the old end.
+     * (now 9000) keeps the values of the old 7000 row. Maps on the ignition load axis follow their own
+     * slope to the new load and hold their RPM edge.
      */
-    fun kfzwWritten(variant: Variant, expected: Expected, pre: ByteArray): ByteArray {
+    fun kfzwWritten(variant: Variant, expected: Expected, pre: ByteArray, definition: File): ByteArray {
         val after = pre.copyOf()
         variant.zw.x.put(after, 15, 20267)
         variant.zw.y.put(after, 19, 36000)
         expected.zwColumn15.forEachIndexed { r, raw -> variant.zw.z.put(after, r * 16 + 15, raw) }
-        return after
+        val raw = RawXdf(definition)
+        val map = raw.tables.first { it.name == variant.zwTitle && it.z.address == variant.zw.z.bytes.first }
+        return withKfzwFollowers(raw, map, pre, after, requestedLoad = 475.0)
+    }
+
+    fun assertKfzwSharers(variant: Variant, definition: File, before: ByteArray, shown: List<String>) {
+        val raw = RawXdf(definition)
+        val primary = raw.tables.first { it.name == variant.zwTitle && it.z.address == variant.zw.z.bytes.first }
+        val listed = kfzwListedFollowers(raw, primary)
+        fun labels(maps: List<RawXdf.Table>): List<String> = maps.filterNot { it.z.address == primary.z.address }
+            .groupBy { it.name }.flatMap { (name, same) ->
+                if (same.size == 1 && name != primary.name) listOf(name)
+                else same.map { "$name (z 0x${it.z.address!!.toString(16)})" }
+            }.sorted()
+        val xdfNames = labels(listed)
+        if (variant == VARIANTS.getValue("404E")) assertEquals(SHARERS_404E.sorted(), xdfNames, "404E XDF axis readers")
+        assertEquals(variant.sharersSha, sha256(xdfNames.joinToString("\n").toByteArray()), "XDF axis readers")
+        val copies = unlistedCopies(raw, listed.filter { it.isIgnitionAngle }, before)
+        assertEquals(labels(listed + copies), shown.sorted(), "one prompt entry for each physical axis reader")
     }
 
     // ── KFLMIRL is the inverse of the KFLMIOP on disk ─────────────────────
@@ -651,10 +669,11 @@ object TunerSession404e {
         return text.joinToString(" ")
     }
 
-    /** The read-only "Current (Analyzed)" fields of the KFLMIOP screen: MAP sensor max, then boost max. */
+    /** The displayed torque targets. At rest they describe the open file and Air Model. */
     fun ComposeUiTest.analyzedPressures(): List<String> =
-        listOf("kfmiop-current-map-pressure", "kfmiop-current-boost-pressure").map { tag ->
-            onNodeWithTag(tag).fetchSemanticsNode().config[SemanticsProperties.Text].joinToString("") { it.text }
+        listOf("kfmiop-target-map-pressure", "kfmiop-target-boost-pressure").map { tag ->
+            val node = onNodeWithTag(tag).fetchSemanticsNode().config
+            node.getOrNull(SemanticsProperties.EditableText)?.text ?: node[SemanticsProperties.Text].joinToString("") { it.text }
         }
 
     /** The editable text of a pressure field. */

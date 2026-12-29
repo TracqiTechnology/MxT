@@ -504,11 +504,11 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
                 editCell("kfzw-input-x_cell_0_15", "475")
                 editCell("kfzw-output-y_cell_0_19", "9000")
                 clickPageWrite()
-                assertEquals(TunerSession404e.SHARERS_404E.sorted(), listedSharers().sorted(), "Step 8 KFZW sharers")
+                TunerSession404e.assertKfzwSharers(variant, xdfSrc, beforeZw, listedSharers())
                 confirm("Write anyway")
                 assertTrue(pageStatus().contains("Written successfully"))
                 val afterZw = r1.readBytes()
-                assertImage("Step 8 KFZW write", TunerSession404e.kfzwWritten(variant, expected404, beforeZw), afterZw)
+                assertImage("Step 8 KFZW write", TunerSession404e.kfzwWritten(variant, expected404, beforeZw, xdfSrc), afterZw)
                 awaitMapParsed {
                     val zw = projectFixture!!.findMap(CalibrationMapSlot.KFZW)?.second
                     zw != null && abs(zw.xAxis[15] - 474.98) < 0.1 && abs(zw.yAxis[19] - 9000.0) < 0.5
@@ -811,11 +811,11 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
             editCell("kfzw-input-x_cell_0_15", "475")
             editCell("kfzw-output-y_cell_0_19", "9000")
             clickPageWrite()
-            assertEquals(variant.sharersSha, sha256(listedSharers().sorted().joinToString("\n").toByteArray()), "$pairLabel KFZW sharers")
+            TunerSession404e.assertKfzwSharers(variant, PrivateTestData.file(pair.xdfPath), beforeZw, listedSharers())
             confirm("Write anyway")
             assertTrue(pageStatus().contains("Written successfully"))
             val afterZw = r1.readBytes()
-            assertImage("$pairLabel KFZW write", TunerSession404e.kfzwWritten(variant, expected, beforeZw), afterZw)
+            assertImage("$pairLabel KFZW write", TunerSession404e.kfzwWritten(variant, expected, beforeZw, PrivateTestData.file(pair.xdfPath)), afterZw)
 
             // 2. KFLMIOP 5200/5200 + RPM 9000
             openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIOP")

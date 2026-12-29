@@ -200,7 +200,7 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
                 assertImage(want, s.bytes())
                 s.awaitShownMatchesDisk(listOf(selected(CalibrationMapSlot.KFZW)))
                 waitForIdle()
-                assertEquals("-9.75", tagText("kfzw-original-cell-0-8"), "the re-read KFZW")
+                assertEquals("-9.75", tagText("kfzw-calculated-cell-0-8"), "the re-read KFZW")
             }
             reopened(s) { fresh ->
                 assertEquals("KFZW", selected(CalibrationMapSlot.KFZW).tableName, "the selection after reopening")
@@ -267,7 +267,7 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
                 assertImage(want, s.bytes())
                 s.awaitShownMatchesDisk(listOf(selected(CalibrationMapSlot.KFZW)))
                 waitForIdle()
-                assertEquals("33", tagText("kfzw-original-x-2"), "the re-read third load breakpoint")
+                assertEquals("33", tagText("kfzw-calculated-x-2"), "the re-read third load breakpoint")
                 assertEquals(33.0, parsed("KFZW 16").xAxis[2], 1e-9, "the re-read third load breakpoint of KFZW 16")
             }
             reopened(s) { fresh ->
@@ -310,7 +310,7 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
                 assertImage(want, s.bytes())
                 s.awaitShownMatchesDisk(listOf(selected(CalibrationMapSlot.KFZW)))
                 waitForIdle()
-                assertEquals("33", tagText("kfzw-original-x-2"), "the re-read third load breakpoint")
+                assertEquals("33", tagText("kfzw-calculated-x-2"), "the re-read third load breakpoint")
                 assertEquals(33.0, parsed("KFZW 16").xAxis[2], 1e-9, "the re-read third load breakpoint of KFZW 16")
             }
             reopenedWithTheXdf(s, xdf, withKp = true) { fresh ->
@@ -364,7 +364,7 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
                 assertImage(want, s.bytes())
                 s.awaitShownMatchesDisk(listOf(selected(CalibrationMapSlot.KFZW)))
                 waitForIdle()
-                assertEquals("4760", tagText("kfzw-original-y-12"), "the re-read rpm breakpoint 12")
+                assertEquals("4760", tagText("kfzw-calculated-y-12"), "the re-read rpm breakpoint 12")
                 assertRow12Written16Bit()
             }
             reopenedWithTheXdf(s, xdf, withKp = true) { fresh ->
@@ -431,7 +431,7 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
                 assertImage(want, s.bytes())
                 s.awaitShownMatchesDisk(listOf(selected(CalibrationMapSlot.KFZW)))
                 waitForIdle()
-                assertEquals("4760", tagText("kfzw-original-y-12"), "the re-read rpm breakpoint 12")
+                assertEquals("4760", tagText("kfzw-calculated-y-12"), "the re-read rpm breakpoint 12")
                 assertRow12()
             }
             reopened(s) { fresh ->
@@ -464,7 +464,7 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
             assertImage(want, s.bytes())
             s.awaitShownMatchesDisk(listOf(selected(CalibrationMapSlot.KFZW)))
             waitForIdle()
-            assertEquals("4760", tagText("kfzw-original-y-12"), "the re-read rpm breakpoint 12")
+            assertEquals("4760", tagText("kfzw-calculated-y-12"), "the re-read rpm breakpoint 12")
             assertRow12()
         }
         reopenedWithTheXdf(s, xdf, withKp = true) { fresh ->
@@ -537,7 +537,7 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
                 assertImage(want, s.bytes())
                 s.awaitShownMatchesDisk(listOf(selected(CalibrationMapSlot.KFZW)))
                 waitForIdle()
-                assertEquals("33", tagText("kfzw-original-x-2"), "the re-read third load breakpoint")
+                assertEquals("33", tagText("kfzw-calculated-x-2"), "the re-read third load breakpoint")
             }
             reopenedWithTheXdf(s, xdf, withKp = false) { fresh ->
                 app {
@@ -552,8 +552,8 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
     private fun ComposeUiTest.assertStockLoadAxisHeld(s: ReplaySession) {
         s.awaitShownMatchesDisk(listOf(selected(CalibrationMapSlot.KFZW)))
         waitForIdle()
-        assertEquals("27", tagText("kfzw-original-x-2"), "the third load breakpoint the app holds")
-        assertEquals("-10.5", tagText("kfzw-original-cell-0-8"), "the KFZW the app holds")
+        assertEquals("27", tagText("kfzw-calculated-x-2"), "the third load breakpoint the app holds")
+        assertEquals("-10.5", tagText("kfzw-calculated-cell-0-8"), "the KFZW the app holds")
     }
 
     /** The 2019 XDF and the BIN, the MBox profile applied, and with [withKp] a copy of the KP beside them. */
@@ -739,8 +739,8 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
                 assertImage(want, s.bytes())
                 s.awaitShownMatchesDisk(listOf(selected(CalibrationMapSlot.KFZWOP)))
                 waitForIdle()
-                assertEquals("4760", tagText("kfzwop-original-y-12"), "re-read KFZWOP rpm[12]")
-                assertEquals("45", tagText("kfzwop-original-cell-12-0"), "re-read KFZWOP z[12][0] = 60 x 0.75")
+                assertEquals("4760", tagText("kfzwop-calculated-y-12"), "re-read KFZWOP rpm[12]")
+                assertEquals("45", tagText("kfzwop-calculated-cell-12-0"), "re-read KFZWOP z[12][0] = 60 x 0.75")
             }
             reopened(s) { fresh ->
                 app {
@@ -785,11 +785,9 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
                 onNodeWithText(ThrottleW10.NO_PSPVDKUG_NOTE).assertExists()
                 onNodeWithText(ThrottleW10.UNSAMPLED_NOTE).assertExists()
 
-                onNode(hasText("Write KFVPDKSD to Rev. 1") and hasClickAction()).assertIsEnabled().performClick()
+                onNode(hasText("Write 2 maps to Rev. 1") and hasClickAction()).assertIsEnabled().performClick()
                 waitForIdle()
-                assertEquals(listOf("KFVPDKSE"), listedMaps(), "KFVPDKSE shares 0x12b42")
-                assertEquals(ThrottleW10.SHARED_AXIS_WARNING, tagText("shared-axis-warning"))
-                onNode(hasTestTag("write-confirm-yes") and hasText("Write anyway")).performClick()
+                onNode(hasTestTag("write-confirm-yes") and hasText("Yes")).performClick()
                 waitForIdle()
 
                 assertEquals("Written successfully", tagText("kfvpdksd-write-status"), "write status")

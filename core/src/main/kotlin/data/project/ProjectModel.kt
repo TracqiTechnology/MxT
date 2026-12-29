@@ -119,6 +119,8 @@ data class CarHardware(
     val mapSensorConstants: MapSensorConstants? = null,
     /** Displacement in litres keyed by the file's stored KUMSRL and, when defined, KISRM. */
     val fileDisplacementByIntakeConstants: Map<String, Double> = emptyMap(),
+    /** Physical MAP sensor range applied to each stored KFMIOP grid. */
+    val fileMapSensorRangeByKfmiop: Map<String, Double> = emptyMap(),
 ) {
     /** This hardware with a conflict settled by a chosen size; throws on a value that no part can have. */
     fun validated(): CarHardware {
@@ -159,6 +161,9 @@ data class CarHardware(
                 "Invalid intake constant key '$key'"
             }
             require(displacement.isFinite() && displacement > 0.0) { "Invalid file displacement '$displacement'" }
+        }
+        require(fileMapSensorRangeByKfmiop.values.all { it.isFinite() && it > 0.0 }) {
+            "A stored KFMIOP sensor range must be a positive finite number"
         }
         return if (injectorCcMin != null) copy(legacyInjectorConflict = null) else this
     }
@@ -344,6 +349,11 @@ data class Revision(
      * BIN, so each revision has its own. null only in a `car.json` from before that; [ProjectStore] fills it in on load.
      */
     val hack5120: Boolean? = null,
+    /**
+     * Throttle Handoff's window in seconds: how long after the request the dynamic map counted the boost that is
+     * there. Kept with the file once written; null reads as the opening value.
+     */
+    val handoffWindowSeconds: Double? = null,
 ) {
     val locked: Boolean get() = number == 0
 }
@@ -386,6 +396,8 @@ data class Car(
     val hack5120: Boolean = false,
     /** 5120-hack mode of the open draft, which the revision takes when the draft is finished. */
     val draftHack5120: Boolean? = null,
+    /** Throttle Handoff's window of the open draft, which the revision takes when the draft is finished. */
+    val draftHandoffWindowSeconds: Double? = null,
     /**
      * True on a car started from a user's BIN or log until the user dismisses the "MxT copied <file> into this
      * car as Rev. 0" notice. Per-car state, so it lives here (D6) and survives a restart.

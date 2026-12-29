@@ -1,5 +1,6 @@
 package replay
 
+import replay.ComposeInteractions.setMe7MapRange
 import androidx.compose.ui.test.hasTestTag
 import replay.ClosedOpenLoopW8.hasMafCorrection
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
@@ -202,7 +203,7 @@ class Me7CalibrationMatrixReplayTest : ProjectReplayTest() {
             // R1: Sweep 3000/2400 -> 4000/3200 asymmetric MAP/boost targets
             for ((mapStr, boostStr) in listOf("3000" to "2400", "4000" to "3200")) {
                 openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
-                onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement(mapStr)
+                setMe7MapRange(mapStr)
                 onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement(boostStr)
                 waitForIdle()
                 val expectedLoad = Rlsol.rlsol(Kfmiop.AMBIENT_PRESSURE_MBAR, boostStr.toDouble(), 0.0, 96.0, 0.106, boostStr.toDouble())
@@ -238,7 +239,7 @@ class Me7CalibrationMatrixReplayTest : ProjectReplayTest() {
             val r2 = draftBin(store, car.id, 2)
 
             openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
-            onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("2550")
+            setMe7MapRange("2550")
             onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("2200")
             waitForIdle()
             clickPageWrite()

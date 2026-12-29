@@ -2,6 +2,7 @@
 
 package replay
 
+import replay.ComposeInteractions.setMe7MapRange
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeUiTest
@@ -169,7 +170,7 @@ class AxisRescalerFamilyWriteReplayTest : Me7RealWiringTestBase() {
         setFixtureContent { MxTApp(navState) }
         waitUntil(timeoutMillis = WAIT_MS) { onAllNodesWithTag("kfmiop-target-map-pressure").fetchSemanticsNodes().isNotEmpty() }
         val before = axisShown("kfmiop-shared-x")
-        onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("3000")
+        setMe7MapRange("3000")
         onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("2500")
         waitUntil(timeoutMillis = WAIT_MS) { axisShown("kfmiop-shared-x") != before }
         val torqueTiming = axisShown("kfmiop-shared-x")
@@ -250,17 +251,16 @@ class AxisRescalerMed17FamilyWriteReplayTest : Med17RealWiringTestBase() {
 }
 
 /** The two slots behind a listed map that the definition puts no table on, where the second repeats the map. */
-private fun unlistedCopies(xdf: RawXdf, maps: List<RawXdf.Table>, bin: ByteArray): List<RawXdf.Table> =
+internal fun unlistedCopies(xdf: RawXdf, maps: List<RawXdf.Table>, bin: ByteArray): List<RawXdf.Table> =
     maps.flatMap { map ->
         val size = map.z.bytes!!.count()
         val own = bin.copyOfRange(map.z.address!!, map.z.address!! + size)
         val blocks = listOf(map.z.address!! + size, map.z.address!! + 2 * size)
-        val taken = xdf.tables.any { other ->
-            val there = other.z.bytes ?: return@any false
-            there.first < blocks.last() + size && blocks.first() <= there.last
-        }
+        val taken = xdf.tables.flatMap { other -> listOfNotNull(other.z.bytes, other.x?.bytes, other.y?.bytes) }
+            .any { there -> there.first < blocks.last() + size && blocks.first() <= there.last }
+        if (blocks.last() + size > bin.size) return@flatMap emptyList()
         val repeated = bin.copyOfRange(blocks.last(), blocks.last() + size).contentEquals(own)
-        if (taken || !repeated || own.all { it == own.first() }) emptyList()
+        if (taken || !repeated || own.all { it == 0.toByte() } || own.all { it == (-1).toByte() }) emptyList()
         else blocks.map { map.copy(z = map.z.copy(address = it)) }
     }
 

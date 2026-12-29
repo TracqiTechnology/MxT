@@ -26,13 +26,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.error
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import di.rememberKfvpdksdViewModel
 import domain.math.map.Map3d
 import domain.port.BinWriteOutcome
-import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 import kotlinx.coroutines.delay
 import ui.components.BinWriteStatus
 import ui.components.ChartSeries
@@ -49,13 +53,11 @@ import ui.components.isWritable
 import ui.components.rememberWriteTarget
 import ui.components.tq.Kicker
 import ui.components.tq.Plate
-import ui.components.tq.PlateVariant
-import ui.components.tq.StatusDot
-import ui.components.tq.StatusKind
 import ui.components.tq.TqButtonSize
-import ui.components.tq.TqLink
 import ui.components.tq.TqOutlineButton
+import ui.components.tq.TqEmptyState
 import ui.components.tq.TqPillField
+import ui.components.tq.tqFocusRing
 import ui.components.tq.TqPrimaryButton
 import ui.components.tq.TqViewPills
 import ui.navigation.CarSection
@@ -63,7 +65,12 @@ import ui.navigation.LocalNavigationState
 import ui.screens.logs.LogTool
 import ui.screens.logs.ToolLogsBar
 import ui.screens.logs.rememberToolLogs
+import ui.theme.MxtDimens
 import ui.theme.TqTheme
+import ui.theme.chartBlue
+import java.text.DecimalFormat
+import java.text.DecimalFormatSymbols
+import java.util.Locale
 import kotlin.math.abs
 
 private enum class ThrottlePill { CHART, PRIMARY, SIBLING }
@@ -107,11 +114,7 @@ fun KfvpdksdScreen(viewModel: KfvpdksdViewModel? = null) {
         if (!state.kfvpdksdConfigured || logs.logs.isEmpty()) {
             vm.clearLogs()
         } else {
-            vm.loadLogFiles(
-                logs.files,
-                logs.label,
-                selection = logs.logs.joinToString("|") { it.id + ":" + it.sha256 },
-            )
+            vm.loadLogFiles(logs.files, logs.label)
         }
     }
 
@@ -129,17 +132,13 @@ fun KfvpdksdScreen(viewModel: KfvpdksdViewModel? = null) {
         is BinWriteOutcome.Error -> BinWriteStatus.Error(outcome.message)
     }
 
-    val chartSeries = remember(state.boostChartPoints, tq.violet) {
-        if (state.boostChartPoints.isEmpty()) emptyList()
-        else listOf(
-            ChartSeries(
-                name = "Boost (PSI)",
-                points = state.boostChartPoints,
-                color = tq.violet,
-                showLine = true,
-                showPoints = true,
-                showGaps = true
-            )
+    val chartSeries = remember(state.boostChartPoints, state.withinChartPoints, state.windowSeconds, tq.violet, tq.chartBlue) {
+        fun series(name: String, points: List<Pair<Double, Double>>, color: Color) =
+            ChartSeries(name = name, points = points, color = color, showLine = true, showPoints = true, showGaps = true)
+        listOfNotNull(
+            state.boostChartPoints.takeIf { it.isNotEmpty() }?.let { series("Holds", it, tq.violet) },
+            state.withinChartPoints.takeIf { it.isNotEmpty() }
+                ?.let { series("Within ${DecimalFormat("0.##", DecimalFormatSymbols(Locale.ROOT)).format(state.windowSeconds)} s", it, tq.chartBlue) },
         )
     }
 
@@ -179,11 +178,26 @@ fun KfvpdksdScreen(viewModel: KfvpdksdViewModel? = null) {
         )
     }
 
-    val bandTitle = if (siblingLabel != null) "$primaryLabel · $siblingLabel" else primaryLabel
-    // The empty state says what is missing; the band only adds a refusal that no log would lift (MED9).
+    // The band names the maps the write changes.
+    val bandTitle = state.changedMaps.takeIf { it.isNotEmpty() }?.joinToString(" · ")
+        ?: if (siblingLabel != null) "$primaryLabel · $siblingLabel" else primaryLabel
+    val bandWhat = when {
+        state.writesWindowOnly -> "the window"
+        state.changedMaps.size > 1 -> "${state.changedMaps.size} maps"
+        else -> state.changedMaps.singleOrNull() ?: primaryLabel
+    }
+    // What each map is for, where there are two maps for two jobs.
+    val primaryTitle = when {
+        state.windowText != null -> "$primaryLabel · dynamic"
+        siblingLabel == null && primaryLabel.equals("KFVPDKSE", ignoreCase = true) -> "$primaryLabel · steady"
+        else -> primaryLabel
+    }
+    // Without logs the page says so itself; the band only adds a refusal that no log would lift (MED9).
+    val noLogs = state.kfvpdksdConfigured && !state.isLoading && !state.hasLogs &&
+        (toolLogs == null || (toolLogs.logs.isEmpty() && !toolLogs.readingFiles))
     val bandReason = when {
         !state.kfvpdksdConfigured -> null
-        state.needsBaseBoostRun -> state.problem
+        noLogs -> state.problem
         else -> state.writeBlockedReason
     }
     // The band drops its options while it shows a refusal: "Select Map" then sits in the top bar.
@@ -209,17 +223,27 @@ fun KfvpdksdScreen(viewModel: KfvpdksdViewModel? = null) {
                 }
                 WriteBand(
                     title = bandTitle,
-                    what = state.mapLabel,
+                    what = bandWhat,
                     target = writeTarget,
                     enabled = state.canWrite,
                     idle = state.kfvpdksdConfigured && state.binLoaded && state.problem == null &&
-                        state.kfvpdksdResult == null,
+                        !state.hasResult,
                     writeRefused = !state.kfvpdksdConfigured,
                     pending = state.binReading || state.isLoading || toolLogs?.readingFiles == true,
                     reason = bandReason,
                     status = null,
                     onWrite = { vm.requestWrite(writeTarget) },
                     modifier = Modifier.testTag("kfvpdksd-write-band"),
+                    controls = {
+                        state.lowestRowNote?.let {
+                            Text(
+                                text = it,
+                                style = TqTheme.typography.bodySmall,
+                                color = tq.text2,
+                                modifier = Modifier.testTag("kfvpdksd-lowest-row"),
+                            )
+                        }
+                    },
                     options = {
                         if (state.kfvpdksdConfigured) {
                             TqOutlineButton(
@@ -324,35 +348,7 @@ fun KfvpdksdScreen(viewModel: KfvpdksdViewModel? = null) {
                 return@Column
             }
 
-            // ── Active WGDC warning & controls strip ──────────────────────
-            state.wgdcWarning?.let { warning ->
-                Plate(
-                    modifier = Modifier.fillMaxWidth().testTag("kfvpdksd-wgdc-warning"),
-                    variant = PlateVariant.Amber,
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        StatusDot(StatusKind.Warn)
-                        Text(
-                            text = warning,
-                            style = TqTheme.typography.bodySmall,
-                            color = tq.text,
-                            modifier = Modifier.weight(1f),
-                        )
-                        if (navState != null) {
-                            TqLink(
-                                text = "Open Boost Control",
-                                onClick = { navState.openStep(CalibrationStepId.BOOST_CONTROL) },
-                            )
-                        }
-                    }
-                }
-            }
-
+            // ── Controls strip ────────────────────────────────────────────
             if (state.hasWgdcChannel || state.isPspvdkugMissingFromDefinition || state.hasResult) {
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
@@ -405,6 +401,14 @@ fun KfvpdksdScreen(viewModel: KfvpdksdViewModel? = null) {
                 )
             }
 
+            state.tipInNote?.let {
+                Text(it, style = TqTheme.typography.bodySmall, color = tq.text2, modifier = Modifier.testTag("kfvpdksd-tip-in-note"))
+            }
+
+            state.steadyMissingNote?.let {
+                Text(it, style = TqTheme.typography.bodySmall, color = tq.text2, modifier = Modifier.testTag("kfvpdksd-steady-missing"))
+            }
+
             state.fillNote?.let { fillNote ->
                 Text(
                     text = fillNote,
@@ -414,39 +418,11 @@ fun KfvpdksdScreen(viewModel: KfvpdksdViewModel? = null) {
                 )
             }
 
-            // ── "Needs the 0 % run" empty state (prototype spec) ──────────
-            if (state.needsBaseBoostRun) {
-                Plate(
-                    modifier = Modifier.fillMaxWidth().testTag("kfvpdksd-needs-base-run"),
-                    contentPadding = PaddingValues(24.dp),
-                ) {
-                    Text(
-                        text = "Needs the 0 % run",
-                        style = TqTheme.typography.titleMedium,
-                        color = tq.text,
-                    )
-                    Spacer(Modifier.height(14.dp))
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        itemVerticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        TqPrimaryButton(
-                            text = "Open Boost Control",
-                            onClick = { navState?.openStep(CalibrationStepId.BOOST_CONTROL) },
-                            size = TqButtonSize.MEDIUM,
-                            modifier = Modifier.testTag("kfvpdksd-open-boost-control"),
-                        )
-                        if (state.canUseBoostedLogs) {
-                            TqOutlineButton(
-                                text = "Use these logs",
-                                onClick = vm::useTheseLogs,
-                                size = TqButtonSize.MEDIUM,
-                                modifier = Modifier.testTag("kfvpdksd-use-these-logs"),
-                            )
-                        }
-                    }
-                }
+            if (noLogs) {
+                TqEmptyState(
+                    title = if (toolLogs?.available?.values?.any { it.isNotEmpty() } == true) "No logs selected" else "No logs yet",
+                    modifier = Modifier.testTag("kfvpdksd-no-logs"),
+                )
             }
 
             // ── Active pill content ───────────────────────────────────────
@@ -454,10 +430,46 @@ fun KfvpdksdScreen(viewModel: KfvpdksdViewModel? = null) {
                 ThrottlePill.CHART -> {
                     if (chartSeries.isNotEmpty()) {
                         Plate(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(bottom = MxtDimens.space1),
+                                horizontalArrangement = Arrangement.spacedBy(MxtDimens.space2),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "Boost by RPM",
+                                    style = TqTheme.typography.titleMedium,
+                                    color = tq.text,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                state.windowText?.let { text ->
+                                    var focused by remember { mutableStateOf(false) }
+                                    if (state.isWindowInvalid) {
+                                        Text(
+                                            text = "0.1 to 3.0",
+                                            style = TqTheme.typography.bodySmall,
+                                            color = tq.coral,
+                                            modifier = Modifier.testTag("kfvpdksd-window-invalid"),
+                                        )
+                                    }
+                                    Text("Within", style = TqTheme.typography.labelMedium, color = tq.text2)
+                                    TqPillField(
+                                        value = text,
+                                        onValueChange = vm::updateWindow,
+                                        modifier = Modifier.width(96.dp)
+                                            .onFocusChanged { focused = it.isFocused }
+                                            .tqFocusRing(focused, tq.text)
+                                            .semantics {
+                                                contentDescription = "Within, seconds"
+                                                if (state.isWindowInvalid) error("0.1 to 3.0")
+                                            }
+                                            .testTag("kfvpdksd-window-input"),
+                                    )
+                                    Text("s", style = TqTheme.typography.labelMedium, color = tq.text2)
+                                }
+                            }
                             Box(modifier = Modifier.fillMaxWidth().height(320.dp)) {
                                 LineChart(
                                     series = chartSeries,
-                                    title = "Maximum Boost vs RPM",
                                     xAxisLabel = "RPM",
                                     yAxisLabel = "Boost (PSI)",
                                 )
@@ -487,8 +499,16 @@ fun KfvpdksdScreen(viewModel: KfvpdksdViewModel? = null) {
                     val rows = maxOf(original?.zAxis?.size ?: 0, calculated?.zAxis?.size ?: 0, 6)
                     val tableHeight = mapPanelTableHeight(rows)
                     Plate(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp)) {
+                        state.cwldrplsNote?.let {
+                            Text(
+                                text = it,
+                                style = TqTheme.typography.bodySmall,
+                                color = tq.warn,
+                                modifier = Modifier.padding(bottom = MxtDimens.space2).testTag("kfvpdksd-cwldrpls"),
+                            )
+                        }
                         OriginalAndCalculated(
-                            name = primaryLabel,
+                            name = primaryTitle,
                             original = original,
                             calculated = calculated,
                             onEdited = vm::editCalculatedMap,
@@ -504,42 +524,20 @@ fun KfvpdksdScreen(viewModel: KfvpdksdViewModel? = null) {
                     val sibling = state.siblingPair
                     if (sibling != null) {
                         val original = sibling.second
-                        val resampled = state.siblingPreviewMap.takeIf { state.hasResult }
-                        val rows = maxOf(original.zAxis.size, resampled?.zAxis?.size ?: 0, 6)
-                        val tableHeight = mapPanelTableHeight(rows)
+                        val calculated = state.steadyMap.takeIf { state.hasResult }
+                        val rows = maxOf(original.zAxis.size, calculated?.zAxis?.size ?: 0, 6)
                         Plate(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth().height(tableHeight),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                Column(Modifier.weight(1f)) {
-                                    Kicker("${sibling.first.tableName} (Original)", modifier = Modifier.padding(bottom = 6.dp))
-                                    MapTable(
-                                        map = original,
-                                        editable = false,
-                                        testTagPrefix = "kfvpdkse-original",
-                                        modifier = Modifier.fillMaxWidth().weight(1f),
-                                    )
-                                }
-                                Column(Modifier.weight(1f)) {
-                                    Kicker("${sibling.first.tableName} (Resampled)", modifier = Modifier.padding(bottom = 6.dp))
-                                    if (resampled != null) {
-                                        MapTable(
-                                            map = resampled,
-                                            editable = false,
-                                            testTagPrefix = "kfvpdkse-calculated",
-                                            ringed = { r, c -> cellDiffers(original, resampled, r, c) },
-                                            modifier = Modifier.fillMaxWidth().weight(1f),
-                                        )
-                                    } else {
-                                        Text(
-                                            text = "No data",
-                                            style = TqTheme.typography.bodySmall,
-                                            color = tq.text3,
-                                        )
-                                    }
-                                }
-                            }
+                            OriginalAndCalculated(
+                                name = "${sibling.first.tableName} · steady",
+                                original = original,
+                                calculated = calculated,
+                                onEdited = vm::editSteadyMap,
+                                onReset = if (state.isSteadyEdited) vm::resetSteadyEdits else null,
+                                onMapPasted = vm::pasteSteadyMap,
+                                tag = "kfvpdkse",
+                                modifier = Modifier.fillMaxWidth().height(mapPanelTableHeight(rows)),
+                                ringed = { r, c -> cellDiffers(original, calculated, r, c) },
+                            )
                         }
                     }
                 }

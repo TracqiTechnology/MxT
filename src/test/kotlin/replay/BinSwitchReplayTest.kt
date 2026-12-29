@@ -7,9 +7,9 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.assertIsEnabled
-import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -113,7 +113,7 @@ class BinSwitchReplayTest : ReplayTestBase() {
                 assertContentEquals(original, files.first.readBytes(), "the first file")
                 second.awaitShownMatchesDisk(listOf(assertNotNull(ReplayHarness.currentFixture().findMap(CalibrationMapSlot.KFZW)).first))
                 waitForIdle()
-                assertEquals("-10.5", tagText("kfzw-original-cell-0-8"), "the re-read KFZW")
+                assertEquals("-10.5", tagText("kfzw-calculated-cell-0-8"), "the re-read KFZW")
             }
 
             // The app closed and opened again, and the second file chosen from its card.
@@ -368,7 +368,7 @@ class BinSwitchReplayTest : ReplayTestBase() {
             fail("'${chosen.name}' is the chosen BIN, but the KFZW tab still shows the previous file's $cell: ${tagText(cell)}")
         }
         onNodeWithText("No map loaded").assertExists()
-        pageWriteButton().assertIsNotEnabled()
+        onNode(pageWriteMatcher and isEnabled()).assertDoesNotExist()
     }
 
     /** Waits for work on the app's background threads to reach the screen. */

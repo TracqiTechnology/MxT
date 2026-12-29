@@ -9,6 +9,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import data.contract.Me7LogFileContract.Header
 import data.model.EcuPlatform
 import data.parser.bin.BinParser
@@ -115,7 +116,11 @@ class KfvpdksdEmptyRpmRowsTest {
                 val chart = onNode(SemanticsMatcher.keyIsDefined(ChartSeriesKey), useUnmergedTree = true)
 
                 // (pvdks - pus) x 0.0145038 psi per mbar: 500, 800 and 1200 mbar.
-                val points = chart.fetchSemanticsNode().config[ChartSeriesKey].single().points
+                val series = chart.fetchSemanticsNode().config[ChartSeriesKey]
+                assertEquals(listOf("Holds", "Within 0.5 s"), series.map { it.name })
+                // No pssol_w, so no tip-in: "Within" lies on "Holds".
+                assertEquals(series[0].points.toString(), series[1].points.toString())
+                val points = series[0].points
                 assertEquals(
                     listOf(2000 to "7.25", 3000 to "11.60", 4000 to "NaN", 5000 to "17.40", 6000 to "NaN"),
                     points.map { (rpm, psi) -> rpm.toInt() to "%.2f".format(java.util.Locale.ROOT, psi) },
@@ -130,7 +135,10 @@ class KfvpdksdEmptyRpmRowsTest {
                 assertEquals(listOf("7.25", "11.6", "", "17.4", ""), cells, "the table under the chart")
 
                 val image = chart.captureToImage().toAwtImage()
-                val drawn = drawnColumns(image, TqDarkColors.violet.toArgb())
+                // "Within" lies on "Holds" and is drawn over it; the legend above the plot is left out.
+                val legendBottom = onNodeWithText("Holds", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.bottom
+                val top = (legendBottom - chart.fetchSemanticsNode().boundsInRoot.top).toInt() + 1
+                val drawn = drawnColumns(image.getSubimage(0, top, image.width, image.height - top), TqDarkColors.blue.toArgb())
                 assertEquals(2, drawn.size, "a line from 2000 to 3000 rpm and a point at 5000, nothing between: $drawn")
                 val (line, point) = drawn
                 assertTrue(line.last - line.first > 100, "2000 and 3000 rpm stay joined: $line")

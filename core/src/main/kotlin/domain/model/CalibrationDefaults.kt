@@ -123,4 +123,23 @@ object CalibrationDefaults {
 
     /** Spare time fraction left below TDLDRA when setting ME7 underboost fault NDLDRAPU / TDLDRA (1/3 spare). */
     const val UNDERBOOST_SPARE_TIME_FRACTION = 1.0 / 3.0
+
+    /** Throttle Handoff (mine): how long after the request the dynamic map counts the boost that is there, as opened. */
+    const val THROTTLE_HANDOFF_WINDOW_SECONDS = 0.5
+
+    /** The window a tuner may type, seconds. */
+    const val THROTTLE_HANDOFF_WINDOW_MIN_SECONDS = 0.1
+    const val THROTTLE_HANDOFF_WINDOW_MAX_SECONDS = 3.0
+
+    /** Tip-in (mine): the highest request in the window stands at least this far above the boost at its start, hPa. */
+    const val TIP_IN_MIN_REQUEST_RISE_HPA = 100.0
+
+    /** Tip-in (mine): samples further apart than this do not describe one tip-in, seconds. */
+    const val TIP_IN_MAX_SAMPLE_GAP_SECONDS = 1.0
+
+    /** Tip-in (mine): an rpm row needs this many before it is measured. */
+    const val TIP_IN_MIN_PER_ROW = 2
+
+    /** Tip-in (mine): the boost is no longer waited for after this long, seconds. */
+    const val TIP_IN_GIVE_UP_SECONDS = 6.0
 }

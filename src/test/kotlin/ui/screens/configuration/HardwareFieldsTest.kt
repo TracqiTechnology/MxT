@@ -212,6 +212,134 @@ class HardwareFieldsTest {
             check(fieldShows("1300"))
         }
 
+    private fun writeMed17PortXdfAndBin(dir: File): Pair<File, File> {
+        val xdf = File(dir, "med17_port.xdf").apply {
+            writeText(
+                """
+                <XDFFORMAT version="1.60">
+                  <XDFTABLE uniqueid="0x1">
+                    <title>KRKATE</title>
+                    <description>KRKATE</description>
+                    <XDFAXIS id="z">
+                      <EMBEDDEDDATA mmedaddress="0x04" mmedelementsizebits="16" mmedtypeflags="0x02" mmedrowcount="1" mmedcolcount="1"/>
+                      <units>ms/%</units>
+                      <MATH equation="0.0001 * X"><VAR id="X"/></MATH>
+                    </XDFAXIS>
+                  </XDFTABLE>
+                  <XDFTABLE uniqueid="0x2">
+                    <title>KRKATEPFI</title>
+                    <description>KRKATEPFI</description>
+                    <XDFAXIS id="z">
+                      <EMBEDDEDDATA mmedaddress="0x02" mmedelementsizebits="16" mmedtypeflags="0x02" mmedrowcount="1" mmedcolcount="1"/>
+                      <units>ms/%</units>
+                      <MATH equation="0.0001 * X"><VAR id="X"/></MATH>
+                    </XDFAXIS>
+                  </XDFTABLE>
+                </XDFFORMAT>
+                """.trimIndent(),
+            )
+        }
+        val bin = File(dir, "med17_port.bin").apply {
+            val bytes = ByteArray(64)
+            bytes[0x04] = 0x42.toByte(); bytes[0x05] = 0x01.toByte()
+            bytes[0x02] = 0xA8.toByte(); bytes[0x03] = 0x02.toByte()
+            writeBytes(bytes)
+        }
+        return xdf to bin
+    }
+
+    private fun bundledMed17(marker: String) =
+        fixture.controller.defaultProfiles.value.single {
+            it.ecuPlatform == EcuPlatform.MED17.name && it.name.contains(marker)
+        }
+
+    @Test
+    fun `a new DNWA car shows DNWA original in Setup, picking DAZA matches a new DAZA car, DAZA to DNWA shows DNWA original, and a typed size stays`() =
+        runDesktopComposeUiTest(width = 1440, height = 4000) {
+            val (xdf, bin) = writeMed17PortXdfAndBin(fixture.root)
+            val dnwa = bundledMed17("DNWA")
+            val daza = bundledMed17("DAZA")
+
+            val opened = fixture.openCar(
+                family = EcuPlatform.MED17,
+                bin = bin,
+                xdf = xdf,
+                carName = "RS3 DNWA",
+                profileName = dnwa.name,
+            )
+            showPages()
+
+            // New DNWA car: hardware empty, settings 1333, Setup picker reads "DNWA original".
+            assertNull(hardware().directCcMinAt100Bar)
+            assertEquals(1333.0, fixture.settings.loadDualInjectionSettings().directInjectorFlowRateCcMin)
+            onNodeWithTag("setup-direct-injectors").assertTextEquals("DNWA original")
+
+            // Pick DAZA by hand: settings 1077, Setup reads "Unspecified" (same as a new DAZA car).
+            fixture.applyProfile(daza)
+            waitForIdle()
+            assertNull(hardware().directCcMinAt100Bar)
+            assertEquals(1077.0, fixture.settings.loadDualInjectionSettings().directInjectorFlowRateCcMin)
+            onNodeWithTag("setup-direct-injectors").assertTextEquals("Unspecified")
+
+            // Pick DNWA by hand from DAZA: settings 1333, Setup reads "DNWA original".
+            fixture.applyProfile(dnwa)
+            waitForIdle()
+            assertNull(hardware().directCcMinAt100Bar)
+            assertEquals(1333.0, fixture.settings.loadDualInjectionSettings().directInjectorFlowRateCcMin)
+            onNodeWithTag("setup-direct-injectors").assertTextEquals("DNWA original")
+
+            // Picking a size in Setup records it as hardware and keeps it through both picks.
+            pick("setup-direct-injectors", "DAZA original")
+            assertEquals(1077.0, hardware().directCcMinAt100Bar)
+            fixture.applyProfile(dnwa)
+            waitForIdle()
+            assertEquals(1077.0, hardware().directCcMinAt100Bar)
+            assertEquals(1077.0, fixture.settings.loadDualInjectionSettings().directInjectorFlowRateCcMin)
+            onNodeWithTag("setup-direct-injectors").assertTextEquals("DAZA original")
+
+            fixture.applyProfile(daza)
+            waitForIdle()
+            assertEquals(1077.0, fixture.settings.loadDualInjectionSettings().directInjectorFlowRateCcMin)
+            onNodeWithTag("setup-direct-injectors").assertTextEquals("DAZA original")
+
+            // Confirm a fresh DAZA car also reads "Unspecified".
+            val freshDaza = fixture.openCar(
+                family = EcuPlatform.MED17,
+                bin = File(fixture.root, "med17_daza.bin").apply { bin.copyTo(this) },
+                xdf = xdf,
+                carName = "RS3 DAZA",
+                profileName = daza.name,
+            )
+            assertEquals(freshDaza.car.id, fixture.openCar?.id)
+            assertEquals(opened.car.family, freshDaza.car.family)
+            waitForIdle()
+            onNodeWithTag("setup-direct-injectors").assertTextEquals("Unspecified")
+        }
+
+    @Test
+    fun `picking Unspecified on a new DNWA car stays Unspecified and resets settings to 1077`() =
+        runDesktopComposeUiTest(width = 1440, height = 4000) {
+            val (xdf, bin) = writeMed17PortXdfAndBin(fixture.root)
+            val dnwa = bundledMed17("DNWA")
+            fixture.openCar(
+                family = EcuPlatform.MED17,
+                bin = bin,
+                xdf = xdf,
+                carName = "RS3 DNWA Unspecified",
+                profileName = dnwa.name,
+            )
+            showPages()
+
+            assertNull(hardware().directCcMinAt100Bar)
+            onNodeWithTag("setup-direct-injectors").assertTextEquals("DNWA original")
+
+            pick("setup-direct-injectors", "Unspecified")
+
+            onNodeWithTag("setup-direct-injectors").assertTextEquals("Unspecified")
+            assertNull(hardware().directCcMinAt100Bar)
+            assertEquals(1077.0, fixture.settings.loadDualInjectionSettings().directInjectorFlowRateCcMin)
+        }
+
     private fun ComposeUiTest.openNewCar() {
         val nav = NavigationState().apply { navigateToNewCar() }
         setContent {

@@ -10,6 +10,7 @@ import domain.model.me7settings.Me7Settings
 import domain.model.optimizer.KfurlSelection
 import domain.model.optimizer.KfurlSolver
 import domain.port.CalibrationMapSlot
+import domain.port.DualInjectionSettings
 import domain.port.OptimizerSettings
 import domain.session.CarSession
 import ecu.registry.EcuModules
@@ -54,6 +55,7 @@ data class ConfigurationUiState(
     val openCarId: String? = null,
     /** What is bolted to the open car. */
     val hardware: CarHardware = CarHardware(),
+    val dualInjection: DualInjectionSettings = DualInjectionSettings(),
     val hardwareError: String? = null,
     val vinText: String = "",
     val xdfFile: File = File(""),
@@ -157,6 +159,11 @@ class ConfigurationViewModel(
             }
         }
         viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
+            session.settings.dualInjectionSettings.collect { dual ->
+                _uiState.update { it.copy(dualInjection = dual) }
+            }
+        }
+        viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
             session.settings.optimizerSettings.collect {
                 recomputeState()
             }
@@ -167,6 +174,36 @@ class ConfigurationViewModel(
     fun onHardwareChanged(change: (CarHardware) -> CarHardware) {
         val error = session.settings.saveHardware(change)
         _uiState.update { it.copy(hardwareError = error) }
+    }
+
+    /** Clears a MED17 injector size from hardware, or resets the profile's size in settings when hardware holds none. */
+    fun onClearDualInjector(port: Boolean = false, direct: Boolean = false) {
+        val hw = session.settings.hardware.value
+        val clearHwPort = port && hw.portCcMinAt3Bar != null
+        val clearHwDirect = direct && hw.directCcMinAt100Bar != null
+        if (clearHwPort || clearHwDirect) {
+            onHardwareChanged {
+                it.copy(
+                    portCcMinAt3Bar = if (clearHwPort) null else it.portCcMinAt3Bar,
+                    directCcMinAt100Bar = if (clearHwDirect) null else it.directCcMinAt100Bar,
+                )
+            }
+        }
+        val resetSettingsPort = port && !clearHwPort
+        val resetSettingsDirect = direct && !clearHwDirect
+        if (resetSettingsPort || resetSettingsDirect) {
+            val defaults = DualInjectionSettings()
+            val error = runCatching {
+                val current = session.settings.loadDualInjectionSettings()
+                session.settings.saveDualInjectionSettings(
+                    current.copy(
+                        portInjectorFlowRateCcMin = if (resetSettingsPort) defaults.portInjectorFlowRateCcMin else current.portInjectorFlowRateCcMin,
+                        directInjectorFlowRateCcMin = if (resetSettingsDirect) defaults.directInjectorFlowRateCcMin else current.directInjectorFlowRateCcMin,
+                    ),
+                )
+            }.exceptionOrNull()?.let { "Could not save: ${it.message}" }
+            _uiState.update { it.copy(hardwareError = error) }
+        }
     }
 
     fun setPlatform(platform: EcuPlatform) {

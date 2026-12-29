@@ -1,5 +1,6 @@
 package replay
 
+import replay.ComposeInteractions.setMe7MapRange
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -41,14 +42,19 @@ import data.project.draft.DraftCar
 import di.MxTKoin
 import domain.port.CalibrationMapSlot
 import domain.model.me7.Me7Checksum
+import domain.model.me7.withMapSensorRange
 import domain.port.CarLogLibraryRepository.ToolLogChoice
+import domain.session.CarFlow
 import domain.session.CarFlowService
+import domain.session.FlowStop
 import domain.session.StepStatus
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.SIGNAL_CHAIN
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.TORQUE_TIMING
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.io.TempDir
 import replay.OptimizerW9Interactions.applyProfile
 import support.firstWriteCopy
+import support.nodeText
 import support.runReplayUiTest
 import ui.navigation.LocalNavigationState
 import ui.navigation.NavigationState
@@ -133,48 +139,32 @@ class SignalChainWriteReplayTest {
     }
 
     @Test
-    fun `following the torque link shows the logs' KFMIOP and one write stores exactly its words`() = session { open, app ->
+    fun `the torque link opens the file values and an edit writes only the page proposal`() = session { open, app ->
         val stock = open.bytes()
         app.followTorqueLink()
-        val oracle = expected(stock, app.kfmiopRpm())
+        val rpm = app.kfmiopRpm()
+        val oracle = expected(stock, rpm)
         assertEquals(listOf(6000.0) to listOf(3520.0, 6520.0), oracle.scaled to oracle.kept)
-
-        app.ui.onNodeWithTag("torque-timing-from-signal-chain").assertExists()
-        assertEquals(
-            "3520, 6520 rpm keep the file's torque: the load asked is above KFMIOP's maximum of 100.006 %",
-            app.text("torque-timing-kept-rows"),
-        )
-        assertContentEquals(stock, open.bytes(), "following the link writes nothing")
-
-        app.write()
-        assertEquals("Are you sure you want to write KFMIOP and KFMIRL to the binary?", app.question)
-        val written = open.bytes()
-        val wrong = (0 until rows).flatMap { r ->
-            (0 until columns).mapNotNull { c ->
-                val at = kfmiop + (r * columns + c) * 2
-                if (word(written, at) == oracle.words[r][c]) null
-                else "row $r col $c holds ${word(written, at)}, expected ${oracle.words[r][c]}"
-            }
-        }
-        assertTrue(wrong.isEmpty(), "KFMIOP after the write (scaled rows ${oracle.scaled}):\n${wrong.take(12).joinToString("\n")}")
-        // Over the whole file: only the two maps named in the question and the checksums the write recalculates.
-        val allowed = OptimizerKfmiopWrites.torqueRegions() + Me7Checksum.checksumByteRanges(written)
-        val outside = ReplayOracles.changedOffsets(stock, written).filter { at -> allowed.none { at in it } }
-        assertEquals(emptyList(), outside.map { "0x${it.toString(16)}" }, "bytes changed outside the named maps")
+        assertNotNull(app.torque.uiState.value.kfmiopState.handoff)
+        assertEquals(emptyList(), app.torque.uiState.value.batchSummary.labels)
         app.ui.onNodeWithTag("torque-timing-from-signal-chain").assertDoesNotExist()
-    }
+        assertContentEquals(stock, open.bytes())
 
-    @Test
-    fun `taking it back restores the page and leaves nothing to write`() = session { open, app ->
-        val stock = open.bytes()
-        app.followTorqueLink()
-        app.ui.onNodeWithTag("torque-timing-take-back").performScrollTo().performClick()
+        // This XDF uses 0.001526 % per count. 24.416% is exactly 16,000 counts.
+        val row = 1
+        val column = 2
+        val cell = "kfmiop-output-cell-$row-$column"
+        with(ComposeInteractions) { app.ui.editCell(cell, "24.416") }
+        assertEquals("24.42", app.ui.nodeText(cell))
+        with(ComposeInteractions) { app.ui.clickBandWrite("torque-timing-write-band") }
+        app.ui.onNodeWithTag("write-confirm-yes").assertExists().performClick()
         app.ui.waitForIdle()
 
-        app.ui.onNodeWithTag("torque-timing-from-signal-chain").assertDoesNotExist()
-        assertTrue(!app.torque.uiState.value.kfmiopState.actedOnKfmiop, "nothing on the page is acted on")
-        assertEquals(null, app.torque.uiState.value.kfmiopState.kfmiopWrite)
-        assertContentEquals(stock, open.bytes())
+        val written = open.bytes()
+        assertEquals(16000, word(written, kfmiop + (row * columns + column) * 2))
+        assertEquals(rowBytes(stock, rpm, oracle.scaled), rowBytes(written, rpm, oracle.scaled), "The staged log result did not reach the draft")
+        val allowed = OptimizerKfmiopWrites.torqueRegions() + Me7Checksum.checksumByteRanges(written)
+        assertTrue(ReplayOracles.changedOffsets(stock, written).all { at -> allowed.any { at in it } })
     }
 
     @Test
@@ -249,14 +239,16 @@ class SignalChainWriteReplayTest {
         library.setChoice(car.id, "ve-model", ToolLogChoice(default, ids))
     }
 
-    private fun signalChainStatus(open: ReplaySession, app: App): StepStatus {
+    private fun signalChainStatus(open: ReplaySession, app: App): StepStatus = scan(open, app).status(SIGNAL_CHAIN)
+
+    private fun scan(open: ReplaySession, app: App): CarFlow {
         val fixture = open.fixture
         val (scope, _) = MxTKoin.openCarScope(fixture.koin, CarContext.forCar(checkNotNull(fixture.openCar)))
         return try {
             val scanner = scope.get<CarFlowService>()
             scanner.start()
             app.ui.waitUntil(timeoutMillis = 60_000) { scanner.state.value.settled }
-            scanner.state.value.status(SIGNAL_CHAIN)
+            scanner.state.value
         } finally {
             scope.close()
         }
@@ -270,7 +262,9 @@ class SignalChainWriteReplayTest {
         val library = open.fixture.logLibrary
         val kept = library.listCar(car).values.flatten().first().id
         library.setChoice(car.id, "optimizer", ToolLogChoice(library.defaultRevision(car)!!.number, setOf(kept)))
+        app.open(Page.CHAIN)
         app.ui.waitUntil(timeoutMillis = 60_000) { app.torque.uiState.value.kfmiopState.handoff == null }
+        app.openTorqueDirectly()
         app.ui.waitForIdle()
 
         app.ui.onNodeWithTag("torque-timing-from-signal-chain").assertDoesNotExist()
@@ -283,8 +277,10 @@ class SignalChainWriteReplayTest {
         lateinit var bytes: ByteArray
         session { open, app ->
             if ("TORQUE" in tick) {
-                app.followTorqueLink()
-                app.write()
+                app.awaitBand()
+                app.ui.onNodeWithTag("sc-tick-VE").performClick()
+                app.ui.onNodeWithTag("sc-tick-BOOST").performClick()
+                app.writeBand()
             }
             if ("VE" in tick) app.writeOnPage(Page.VE)
             if ("BOOST" in tick) {
@@ -298,7 +294,7 @@ class SignalChainWriteReplayTest {
     }
 
     @Test
-    fun `one write from the chain stores what the three pages store`() {
+    fun `one write from the chain matches the isolated torque write and the other pages`() {
         val pages = throughThePages(setOf("TORQUE", "VE", "BOOST"))
         session { open, app ->
             val stock = open.bytes()
@@ -477,7 +473,7 @@ class SignalChainWriteReplayTest {
     fun `a typed target writes from the chain what the page writes, its timing maps included`() {
         val type: (App) -> Unit = { app ->
             app.openTorqueDirectly()
-            app.type("kfmiop-target-map-pressure", "2900")
+            app.ui.setMe7MapRange("2900")
             app.type("kfmiop-target-boost-pressure", "2700")
         }
         lateinit var alone: ByteArray
@@ -540,21 +536,6 @@ class SignalChainWriteReplayTest {
         }
     }
 
-    @Test
-    fun `with KFMIOP kept on its page the chain offers no torque step`() = session { open, app ->
-        app.openTorqueDirectly()
-        app.ui.onNodeWithTag("kfmiop-keep").performScrollTo().performClick()
-        app.ui.waitForIdle()
-        app.open(Page.CHAIN)
-        app.awaitChain()
-        app.ui.waitUntil(timeoutMillis = 60_000) {
-            !app.veModel.uiState.value.logsLoading && app.chain.band.value.steps.any { it.step.name == "BOOST" }
-        }
-        app.ui.waitForIdle()
-
-        assertEquals(listOf("VE", "BOOST"), app.chain.band.value.steps.map { it.step.name })
-    }
-
     private fun keptText(rows: List<Double>) =
         "${rows.joinToString(", ") { it.toInt().toString() }} rpm keep the file's torque: the load asked is above KFMIOP's maximum of 100.006 %"
 
@@ -564,7 +545,7 @@ class SignalChainWriteReplayTest {
             .map { row -> (0 until columns).map { word(bytes, kfmiop + (row * columns + it) * 2) } }
 
     @Test
-    fun `rows KFMIOP cannot hold are named on Signal Chain as on Torque and Timing`() = session { open, app ->
+    fun `rows KFMIOP cannot hold are named on Signal Chain`() = session { open, app ->
         val stock = open.bytes()
         app.awaitBand()
         val note = app.text("sc-note-TORQUE")
@@ -576,7 +557,7 @@ class SignalChainWriteReplayTest {
         val oracle = expected(stock, speeds)
         assertEquals(listOf(3520.0, 6520.0), oracle.kept)
         assertEquals(keptText(oracle.kept), note, "Signal Chain's Torque row")
-        assertEquals(note, app.text("torque-timing-kept-rows"), "the same words on both pages")
+        app.ui.onNodeWithTag("torque-timing-kept-rows").assertDoesNotExist()
 
         app.open(Page.CHAIN)
         app.awaitBand()
@@ -625,7 +606,7 @@ class SignalChainWriteReplayTest {
             val oracle = expected(stock, speeds)
             assertEquals(emptyList<Double>() to listOf(3520.0, 6000.0, 6520.0), oracle.scaled to oracle.kept)
             assertEquals(keptText(oracle.kept), reason, "Signal Chain's Torque row")
-            assertEquals(reason, app.text("torque-timing-kept-rows"), "the same words on both pages")
+            app.ui.onNodeWithTag("torque-timing-kept-rows").assertDoesNotExist()
 
             app.open(Page.CHAIN)
             app.awaitBand()
@@ -812,6 +793,7 @@ class SignalChainWriteReplayTest {
     fun `the first Signal Chain write stores the handed torque batch in the new draft`() =
         session(openDraft = false) { open, app ->
             val car = requireNotNull(open.fixture.openCar)
+            open.fixture.settings.updateHardware { it.withMapSensorRange(2500.0) }
             val stock = open.fixture.store.revisionBin(car.id, 0)
             val original = stock.readBytes()
             val rpm = (0 until rows).map { word(original, 0x12B04 + 2 * it) * 0.25 }
@@ -836,6 +818,13 @@ class SignalChainWriteReplayTest {
             assertEquals(open.binFile.absolutePath, open.fixture.openCar?.workingBin)
             val written = open.bytes()
             assertEquals(oracle.words, rowBytes(written, rpm, rpm))
+            assertTrue(open.fixture.settings.hardware.value.fileMapSensorRangeByKfmiop.values.contains(2500.0))
+            open.awaitShownMatchesDisk()
+            app.openTorqueDirectly()
+            val torquePage = app.torque.uiState.value
+            assertTrue(!torquePage.kfmiopState.mapSensorPending, "Sensor range was written but still pending")
+            val flow = scan(open, app)
+            assertEquals(StepStatus.DONE, flow.stops[FlowStop(TORQUE_TIMING, "KFMIOP")], "Torque & Timing scan: ${flow.stops}")
             // 551M 6000-rpm KFMIRL row. The one eligible log row gives factor 1.1243973262490359.
             // In raw counts the inverse linearly interpolates the KFMIOP load axis between
             // the scaled torque words. For example torque 6554 lies between 4968 and 7369,

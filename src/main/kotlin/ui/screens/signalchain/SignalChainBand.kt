@@ -90,16 +90,16 @@ class SignalChainBand(
         val steps = buildList {
             val own = torqueState.userActedOnKfmiop && torqueState.kfmiopWrite != null
             // A map handed over earlier counts only while these logs and settings still ask for it.
-            val handedOver = !torqueState.userActedOnKfmiop && !torqueState.keepKfmiop &&
+            val handedOver = !torqueState.userActedOnKfmiop &&
                 kfmiop?.let { it.map != it.source } == true
             // The rows the logs' KFMIOP cannot raise, in Torque & Timing's words. Nothing where the page's own values win.
-            val kept = kfmiop?.takeIf { !torqueState.userActedOnKfmiop && !torqueState.keepKfmiop }
+            val kept = kfmiop?.takeIf { !torqueState.userActedOnKfmiop }
                 ?.let { keptRowsText(it, torqueState.mapLabel) }
             if (own || handedOver) {
                 val inverse = torque.kfmirlGoesAlong(kfmiop.takeIf { handedOver })
                 val labels = session.ecuModule.workflow.nomenclature
                 val maps = listOfNotNull(
-                    labels.kfmiopLabel.takeIf { !torqueState.keepKfmiop }, labels.kfmirlLabel.takeIf { inverse }
+                    labels.kfmiopLabel, labels.kfmirlLabel.takeIf { inverse }
                 ) + torque.timingMapsWritten()
                 add(BandStep(ChainStep.TORQUE, maps, notes = listOfNotNull(kept)))
             } else if (kept != null) {
