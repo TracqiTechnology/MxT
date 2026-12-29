@@ -114,6 +114,35 @@ class BinWriterCountWordViewTest {
         )
     }
 
+    /** Writes the raw view itself: its count word unchanged, the breakpoints after it stretched. */
+    private fun writeThroughView(file: File, hex: TableDefinition, vararg others: TableDefinition) {
+        val defs = listOf(kfzw, hex) + others
+        val current = parsed(file, defs)[1].second
+        val cells = Array(current.zAxis.size) { current.zAxis[it].copyOf() }
+        NEW.forEachIndexed { i, word -> cells[0][i + 1] = word.toDouble() }
+        BinWriter.write(file, hex, Map3d(current.xAxis, current.yAxis, cells), knownDefinitions = defs)
+    }
+
+    @Test
+    fun `a write of the view covering the count word and breakpoints is allowed`() {
+        val file = bin()
+
+        writeThroughView(file, view(words = 13))
+
+        assertContentEquals(image(12, NEW), file.readBytes(), "only the breakpoints move, the count word stays")
+    }
+
+    @Test
+    fun `a write of a view one element past the axis is still refused`() {
+        val file = bin()
+        val before = file.readBytes()
+
+        val e = assertFailsWith<IllegalArgumentException> { writeThroughView(file, view(words = 14)) }
+
+        assertTrue("'KFZW'" in e.message!! && "partial overlaps" in e.message!!, "got: ${e.message}")
+        assertContentEquals(before, file.readBytes(), "a refused write leaves the BIN byte-identical")
+    }
+
     @Test
     fun `a view one element past the axis is still refused`() = assertRefused(view(words = 14))
 
