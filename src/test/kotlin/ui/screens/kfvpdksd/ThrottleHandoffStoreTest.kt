@@ -1,16 +1,29 @@
 package ui.screens.kfvpdksd
 
+import agent.MxTAgentEngine
 import data.model.EcuPlatform
 import data.project.CarContext
+import data.project.ProjectStore
 import data.project.draft.DraftCar
 import di.MxTKoin
 import di.TestDispatcherProvider
 import domain.port.BinWriteOutcome
+import domain.math.map.Map3d
 import domain.port.CalibrationMapSlot
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonObjectBuilder
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.double
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import org.junit.jupiter.api.io.TempDir
 import org.koin.core.parameter.parametersOf
 import replay.SweepOracles
@@ -60,6 +73,8 @@ class ThrottleHandoffStoreTest {
             STOCK_X.map { first + (it * 0.000061 - first) / (last - first) * (top - first) }
         }
     }
+
+    private fun Array<Array<Double>>.asMap(like: Map3d) = Map3d(like.xAxis, like.yAxis, this)
 
     private fun words(file: File, address: Int, count: Int): List<Int> {
         val buffer = ByteBuffer.wrap(file.readBytes()).order(ByteOrder.LITTLE_ENDIAN)
@@ -205,6 +220,143 @@ class ThrottleHandoffStoreTest {
             assertEquals(0.8, fixture.settings.loadHandoffWindowSeconds())
             val vm = fixture.vm("handoff-reopened")
             assertEquals("0.8", vm.uiState.value.windowText)
+            vm.close()
+        }
+    }
+
+    /** Logs without pssol_w hold no tip-in, so no window moves a cell: a new one is only kept, and only in a draft. */
+    @Test
+    fun `a window that moves no cell is kept in a draft and never changes a finished revision`(@TempDir directory: Path) {
+        val root = directory.toFile()
+        val plain = File(root, "plain").apply { mkdirs() }
+        val logs = LOGS.map { log -> File(plain, log.name).apply { writeText(withoutRequest(log)) } }
+        fun KfvpdksdViewModel.loadPlain() = runBlocking {
+            loadLogFiles(logs, "Rev. 0")
+            withTimeout(60_000) { uiState.first { !it.isLoading && it.hasResult && !it.binReading } }
+        }
+        open(root.resolve("store"), openDraft = true).use { fixture ->
+            val draft = assertNotNull(fixture.drafts.draftOf(fixture.draftCar())).binFile
+            val vm = fixture.vm("handoff-window-only")
+            vm.loadPlain()
+            assertEquals(BinWriteOutcome.Success, vm.write())
+            fixture.awaitDraftParsed()
+            vm.loadPlain()
+            assertEquals(false, vm.uiState.value.canWrite)
+
+            val bytes = draft.readBytes()
+            vm.updateWindow("0.8")
+            assertEquals(emptyList(), vm.uiState.value.changedMaps)
+            vm.requestWrite()
+            val question = assertNotNull(vm.uiState.value.pendingWrite)
+            assertTrue("KFVPDK" !in question.title + question.baseText, "${question.title} ${question.baseText}")
+            assertEquals(BinWriteOutcome.Success, vm.confirmWrite())
+            assertEquals(0.8, fixture.settings.loadHandoffWindowSeconds())
+            assertContentEquals(bytes, draft.readBytes())
+
+            fixture.drafts.finish(fixture.draftCar(), "Handoff")
+            vm.close()
+        }
+        reopen(root.resolve("store")).use { fixture ->
+            fixture.selectMaps()
+            val vm = fixture.vm("handoff-window-finished")
+            vm.loadPlain()
+            vm.updateWindow("2.0")
+            assertEquals(emptyList(), vm.uiState.value.changedMaps)
+            assertEquals(false, vm.uiState.value.canWrite)
+            fixture.settings.saveHandoffWindowSeconds(2.0)
+            assertEquals(0.8, fixture.store.cars.value.single().revisions.first { it.number == 1 }.handoffWindowSeconds)
+            // The next draft starts from this revision, with its window.
+            fixture.drafts.create(fixture.draftCar())
+            fixture.drafts.open(fixture.draftCar())
+            fixture.awaitDraftParsed()
+            assertEquals(0.8, fixture.settings.loadHandoffWindowSeconds())
+            vm.close()
+        }
+    }
+
+    /** [log] without its pssol_w column. */
+    private fun withoutRequest(log: File): String {
+        val lines = log.readLines(Charsets.ISO_8859_1)
+        // Some of the public logs never had the column.
+        val column = lines.firstNotNullOfOrNull { line -> line.split(',').map { it.trim() }.indexOf("pssol_w").takeIf { it >= 0 } }
+            ?: return lines.joinToString("\n")
+        return lines.joinToString("\n") { line ->
+            val cells = line.split(',')
+            if (cells.size > column) cells.filterIndexed { i, _ -> i != column }.joinToString(",") else line
+        }
+    }
+
+    @Test
+    fun `a typed steady cell is the one written, and reset brings the suggestion back`(@TempDir directory: Path) {
+        open(directory.toFile(), openDraft = true).use { fixture ->
+            val draft = assertNotNull(fixture.drafts.draftOf(fixture.draftCar())).binFile
+            val vm = fixture.vm("handoff-typed-steady")
+            vm.load()
+            val suggested = vm.uiState.value.steadyMap!!
+            // Row 3000 rpm and below is not the lowest: its last ratio is open. Type it closed.
+            fun typed() = suggested.zAxis.map { it.copyOf() }.toTypedArray().also { it[5][11] = 95.0 }.asMap(suggested)
+            vm.editSteadyMap(typed())
+            vm.resetSteadyEdits()
+            assertContentEquals(suggested.zAxis[5], vm.uiState.value.steadyMap!!.zAxis[5])
+            // A typed cell of the lowest row that reaches PSPVDKUG is counted, not refused.
+            vm.editSteadyMap(suggested.zAxis.map { it.copyOf() }.toTypedArray().also { it[0][0] = 100.0 }.asMap(suggested))
+            assertEquals("Lowest rpm row reaches PSPVDKUG: 1", vm.uiState.value.lowestRowNote)
+            vm.editSteadyMap(typed())
+            assertNull(vm.uiState.value.lowestRowNote)
+            assertEquals(BinWriteOutcome.Success, vm.write())
+
+            // The XDF reads a cell as 0.003053 % per count: 95 is 31116.9 counts, stored truncated.
+            assertEquals(31116, rows(draft, KFVPDKSE)[5][11])
+            assertEquals(OPEN, rows(draft, KFVPDKSD)[5][11])
+            vm.close()
+        }
+    }
+
+    @Test
+    fun `the agent writes each map to its own table and keeps its window`(@TempDir directory: Path) {
+        val root = directory.toFile()
+        val car = open(root).use { assertNotNull(it.openCar) }
+        MxTAgentEngine(root).use { engine ->
+            fun call(tool: String, args: JsonObjectBuilder.() -> Unit): JsonObject =
+                engine.callTool(tool, buildJsonObject(args)).also { assertTrue(it["ok"]!!.jsonPrimitive.boolean, "$tool: $it") }
+            fun calculate(window: Double?) = call("mxt_calibrate_me7") {
+                put("calculator", "kfvpdksd")
+                put("apply_to_draft", true)
+                window?.let { put("window_s", it) }
+            }
+            call("mxt_project") { put("action", "open_car"); put("car_name", car.name) }
+            val draft = File(call("mxt_project") { put("action", "create_draft") }["draft_bin"]!!.jsonPrimitive.content)
+            call("mxt_logs") { put("action", "load"); putJsonArray("paths") { LOGS.forEach { add(it.absolutePath) } } }
+            calculate(0.8)
+
+            val steady = rows(draft, KFVPDKSE)
+            val dynamic = rows(draft, KFVPDKSD)
+            for (row in 2 until 12) {
+                val firstOpen = (1 until 12).firstOrNull { NEW_X[it] > HELD[row] } ?: 12
+                assertEquals(List(12) { if (it < firstOpen) THROTTLED else OPEN }, steady[row], "KFVPDKSE row $row")
+            }
+            assertTrue(dynamic != steady)
+            assertEquals(0.8, ProjectStore(root).cars.value.single().draftHandoffWindowSeconds)
+
+            // Without window_s the file's own window is used, and nothing moves.
+            val again = calculate(null)
+            assertEquals(0.8, again["window_s"]!!.jsonPrimitive.double)
+            assertEquals(0, again["changed_maps"]!!.jsonArray.size)
+        }
+    }
+
+    @Test
+    fun `a refused write keeps no window`(@TempDir directory: Path) {
+        open(directory.toFile(), openDraft = true).use { fixture ->
+            val draft = assertNotNull(fixture.drafts.draftOf(fixture.draftCar())).binFile
+            val vm = fixture.vm("handoff-refused")
+            vm.load()
+            vm.updateWindow("0.8")
+            vm.requestWrite()
+            assertNotNull(vm.uiState.value.pendingWrite)
+            draft.writeBytes(ByteArray(16))
+            assertTrue(vm.confirmWrite() is BinWriteOutcome.Error)
+            assertNull(fixture.settings.loadHandoffWindowSeconds())
             vm.close()
         }
     }

@@ -87,6 +87,7 @@ data class KfvpdksdUiState(
     val lowestRowNote: String? = null,
     /** The maps the write takes, by name. */
     val changedMaps: List<String> = emptyList(),
+    val writesWindowOnly: Boolean = false,
     val isPspvdkugMissingFromDefinition: Boolean = false,
     val manualPspvdkugText: String = "",
     /** Logs were read, or were refused: without either the page says it has none. */
@@ -349,16 +350,21 @@ class KfvpdksdViewModel(
         if (!state.canWrite) return
         val pair = state.kfvpdksdPair ?: return
         val writes = changedWrites(state)
-        val names = state.changedMaps.ifEmpty { listOf(pair.first.tableName) }
+        val names = state.changedMaps
         val plan = batchPlan(writes)
-        val what = if (names.size == 1) names.single() else "${names.size} maps"
+        val what = when (names.size) {
+            0 -> "the window"
+            1 -> names.single()
+            else -> "${names.size} maps"
+        }
 
         _uiState.update {
             it.copy(
                 pendingWrite = KfvpdksdPendingWrite(
                     target = writeTarget,
                     title = writeTarget.writeQuestion(what),
-                    baseText = "Are you sure you want to write ${names.joinToString(" and ")} to the binary?",
+                    baseText = if (names.isEmpty()) "No map changes. Are you sure you want to keep the new window with the draft?"
+                    else "Are you sure you want to write ${names.joinToString(" and ")} to the binary?",
                     plan = plan,
                     windowSeconds = it.windowSeconds.takeIf { _ -> it.windowText != null },
                 )
@@ -576,9 +582,11 @@ class KfvpdksdViewModel(
             else -> null
         }
         val binReading = cal.isReading || cal.isRereadPending
-        // A typed window that differs from the kept one is kept by a write, also when it moves no cell.
+        // A typed window that differs from the kept one is kept by a write, also in a draft where it moves no cell.
         val windowChanged = hasWindow && windowText != null && window != keptWindow
-        val canWrite = !binReading && writeBlockedReason == null && (changedPairs.isNotEmpty() || windowChanged)
+        // Alone it is kept only where it can be: in an open draft.
+        val windowOnly = windowChanged && changedPairs.isEmpty() && session.settings.keepsHandoffWindow()
+        val canWrite = !binReading && writeBlockedReason == null && (changedPairs.isNotEmpty() || windowOnly)
 
         _uiState.update { prev ->
             prev.copy(
@@ -608,6 +616,7 @@ class KfvpdksdViewModel(
                 cwldrplsNote = if (isDiagnosticRatioTable) null else ThrottleHandoff.cwldrplsNote(ThrottleHandoff.readCwldrpls(cal.tables)),
                 lowestRowNote = lowestRowCells.takeIf { it > 0 }?.let { "Lowest rpm row reaches PSPVDKUG: $it" },
                 changedMaps = changedPairs.map { it.first.tableName },
+                writesWindowOnly = windowOnly,
                 isPspvdkugMissingFromDefinition = isPspvdkugMissing && !isDiagnosticRatioTable,
                 manualPspvdkugText = sessionState.manualPspvdkugText,
                 hasLogs = log != null || logProblem != null,

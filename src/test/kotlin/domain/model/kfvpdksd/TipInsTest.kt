@@ -71,6 +71,19 @@ class TipInsTest {
         assertEquals(emptyList(), TipIns.find(noAmbient, 0.5))
     }
 
+    /** A 5120 hack logs half the pressures, told by an ambient pressure near 500 hPa: boost and rise are doubled back. */
+    @Test
+    fun `on 5120 logs the boost and the request's rise are read doubled`() {
+        fun halved(rows: List<Row>) = log(rows.map { Row(it.time, it.request / 2, it.boost / 2, it.rpm, it.baro / 2) })
+        val found = TipIns.find(halved(tipIn()), 0.5).single()
+        assertEquals(1.5, found.ratio, 1e-9)
+        assertEquals(500.0, found.boost, 1e-9)
+
+        fun flat(request: Double) = halved(List(14) { Row(it * 0.1, if (it < 2) 900.0 else request, 1000.0) })
+        assertEquals(1, TipIns.find(flat(1100.0), 0.5).size, "50 logged hPa are a rise of 100")
+        assertEquals(emptyList(), TipIns.find(flat(1099.0), 0.5))
+    }
+
     @Test
     fun `a log without pssol_w has no tip-ins`() {
         assertEquals(emptyList(), TipIns.find(log(tipIn()) - Header.REQUESTED_PRESSURE_HEADER, 0.5))
@@ -92,6 +105,16 @@ class TipInsTest {
 
         assertEquals(20, joined.getValue(Header.REQUESTED_PRESSURE_HEADER).size)
         assertEquals(emptyList(), TipIns.find(joined, 0.5))
+    }
+
+    /** The first log ends inside a tip-in's window, and the next one's time starts again. */
+    @Test
+    fun `a log that ends inside a window takes no tip-in from the next log`(@TempDir directory: Path) {
+        val first = csv(directory, "a.csv", List(10) { Row(it * 0.1, if (it < 7) 900.0 else 2000.0, 1000.0) })
+        val second = csv(directory, "b.csv", tipIn())
+        val joined = Me7LogParser().parseLogFiles(Me7LogParser.LogType.KFVPDKSD, listOf(first, second)) { _, _ -> }
+
+        assertEquals(0.2, TipIns.find(joined, 0.5).single().startTime, 1e-9)
     }
 
     @Test

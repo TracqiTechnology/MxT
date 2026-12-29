@@ -67,6 +67,7 @@ object TipIns {
             while (time[j] < end - TIME_EPSILON) {
                 j++
                 if (j >= n || !continuous(j) || request[j].isNaN()) {
+                    j-- // The stretch ends here: the hold-back below never walks on into the next one.
                     thrownOut = true
                     break
                 }

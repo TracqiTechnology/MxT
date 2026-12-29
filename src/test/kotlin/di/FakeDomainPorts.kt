@@ -440,6 +440,7 @@ class FakeCarSettingsRepository(
     /** Throttle Handoff's window of the open file, as written; null when none was. */
     var handoffWindowSeconds: Double? = null
     override fun loadHandoffWindowSeconds(): Double? = handoffWindowSeconds
+    override fun keepsHandoffWindow(): Boolean = true
     override fun saveHandoffWindowSeconds(seconds: Double) { handoffWindowSeconds = seconds }
 
     private val _hack5120 = MutableStateFlow(initialHack5120)

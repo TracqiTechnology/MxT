@@ -29,6 +29,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.error
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import di.rememberKfvpdksdViewModel
@@ -52,6 +55,7 @@ import ui.components.tq.Kicker
 import ui.components.tq.Plate
 import ui.components.tq.TqButtonSize
 import ui.components.tq.TqOutlineButton
+import ui.components.tq.TqEmptyState
 import ui.components.tq.TqPillField
 import ui.components.tq.tqFocusRing
 import ui.components.tq.TqPrimaryButton
@@ -61,7 +65,9 @@ import ui.navigation.LocalNavigationState
 import ui.screens.logs.LogTool
 import ui.screens.logs.ToolLogsBar
 import ui.screens.logs.rememberToolLogs
+import ui.theme.MxtDimens
 import ui.theme.TqTheme
+import ui.theme.chartBlue
 import java.text.DecimalFormat
 import java.text.DecimalFormatSymbols
 import java.util.Locale
@@ -126,13 +132,13 @@ fun KfvpdksdScreen(viewModel: KfvpdksdViewModel? = null) {
         is BinWriteOutcome.Error -> BinWriteStatus.Error(outcome.message)
     }
 
-    val chartSeries = remember(state.boostChartPoints, state.withinChartPoints, state.windowSeconds, tq.violet, tq.blue) {
+    val chartSeries = remember(state.boostChartPoints, state.withinChartPoints, state.windowSeconds, tq.violet, tq.chartBlue) {
         fun series(name: String, points: List<Pair<Double, Double>>, color: Color) =
             ChartSeries(name = name, points = points, color = color, showLine = true, showPoints = true, showGaps = true)
         listOfNotNull(
             state.boostChartPoints.takeIf { it.isNotEmpty() }?.let { series("Holds", it, tq.violet) },
             state.withinChartPoints.takeIf { it.isNotEmpty() }
-                ?.let { series("Within ${DecimalFormat("0.##", DecimalFormatSymbols(Locale.ROOT)).format(state.windowSeconds)} s", it, tq.blue) },
+                ?.let { series("Within ${DecimalFormat("0.##", DecimalFormatSymbols(Locale.ROOT)).format(state.windowSeconds)} s", it, tq.chartBlue) },
         )
     }
 
@@ -176,6 +182,7 @@ fun KfvpdksdScreen(viewModel: KfvpdksdViewModel? = null) {
     val bandTitle = state.changedMaps.takeIf { it.isNotEmpty() }?.joinToString(" · ")
         ?: if (siblingLabel != null) "$primaryLabel · $siblingLabel" else primaryLabel
     val bandWhat = when {
+        state.writesWindowOnly -> "the window"
         state.changedMaps.size > 1 -> "${state.changedMaps.size} maps"
         else -> state.changedMaps.singleOrNull() ?: primaryLabel
     }
@@ -412,10 +419,8 @@ fun KfvpdksdScreen(viewModel: KfvpdksdViewModel? = null) {
             }
 
             if (noLogs) {
-                Text(
-                    text = if (toolLogs?.available?.values?.any { it.isNotEmpty() } == true) "No logs selected" else "No logs yet",
-                    style = TqTheme.typography.bodyMedium,
-                    color = tq.text2,
+                TqEmptyState(
+                    title = if (toolLogs?.available?.values?.any { it.isNotEmpty() } == true) "No logs selected" else "No logs yet",
                     modifier = Modifier.testTag("kfvpdksd-no-logs"),
                 )
             }
@@ -426,8 +431,8 @@ fun KfvpdksdScreen(viewModel: KfvpdksdViewModel? = null) {
                     if (chartSeries.isNotEmpty()) {
                         Plate(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp)) {
                             Row(
-                                modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth().padding(bottom = MxtDimens.space1),
+                                horizontalArrangement = Arrangement.spacedBy(MxtDimens.space2),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
@@ -453,6 +458,10 @@ fun KfvpdksdScreen(viewModel: KfvpdksdViewModel? = null) {
                                         modifier = Modifier.width(96.dp)
                                             .onFocusChanged { focused = it.isFocused }
                                             .tqFocusRing(focused, tq.text)
+                                            .semantics {
+                                                contentDescription = "Within, seconds"
+                                                if (state.isWindowInvalid) error("0.1 to 3.0")
+                                            }
                                             .testTag("kfvpdksd-window-input"),
                                     )
                                     Text("s", style = TqTheme.typography.labelMedium, color = tq.text2)
@@ -493,8 +502,8 @@ fun KfvpdksdScreen(viewModel: KfvpdksdViewModel? = null) {
                             Text(
                                 text = it,
                                 style = TqTheme.typography.bodySmall,
-                                color = tq.text2,
-                                modifier = Modifier.padding(bottom = 8.dp).testTag("kfvpdksd-cwldrpls"),
+                                color = tq.warn,
+                                modifier = Modifier.padding(bottom = MxtDimens.space2).testTag("kfvpdksd-cwldrpls"),
                             )
                         }
                         OriginalAndCalculated(

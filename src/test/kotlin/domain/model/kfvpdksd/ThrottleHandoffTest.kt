@@ -188,6 +188,15 @@ class ThrottleHandoffTest {
     }
 
     @Test
+    fun `a picked KFVPDKSE gets the held values and no second map`() {
+        val picked = table("KFVPDKSE", 0x240, 4)
+        assertNull(ThrottleHandoff.steadyBeside(picked.first, listOf(picked)))
+        val maps = ThrottleHandoff.calculate(picked, null, logs, null, 0.5, missing, false, writer)
+        assertMap(listOf(listOf(t, t, t, t), listOf(t, t, o, o), listOf(t, t, t, o), listOf(t, t, t, t)), maps.primary.map)
+        assertNull(maps.tipInRows)
+    }
+
+    @Test
     fun `a KFVPDKSE read by guessing its layout is not calculated`() {
         val dynamic = table("KFVPDKSD", 0x140, 4).first
         val steady = table("KFVPDKSE", 0x240, 4)

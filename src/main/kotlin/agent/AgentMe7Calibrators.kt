@@ -15,6 +15,7 @@ import data.parser.afrlog.AfrLogParser
 import data.parser.me7log.Me7LogParser
 import data.parser.me7log.WdkugdnLogParser
 import data.parser.xdf.TableDefinition
+import data.project.draft.DraftCar
 import domain.math.RescaleAxis
 import domain.math.map.Map3d
 import domain.model.closedloopfueling.ClosedLoopFuelingCorrectionManager
@@ -230,7 +231,14 @@ internal object AgentMe7Calibrators {
 
         val steady = if (ThrottleHandoff.isSteady(def)) null else ThrottleHandoff.steadyBeside(def, engine.mapList)
         steady?.let { pairOf -> Kfvpdksd.layoutProblem(pairOf.first)?.let { return errorObj(it, code = "invalid_layout") } }
-        val window = args.dbl("window_s") ?: CalibrationDefaults.THROTTLE_HANDOFF_WINDOW_SECONDS
+        // The open file's own window, as the page opens it.
+        val car = engine.activeCar()
+        val draftCar = car?.let { DraftCar(it.id, engine.store.carDir(it.id)) }
+        val keptWindow = engine.activeBinFile?.takeIf { car != null }?.let { open ->
+            if (draftCar!!.isDraftBin(open)) car!!.draftHandoffWindowSeconds
+            else engine.store.revisionOpenAs(car!!, open)?.handoffWindowSeconds
+        } ?: CalibrationDefaults.THROTTLE_HANDOFF_WINDOW_SECONDS
+        val window = args.dbl("window_s") ?: keptWindow
         if (window !in CalibrationDefaults.THROTTLE_HANDOFF_WINDOW_MIN_SECONDS..CalibrationDefaults.THROTTLE_HANDOFF_WINDOW_MAX_SECONDS) {
             return errorObj(
                 "window_s must be ${CalibrationDefaults.THROTTLE_HANDOFF_WINDOW_MIN_SECONDS} to " +
@@ -266,6 +274,13 @@ internal object AgentMe7Calibrators {
         val writeRes = if ((apply || dryRun) && writes.isNotEmpty()) {
             engine.commitMultiTableBatch(writes, dryRun = dryRun)
         } else null
+        // As on the page: a new window is kept with the draft once its write succeeded.
+        val written = writeRes == null || writeRes["ok"]?.jsonPrimitive?.booleanOrNull == true
+        if (apply && !dryRun && written && window != keptWindow && draftCar != null &&
+            engine.writableDraftBin()?.let(draftCar::isDraftBin) == true
+        ) {
+            engine.store.updateCar(draftCar.id) { it.copy(draftHandoffWindowSeconds = window) }
+        }
 
         return okObj {
             put("calculator", "me7.kfvpdksd")

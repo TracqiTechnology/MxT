@@ -11,12 +11,12 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
-/** The tip-in rule on the private ME7 log pool: counts only, from the same separate reading as the public logs'. */
+/** The tip-in rule on the private ME7 log pool: counts only, from a separate reading of the CSVs by the same rule. */
 @Tag("internal-fixture")
 class ThrottleTipInPoolTest {
 
     @Test
-    fun `the pool holds 816 tip-ins in 220 of its files`() {
+    fun `the pool holds 817 tip-ins in 220 of its files`() {
         val root = assertNotNull(System.getProperty("mxt.internal.fixtures"), "run through internalFixtureTest")
         val directory = File(root, "mxt-fixtures/me7-datalogs/example/me7/logs/me7")
         assertTrue(directory.isDirectory, "the ME7 log pool is missing under the fixture root")
@@ -33,6 +33,6 @@ class ThrottleTipInPoolTest {
             if (found > 0) withTipIn++
             tipIns += found
         }
-        assertEquals(listOf(310, 220, 816), listOf(asked, withTipIn, tipIns))
+        assertEquals(listOf(310, 220, 817), listOf(asked, withTipIn, tipIns))
     }
 }

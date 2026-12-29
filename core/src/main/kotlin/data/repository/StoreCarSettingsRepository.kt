@@ -403,13 +403,17 @@ class StoreCarSettingsRepository(
         else controller.store.revisionOpenAs(car, bin)?.handoffWindowSeconds
     }
 
+    override fun keepsHandoffWindow(): Boolean {
+        val car = currentCar() ?: return false
+        val bin = car.workingBin?.takeIf { it.isNotEmpty() }?.let(::File) ?: return false
+        return isDraftOf(car, bin)
+    }
+
     override fun saveHandoffWindowSeconds(seconds: Double) {
         val id = currentCar()?.id ?: return
         controller.store.updateCar(id) { car ->
             val bin = car.workingBin?.takeIf { it.isNotEmpty() }?.let(::File) ?: return@updateCar car
-            if (isDraftOf(car, bin)) return@updateCar car.copy(draftHandoffWindowSeconds = seconds)
-            val open = controller.store.revisionOpenAs(car, bin)?.number
-            car.copy(revisions = car.revisions.map { if (it.number == open) it.copy(handoffWindowSeconds = seconds) else it })
+            if (isDraftOf(car, bin)) car.copy(draftHandoffWindowSeconds = seconds) else car
         }
     }
 
