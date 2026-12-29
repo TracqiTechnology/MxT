@@ -585,7 +585,7 @@ object ClosedLoopEngineSimulator {
         val baseTrim = plant.fueling.baseTrimFactorAt(rpm, rlTrue)
         val baseLoggedLam = plant.fueling.targetLambdaAt(rpm, rlTrue)
         val candCalLam = calibration.targetLambdaAt(rpm, rlTrue, exhaustTempC)
-        val targetLam = if (calibration.platform == EcuPlatform.MED17 && candCalLam != null) {
+        val targetLam = if (calibration.ds1MapSwitchLabel != null && candCalLam != null) {
             // DS1's selected bank and slot already give the absolute fueling target.
             candCalLam
         } else {
