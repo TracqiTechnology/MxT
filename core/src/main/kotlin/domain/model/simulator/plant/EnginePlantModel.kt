@@ -139,8 +139,9 @@ data class AirflowPlantModel(
             return (nominalRl * ve).coerceIn(5.0, 500.0)
         }
         val me7Cal = baseCal.toMe7CalibrationSet()
-        val kfurl = me7Cal.kfurlAt(rpm)
-        val kfprg = me7Cal.kfprgAt(rpm)
+        val camDeg = camAngleAt(rpm)
+        val kfurl = me7Cal.kfurlAt(rpm, camDeg)
+        val kfprg = me7Cal.kfprgAt(rpm, camDeg)
         val initialRl = Rlsol.rlsol(
             pu = baroMbar,
             ps = pSafe,

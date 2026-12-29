@@ -145,6 +145,27 @@ class EcuMapsFromBinTest {
         assertTrue(entry.source is CoverageSource.Defaulted, "${entry.source}")
     }
 
+    @Test
+    fun `the engine model is fitted and run at the same cam row as the ECU`() {
+        // Cam at 22 degrees: KFPRG 300 mbar and KFURL 0.1, so the ECU's load is (ps - 300) x 0.1; 170 % at 2000 mbar.
+        fun rows(atRest: Double, switched: Double) =
+            Map3d(arrayOf(0.0, 22.0), rpms, Array(rpms.size) { arrayOf(atRest, switched) })
+        val calibration = EcuCalibrationSnapshot(
+            label = "two cam rows", platform = EcuPlatform.ME7, kfurl = rows(0.1, 0.1), kfprg = rows(0.0, 300.0)
+        )
+        val samples = (0 until 200).map { i ->
+            EngineLogSample(
+                timeSec = i * 0.05, rpm = 2000.0 + i * 20.0, throttlePct = 100.0, pedalPct = 100.0, baroMbar = 1013.0,
+                requestedLoadPct = 170.0, actualLoadPct = 170.0, requestedMapMbar = 2000.0, actualMapMbar = 2000.0,
+                wgdcPct = 50.0, gear = 3, camAngleDeg = 22.0, sourceFile = "cam.csv"
+            )
+        }
+        val fitted = EnginePlantCalibrator.calibrate(samples, calibration)
+
+        // Away from the fitted pressure: (1200 - 300) x 0.1.
+        assertEquals(90.0, fitted.airflow.trueLoadPct(4000.0, 1200.0, 1013.0, 25.0, 90.0, calibration), 0.5)
+    }
+
     // ── Knock fallback ──────────────────────────────────────────
 
     @Test

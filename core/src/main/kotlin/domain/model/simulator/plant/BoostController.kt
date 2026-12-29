@@ -24,7 +24,8 @@ class BoostController(private val cycleSec: Double, initialLditvPct: Double = 0.
 
     /**
      * Moves [dtSec] on from the previous call (ignored on the first) with control deviation [lde], running [law] once
-     * for every cycle that has ended. [law] gets the mode, the time since the first run (0 on it), the cycle and the
+     * for every cycle that has ended. Where more than one has, the deviation moves to [lde] in equal parts, so that
+     * the D part stays the change per cycle. [law] gets the mode, the time since the first run (0 on it), the cycle and the
      * deviation at the previous run.
      */
     fun step(
@@ -35,30 +36,30 @@ class BoostController(private val cycleSec: Double, initialLditvPct: Double = 0.
         upperLimitPct: Double,
         law: (mode: PidSimulator.PidMode, timeSec: Double, dtSec: Double, lde: Double, previousLde: Double) -> EcuPhysicsModel.PidStepResult
     ) {
-        fun run(first: Boolean) {
+        fun run(first: Boolean, deviation: Double) {
             mode = when (mode) {
                 PidSimulator.PidMode.DYNAMIC ->
-                    if (!first && previousLde > 0.0 && lde <= 0.0) PidSimulator.PidMode.QUASI_STATIONARY else mode
+                    if (!first && previousLde > 0.0 && deviation <= 0.0) PidSimulator.PidMode.QUASI_STATIONARY else mode
                 PidSimulator.PidMode.QUASI_STATIONARY ->
-                    if (lde > dynamicThreshold) PidSimulator.PidMode.DYNAMIC else mode
+                    if (deviation > dynamicThreshold) PidSimulator.PidMode.DYNAMIC else mode
             }
-            val result = law(mode, if (first) 0.0 else cycleSec, cycleSec, lde, previousLde)
+            val result = law(mode, if (first) 0.0 else cycleSec, cycleSec, deviation, previousLde)
             lditvPct = (lditvPct + result.deltaLditv).coerceIn(lowerLimitPct, upperLimitPct)
             ldptvPct = result.ldptv
             ldrdtvPct = result.ldrdtv
-            previousLde = lde
+            previousLde = deviation
         }
 
         if (!started) {
             started = true
-            run(first = true)
+            run(first = true, deviation = lde)
             return
         }
         sinceRunSec += dtSec
-        while (sinceRunSec >= cycleSec - ROUNDING_SEC) {
-            sinceRunSec -= cycleSec
-            run(first = false)
-        }
+        val due = ((sinceRunSec + ROUNDING_SEC) / cycleSec).toInt()
+        sinceRunSec -= due * cycleSec
+        val from = previousLde
+        for (run in 1..due) run(first = false, deviation = from + (lde - from) * run / due)
     }
 
     private companion object {

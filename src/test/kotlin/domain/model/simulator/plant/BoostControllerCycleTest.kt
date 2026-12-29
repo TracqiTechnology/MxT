@@ -55,6 +55,20 @@ class BoostControllerCycleTest {
     }
 
     @Test
+    fun `a plant step that covers two cycles keeps the D part of each`() {
+        val calibration = gains(q0 = 0.0, q1 = 0.0, q2 = 2.0)
+        val controller = BoostController(cycleSec)
+        fun step(dtSec: Double, lde: Double) = controller.step(dtSec, lde, 50.0, 0.0, 95.0) { mode, time, cycle, now, previous ->
+            me7.simulator.computeClosedLoopPidStep(mode, time, cycle, 4000.0, now, previous, 50.0, calibration, me7.physics)
+        }
+        step(0.0, 100.0)
+        step(0.1, 120.0)
+
+        // 20 mbar over two 50 ms cycles is 10 mbar a cycle: D = 2.0 x 10 / 100.
+        assertEquals(0.2, controller.ldrdtvPct, 1e-9)
+    }
+
+    @Test
     fun `KFLDRQ2 is taken off Q0 in full`() {
         // P = (2.0 - 1.6) * 100 / 100, D = 1.6 * (100 - 80) / 100.
         val step = me7.simulator.computeClosedLoopPidStep(
