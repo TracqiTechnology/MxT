@@ -24,7 +24,7 @@ object MotronicWorkflowDescriptor : EcuWorkflowDescriptor {
         kfzwopLabel = "KFZWOPT",
         kfvpdksdLabel = "KFVPDKSD/E",
         wdkugdnLabel = "KFTLWS",
-        fuelingTooltip = "KRKTE Calculator & Injector Scaling",
+        fuelingTooltip = "FGAT0 and injector tables",
         kfzwLoadAxisLabel = "Load (ms)",
         plsolSubtitle = "Requested Boost"
     )
@@ -89,7 +89,6 @@ object MotronicWorkflowDescriptor : EcuWorkflowDescriptor {
 
     override val quietStops: Map<CalibrationStepId, Set<String>> = mapOf(
         CalibrationStepId.ALPHA_N to emptySet(),
-        CalibrationStepId.OPEN_LOOP to setOf("Lambda Target"),
     )
 
     override val toolsWorkflows: List<ToolsWorkflowId> = listOf(

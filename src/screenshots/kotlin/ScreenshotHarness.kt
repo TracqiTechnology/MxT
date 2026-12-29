@@ -62,7 +62,9 @@ import domain.port.ProjectWorkspaceRepository
 import domain.port.RecordingCoordinator
 import domain.port.SharedAxisWorkspace
 import ecu.api.CalibrationStrategy
-import domain.model.me7.MapSensorWizard.MapSensorPill
+import domain.model.me7.MapSensorWizard
+import domain.model.me7.mapSensorPointsForRange
+import domain.model.me7.withMapSensorRange
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.flow.first
@@ -109,7 +111,6 @@ import ui.navigation.MxTApp
 import ui.navigation.NavigationState
 import ui.navigation.ToolsTab
 import ui.screens.draft.FinishDraftDialog
-import ui.screens.me7maps.points
 import ui.theme.MxTTheme
 import ui.theme.TqTheme
 import java.io.File
@@ -215,6 +216,17 @@ fun main() {
 
     if (System.getenv("MXT_SIMULATE_DOCS_ONLY") == "1") {
         captureSimulatorDocumentation(layoutEvidence = true)
+        return
+    }
+
+    if (System.getenv("MXT_SCREENSHOTS_INJECTORS") == "1") {
+        initProjectStore(File(ProjectStore.appDataDir(), "injectors-me7"))
+        try {
+            captureMe7Documentation(onlyInjectors = true)
+        } finally {
+            harnessController.closeCar()
+            harnessKoinApp.close()
+        }
         return
     }
 
@@ -419,7 +431,7 @@ private fun capturePlatformDocumentation() {
         captureScreen("narrow/configuration_1100x800.png", width = 1100, height = 800) { MxTApp(setup()) }
         val car = checkNotNull(harnessController.openCar.value)
         harnessController.updateCarSetup(car.id) { current ->
-            current.copy(hardware = current.hardware.copy(mapSensorRangeMbar = 3000.0, mapSensor = MapSensorPill.BAR_3_0.points()))
+            current.copy(hardware = current.hardware.copy(mapSensorRangeMbar = 3000.0, mapSensor = mapSensorPointsForRange(3000.0)))
         }
         openDraft()
         captureScreen("me7_limits_and_map.png", width = 1440, height = 1100) {
@@ -451,7 +463,11 @@ private fun capturePlatformDocumentation() {
  * uses the single ME7 example car ("2000 Audi S4 551M" under "You"), with draft R1 open for every
  * Calibration capture and R0's logs read wherever a tool uses logs.
  */
-private fun captureMe7Documentation(onlyKit: Boolean = false, onlyAirModel: Boolean = false) {
+private fun captureMe7Documentation(
+    onlyKit: Boolean = false,
+    onlyInjectors: Boolean = false,
+    onlyAirModel: Boolean = false,
+) {
     println("\n--- ME7 Documentation Screenshots ---")
     val carName = "2000 Audi S4 551M"
     val bin = File("example/me7/bin/8D0907551M-0002.bin")
@@ -465,7 +481,7 @@ private fun captureMe7Documentation(onlyKit: Boolean = false, onlyAirModel: Bool
         partNumber = "8D0907551M",
     )
 
-    if (!onlyKit && !onlyAirModel) {
+    if (!onlyKit && !onlyInjectors && !onlyAirModel) {
         // Start screen: customer list with "You" (1 car · ME7) and "Without a customer"
         captureScreen("workflow/start.png") {
             MxTApp(NavigationState().also { it.navigateToChooseCustomer() })
@@ -479,7 +495,7 @@ private fun captureMe7Documentation(onlyKit: Boolean = false, onlyAirModel: Bool
     applyProfile("Audi B5 S4 2.7T — MBox")
     // Setup's "On the car": the stock parts.
     harnessController.updateCarSetup(car.id) {
-        it.copy(hardware = CarHardware(injectorCcMin = 349.0, mafHousingMm = 73.0, mapSensor = MapSensorPill.STOCK.points()))
+        it.copy(hardware = CarHardware(injectorCcMin = 349.0, mafHousingMm = 73.0, mapSensor = MapSensorWizard.STOCK_FILE_POINTS))
     }
     // The example ME7 logs name the injector time ti_b1; the profile asks for ti_w.
     harnessWorkspace.setLogHeader(Me7LogFileContract.Header.FUEL_INJECTOR_ON_TIME_HEADER, "ti_b1")
@@ -519,6 +535,12 @@ private fun captureMe7Documentation(onlyKit: Boolean = false, onlyAirModel: Bool
     check(harnessLogs.defaultRevision(car)?.number == 0)
     useLogs(workflowLogs)
     check(harnessLogs.list(car.id, 0).size == workflowLogs.size)
+
+    if (onlyInjectors) {
+        openDraft()
+        captureInjectorsDocumentation()
+        return
+    }
 
     if (onlyAirModel) {
         openDraft()
@@ -596,57 +618,35 @@ private fun captureMe7Documentation(onlyKit: Boolean = false, onlyAirModel: Bool
     // --- Open draft R1: every Calibration capture shows R1 DRAFT and Write ... to R1 ---
     val draft = openDraft()
 
-    // Fueling: KRKTE (550 cc/min on 2.7 L V6), Injector Scaling (calculated), FKKVS (with R0's logs)
-    captureInteractive(
-        filename = "krkte.png",
-        waitMs = 600,
-        interact = { scene, frame ->
-            // ParameterField for Injector Size sits after air density, displacement, cylinders, gas density, stoich AFR
-            scene.setEditableFieldByLabel("Injector Size", "550", frame)
-            renderFor(scene, 400) { frame[0]++ }
-        },
-    ) {
-        AppBehindDialog(CalibrationStepId.INJECTORS)
-    }
-    captureInteractive(
-        filename = "injector_scaling.png",
-        waitMs = 600,
-        interact = { scene, frame ->
-            scene.clickTag("fueling-tab-injector-scaling", frame)
-            renderFor(scene, 400) { frame[0]++ }
-            // Stock Injector (4 fields) + New Injector (4 fields)
-            scene.setEditableField(0, "349", frame)
-            scene.setEditableField(1, "4.0", frame)
-            scene.setEditableField(2, "4.0", frame)
-            scene.setEditableField(3, "0.78", frame)
-            scene.setEditableField(4, "550", frame)
-            scene.setEditableField(5, "3.0", frame)
-            scene.setEditableField(6, "4.0", frame)
-            scene.setEditableField(7, "1.15", frame)
-            scene.clickText("Calculate", frame)
-            renderFor(scene, 500) { frame[0]++ }
-        },
-    ) {
-        AppBehindDialog(CalibrationStepId.INJECTORS)
-    }
-    captureInteractive(
-        filename = "fkkvs.png",
-        waitMs = 1000,
-        interact = { scene, frame ->
-            scene.clickTag("fueling-tab-fkkvs", frame)
-            check(waitFor(timeoutMs = 15_000) {
-                scene.render((frame[0]++) * 16_000_000L)
-                "fkkvs-summary" in scene.taggedNodes()
-            }) { "fkkvs.png did not populate fkkvs-summary" }
-            renderFor(scene, 600) { frame[0]++ }
-        },
-    ) {
-        AppBehindDialog(CalibrationStepId.INJECTORS)
-    }
+    captureInjectorsDocumentation()
 
     // Closed Loop MLHFM (all with R0's 3 logs)
     captureScreenWithLogData("workflow/me7-closed-loop.png") {
         AppBehindDialog(CalibrationStepId.CLOSED_LOOP)
+    }
+
+    // ME7 Lambda Target (LAMFA)
+    captureScreenWithLogData(
+        filename = "me7_lambda_target.png",
+        readyTags = setOf("lambda-target-page", "lambda-target-write-band"),
+    ) {
+        AppBehindDialog(CalibrationStepId.LAMBDA_TARGET)
+    }
+    captureScreenWithLogData(
+        filename = "narrow/me7_lambda_target_1100.png",
+        width = 1100,
+        height = 800,
+        readyTags = setOf("lambda-target-page", "lambda-target-write-band"),
+    ) {
+        AppBehindDialog(CalibrationStepId.LAMBDA_TARGET)
+    }
+    captureScreenWithLogData(
+        filename = "narrow/me7_lambda_target_2000.png",
+        width = 2000,
+        height = 1100,
+        readyTags = setOf("lambda-target-page", "lambda-target-write-band"),
+    ) {
+        AppBehindDialog(CalibrationStepId.LAMBDA_TARGET)
     }
     captureInteractive(
         filename = "closed_loop_mlhfm_filter.png",
@@ -888,7 +888,11 @@ private fun captureMe7Documentation(onlyKit: Boolean = false, onlyAirModel: Bool
     captureIntakeTemp()
 
     // MAP Sensor, and Tools -> Limit Maps
+    harnessController.updateCarSetup(car.id) { it.copy(hardware = it.hardware.withMapSensorRange(3000.0)) }
     captureScreen("me7_limits_and_map.png") { AppBehindDialog(CalibrationStepId.MAP_SENSOR) }
+    harnessController.updateCarSetup(car.id) {
+        it.copy(hardware = it.hardware.copy(mapSensorRangeMbar = null, mapSensor = MapSensorWizard.STOCK_FILE_POINTS))
+    }
     captureScreen("tools/limit_maps.png") {
         MxTApp(NavigationState().also { it.navigateToTools(ToolsTab.LIMIT_MAPS) })
     }
@@ -1432,6 +1436,28 @@ private fun captureMed17Documentation(med17Bin: File, med17Xdf: File) {
         ?: emptyList()
     useLogs(fuelTrimLogs)
     captureScreenWithLogData("med17/fuel_trim_med17.png") { AppBehindDialog(CalibrationStepId.FUEL_TRIM) }
+    captureScreenWithLogData(
+        filename = "med17/lambda_target_med17.png",
+        readyTags = setOf("lambda-target-page", "lambda-target-write-band"),
+    ) {
+        AppBehindDialog(CalibrationStepId.LAMBDA_TARGET)
+    }
+    captureScreenWithLogData(
+        filename = "narrow/med17_lambda_target_1100.png",
+        width = 1100,
+        height = 800,
+        readyTags = setOf("lambda-target-page", "lambda-target-write-band"),
+    ) {
+        AppBehindDialog(CalibrationStepId.LAMBDA_TARGET)
+    }
+    captureScreenWithLogData(
+        filename = "narrow/med17_lambda_target_2000.png",
+        width = 2000,
+        height = 1100,
+        readyTags = setOf("lambda-target-page", "lambda-target-write-band"),
+    ) {
+        AppBehindDialog(CalibrationStepId.LAMBDA_TARGET)
+    }
     captureScreenWithLogData("draft/fuel_trim_med17_draft.png", height = 1800) {
         AppBehindDialog(CalibrationStepId.FUEL_TRIM)
     }
@@ -1489,6 +1515,44 @@ private fun captureMed17NewCar(filename: String, med17Bin: File, med17Xdf: File,
     writeImage(filename, data.bytes)
     scene.close()
     println(" done")
+}
+
+/** Each injector view in Rev. 1, before its own write. Light captures include keyboard focus at each supported width. */
+private fun captureInjectorsDocumentation() {
+    val viewports = if (darkTheme) listOf(1480 to 1080) else listOf(1100 to 800, 1440 to 900, 2000 to 1080)
+    val views = listOf("krkte", "tvub", "temin", "fkkvs")
+    for ((width, height) in viewports) for (view in views) {
+        val file = if (darkTheme) "$view.png" else "injectors/${view}_${width}x$height.png"
+        val tab = "fueling-tab-$view"
+        captureInteractive(
+            filename = file,
+            width = width,
+            height = height,
+            readyTags = setOf(tab, "krkte-write-band"),
+            interact = { scene, frame ->
+                if (view != "krkte") scene.clickTag(tab, frame)
+                when (view) {
+                    "krkte" -> scene.setEditableFieldByLabel("Injector Size", "585", frame)
+                    "tvub" -> scene.setTagText("fueling-tvub-input", "0.700", frame)
+                    "temin" -> scene.setTagText("fueling-temin-input", "0.350", frame)
+                    "fkkvs" -> check(waitFor(timeoutMs = 15_000) {
+                        scene.render((frame[0]++) * 16_000_000L)
+                        "fkkvs-summary" in scene.taggedNodes()
+                    }) { "$file did not populate fkkvs-summary" }
+                }
+                if (!darkTheme) {
+                    val action = scene.taggedNodes().getValue(tab).config[SemanticsActions.RequestFocus].action
+                    check(action?.invoke() == true) { "$file could not focus $tab" }
+                    scene.render((frame[0]++) * 16_000_000L)
+                    check(scene.taggedNodes().getValue(tab).config.getOrNull(SemanticsProperties.Focused) == true) {
+                        "$file did not retain focus on $tab"
+                    }
+                }
+            },
+        ) {
+            AppBehindDialog(CalibrationStepId.INJECTORS)
+        }
+    }
 }
 
 private fun awaitWorkflowBin(bin: File) = runBlocking {

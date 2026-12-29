@@ -382,7 +382,7 @@ The physics doesn't change between platforms. The ECU's opinion about how to man
 |---------|-----|-------|--------------|------|
 | **Injection** | Port only | Dual (port + direct). Separate `KRKATE_PFI` + `KRKATE_GDI`, plus `TVUB_PFI` (GDI dead time is firmware-managed). Split ratio varies across the map. | Port only | Direct only (Bosch HDEV, 50–110 bar HPFP) |
 | **Air Metering** | MAF voltage (MLHFM, 512 pts, V → kg/h) | Pressure-based. Adaptive VE model (`fupsrls_w`) — no MAF to calibrate. | MAF voltage (MLHFM, 256 pts, V → kg/h) | MAF period (MSHFMTPH, µs → kg/h) |
-| **Fuel Constant** | KRKTE (ms/%) | Dual KRKATE (`KRKATE_PFI` + `KRKATE_GDI`, ms/%) | FGAT0 (dimensionless × 128) + KHFM (MAF-to-load constant) | KRKATE (ms/%); the Injector Scaling sub-tab applies the rail-pressure correction |
+| **Fuel Constant** | KRKTE (ms/%) | Dual KRKATE (`KRKATE_PFI` + `KRKATE_GDI`, ms/%) | FGAT0 (dimensionless × 128) + KHFM (MAF-to-load constant) | KRKATE (ms/%), with optional rail-pressure adjustment in the KRKATE view |
 | **MAF Scaling** | MLHFM linearization via Closed Loop + Open Loop | N/A — adaptive VE handles air metering | MLHFM linearization (same tools, 256-pt curve) | Period-based (MSHFMTPH) — no Closed/Open Loop correction in MxT yet |
 | **VE Model** | KFURL / KFPBRK (static). Recalibrate by hand or from logs on Signal Chain. | Adaptive (`fupsrls_w` / `pbrints_w`). ECU adjusts continuously. | Static, no MAP sensor — load inferred entirely from MAF | Static (KFURL / KFPBRK), same as ME7 |
 | **Torque Tables** | KFMIOP / KFMIRL (load ↔ torque, %) | KFLMIOP / KFLMIRL (same math). DS1 auto-detects scalar mode. | KFMDOPT (torque at optimum timing, Nm). One-directional — no inverse map. | KFMIOP / KFMIRL (same as ME7) |
@@ -417,7 +417,7 @@ For step-by-step instructions, screenshots, and algorithm descriptions, see the 
 
 | Tab | ECU families | Description |
 |------|:--------:|-------------|
-| [**Fueling**](documentation/me7-calibration-guide.md#fueling-krkte--injector-scaling) | All | Calculate the injector constant and dead time from first principles. The foundation for everything else. The fuel constant differs by family: see [Platform Differences](#platform-differences). |
+| [**Fueling**](documentation/me7-calibration-guide.md#injectors) | All | Calculate the injector constant and dead time from first principles. The foundation for everything else. The fuel constant differs by family: see [Platform Differences](#platform-differences). |
 | **[Dual Injection](documentation/med17-calibration-guide.md#fueling-dual-injection--krkte_pfi--krkte_gdi)** | MED17 | Port and direct injector scaling (`KRKATE_PFI`, `KRKATE_GDI`, `TVUB_PFI`) and fuel split calculator (240 bar nominal GDI rail; DAZA 6.0 ms / DNWA 5.0 ms HPFP DI ceilings). |
 | **[Fuel Trim](documentation/med17-calibration-guide.md#fuel-trim-rk_w-correction)** | MED17 | Correct the base fuel mass map from DS1 STFT/LTFT logs. MED17's equivalent of Closed Loop MLHFM: same idea, different correction target. |
 | **[Closed Loop MLHFM](documentation/me7-calibration-guide.md#closed-loop-mlhfm)** | ME7, Motronic, MED9 | MAF linearization correction via narrowband O2 + fuel trims at part-throttle. On MED9 the tab opens but calculates nothing: its MAF is period-based. |

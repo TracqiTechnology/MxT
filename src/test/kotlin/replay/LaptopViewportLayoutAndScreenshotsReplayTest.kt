@@ -203,8 +203,10 @@ class LaptopViewportLayoutAndScreenshotsReplayTest : ProjectReplayTest() {
 
             openStep(CalibrationStepId.INJECTORS)
             captureAndAudit("me7_04_fueling_krkte")
-            click("fueling-tab-injector-scaling")
-            captureAndAudit("me7_04b_fueling_injector_scaling")
+            click("fueling-tab-tvub")
+            captureAndAudit("me7_04b_fueling_tvub")
+            click("fueling-tab-temin")
+            captureAndAudit("me7_04d_fueling_temin")
             click("fueling-tab-fkkvs")
             captureAndAudit("me7_04c_fueling_fkkvs")
 

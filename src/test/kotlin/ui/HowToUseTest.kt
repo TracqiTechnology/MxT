@@ -59,15 +59,16 @@ class HowToUseTest {
                 }
             }
         }
-        assertEquals(43, listedSteps, "18 steps on ME7, 9 on MED17, 10 on MED9 and 6 on Motronic")
+        assertEquals(45, listedSteps, "19 steps on ME7, 10 on MED17, 10 on MED9 and 6 on Motronic")
 
         val expectedAnchors = setOf(
             // ME7 (11 baseline tab anchors + VE Model + Signal Chain + Displacement)
             "documentation/me7-calibration-guide.md#ve-model",
             "documentation/me7-calibration-guide.md#displacement",
-            "documentation/me7-calibration-guide.md#fueling-krkte--injector-scaling",
+            "documentation/me7-calibration-guide.md#injectors",
             "documentation/me7-calibration-guide.md#closed-loop-mlhfm",
             "documentation/me7-calibration-guide.md#open-loop-mlhfm",
+            "documentation/me7-calibration-guide.md#lambda-target",
             "documentation/me7-calibration-guide.md#plsol---pressure-to-load-conversion",
             "documentation/me7-calibration-guide.md#kfmiop-loadfill-to-torque",
             "documentation/me7-calibration-guide.md#kfzwop-optimal-ignition-timing",
@@ -87,6 +88,7 @@ class HowToUseTest {
             "documentation/med17-calibration-guide.md#fueling-krkate--injector-scaling",
             "documentation/med17-calibration-guide.md#dual-injection-krkate_pfi--krkate_gdi",
             "documentation/med17-calibration-guide.md#fuel-trim-rk_w-correction",
+            "documentation/med17-calibration-guide.md#lambda-target",
             "documentation/med17-calibration-guide.md#pressure-sensors",
             "documentation/med17-calibration-guide.md#plsol-pressure-to-load-conversion",
             "documentation/med17-calibration-guide.md#kflmiop-loadfill-to-torque",
@@ -94,7 +96,7 @@ class HowToUseTest {
             "documentation/med17-calibration-guide.md#ldrpid-feed-forward-pid",
             "documentation/med17-calibration-guide.md#optimizer-med17",
             // MED9 (8 unique baseline tab anchors covering 9 tabs + Optimizer)
-            "technical/med9/med9-tuning-workflow.md#fueling-krkate-and-injector-scaling",
+            "technical/med9/med9-tuning-workflow.md#injectors-krkate",
             "technical/med9/med9-tuning-workflow.md#closed-loop-and-open-loop-not-available",
             "technical/med9/med9-tuning-workflow.md#plsol-pressure-to-load",
             "technical/med9/med9-tuning-workflow.md#kfmiop-optimal-torque",

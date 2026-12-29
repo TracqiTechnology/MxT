@@ -1,5 +1,6 @@
 package domain.model.med17
 
+import data.parser.csv.WithheldCsvMap
 import data.parser.xdf.AxisDefinition
 import data.parser.xdf.TableDefinition
 import data.writer.BinWriter
@@ -11,60 +12,151 @@ enum class PressureSensorInterface(val factorUnit: String) {
     Sent("hPa/count"),
 }
 
-data class PressureSensorReading(val factor: Double, val offset: Double, val highest: Double?)
+/** The two sensors, in the order the page shows them. */
+enum class PressureSensorPosition(val title: String) {
+    Manifold("Manifold"),
+    BeforeThrottle("Before the throttle"),
+}
 
-@ConsistentCopyVisibility
-data class PressureSensorPreset internal constructor(
-    val bar: Int,
-    val part: String,
-    internal val values: Map<String, Double>,
+enum class PressureSensorConstant(val label: String) {
+    Factor("Factor"),
+    Offset("Offset"),
+    SensorType("Sensor type"),
+    UpperVoltage("Upper voltage limit"),
+    LowerVoltage("Lower voltage limit"),
+}
+
+data class PressureSensorKey(val position: PressureSensorPosition, val constant: PressureSensorConstant)
+
+/**
+ * One field of a sensor's card. [symbols] is every constant of the definition the typed value goes to: DAZA keeps the
+ * manifold sensor's factor and offset twice.
+ */
+data class PressureSensorField(
+    val key: PressureSensorKey,
+    val symbols: List<String>,
+    /** The file's value, the first constant's. */
+    val value: Double,
+    /** The two constants of a pair hold different values. */
+    val differs: Boolean,
 )
+
+/** The top the constants give, and the stored limit above which the ECU takes no reading (PVDMX / PSRMX). */
+data class PressureSensorReading(val top: Double?, val limit: Double?) {
+    val highest: Double? get() = top?.let { minOf(it, limit ?: it) }?.takeIf { it.isFinite() && it > 0 }
+    val limitBelowTop: Boolean get() = top != null && limit != null && limit < top
+}
 
 @ConsistentCopyVisibility
 data class PressureSensorDefinition internal constructor(
     val interfaceType: PressureSensorInterface?,
     internal val scalars: Map<String, SensorScalar>,
+    /** Constants of the page that cannot be read, each with why. The page still opens and writes the rest. */
+    val missing: Map<String, String>,
+    /** Why the page cannot open at all; null when at least one constant is there. */
     val issue: String?,
 ) {
-    val definitions: List<TableDefinition> get() = scalars.values.map { it.definition }
+    /** The constants the page writes. The limits are shown and never written. */
+    val definitions: List<TableDefinition>
+        get() = sensorSymbols(interfaceType).flatMap { it.written }.mapNotNull { scalars[it]?.definition }
 
-    val writeCount: Int get() = sensorSymbols(interfaceType).sumOf { it.required.size }
+    /** Everything a value on the page is read from. */
+    val readDefinitions: List<TableDefinition> get() = scalars.values.map { it.definition }
 
-    fun readings(preset: PressureSensorPreset? = null, useStoredLine: Boolean = false): List<PressureSensorReading?> =
-        sensorSymbols(interfaceType).map { sensor ->
-            val line = preset?.values?.takeUnless { useStoredLine }
-            val factor = line?.get(sensor.factor) ?: scalars[sensor.factor]?.value
-            val offset = line?.get(sensor.offset) ?: scalars[sensor.offset]?.value
-            val limit = scalars[sensor.limit]?.value
-            val lastSignal = if (interfaceType == PressureSensorInterface.Sent) LAST_SENT_COUNT
-                else scalars[sensor.analogSignalMax]?.value
-            if (factor == null || offset == null) null
-            else {
-                val highest = if (preset != null) 1000.0 * preset.bar
-                    else if (lastSignal != null && limit != null)
-                        minOf(limit, factor * lastSignal + offset).takeIf { it.isFinite() && it > 0 }
-                    else null
-                PressureSensorReading(factor, offset, highest)
-            }
-        }
-
-    fun writes(preset: PressureSensorPreset): List<Pair<TableDefinition, Map3d>>? {
-        if (issue != null || !scalars.keys.containsAll(preset.values.keys)) return null
-        return preset.values.map { (name, value) ->
-            val scalar = scalars.getValue(name)
-            val stored = scalar.storedValue(value) ?: return null
-            scalar.definition to Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(stored)))
+    fun fields(position: PressureSensorPosition): List<PressureSensorField> {
+        val sensor = sensor(position) ?: return emptyList()
+        return sensor.constants.mapNotNull { (constant, symbols) ->
+            val found = symbols.filter { it in scalars }
+            if (found.isEmpty()) return@mapNotNull null
+            val values = found.map { scalars.getValue(it).value }
+            PressureSensorField(PressureSensorKey(position, constant), found, values.first(), values.distinct().size > 1)
         }
     }
 
-    fun matchedPreset(presets: List<PressureSensorPreset>): PressureSensorPreset? =
-        presets.singleOrNull { preset ->
-            issue == null && preset.values.all { (name, expected) ->
-                val scalar = scalars[name] ?: return@all false
-                val stored = scalar.storedValue(expected) ?: return@all false
-                abs(stored - scalar.decoded) <= scalar.step * 1e-6
+    fun definitionOf(symbol: String): TableDefinition? = scalars[symbol]?.definition
+
+    /** Why constants of this sensor, its limit included, cannot be read. */
+    fun missingAt(position: PressureSensorPosition): List<String> = sensor(position)
+        ?.let { sensor -> (sensor.written + sensor.limit).mapNotNull { missing[it] } }.orEmpty()
+
+    /** The symbol of the sensor's upper pressure limit. */
+    fun limitSymbol(position: PressureSensorPosition): String? = sensor(position)?.limit
+
+    fun limit(position: PressureSensorPosition): Double? = limitSymbol(position)?.let { scalars[it]?.value }
+
+    /** [position]'s reading with [typed] in place of the file's constants, each as it would be stored. */
+    fun reading(
+        position: PressureSensorPosition,
+        typed: Map<PressureSensorKey, Double> = emptyMap(),
+    ): PressureSensorReading? {
+        val sensor = sensor(position) ?: return null
+        val fields = fields(position)
+        fun effective(constant: PressureSensorConstant): Double? =
+            fields.firstOrNull { it.key.constant == constant }?.let { held(it, typed) }
+        val factor = effective(PressureSensorConstant.Factor)
+        val offset = effective(PressureSensorConstant.Offset)
+        val lastSignal = if (interfaceType == PressureSensorInterface.Sent) LAST_SENT_COUNT
+            else effective(PressureSensorConstant.UpperVoltage)
+        val top = if (factor == null || offset == null || lastSignal == null) null
+            else (factor * lastSignal + offset).takeIf { it.isFinite() && it > 0 }
+        return PressureSensorReading(top, limit(position))
+    }
+
+    /** Why [typed] cannot be written, or null. Nothing is clamped. */
+    fun refusal(typed: Map<PressureSensorKey, Double>): String? {
+        for (position in PressureSensorPosition.entries) {
+            val fields = fields(position)
+            for (field in fields) {
+                val value = typed[field.key] ?: continue
+                val name = "${position.title} ${field.key.constant.label.lowercase()}"
+                val positive = field.key.constant == PressureSensorConstant.Factor ||
+                    field.key.constant == PressureSensorConstant.UpperVoltage
+                if (positive && value <= 0.0) return "$name above 0"
+                if (field.key.constant == PressureSensorConstant.SensorType &&
+                    (value != Math.rint(value) || value !in 0.0..MAX_SENSOR_TYPE)
+                ) return "$name is a whole number from 0 to ${MAX_SENSOR_TYPE.toInt()}"
+                for (symbol in field.symbols) {
+                    val stored = scalars.getValue(symbol).storedValue(value)
+                    if (stored == null || positive && stored <= 0.0) return "$name cannot be stored"
+                }
+            }
+            val voltages = listOf(PressureSensorConstant.UpperVoltage, PressureSensorConstant.LowerVoltage)
+                .map { constant -> fields.firstOrNull { it.key.constant == constant } }
+            val (upper, lower) = voltages
+            if (upper != null && lower != null && (upper.key in typed || lower.key in typed)) {
+                // As the file would hold them: two different typed voltages can share a count.
+                val apart = checkNotNull(held(upper, typed)) - checkNotNull(held(lower, typed))
+                if (apart <= SAME_VOLTAGE) return "${position.title} upper limit above lower"
             }
         }
+        return null
+    }
+
+    /** Only the constants [typed] changes in the file, or null while it [refusal]s. */
+    fun writes(typed: Map<PressureSensorKey, Double>): List<Pair<TableDefinition, Map3d>>? {
+        if (issue != null || refusal(typed) != null) return null
+        return PressureSensorPosition.entries.flatMap { position ->
+            fields(position).flatMap { field ->
+                val value = typed[field.key]
+                if (value == null) emptyList() else field.symbols.mapNotNull { symbol ->
+                    val scalar = scalars.getValue(symbol)
+                    val stored = scalar.storedValue(value) ?: return null
+                    if (abs(stored - scalar.decoded) <= scalar.step * 1e-6) null
+                    else scalar.definition to Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(stored)))
+                }
+            }
+        }
+    }
+
+    /** [field]'s value as the file would hold it with [typed] written, or null when it cannot be stored. */
+    private fun held(field: PressureSensorField, typed: Map<PressureSensorKey, Double>): Double? {
+        val value = typed[field.key] ?: return field.value
+        val scalar = scalars.getValue(field.symbols.first())
+        return scalar.storedValue(value)?.let { it * scalar.multiplier }
+    }
+
+    private fun sensor(position: PressureSensorPosition): SensorSymbols? =
+        sensorSymbols(interfaceType).singleOrNull { it.position == position }
 }
 
 internal data class SensorScalar(
@@ -89,37 +181,57 @@ internal data class SensorScalar(
     }
 }
 
+/**
+ * The largest raw value a digital sensor's signal is taken to reach. The MED17.1.62 function text gives none: this is the
+ * top of the transfer characteristic in the data sheet of the Infineon KP276A1201, tables 5 and 7
+ * (https://www.infineon.com/assets/row/public/documents/30/49/infineon-kp276a1201-datasheet-en.pdf), assumed for
+ * every SENT sensor.
+ */
 private const val LAST_SENT_COUNT = 3896.0
 
+/** Volts closer than this are one stored voltage, whichever unit each limit's definition counts in. */
+private const val SAME_VOLTAGE = 1e-9
+
+/** A SENT sensor identifier is 12 bits. */
+private const val MAX_SENSOR_TYPE = 4095.0
+
 private data class SensorSymbols(
-    val factor: String,
-    val offset: String,
+    val position: PressureSensorPosition,
+    val constants: Map<PressureSensorConstant, List<String>>,
     val limit: String,
-    val identity: String? = null,
-    val secondFactor: String? = null,
-    val secondOffset: String? = null,
-    val analogSignalMax: String? = null,
 ) {
-    val transfer: List<String> get() = listOf(factor, offset) + listOfNotNull(identity, secondFactor, secondOffset)
-    val required: List<String> get() = transfer + limit
+    val written: List<String> get() = constants.values.flatten()
 }
 
+// SENT: the pressure is raw * factor / 10 + offset (MED17.1.62 Funktionsrahmen 36816, 41811); the definitions' own
+// scaling of the factor already holds that divisor. MED17.1.62 Funktionsrahmen 37636–37646, 42791–42801: the sensor
+// type is compared with what the sensor reports about itself.
 private fun sensorSymbols(type: PressureSensorInterface?): List<SensorSymbols> = when (type) {
     PressureSensorInterface.Analog -> listOf(
-        SensorSymbols("PThrVlvUs_facCnvnSlopAdc_C", "PThrVlvUs_pADCVltgTrfPresOfs_C", "PVDMX",
-            analogSignalMax = "PThrVlvUs_uThresMax_C"),
-        SensorSymbols("PIntkVUs_facCnvnSlopAdc_C", "PIntkVUs_pADCVltgTrfPresOfs_C", "PSRMX",
-            analogSignalMax = "PIntkVUs_uThresMax_C"),
+        analog(PressureSensorPosition.Manifold, "PIntkVUs", "PSRMX"),
+        analog(PressureSensorPosition.BeforeThrottle, "PThrVlvUs", "PVDMX"),
     )
     PressureSensorInterface.Sent -> listOf(
-        SensorSymbols("PThrVlvUs_facCnvnSlopSentB1_C", "PThrVlvUs_pCnvnOffsSentB1_C", "PVDMX",
-            identity = "PThrVlvUs_numSentSnsrIdn_C"),
-        SensorSymbols("PIntkVUs_facCnvnSlopSentB1_C", "PIntkVUs_pCnvnOffsSentB1_C", "PSRMX",
-            identity = "PIntkVUs_numSentSnsrIdn_C", secondFactor = "PIntkVUs_facPSentSnsrCnvn_C",
-            secondOffset = "PIntkVUs_ofsPSentSnsrCnvn_C"),
+        SensorSymbols(PressureSensorPosition.Manifold, mapOf(
+            PressureSensorConstant.Factor to listOf("PIntkVUs_facCnvnSlopSentB1_C", "PIntkVUs_facPSentSnsrCnvn_C"),
+            PressureSensorConstant.Offset to listOf("PIntkVUs_pCnvnOffsSentB1_C", "PIntkVUs_ofsPSentSnsrCnvn_C"),
+            PressureSensorConstant.SensorType to listOf("PIntkVUs_numSentSnsrIdn_C"),
+        ), "PSRMX"),
+        SensorSymbols(PressureSensorPosition.BeforeThrottle, mapOf(
+            PressureSensorConstant.Factor to listOf("PThrVlvUs_facCnvnSlopSentB1_C"),
+            PressureSensorConstant.Offset to listOf("PThrVlvUs_pCnvnOffsSentB1_C"),
+            PressureSensorConstant.SensorType to listOf("PThrVlvUs_numSentSnsrIdn_C"),
+        ), "PVDMX"),
     )
     null -> emptyList()
 }
+
+private fun analog(position: PressureSensorPosition, prefix: String, limit: String) = SensorSymbols(position, mapOf(
+    PressureSensorConstant.Factor to listOf("${prefix}_facCnvnSlopAdc_C"),
+    PressureSensorConstant.Offset to listOf("${prefix}_pADCVltgTrfPresOfs_C"),
+    PressureSensorConstant.UpperVoltage to listOf("${prefix}_uThresMax_C"),
+    PressureSensorConstant.LowerVoltage to listOf("${prefix}_uThresMin_C"),
+), limit)
 
 private val identifier = Regex("[A-Za-z_][A-Za-z_0-9]*")
 
@@ -130,21 +242,28 @@ private fun TableDefinition.symbols(): Set<String> =
 fun resolvePressureSensors(
     tables: List<Pair<TableDefinition, Map3d>>,
     definitions: List<TableDefinition> = tables.map { it.first },
+    withheld: List<WithheldCsvMap> = emptyList(),
 ): PressureSensorDefinition {
     val candidates = (tables.map { it.first } + definitions).distinct().associateWith { it.symbols() }
     fun matches(symbol: String) = candidates.filterValues { symbol.lowercase() in it }.keys
-    val interfaces = PressureSensorInterface.entries.filter { type ->
-        sensorSymbols(type).any { sensor -> sensor.transfer.any { matches(it).isNotEmpty() } }
+    // A voltage limit alone does not say which kind of sensor it is, so the conversion constants decide.
+    fun named(type: PressureSensorInterface, constants: Set<PressureSensorConstant>) = sensorSymbols(type).any { sensor ->
+        sensor.constants.filterKeys { it in constants }.values.flatten().any { matches(it).isNotEmpty() }
+    }
+    val conversion = setOf(PressureSensorConstant.Factor, PressureSensorConstant.Offset, PressureSensorConstant.SensorType)
+    val interfaces = PressureSensorInterface.entries.filter { named(it, conversion) }.ifEmpty {
+        PressureSensorInterface.entries.filter { named(it, PressureSensorConstant.entries.toSet()) }
     }
     val type = interfaces.singleOrNull()
-        ?: return PressureSensorDefinition(null, emptyMap(), if (interfaces.isEmpty())
+        ?: return PressureSensorDefinition(null, emptyMap(), emptyMap(), if (interfaces.isEmpty())
             "Pressure sensor constants are not in this definition"
         else "This definition names both analog and SENT pressure sensor constants")
-    val required = sensorSymbols(type).flatMap(SensorSymbols::required)
-    val optional = sensorSymbols(type).mapNotNull(SensorSymbols::analogSignalMax)
+    val written = sensorSymbols(type).flatMap { it.written }
     val scalars = mutableMapOf<String, SensorScalar>()
-    val failed = mutableListOf<String>()
-    for (symbol in required + optional) {
+    val missing = linkedMapOf<String, String>()
+    fun absent(symbol: String) = withheld.firstOrNull { it.name.equals(symbol, ignoreCase = true) }
+        ?.let { "$symbol: ${it.reason}" } ?: "$symbol is not in this definition"
+    for (symbol in written + sensorSymbols(type).map { it.limit }) {
         val found = matches(symbol)
         val scalar = found.singleOrNull()?.let { definition ->
             tables.singleOrNull { it.first == definition }?.let { (_, map) ->
@@ -152,17 +271,19 @@ fun resolvePressureSensors(
             }
         }
         if (scalar != null) scalars[symbol] = scalar
-        else if (symbol in required) failed += when {
-            found.isEmpty() -> "$symbol is not in this definition"
+        // A definition without a limit has nothing to show or warn about; the page writes neither.
+        else if (symbol in written || found.isNotEmpty()) missing[symbol] = when {
+            found.isEmpty() -> absent(symbol)
             found.size > 1 -> "$symbol is ambiguous"
             else -> "$symbol cannot be read as a pressure sensor constant"
         }
     }
-    if (scalars.filterKeys { it in required }.values.map { it.definition }.distinct().size !=
-        scalars.keys.count { it in required }) {
-        failed += "Multiple pressure sensor constants refer to the same definition"
+    scalars.entries.groupBy { it.value.definition }.values.filter { it.size > 1 }.flatten().map { it.key }.forEach {
+        scalars.remove(it)
+        missing[it] = "$it names the same definition as another pressure sensor constant"
     }
-    return PressureSensorDefinition(type, scalars, failed.takeIf { it.isNotEmpty() }?.joinToString("\n"))
+    val issue = missing.values.joinToString("\n").takeIf { written.none { it in scalars } }
+    return PressureSensorDefinition(type, scalars, missing, issue)
 }
 
 private fun readSensorScalar(symbol: String, definition: TableDefinition, map: Map3d): SensorScalar? {
@@ -193,7 +314,7 @@ private fun engineeringMultiplier(symbol: String, axis: AxisDefinition): Double?
     val unit = axis.unit.lowercase().replace(" ", "")
     val unspecified = unit in setOf("", "-", "--", "none")
     return when {
-        symbol.endsWith("uThresMax_C") -> when {
+        symbol.endsWith("uThresMax_C") || symbol.endsWith("uThresMin_C") -> when {
             unit == "mv" -> 0.001
             unit == "v" || unspecified -> 1.0
             else -> null
@@ -210,73 +331,12 @@ private fun engineeringMultiplier(symbol: String, axis: AxisDefinition): Double?
     }
 }
 
-private data class Sheet(val bar: Int, val part: String, val factor: Double, val offset: Double, val identity: Double? = null)
-
-private val analogSheets = listOf(
-    // Bosch PST 3 (0 261 230 280): https://www.bosch-motorsport.com/products/sensors/pressure-and-temperature/pressure-sensor-combined-pst-3/
-    Sheet(3, "Bosch PST 3 · 0 261 230 280", 1000.0 / 1.518, -96.43 / 1.518),
-    // Bosch PST 4 (0 261 230 423): https://www.bosch-motorsport.com/products/sensors/pressure-and-temperature/pressure-sensor-combined-pst-4/
-    Sheet(4, "Bosch PST 4 · 0 261 230 423", 1000.0 / 1.143, 71.43 / 1.143),
-    // Link MAP5EU (101-0295): https://linkecu.com/products/5-bar-map-sensor-eu-map5eu
-    Sheet(5, "Link MAP5EU · 101-0295", 1250.0, -625.0),
-)
-
-// Infineon KP276A1201, tables 5 and 7: https://www.infineon.com/assets/row/public/documents/30/49/infineon-kp276a1201-datasheet-en.pdf
-private val sentSheet = Sheet(4, "Infineon KP276A1201", 3900.0 / 3703.0, 100.0 - 193.0 * 3900.0 / 3703.0, 7.0)
-
-private fun Sheet.preset(type: PressureSensorInterface): PressureSensorPreset =
-    PressureSensorPreset(bar, part, buildMap {
-        for (sensor in sensorSymbols(type)) {
-            put(sensor.factor, factor)
-            put(sensor.offset, offset)
-            // PVDMX / PSRMX = rated end + 100 hPa is an engineering choice: the Funktionsrahmen compares the pressure
-            // with fixed limits and gives no margin. By the data sheets' accuracy 100 hPa is above every valid reading,
-            // and it is below the pressure at the upper electrical limit. At 5 bar the result still fits the 16-bit
-            // storage. It can lower a wider factory limit; overshoot above that limit on a real 4 bar car is unchecked.
-            put(sensor.limit, bar * 1000.0 + 100.0)
-            // MED17.1.62 Funktionsrahmen 37636–37646, 42791–42801: SENT message 03 identity comparison.
-            sensor.identity?.let { put(it, requireNotNull(identity)) }
-            sensor.secondFactor?.let { put(it, factor) }
-            sensor.secondOffset?.let { put(it, offset) }
-        }
-    })
-
-private fun PressureSensorDefinition.factorySent(): PressureSensorPreset? {
-    if (interfaceType != PressureSensorInterface.Sent || issue != null) return null
-    val sensors = sensorSymbols(interfaceType)
-    val isThreeBar = sensors.all { sensor ->
-        abs(LAST_SENT_COUNT * scalars.getValue(sensor.factor).value + scalars.getValue(sensor.offset).value - 3000) <= 30
-    }
-    if (!isThreeBar) return null
-    return PressureSensorPreset(3, "Factory · Rev. 0", sensors.flatMap(SensorSymbols::required).associateWith {
-        scalars.getValue(it).value
-    })
-}
-
-fun pressureSensorPresets(
-    definition: PressureSensorDefinition,
-    original: PressureSensorDefinition? = null,
-): List<PressureSensorPreset> {
-    if (definition.issue != null) return emptyList()
-    return when (definition.interfaceType) {
-        PressureSensorInterface.Analog -> analogSheets.map { it.preset(PressureSensorInterface.Analog) }
-        PressureSensorInterface.Sent -> listOfNotNull(original?.factorySent(), sentSheet.preset(PressureSensorInterface.Sent))
-        null -> emptyList()
-    }.filter { definition.writes(it) != null }
-}
-
-/** The ranges available to both Pressure Sensors and Car Setup from the same definition. */
-fun pressureSensorRanges(
-    tables: List<Pair<TableDefinition, Map3d>>,
-    original: List<Pair<TableDefinition, Map3d>>? = null,
-): List<Int> = pressureSensorPresets(resolvePressureSensors(tables), original?.let { resolvePressureSensors(it) })
-    .map(PressureSensorPreset::bar)
-
-/** Highest absolute pressure in mbar both sensors of the open file can read, or null when the file does not say. */
+/**
+ * Highest absolute pressure in mbar both sensors of the open file can read: each sensor's constants' top, or its stored
+ * limit where that is lower. Null when the file does not say for both.
+ */
 fun highestSensorReadingMbar(tables: List<Pair<TableDefinition, Map3d>>): Double? {
     val definition = resolvePressureSensors(tables)
     if (definition.issue != null) return null
-    val presets = pressureSensorPresets(definition, definition)
-    val readings = definition.readings(definition.matchedPreset(presets), useStoredLine = true)
-    return readings.map { it?.highest ?: return null }.minOrNull()
+    return PressureSensorPosition.entries.minOf { definition.reading(it)?.highest ?: return null }
 }

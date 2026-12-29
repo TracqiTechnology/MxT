@@ -1,7 +1,11 @@
 package ecu.me7
 
 import data.model.EcuPlatform
+import data.parser.xdf.TableDefinition
+import domain.math.map.Map3d
+import domain.model.lambdatarget.LambdaTargetResolver
 import domain.model.pidgains.OscillationSpec
+import domain.port.CalibrationState
 import ecu.api.EcuWorkflowDescriptor
 import ecu.api.EcuWorkflowDescriptor.CalibrationGroup
 import ecu.api.EcuWorkflowDescriptor.CalibrationGroupId
@@ -25,7 +29,7 @@ object Me7WorkflowDescriptor : EcuWorkflowDescriptor {
         kfzwopLabel = "KFZWOP",
         kfvpdksdLabel = "KFVPDKSD/E",
         wdkugdnLabel = "WDKUGDN",
-        fuelingTooltip = "KRKTE Calculator & Injector Scaling",
+        fuelingTooltip = "KRKTE and injector tables",
         kfzwLoadAxisLabel = "Load (%)",
         plsolSubtitle = "Requested Boost"
     )
@@ -69,7 +73,12 @@ object Me7WorkflowDescriptor : EcuWorkflowDescriptor {
     override val calibrationGroups: List<CalibrationGroup> = listOf(
         CalibrationGroup(
             CalibrationGroupId.FUELING,
-            listOf(CalibrationStepId.INJECTORS, CalibrationStepId.CLOSED_LOOP, CalibrationStepId.OPEN_LOOP)
+            listOf(
+                CalibrationStepId.INJECTORS,
+                CalibrationStepId.CLOSED_LOOP,
+                CalibrationStepId.OPEN_LOOP,
+                CalibrationStepId.LAMBDA_TARGET,
+            )
         ),
         CalibrationGroup(
             CalibrationGroupId.AIR_MODEL,
@@ -105,12 +114,12 @@ object Me7WorkflowDescriptor : EcuWorkflowDescriptor {
 
     override val quietStops: Map<CalibrationStepId, Set<String>> = mapOf(
         CalibrationStepId.INJECTORS to setOf("FKKVS"),
+        CalibrationStepId.LAMBDA_TARGET to emptySet(),
         CalibrationStepId.ALPHA_N to emptySet(),
         CalibrationStepId.DISPLACEMENT to emptySet(),
         CalibrationStepId.TORQUE_TIMING to setOf("Pedal"),
         CalibrationStepId.BOOST_CONTROL to setOf("Faults"),
         CalibrationStepId.INTAKE_TEMP to emptySet(),
-        CalibrationStepId.OPEN_LOOP to setOf("Lambda Target"),
     )
 
     override val settingsPages: List<SettingsPage> = listOf(
@@ -148,10 +157,18 @@ object Me7WorkflowDescriptor : EcuWorkflowDescriptor {
         sampleTimeSec = 0.05
     )
 
+    override val lambdaTarget: LambdaTargetResolver = Me7LambdaTargetResolver
+
+    override fun offersStep(step: CalibrationStepId, tables: List<Pair<TableDefinition, Map3d>>): Boolean {
+        if (step != CalibrationStepId.LAMBDA_TARGET) return true
+        return lambdaTarget.resolve(CalibrationState(tables = tables), false).hasAnyWritable
+    }
+
     override fun stepGuide(step: CalibrationStepId, view: String?): String = "documentation/me7-calibration-guide.md" + when (step) {
-        CalibrationStepId.INJECTORS -> "#fueling-krkte--injector-scaling"
+        CalibrationStepId.INJECTORS -> "#injectors"
         CalibrationStepId.CLOSED_LOOP -> "#closed-loop-mlhfm"
         CalibrationStepId.OPEN_LOOP -> "#open-loop-mlhfm"
+        CalibrationStepId.LAMBDA_TARGET -> "#lambda-target"
         CalibrationStepId.MAP_SENSOR -> "#limits--map"
         CalibrationStepId.VE_MODEL -> "#ve-model"
         CalibrationStepId.SIGNAL_CHAIN -> "#optimizer"

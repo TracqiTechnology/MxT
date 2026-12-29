@@ -73,6 +73,13 @@ data class MapAssignment(val title: String?, val description: String?, val unit:
 @Serializable
 data class MapSensorPoints(val v1: Double, val p1Hpa: Double, val v2: Double, val p2Hpa: Double)
 
+/**
+ * ME7 `DSLGRAD` and `DSLOFS` typed over what the points give, each null while nothing is typed over it. They are the
+ * sensor's own hPa/V and hPa, as a stock BIN keeps them; a 5120 BIN holds half.
+ */
+@Serializable
+data class MapSensorConstants(val dslgradHpaPerV: Double? = null, val dslofsHpa: Double? = null)
+
 /** Two different injector sizes a car from before [CarHardware] held: the tuner says which one is fitted. */
 @Serializable
 data class LegacyInjectorConflict(val primaryCcMin: Double, val openLoopCcMin: Double)
@@ -98,6 +105,7 @@ data class CarHardware(
     val mapSensorRangeMbar: Double? = null,
     /** Validated tyre size text the file is set for, keyed by stored AIMVM pulses/m (`Double.toString()`). */
     val fileTyreByAimvm: Map<String, String> = emptyMap(),
+    val mapSensorConstants: MapSensorConstants? = null,
     /** Displacement in litres keyed by the file's stored KUMSRL and, when defined, KISRM. */
     val fileDisplacementByIntakeConstants: Map<String, Double> = emptyMap(),
 ) {
@@ -113,6 +121,12 @@ data class CarHardware(
             require(listOf(it.v1, it.p1Hpa, it.v2, it.p2Hpa).all(Double::isFinite) && it.v2 > it.v1 && it.p1Hpa >= 0.0 && it.p2Hpa > it.p1Hpa) {
                 "A MAP sensor needs V2 above V1 and P2 above P1"
             }
+        }
+        mapSensorConstants?.let {
+            require(it.dslgradHpaPerV.let { slope -> slope == null || (slope.isFinite() && slope > 0.0) }) {
+                "DSLGRAD must be above 0"
+            }
+            require(it.dslofsHpa?.isFinite() != false) { "DSLOFS must be a number" }
         }
         fileTyreByAimvm.forEach { (key, tyre) ->
             val pulses = key.toDoubleOrNull()
