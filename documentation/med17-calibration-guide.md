@@ -532,7 +532,9 @@ Get WOT pulls across the full RPM range. DS1 logs need no log header setup: MxT 
 3. MAP Tolerance, KFLDIMX Overhead and Min Throttle Angle are on **Setup**, under **Signal Chain Parameters**
 4. In the write band, tick the steps to write and press **Write**. All of it goes into the draft in one write, or nothing
    does
-5. Preview the draft on **Simulate**, which shows the predicted boost and load against their targets
+5. Preview the draft on **Simulate**, which shows the predicted boost and load against their targets. **Simulator inputs**
+   counts what it read from each BIN, and **Show list** names each map or constant with its address, or the default used in
+   its place, or that it is not modelled. A figure marked **default** rests on such a default in one of the two BINs
 6. Flash, log again, and work on the next link
 
 <img src="/documentation/images/med17/optimizer_med17.png" alt="MED17 Signal Chain" width="800">
