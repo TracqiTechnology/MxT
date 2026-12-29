@@ -150,7 +150,7 @@ class Me7CornerAndInvalidCasesReplayTest : ProjectReplayTest() {
 
             openStep(CalibrationStepId.INJECTORS)
             waitUntil(timeoutMillis = WAIT_MS) { bandBefore("krkte-write-band") != null }
-            val writeBtn = hasText("Write KRKTE to Rev. 1") and hasClickAction()
+            val writeBtn = FuelingBandTestHelpers.writeButtonMatcher("krkte-write-band")
             onNode(writeBtn).assertExists()
 
             // Case A: Injector size = "0" -> division by zero (Infinity!) must disable Write and NOT show "∞"

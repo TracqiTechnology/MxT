@@ -128,7 +128,7 @@ class Me7CalibrationMatrixReplayTest : ProjectReplayTest() {
             waitForIdle()
             val expected550 = KrkteCalculator.calculateKrkte(1.2929, 2.6976 / 6.0, 550.0, 0.7, 14.7)
             assertEquals(expected550, krkteResultString().toDouble(), 1e-4, "EV14 550cc KRKTE")
-            onNodeWithText("Write KRKTE to Rev. 1").performClick()
+            onNodeWithText("Write 2 maps to Rev. 1").performClick()
             waitForIdle()
             onNodeWithText("Yes").performClick()
             waitForIdle()
