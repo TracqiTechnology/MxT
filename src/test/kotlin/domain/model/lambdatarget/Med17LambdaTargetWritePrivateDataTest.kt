@@ -281,9 +281,8 @@ class Med17LambdaTargetWritePrivateDataTest {
     }
 
     /**
-     * Compares the entire [draftBytes] byte-for-byte against [expectedBytes] outside MED17 checksum
-     * ranges, verifies MED17 checksums, verifies [r0Bin] is untouched, and verifies at least one
-     * non-checksum byte actually changed relative to [parentBytes].
+     * Compare the complete draft against the independent calibration image, with only the
+     * format's checksum maintenance applied to that image.
      */
     private fun assertExactBinImage(
         parentBytes: ByteArray,
@@ -291,29 +290,30 @@ class Med17LambdaTargetWritePrivateDataTest {
         expectedBytes: ByteArray,
         draftBytes: ByteArray,
     ) {
-        assertArrayEquals(parentBytes, r0Bin.readBytes(), "Parent BIN must never be modified")
+        assertTrue(parentBytes.contentEquals(r0Bin.readBytes()), "Parent BIN must never be modified")
         assertEquals(parentBytes.size, draftBytes.size, "Draft BIN size must match parent")
         assertEquals(parentBytes.size, expectedBytes.size, "Expected BIN size must match parent")
+        assertFalse(parentBytes.contentEquals(expectedBytes), "Expected at least one calibration byte to change")
 
-        val csRanges = Med17Checksum.checksumByteRanges(draftBytes)
-        if (csRanges.isNotEmpty()) {
-            val report = Med17Checksum.verify(draftBytes)
-            assertTrue(report.allValid, "MED17 checksums must be valid (${report.invalidBlocks}/${report.totalBlocks} invalid)")
-        }
-
-        var nonCsMutations = 0
-        for (i in expectedBytes.indices) {
-            if (csRanges.any { i in it }) continue
-            if (draftBytes[i] != parentBytes[i]) nonCsMutations++
-            if (draftBytes[i] != expectedBytes[i]) {
-                fail<Unit>(
-                    "Byte mismatch at 0x${i.toString(16)}: " +
-                        "expected 0x${(expectedBytes[i].toInt() and 0xFF).toString(16)}, " +
-                        "actual 0x${(draftBytes[i].toInt() and 0xFF).toString(16)}",
+        val expectedDraft = when (val checksum = Med17Checksum.autoFixIfSupported(
+            expectedBytes,
+            referenceBytes = parentBytes,
+        )) {
+            is Med17Checksum.AutoFixOutcome.Updated -> {
+                val checksumRanges = Med17Checksum.checksumByteRanges(parentBytes)
+                assertTrue(
+                    expectedBytes.indices.all { index ->
+                        checksum.result.bytes[index] == expectedBytes[index] || checksumRanges.any { index in it }
+                    },
+                    "Checksum maintenance changed bytes outside the parent's checksum fields",
                 )
+                assertTrue(Med17Checksum.verify(draftBytes).allValid, "MED17 checksums must be valid")
+                checksum.result.bytes
             }
+            Med17Checksum.AutoFixOutcome.NotApplicable,
+            is Med17Checksum.AutoFixOutcome.SkippedUnsupported -> expectedBytes
         }
-        assertTrue(nonCsMutations > 0, "Expected at least one non-checksum byte to change")
+        assertTrue(draftBytes.contentEquals(expectedDraft), "Draft BIN differs from the expected complete image")
     }
 
     @Test
