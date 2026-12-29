@@ -73,7 +73,7 @@ object Me7LambdaTargetResolver : LambdaTargetResolver {
         )
     }
 
-    private fun resolveStrictLamfa(
+    internal fun resolveStrictLamfa(
         tables: List<Pair<TableDefinition, Map3d>>,
         hack5120: Boolean,
         warnings: MutableList<String>,

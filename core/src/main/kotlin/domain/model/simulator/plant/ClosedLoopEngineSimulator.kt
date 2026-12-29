@@ -244,7 +244,8 @@ object ClosedLoopEngineSimulator {
                 knockFallback = plant.airflow.appliesKnockFallback,
                 exhaustTemperature = plant.fueling.exhaustTempGrid != null,
                 fupsrls = plant.airflow.med17FupsrlsByRpm != null,
-                pbrints = plant.airflow.med17PbrintsByRpm != null
+                pbrints = plant.airflow.med17PbrintsByRpm != null,
+                coolant = plant.airflow.coolantLogged
             )
         ) + estimatedOfTheEngine(plant)
 
@@ -471,7 +472,7 @@ object ClosedLoopEngineSimulator {
         val lde = plsol - pvdksIn
         val relSetpointMbar = (plsol - baro).coerceAtLeast(0.0)
         val boost = boostDuty(
-            control.boost, simAdapter, physics, calibration, rpm, plsol, pvdksIn, baro, iat, controlDt,
+            control.boost, simAdapter, physics, calibration, rpm, plsol, pvdksIn, baro, iat, clt, controlDt,
             plant.turbo.isExternalBoostControl
         )
         val wgdc = boost.wgdcPct
@@ -689,6 +690,7 @@ object ClosedLoopEngineSimulator {
         pressureMbar: Double,
         baro: Double,
         iat: Double,
+        coolantC: Double,
         controlDt: Double,
         externalBoostControl: Boolean
     ): BoostDuty {
@@ -698,18 +700,23 @@ object ClosedLoopEngineSimulator {
         val dynamicThreshold = calibration.umdyldr ?: defaultThreshold
 
         val maxWgdcPct = calibration.tvldmx ?: simAdapter.maxWgdcPct
+        val ecu = simAdapter as SimulatedEcu
+        val standalone = calibration.kfldiopu?.let { ecu.kfldiopuStandaloneAllowed(it) } == true
+        // What goes on top of KFLDIMX: the intake temperature's offset and the KFLDIOPU and KFLDIWL pair.
+        val offsets = calibration.imxAmbOffsetAt(rpm, iat) +
+            calibration.imxAltitudeWarmUpAt(rpm, baro, coolantC, standalone)
         if (externalBoostControl) {
             val rawImx = calibration.kfldimxAt(rpm, relSetpointMbar, plsol)
-            val imxAmb = calibration.imxAmbOffsetAt(rpm, iat)
+            // A family with no KFLDIWL keeps KFLDIOPU out of an external controller's limit.
+            val terms = if (SimulatorInput.KFLDIWL in ecu.inputs()) offsets else calibration.imxAmbOffsetAt(rpm, iat)
             val imxLimit = rawImx?.takeIf { it.isFinite() && it > 0.0 }
-                ?.let { (it + imxAmb).coerceIn(0.0, maxWgdcPct) } ?: 0.0
+                ?.let { (it + terms).coerceIn(0.0, maxWgdcPct) } ?: 0.0
             return BoostDuty(0.0, 0.0, imxLimit)
         }
-        // The I-term may go LDDIMXN above and LDDIMNN below its steady-state need: KFLDIMX plus the altitude
-        // (KFLDIOPU) and intake temperature (LDIATA) offsets, never past TVLDMX (LDRPID, me7-raw.txt:143580-143635
-        // and 144378-144380).
+        // The I-term may go LDDIMXN above and LDDIMNN below its steady-state need: KFLDIMX plus those terms, never past
+        // TVLDMX (LDRPID, me7-raw.txt:143580-143635 and 144378-144380).
         val rawImx = calibration.kfldimxAt(rpm, relSetpointMbar, plsol)?.takeIf { it.isFinite() && it >= 0.0 }
-        val need = (rawImx ?: maxWgdcPct) + calibration.imxAmbOffsetAt(rpm, iat) + calibration.imxAltitudeOffsetAt(rpm, baro)
+        val need = (rawImx ?: maxWgdcPct) + offsets
         val imxLimit = (need + calibration.imxUpperMarginAt(rpm)).coerceIn(0.0, maxWgdcPct)
         val lowerMargin = calibration.imxLowerMarginAt(rpm)
         val lowerLimit = if (rawImx != null && lowerMargin != null) (need - lowerMargin).coerceIn(0.0, imxLimit)
