@@ -132,6 +132,7 @@ import ui.screens.kfvpdksd.KfvpdksdViewModel
 import ui.screens.kfzw.KfzwViewModel
 import ui.screens.kfzwop.KfzwopViewModel
 import ui.screens.krkte.KrkteViewModel
+import ui.screens.lambdatarget.LambdaTargetViewModel
 import ui.screens.ldrpid.LdrpidViewModel
 import ui.screens.ldrpid.PidGainsViewModel
 import ui.screens.logger.LoggerConnections
@@ -1513,6 +1514,9 @@ fun fakeMxTModule(
         factory { (carContext: CarContext) ->
             FuelingViewModel(session = get { parametersOf(carContext) })
         }
+        scoped { (carContext: CarContext) ->
+            LambdaTargetViewModel(session = get { parametersOf(carContext) })
+        } onClose { it?.close() }
         factory { (carContext: CarContext) ->
             DualInjectionViewModel(session = get { parametersOf(carContext) })
         }

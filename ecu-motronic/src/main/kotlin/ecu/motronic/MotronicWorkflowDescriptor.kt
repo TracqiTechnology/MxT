@@ -89,7 +89,6 @@ object MotronicWorkflowDescriptor : EcuWorkflowDescriptor {
 
     override val quietStops: Map<CalibrationStepId, Set<String>> = mapOf(
         CalibrationStepId.ALPHA_N to emptySet(),
-        CalibrationStepId.OPEN_LOOP to setOf("Lambda Target"),
     )
 
     override val toolsWorkflows: List<ToolsWorkflowId> = listOf(

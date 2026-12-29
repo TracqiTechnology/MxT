@@ -202,18 +202,18 @@ class NewTuningWorkflowsReplayTest : ProjectReplayTest() {
             val maxAfter = ldrxnAfter.zAxis.flatMap { it.asList() }.max()
             assertTrue(maxAfter > maxBefore * 1.03, "Scaled LDRXN peak must increase on disk ($maxBefore -> $maxAfter)")
 
-            // 5) Tools -> Limit Maps -> WOT Fueling -> LAMFA fill 0.85 & write
-            openLimitMaps()
-            safeClick("me7-maps-tab-fueling")
-            safeClick("me7-spec-lamfa")
-            safeReplace("me7-fuelmap-cap-input", "0.85")
-            safeClick("me7-fuelmap-cap-apply")
-            clickBandWrite("me7-fuelmap-write-band")
-            confirmYes()
-            waitUntil(timeoutMillis = WAIT_MS) { tagText("me7-fuelmap-status") == "Written successfully" }
+            // 5) Fueling -> Lambda Target -> LAMFA full-load 0.85 & write
+            openStep(CalibrationStepId.LAMBDA_TARGET)
+            waitForTag("lambda-target-input")
+            safeReplace("lambda-target-input", "0.85")
+            clickBandWrite("lambda-target-write-band")
+            waitUntil(timeoutMillis = WAIT_MS) { onAllNodesWithText("Written successfully").fetchSemanticsNodes().isNotEmpty() }
 
             val lamfaAfter = Me7ProtectionMaps.resolve(parseFromDisk(r1, defs), Me7MapSpec.LAMFA)!!.second
-            assertEquals(0.85, lamfaAfter.zAxis[0][0], 0.02, "LAMFA written value on disk")
+            val lastRow = lamfaAfter.zAxis.lastIndex
+            val lastCol = lamfaAfter.zAxis[lastRow].lastIndex
+            assertEquals(0.85, lamfaAfter.zAxis[lastRow][lastCol], 0.02, "LAMFA full-load written value on disk")
+            assertEquals(1.0, lamfaAfter.zAxis[0][0], 0.01, "LAMFA cruise cell stays untouched")
 
             // 6) Fueling -> Injector Scaling -> TVUB + TEMIN writes
             openStep(CalibrationStepId.INJECTORS)

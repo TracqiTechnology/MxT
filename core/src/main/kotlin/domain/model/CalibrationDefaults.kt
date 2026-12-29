@@ -96,4 +96,19 @@ object CalibrationDefaults {
 
     /** Documented upper ceiling for NASNOTKL stall-guard speed (ME7 Funktionsrahmen me7/me7-raw.txt:108640). */
     const val NASNOTKL_MAX_RPM = 2550.0
+
+    /** Load (%) where the lambda-target ramp starts moving away from the file's low-load edge. */
+    const val LAMBDA_LOAD_START_PCT = 100.0
+
+    /** Load (%) where the lambda-target ramp reaches full target (f = 1). */
+    const val LAMBDA_LOAD_FULL_PCT = 150.0
+
+    /** Requested torque (%) where ME7 LAMFA starts moving away from the row's low-request edge. */
+    const val LAMFA_REQUEST_START_PCT = 70.0
+
+    /** Requested torque (%) where ME7 LAMFA reaches full request weight (1.0). */
+    const val LAMFA_REQUEST_FULL_PCT = 90.0
+
+    /** MED17 KLTAIKRBTS exhaust-temperature threshold (°C) proposed when any file point exceeds it. */
+    const val MED17_LAMBDA_EXHAUST_C = 300.0
 }

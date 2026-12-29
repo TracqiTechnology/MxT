@@ -85,7 +85,6 @@ object Med9WorkflowDescriptor : EcuWorkflowDescriptor {
         CalibrationStepId.ALPHA_N to emptySet(),
         CalibrationStepId.TORQUE_TIMING to setOf("Pedal"),
         CalibrationStepId.BOOST_CONTROL to setOf("Faults"),
-        CalibrationStepId.OPEN_LOOP to setOf("Lambda Target"),
     )
 
     override val toolsWorkflows: List<ToolsWorkflowId> = listOf(

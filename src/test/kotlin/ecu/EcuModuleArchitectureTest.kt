@@ -220,6 +220,7 @@ class EcuModuleArchitectureTest {
                 val step = when (tool) {
                     LogTool.VE_MODEL -> CalibrationStepId.VE_MODEL
                     LogTool.RANGE -> CalibrationStepId.RANGE
+                    LogTool.LAMBDA_TARGET -> CalibrationStepId.LAMBDA_TARGET
                     else -> null
                 }
                 val offered = step == null || module.workflow.calibrationGroups.any { step in it.steps }
@@ -235,12 +236,17 @@ class EcuModuleArchitectureTest {
                 "VE Model is an ME7 and MED9 tool: $platform"
             )
             assertEquals(platform == EcuPlatform.MED17, LogTool.RANGE.appliesTo(platform), "Range is a MED17 tool: $platform")
+            assertEquals(
+                platform == EcuPlatform.ME7 || platform == EcuPlatform.MED17,
+                LogTool.LAMBDA_TARGET.appliesTo(platform),
+                "Lambda Target is an ME7 and MED17 tool: $platform"
+            )
         }
 
         // Exact calibration groups and steps per family (section 3.2)
         assertEquals(
             listOf(
-                CalibrationGroup(CalibrationGroupId.FUELING, listOf(CalibrationStepId.INJECTORS, CalibrationStepId.CLOSED_LOOP, CalibrationStepId.OPEN_LOOP)),
+                CalibrationGroup(CalibrationGroupId.FUELING, listOf(CalibrationStepId.INJECTORS, CalibrationStepId.CLOSED_LOOP, CalibrationStepId.OPEN_LOOP, CalibrationStepId.LAMBDA_TARGET)),
                 CalibrationGroup(CalibrationGroupId.AIR_MODEL, listOf(CalibrationStepId.MAP_SENSOR, CalibrationStepId.VE_MODEL, CalibrationStepId.ALPHA_N)),
                 CalibrationGroup(CalibrationGroupId.TORQUE_TIMING, listOf(CalibrationStepId.TORQUE_TIMING)),
                 CalibrationGroup(CalibrationGroupId.BOOST, listOf(CalibrationStepId.SIGNAL_CHAIN, CalibrationStepId.BOOST_REQUEST, CalibrationStepId.THROTTLE_HANDOFF, CalibrationStepId.BOOST_CONTROL, CalibrationStepId.INTAKE_TEMP)),
@@ -252,7 +258,7 @@ class EcuModuleArchitectureTest {
         assertEquals(
             listOf(
                 CalibrationGroup(CalibrationGroupId.RANGE, listOf(CalibrationStepId.RANGE)),
-                CalibrationGroup(CalibrationGroupId.FUELING, listOf(CalibrationStepId.INJECTORS, CalibrationStepId.PFI_SHARE, CalibrationStepId.FUEL_TRIM)),
+                CalibrationGroup(CalibrationGroupId.FUELING, listOf(CalibrationStepId.INJECTORS, CalibrationStepId.PFI_SHARE, CalibrationStepId.FUEL_TRIM, CalibrationStepId.LAMBDA_TARGET)),
                 CalibrationGroup(CalibrationGroupId.AIR_MODEL, listOf(CalibrationStepId.PRESSURE_SENSORS)),
                 CalibrationGroup(CalibrationGroupId.TORQUE_TIMING, listOf(CalibrationStepId.TORQUE_TIMING)),
                 CalibrationGroup(CalibrationGroupId.BOOST, listOf(CalibrationStepId.SIGNAL_CHAIN, CalibrationStepId.BOOST_REQUEST, CalibrationStepId.BOOST_CONTROL)),
@@ -289,6 +295,11 @@ class EcuModuleArchitectureTest {
             assertEquals(platform == EcuPlatform.MED17, CalibrationStepId.RANGE in allSteps, "$platform RANGE step")
             assertEquals(platform == EcuPlatform.MED17, CalibrationStepId.PRESSURE_SENSORS in allSteps, "$platform PRESSURE_SENSORS availability")
             assertEquals(
+                platform == EcuPlatform.ME7 || platform == EcuPlatform.MED17,
+                CalibrationStepId.LAMBDA_TARGET in allSteps,
+                "$platform LAMBDA_TARGET availability"
+            )
+            assertEquals(
                 module.workflow.capabilities.supportsOptimizer,
                 CalibrationStepId.SIGNAL_CHAIN in allSteps,
                 "SIGNAL_CHAIN parity with supportsOptimizer for $platform"
@@ -320,7 +331,20 @@ class EcuModuleArchitectureTest {
         val pfiShareWarm = TableDefinition("PFI share normal op HOM warm", "", map2dAxis, map2dAxis, map2dAxis) to
             Map3d(arrayOf(1000.0, 2000.0), arrayOf(50.0, 100.0), arrayOf(arrayOf(0.5, 0.5), arrayOf(0.5, 0.5)))
         assertTrue(med17Workflow.offersStep(CalibrationStepId.PFI_SHARE, listOf(pfiShareWarm)))
-        for (platform in listOf(EcuPlatform.ME7, EcuPlatform.MED9, EcuPlatform.MOTRONIC)) {
+        assertFalse(med17Workflow.offersStep(CalibrationStepId.LAMBDA_TARGET, emptyList()))
+        val kflbts = TableDefinition("KFLBTS", "Lambda for component protection", map2dAxis, map2dAxis, map2dAxis) to
+            Map3d(arrayOf(1000.0, 2000.0), arrayOf(100.0, 150.0), arrayOf(arrayOf(0.95, 0.90), arrayOf(0.85, 0.80)))
+        assertTrue(med17Workflow.offersStep(CalibrationStepId.LAMBDA_TARGET, listOf(kflbts)))
+
+        val me7Workflow = EcuModules.forPlatform(EcuPlatform.ME7).workflow
+        assertFalse(me7Workflow.offersStep(CalibrationStepId.LAMBDA_TARGET, emptyList()))
+        val lamfa = TableDefinition("LAMFA", "Lambda driver request", map2dAxis, map2dAxis, map2dAxis) to
+            Map3d(arrayOf(50.0, 100.0), arrayOf(2000.0, 5000.0), arrayOf(arrayOf(1.0, 0.85), arrayOf(1.0, 0.80)))
+        assertTrue(me7Workflow.offersStep(CalibrationStepId.LAMBDA_TARGET, listOf(lamfa)))
+        for (step in CalibrationStepId.entries.filter { it != CalibrationStepId.LAMBDA_TARGET }) {
+            assertTrue(me7Workflow.offersStep(step, emptyList()), "ME7.offersStep($step, empty) must be true")
+        }
+        for (platform in listOf(EcuPlatform.MED9, EcuPlatform.MOTRONIC)) {
             val wf = EcuModules.forPlatform(platform).workflow
             for (step in CalibrationStepId.entries) {
                 assertTrue(wf.offersStep(step, emptyList()), "$platform.offersStep($step, empty) must be true")

@@ -31,7 +31,7 @@ internal fun calibrationStepProbes(workflow: EcuWorkflowDescriptor): List<StepPr
         add(mafProbe(openLoop = false))
         add(mafProbe(openLoop = true))
     }
-    add(ownership(OPEN_LOOP, "Lambda Target", emptyList(), "LAMFA", "KFLBTS", "TABGBTS"))
+    lambdaTargetProbe(workflow)?.let(::add)
     add(fuelTrimProbe())
     add(mapSensorProbe())
     add(pressureSensorsProbe())
