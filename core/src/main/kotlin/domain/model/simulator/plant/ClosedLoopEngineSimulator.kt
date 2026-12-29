@@ -8,6 +8,11 @@ import domain.model.plsol.Plsol
 import domain.model.rlsol.Rlsol
 import domain.model.simulator.Me7Simulator
 import domain.model.simulator.PidSimulator
+import domain.model.simulator.coverage.IgnitionRequest
+import domain.model.simulator.coverage.LoggedInputs
+import domain.model.simulator.coverage.SimulatedEcu
+import domain.model.simulator.coverage.SimulatorCoverage
+import domain.model.simulator.coverage.SimulatorDefaults
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -21,7 +26,8 @@ data class SimulationConditions(
     val iatC: Double = 25.0,
     val coolantC: Double = 90.0,
     val gear: Int = 3,
-    val dtSec: Double = 0.02, // 50 Hz Bosch LDR controller cycle
+    /** The plant's time step. The boost controller runs at its family's own cycle, whatever this is. */
+    val dtSec: Double = 0.02,
     /** Optional What-If physical injector swap ratio (`newPhysicalCc / basePhysicalCc`, e.g. 750/550 = 1.364). */
     val hardwareInjectorFlowRatio: Double = 1.0,
     /** Optional What-If max target load override (%, overrides LDRXN/baseline load ceiling when non-null). */
@@ -32,7 +38,7 @@ data class SimulationConditions(
     val ethanolPctOverride: Double? = null
 )
 
-/** One 50 Hz time-step of a closed-loop simulated WOT pull. */
+/** One plant time-step of a closed-loop simulated WOT pull. */
 data class SimulatedStep(
     val timeSec: Double,
     val rpm: Double,
@@ -60,6 +66,7 @@ data class SimulatedStep(
     val predictedLambda: Double,
     val predictedStftPct: Double,
     // Link 6: ignition, knock risk, virtual dyno
+    /** The angle the ECU asks for before knock retard (°BTDC). */
     val timingDeg: Double,
     val timingDeltaDeg: Double,
     val optimalTimingDeg: Double,
@@ -68,7 +75,9 @@ data class SimulatedStep(
     val powerHp: Double,
     val dominantError: Me7Simulator.ErrorSource,
     /** Boost is so far over the request that the ECU holds the manifold at it with the throttle. */
-    val throttleCloses: Boolean = false
+    val throttleCloses: Boolean = false,
+    /** Boost has been over the request by more than KFDLULS for TULV1: the overboost cut would act. */
+    val overboostCut: Boolean = false
 )
 
 /** High-level KPI metrics summarizing a simulated pull. */
@@ -93,7 +102,9 @@ data class PullMetrics(
     val torqueCappedSteps: Int,
     val dominantBottleneck: Me7Simulator.ErrorSource,
     /** Engine speeds, lowest and highest, between which the throttle closes on boost over the request; null when it never does. */
-    val throttleClosesRpm: Pair<Double, Double>? = null
+    val throttleClosesRpm: Pair<Double, Double>? = null,
+    /** Engine speed at which the overboost cut would first act; null when it never does or the BIN's KFDLULS is not read. */
+    val overboostCutRpm: Double? = null
 )
 
 /** Complete output of a closed-loop WOT pull simulation for a single BIN. */
@@ -170,17 +181,20 @@ data class BinComparisonResult(
     val knockAudit: List<KnockRiskAssessment>,
     val highlights: List<String>,
     /** False when the pull ran in another gear or DS1 map slot than the logs give: a what-if. */
-    val asLogged: Boolean = true
+    val asLogged: Boolean = true,
+    /** What each BIN's simulated ECU read, defaulted and left out. */
+    val baseCoverage: SimulatorCoverage = SimulatorCoverage(),
+    val candidateCoverage: SimulatorCoverage = SimulatorCoverage()
 )
 
 /**
- * Closed-loop 50 Hz ECU + physical engine plant simulator for ME7 and MED17.
+ * Closed-loop ECU + physical engine plant simulator for ME7 and MED17.
  *
  * Drives the identified [EnginePlantModel] in true closed loop: the candidate BIN's
  * torque structure (`LDRXN`/`KFMIOP`/`KFMIRL`), forward VE model (`PLSOL`/`KFURL`/`KFPRG`/`KFPBRK`),
  * dual-mode boost PID (`KFLDRL`/`KFLDIMX`/`KFLDRQ0-2`), fueling (`MLHFM`/`KRKTE`/`RKW`), and
  * ignition (`KFZW`/`KFZWOP`) interact dynamically with the physical turbo, engine airflow,
- * fueling, and drivetrain inertia models at every 20 ms step.
+ * fueling, and drivetrain inertia models. The boost controller runs at the family's own cycle time.
  */
 object ClosedLoopEngineSimulator {
 
@@ -212,9 +226,26 @@ object ClosedLoopEngineSimulator {
             candidateResult = candRes,
             mapChanges = changes,
             knockAudit = knockAudit,
-            highlights = highlights
+            highlights = highlights,
+            baseCoverage = coverageOf(plant, effBase),
+            candidateCoverage = coverageOf(plant, effCand)
         )
     }
+
+    private fun coverageOf(plant: EnginePlantModel, calibration: EcuCalibrationSnapshot): SimulatorCoverage =
+        simulatedEcu(calibration).coverage(
+            calibration,
+            LoggedInputs(
+                camAngle = plant.airflow.camAngleByRpm != null,
+                camFactor = plant.airflow.camFactorByRpm != null,
+                knockFallback = plant.airflow.knockFallbackByRpm != null,
+                fupsrls = plant.airflow.med17FupsrlsByRpm != null,
+                pbrints = plant.airflow.med17PbrintsByRpm != null
+            )
+        )
+
+    private fun simulatedEcu(calibration: EcuCalibrationSnapshot): SimulatedEcu =
+        ecu.registry.EcuModules.forPlatform(calibration.platform).simulator as SimulatedEcu
 
     /** Sensible pull defaults derived from the car's calibrated plant summary. */
     fun defaultConditionsFor(plant: EnginePlantModel): SimulationConditions {
@@ -231,7 +262,7 @@ object ClosedLoopEngineSimulator {
     }
 
     /**
-     * Runs a closed-loop 50 Hz WOT pull simulation for [calibration] on [plant].
+     * Runs a closed-loop WOT pull simulation for [calibration] on [plant].
      */
     fun simulatePull(
         plant: EnginePlantModel,
@@ -250,9 +281,7 @@ object ClosedLoopEngineSimulator {
         var timeSec = 0.0
         // Pre-spool initial pressure (slightly above atmospheric at WOT tip-in)
         var pvdks = conditions.initialPressureMbar ?: (baro + plant.turbo.startBoostMbar)
-        var lditv = 0.0
-        var prevLde = 0.0
-        var pidMode = PidSimulator.PidMode.DYNAMIC
+        val control = ControlState(BoostController(simulatedEcu(calibration).boostControllerCycleMs / 1000.0))
 
         val steps = mutableListOf<SimulatedStep>()
         val me7Cal = calibration.toMe7CalibrationSet()
@@ -262,9 +291,8 @@ object ClosedLoopEngineSimulator {
                 timeSec = timeSec,
                 rpm = rpm,
                 pvdksIn = pvdks,
-                lditvIn = lditv,
-                prevLde = prevLde,
-                pidModeIn = pidMode,
+                control = control,
+                controlDt = if (steps.isEmpty()) 0.0 else dt,
                 dt = dt,
                 baro = baro,
                 iat = iat,
@@ -277,9 +305,6 @@ object ClosedLoopEngineSimulator {
             )
             steps += step.simulatedStep
             pvdks = step.nextPvdks
-            lditv = step.nextLditv
-            prevLde = step.simulatedStep.ldeMbar
-            pidMode = step.nextPidMode
 
             val accel = plant.dyno.predictRpmAccel(rpm, step.simulatedStep.torqueNm, conditions.gear)
             rpm += accel * dt
@@ -328,9 +353,12 @@ object ClosedLoopEngineSimulator {
         )
 
         var pvdks = if (first.actualMapMbar.isFinite()) first.actualMapMbar else first.baroMbar
-        var lditv = if (first.wgdcPct.isFinite()) (first.wgdcPct * 0.5).coerceIn(0.0, 80.0) else 0.0
-        var prevLde = 0.0
-        var pidMode = PidSimulator.PidMode.DYNAMIC
+        val control = ControlState(
+            BoostController(
+                simulatedEcu(calibration).boostControllerCycleMs / 1000.0,
+                initialLditvPct = if (first.wgdcPct.isFinite()) (first.wgdcPct * 0.5).coerceIn(0.0, 80.0) else 0.0
+            )
+        )
         val me7Cal = calibration.toMe7CalibrationSet()
         val steps = mutableListOf<SimulatedStep>()
         val t0 = first.timeSec
@@ -342,9 +370,9 @@ object ClosedLoopEngineSimulator {
                 timeSec = s.timeSec - t0,
                 rpm = s.rpm,
                 pvdksIn = pvdks,
-                lditvIn = lditv,
-                prevLde = prevLde,
-                pidModeIn = pidMode,
+                control = control,
+                controlDt = if (i == 0) 0.0 else dt,
+                camFactorLogged = s.camFactor.takeIf { it.isFinite() },
                 dt = dt,
                 baro = s.baroMbar,
                 iat = s.iatC,
@@ -357,31 +385,32 @@ object ClosedLoopEngineSimulator {
             )
             steps += step.simulatedStep
             pvdks = step.nextPvdks
-            lditv = step.nextLditv
-            prevLde = step.simulatedStep.ldeMbar
-            pidMode = step.nextPidMode
         }
 
         val metrics = computeMetrics(steps, cond.startRpm, cond.endRpm, 0.02)
         return PullSimulationResult(calibration.label, cond, steps, metrics)
     }
 
-    // ── Single 50 Hz closed-loop control + plant step ────────────────────
+    // ── One closed-loop control + plant step ────────────────────
 
     private data class StepTransition(
         val simulatedStep: SimulatedStep,
-        val nextPvdks: Double,
-        val nextLditv: Double,
-        val nextPidMode: PidSimulator.PidMode
+        val nextPvdks: Double
     )
+
+    /** What the ECU carries from one plant step to the next. */
+    private class ControlState(val boost: BoostController) {
+        /** How long boost has been over the request by more than KFDLULS; negative while it is not. */
+        var overboostSec = -1.0
+    }
 
     private fun stepOnce(
         timeSec: Double,
         rpm: Double,
         pvdksIn: Double,
-        lditvIn: Double,
-        prevLde: Double,
-        pidModeIn: PidSimulator.PidMode,
+        control: ControlState,
+        /** Time since the previous step; 0 on the first. */
+        controlDt: Double,
         dt: Double,
         baro: Double,
         iat: Double,
@@ -390,7 +419,8 @@ object ClosedLoopEngineSimulator {
         calibration: EcuCalibrationSnapshot,
         me7Cal: Me7Simulator.CalibrationSet,
         referenceBase: EcuCalibrationSnapshot,
-        conditions: SimulationConditions
+        conditions: SimulationConditions,
+        camFactorLogged: Double? = null
     ): StepTransition {
         val ecuModule = ecu.registry.EcuModules.forPlatform(calibration.platform)
         val simAdapter = ecuModule.simulator
@@ -429,18 +459,10 @@ object ClosedLoopEngineSimulator {
         // ── Link 3: Closed-Loop Bosch LDRPID <-> TurboPlantModel ───────
         val lde = plsol - pvdksIn
         val relSetpointMbar = (plsol - baro).coerceAtLeast(0.0)
-        val dynamicThreshold = max(50.0, relSetpointMbar * 0.06)
+        val dynamicThreshold = calibration.umdyldr
+            ?: max(SimulatorDefaults.UMDYLDR_MIN_MBAR, relSetpointMbar * SimulatorDefaults.UMDYLDR_SHARE)
 
-        val pidMode = when (pidModeIn) {
-            PidSimulator.PidMode.DYNAMIC ->
-                if (timeSec > 0.0 && prevLde > 0.0 && lde <= 0.0) PidSimulator.PidMode.QUASI_STATIONARY
-                else PidSimulator.PidMode.DYNAMIC
-            PidSimulator.PidMode.QUASI_STATIONARY ->
-                if (lde > dynamicThreshold) PidSimulator.PidMode.DYNAMIC
-                else PidSimulator.PidMode.QUASI_STATIONARY
-        }
-
-        val maxWgdcPct = simAdapter.maxWgdcPct
+        val maxWgdcPct = calibration.tvldmx ?: simAdapter.maxWgdcPct
         val nextLditv: Double
         val wgdc: Double
         val imxLimit: Double
@@ -452,24 +474,32 @@ object ClosedLoopEngineSimulator {
             nextLditv = 0.0
             wgdc = 0.0
         } else {
-            val pidStep = simAdapter.computeClosedLoopPidStep(
-                pidMode = pidMode,
-                timeSec = timeSec,
-                dtSec = dt,
-                rpm = rpm,
-                lde = lde,
-                prevLde = prevLde,
-                dynamicThreshold = dynamicThreshold,
-                calibration = calibration,
-                physics = physics
-            )
+            // The I-term may go LDDIMXN above and LDDIMNN below its steady-state need: KFLDIMX plus the altitude
+            // (KFLDIOPU) and intake temperature (LDIATA) offsets, never past TVLDMX (LDRPID, me7-raw.txt:143580-143635
+            // and 144378-144380).
+            val rawImx = calibration.kfldimxAt(rpm, relSetpointMbar, plsol)?.takeIf { it.isFinite() && it >= 0.0 }
+            val need = (rawImx ?: maxWgdcPct) + calibration.imxAmbOffsetAt(rpm, iat) + calibration.imxAltitudeOffsetAt(rpm, baro)
+            imxLimit = (need + calibration.imxUpperMarginAt(rpm)).coerceIn(0.0, maxWgdcPct)
+            val lowerMargin = calibration.imxLowerMarginAt(rpm)
+            val lowerLimit = if (rawImx != null && lowerMargin != null) (need - lowerMargin).coerceIn(0.0, imxLimit)
+            else SimulatorDefaults.LOWER_LIMIT_PCT
 
-            val rawImx = calibration.kfldimxAt(rpm, relSetpointMbar, plsol)
-            val imxAmb = calibration.imxAmbOffsetAt(rpm, iat)
-            imxLimit = ((rawImx?.takeIf { it.isFinite() && it >= 0.0 } ?: maxWgdcPct) + imxAmb).coerceIn(0.0, maxWgdcPct)
-            nextLditv = (lditvIn + pidStep.deltaLditv).coerceIn(0.0, imxLimit)
+            control.boost.step(controlDt, lde, dynamicThreshold, lowerLimit, imxLimit) { mode, time, cycle, deviation, previous ->
+                simAdapter.computeClosedLoopPidStep(
+                    pidMode = mode,
+                    timeSec = time,
+                    dtSec = cycle,
+                    rpm = rpm,
+                    lde = deviation,
+                    prevLde = previous,
+                    dynamicThreshold = dynamicThreshold,
+                    calibration = calibration,
+                    physics = physics
+                )
+            }
+            nextLditv = control.boost.lditvPct
 
-            val ldtv = (pidStep.ldptv + nextLditv + pidStep.ldrdtv).coerceIn(0.0, maxWgdcPct)
+            val ldtv = (control.boost.ldptvPct + nextLditv + control.boost.ldrdtvPct).coerceIn(0.0, maxWgdcPct)
             wgdc = (calibration.kfldrlAt(rpm, ldtv) ?: ldtv).coerceIn(0.0, maxWgdcPct)
         }
 
@@ -536,14 +566,25 @@ object ClosedLoopEngineSimulator {
             predictedLambda = (targetLam * totalFuelErrorFactor).coerceIn(0.55, 1.35)
         }
 
+        // ── Overboost cut (KFDLULS for TULV1): marked, not reacted to ──
+        val cutAbove = calibration.kfdlulsAt(rpm, plsol)
+        control.overboostSec = if (cutAbove != null && -lde > cutAbove) {
+            if (control.overboostSec < 0.0) 0.0 else control.overboostSec + controlDt
+        } else -1.0
+        val overboostCut = control.overboostSec >= 0.0 &&
+            control.overboostSec >= (calibration.tulv1 ?: SimulatorDefaults.TULV1_SEC) - 1e-9
+
         // ── Link 6: Ignition, Knock Risk & Virtual Dyno ────────────────
         // On MAF-based ECUs, editing MLHFM shifts ECU load lookup (rl_w) in KFZW/KFZWOP!
         val candLoadForTiming = if (abs(mlhfmRatio - 1.0) > 1e-4) {
             (rlTrue * mlhfmRatio).coerceIn(5.0, 500.0)
         } else rlTrue
-        val baseTiming = referenceBase.kfzwAt(rpm, rlTrue) ?: 10.0
-        val candTiming = calibration.kfzwAt(rpm, candLoadForTiming) ?: baseTiming
-        val optTiming = calibration.kfzwopAt(rpm, rlTrue) ?: (baseTiming + 6.0)
+        val camFactor = camFactorLogged ?: plant.airflow.camFactorAt(rpm)
+        fun ignitionOf(map: EcuCalibrationSnapshot, load: Double) =
+            simulatedEcu(map).ignition(IgnitionRequest(rpm, load, camFactor, iat, clt, map))
+        val baseTiming = ignitionOf(referenceBase, rlTrue).beforeKnockDeg
+        val candTiming = if (calibration.kfzw == null) baseTiming else ignitionOf(calibration, candLoadForTiming).beforeKnockDeg
+        val optTiming = ignitionOf(calibration, rlTrue).optimalDeg ?: (baseTiming + SimulatorDefaults.KFZWOP_OVER_BASE_DEG)
         val knockAssessment = plant.knock.assess(rpm, rlTrue, baseTiming, candTiming, iat)
 
         val torqueNm = plant.dyno.predictTorqueNm(
@@ -581,7 +622,7 @@ object ClosedLoopEngineSimulator {
             wgdcPct = wgdc,
             lditvPct = nextLditv,
             kfldimxLimitPct = imxLimit,
-            pidMode = pidMode,
+            pidMode = control.boost.mode,
             rlTruePct = rlTrue,
             rlEcuPct = rlEcu,
             airflowKgH = airflowKgH,
@@ -595,10 +636,11 @@ object ClosedLoopEngineSimulator {
             torqueNm = torqueNm,
             powerHp = powerHp,
             dominantError = dominant,
-            throttleCloses = breathed < pvdksIn
+            throttleCloses = breathed < pvdksIn,
+            overboostCut = overboostCut
         )
 
-        return StepTransition(step, nextPvdks, nextLditv, pidMode)
+        return StepTransition(step, nextPvdks)
     }
 
     // ── Metrics & Takeaways ──────────────────────────────────────────────
@@ -671,7 +713,8 @@ object ClosedLoopEngineSimulator {
             moderateKnockRiskSteps = modKr,
             torqueCappedSteps = tqCapped,
             dominantBottleneck = bottleneck,
-            throttleClosesRpm = if (closing.size >= THROTTLE_CLOSES_MIN_STEPS) closing.first().rpm to closing.last().rpm else null
+            throttleClosesRpm = if (closing.size >= THROTTLE_CLOSES_MIN_STEPS) closing.first().rpm to closing.last().rpm else null,
+            overboostCutRpm = steps.firstOrNull { it.overboostCut }?.rpm
         )
     }
 
@@ -736,6 +779,9 @@ object ClosedLoopEngineSimulator {
                 "Boost overshoot warning: peaks %.0f mbar above plsol — review KFLDRL/KFLDIMX.",
                 cm.maxOvershootMbar
             )
+        }
+        cm.overboostCutRpm?.let {
+            out += String.format(java.util.Locale.ROOT, "Overboost cut (KFDLULS) from %.0f RPM.", it)
         }
         val closes = cm.throttleClosesRpm
         val closedBefore = bm.throttleClosesRpm

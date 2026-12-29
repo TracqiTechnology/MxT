@@ -160,6 +160,8 @@ Work in passes. Address the first flagged link, then finish, flash and collect f
 ### 6. Preview the draft in the Simulator
 
 **Simulate** calibrates an engine model from the car's logs, then runs the same pull on the base revision and on the draft. **CALIBRATION DIFF** lists the maps you changed; the tabs compare **Boost & Load**, **Fueling & Trims**, **Virtual Dyno** and **Timing & Knock Risk**.
+**Simulator inputs** counts, for each BIN, what was read from it, defaulted or not modelled, and **Show list** names each one.
+A figure marked **default** rests on a value the BIN did not give.
 
 <img src="/documentation/images/workflow/me7-simulate.png" alt="Simulator: base Rev. 0 against draft Rev. 1 with the calibration diff and simulated traces">
 

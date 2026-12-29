@@ -1,0 +1,91 @@
+package domain.model.simulator.coverage
+
+import domain.model.simulator.plant.EcuCalibrationSnapshot
+
+/** Which of the signals the ECU half reads the car's logs carry. */
+data class LoggedInputs(
+    val camAngle: Boolean = false,
+    val camFactor: Boolean = false,
+    /** The logs show the knock fallback (ME7 `B_kfzk`), under which LDRXNZK and KFTARXZK stand in for LDRXN and KFTARX. */
+    val knockFallback: Boolean = false,
+    val fupsrls: Boolean = false,
+    val pbrints: Boolean = false
+)
+
+/** An operating point for the ECU's ignition path. [camFactor] is null where nothing says how the cam stood. */
+data class IgnitionRequest(
+    val rpm: Double,
+    val loadPct: Double,
+    val camFactor: Double?,
+    val iatC: Double,
+    val coolantC: Double,
+    val calibration: EcuCalibrationSnapshot
+)
+
+/** [beforeKnockDeg] is the angle the ECU asks for before knock retard; [optimalDeg] is the MBT angle. */
+data class IgnitionAngles(val baseDeg: Double, val warmUpDeg: Double, val beforeKnockDeg: Double, val optimalDeg: Double?)
+
+/** What one ECU family's simulated ECU reads, and how it runs. Every family's simulator adapter is one. */
+interface SimulatedEcu {
+    /** How often the boost controller runs. */
+    val boostControllerCycleMs: Double
+
+    /** Every map, constant and logged signal this family's simulated functions read. */
+    fun inputs(): List<SimulatorInput>
+
+    /** Those of [inputs] this family's simulator does not take from the BIN, whatever the definition holds. */
+    fun unread(): Set<SimulatorInput> = emptySet()
+
+    /** What this family calls [input]. */
+    fun nameOf(input: SimulatorInput): String = input.boschName
+
+    /** What stands in for [input] on this family when the BIN has none. */
+    fun defaultTextOf(input: SimulatorInput): String? = input.defaultText
+
+    /** What it means that this family's simulator leaves out [input], where nothing stands in for it. */
+    fun absentNoteOf(input: SimulatorInput): String? = input.absentNote
+
+    /** The ECU's ignition path at [request]. */
+    fun ignition(request: IgnitionRequest): IgnitionAngles
+
+    /** Each of [inputs] as read from the BIN, defaulted or not modelled. A logged signal is listed only when the logs lack it. */
+    fun coverage(snapshot: EcuCalibrationSnapshot, logs: LoggedInputs): SimulatorCoverage =
+        SimulatorCoverage(inputs().flatMap { entriesOf(it, snapshot, logs) })
+
+    private fun entriesOf(input: SimulatorInput, snapshot: EcuCalibrationSnapshot, logs: LoggedInputs): List<CoverageEntry> {
+        // With a port and a direct constant the fuel model weighs each on its own, so each is listed.
+        if (input == SimulatorInput.KRKTE && snapshot.krktePfi != null && snapshot.krkteGdi != null) {
+            return listOf(SimulatorInput.KRKTE_PFI, SimulatorInput.KRKTE_GDI).map { side ->
+                CoverageEntry(nameOf(side), snapshot.sources[side] ?: CoverageSource.FromBin(nameOf(side), null), side.figures)
+            }
+        }
+        return listOfNotNull(entryOf(input, snapshot, logs))
+    }
+
+    private fun entryOf(input: SimulatorInput, snapshot: EcuCalibrationSnapshot, logs: LoggedInputs): CoverageEntry? {
+        fun absent(): CoverageSource = defaultTextOf(input)?.let { CoverageSource.Defaulted(it) }
+            ?: CoverageSource.NotModelled(absentNoteOf(input))
+
+        fun read(): CoverageSource.FromBin = snapshot.sources[input] ?: CoverageSource.FromBin(nameOf(input), null)
+
+        val source = when (input) {
+            SimulatorInput.CAM_ANGLE ->
+                if (logs.camAngle || !(hasTwoAxes(snapshot.kfurl) || hasTwoAxes(snapshot.kfprg))) return null else absent()
+            SimulatorInput.CAM_FACTOR -> if (logs.camFactor || snapshot.kfzw2 == null) return null else absent()
+            SimulatorInput.FUPSRLS -> if (logs.fupsrls) return null else absent()
+            SimulatorInput.PBRINTS -> if (logs.pbrints) return null else absent()
+            // With no KFLDIMX the I-term may go up to the duty ceiling, which is TVLDMX where the BIN has one.
+            SimulatorInput.KFLDIMX -> if (input.presentIn(snapshot)) read()
+            else snapshot.tvldmx?.let { CoverageSource.Defaulted("$it % (TVLDMX)") } ?: absent()
+            SimulatorInput.LDRXNZK, SimulatorInput.KFTARXZK -> when {
+                !input.presentIn(snapshot) -> absent()
+                logs.knockFallback -> read()
+                else -> read().copy(note = "read, not applied")
+            }
+            else -> if (input !in unread() && input.presentIn(snapshot)) read() else absent()
+        }
+        return CoverageEntry(nameOf(input), source, input.figures)
+    }
+
+    private fun hasTwoAxes(map: domain.math.map.Map3d?): Boolean = map != null && map.xAxis.size > 1 && map.yAxis.size > 1
+}

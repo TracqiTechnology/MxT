@@ -1,8 +1,11 @@
 package ui.screens.simulator
 
+import data.contract.Me7LogFileContract
 import data.logs.LogKind
 import data.model.EcuPlatform
 import data.project.revLabel
+import data.parser.csv.WithheldCsvMap
+import domain.model.simulator.ConfiguredColumnsGateway
 import domain.model.simulator.plant.DraftPrediction
 import domain.model.simulator.plant.BinComparisonResult
 import domain.model.simulator.plant.HeldOutAccuracy
@@ -111,7 +114,8 @@ private data class SimulationRunKey(
     val targetLoadText: String,
     val selectedGear: Int,
     val ds1MapSwitchLabel: String,
-    val feedForward: Boolean
+    val feedForward: Boolean,
+    val camAngleColumn: String
 )
 
 /**
@@ -248,6 +252,9 @@ class SimulatorViewModel(
         val feedForward = session.settings.feedForward.value
         val platform = ws.openCarFamily ?: session.context.family
         val hack5120 = if (ws.hasOpenCar) ws.openCarHack5120 else session.settings.hack5120.value
+        // Setup → Log Headers' intake cam angle column, as the WDKUGDN calculation reads it.
+        val camAngleColumn = ws.logHeaders[Me7LogFileContract.Header.INTAKE_CAM_ANGLE_HEADER]
+            ?: Me7LogFileContract.Header.INTAKE_CAM_ANGLE_HEADER.defaultHeader
 
         var pendingRequest: Triple<Long, SimulationRunRequest, Boolean>? = null
 
@@ -346,7 +353,8 @@ class SimulatorViewModel(
                 targetLoadText = nextTargetLoadText,
                 selectedGear = requestGear,
                 ds1MapSwitchLabel = requestDs1Key,
-                feedForward = feedForward
+                feedForward = feedForward,
+                camAngleColumn = camAngleColumn
             )
 
             val shouldLaunch = toolLogsReady && runKey != lastRunKey
@@ -425,8 +433,10 @@ class SimulatorViewModel(
             simulationJob = viewModelScope.launch {
                 try {
                     val result = withContext(session.dispatchers.io) {
-                        session.simulator.runComparison(request)
-                    }
+                        val gateway = session.simulator
+                        (gateway as? ConfiguredColumnsGateway)?.runComparison(request, camAngleColumn)
+                            ?: gateway.runComparison(request)
+                    }.withReasons(session.calibration.state.value.withheldDefinitions)
                     synchronized(stateLock) {
                         if (runId == runSequence) {
                             val syncedGear = if (!gearCustomized) result.baseResult.conditions.gear else _uiState.value.selectedGear
@@ -455,7 +465,7 @@ class SimulatorViewModel(
                     }
                     if (!checkable) return@launch
                     delay(CHECK_AFTER_MS)
-                    val accuracy = withContext(session.dispatchers.io) { checkAccuracy(request) }
+                    val accuracy = withContext(session.dispatchers.io) { checkAccuracy(request, camAngleColumn) }
                     synchronized(stateLock) {
                         if (runId == runSequence) _uiState.update { it.copy(accuracy = accuracy) }
                     }
@@ -478,9 +488,18 @@ class SimulatorViewModel(
         }
     }
 
+    /** A map the definition holds back on purpose says why in the list of inputs. */
+    private fun BinComparisonResult.withReasons(withheld: List<WithheldCsvMap>): BinComparisonResult {
+        val reasons = withheld.associate { it.name to it.reason }
+        return copy(baseCoverage = baseCoverage.withReasons(reasons), candidateCoverage = candidateCoverage.withReasons(reasons))
+    }
+
     /** The comparison stands without the check, so one that fails says so in its place. */
-    private fun checkAccuracy(request: SimulationRunRequest): AccuracyCheck = try {
-        session.simulator.heldOutAccuracy(request)?.let(AccuracyCheck::Done) ?: AccuracyCheck.NotPossible
+    private fun checkAccuracy(request: SimulationRunRequest, camAngleColumn: String): AccuracyCheck = try {
+        val gateway = session.simulator
+        val accuracy = if (gateway is ConfiguredColumnsGateway) gateway.heldOutAccuracy(request, camAngleColumn)
+        else gateway.heldOutAccuracy(request)
+        accuracy?.let(AccuracyCheck::Done) ?: AccuracyCheck.NotPossible
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {

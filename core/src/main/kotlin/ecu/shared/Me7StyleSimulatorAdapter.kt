@@ -5,6 +5,12 @@ import domain.model.plsol.Plsol
 import domain.model.rlsol.Rlsol
 import domain.model.simulator.Me7Simulator
 import domain.model.simulator.PidSimulator
+import domain.model.simulator.coverage.IgnitionAngles
+import domain.model.simulator.coverage.IgnitionRequest
+import domain.model.simulator.coverage.SimulatedEcu
+import domain.model.simulator.coverage.SimulatorDefaults
+import domain.model.simulator.coverage.SimulatorInput
+import domain.model.simulator.coverage.SimulatorInput.*
 import domain.model.simulator.plant.EcuCalibrationSnapshot
 import domain.model.simulator.plant.EnginePlantModel
 import domain.model.simulator.plant.SimulationConditions
@@ -23,12 +29,24 @@ import kotlin.math.min
 open class Me7StyleSimulatorAdapter(
     override val defaultProfileResourcePath: String = "/profiles/MBox.mxtprofile.json",
     override val defaultLogPlotterPreset: VehicleDynoProfile = VehicleDynoProfile.B5_S4,
-    private val applyKftarx: Boolean = true
-) : EcuSimulatorAdapter {
+    private val applyKftarx: Boolean = true,
+    /** 20 ms for a family whose function description has not been read (Motronic). */
+    override val boostControllerCycleMs: Double = 20.0
+) : EcuSimulatorAdapter, SimulatedEcu {
+
+    override fun inputs(): List<SimulatorInput> = SHARED_INPUTS.filter { applyKftarx || it != SimulatorInput.KFTARX }
+
+    /** Listed, but not read from the BIN: no function description of this family has been checked for them. */
+    override fun unread(): Set<SimulatorInput> = UNCHECKED_INPUTS
+
+    override fun ignition(request: IgnitionRequest): IgnitionAngles {
+        val base = request.calibration.kfzwAt(request.rpm, request.loadPct) ?: SimulatorDefaults.KFZW_DEG
+        return IgnitionAngles(base, SimulatorDefaults.WARM_UP_DEG, base, request.calibration.kfzwopAt(request.rpm, request.loadPct))
+    }
 
     override val supported: Boolean = true
     override val wotWidebandClosedLoop: Boolean = false
-    override val maxWgdcPct: Double = 95.0
+    override val maxWgdcPct: Double = SimulatorDefaults.ME7_MAX_WGDC_PCT
 
     override fun effectiveKrkte(snapshot: EcuCalibrationSnapshot): Double? =
         snapshot.krkte ?: snapshot.krktePfi ?: snapshot.krkteGdi
@@ -43,9 +61,12 @@ open class Me7StyleSimulatorAdapter(
         plant: EnginePlantModel,
         conditions: SimulationConditions
     ): EcuSimulatorAdapter.TargetLoadResult {
-        val rawCandLdrxn = calibration.ldrxnAt(rpm)
+        // Under the knock fallback LDRXNZK and KFTARXZK stand in for LDRXN and KFTARX (me7-raw.txt:141860-141892).
+        val fallback = plant.airflow.knockFallbackAt(rpm)
+        val rawCandLdrxn = (if (fallback) calibration.ldrxnzkAt(rpm) else null) ?: calibration.ldrxnAt(rpm)
         val candLdrxn = if (rawCandLdrxn != null && applyKftarx) {
-            val kftarxScale = calibration.kftarxAt(rpm, iatC) ?: 1.0
+            val kftarxScale = (if (fallback) calibration.kftarxzkAt(rpm, iatC) else null)
+                ?: calibration.kftarxAt(rpm, iatC) ?: SimulatorDefaults.KFTARX
             rawCandLdrxn * kftarxScale
         } else rawCandLdrxn
 
@@ -64,7 +85,7 @@ open class Me7StyleSimulatorAdapter(
                 baseWot * irlScale
             }
             candIrlMax != null -> candIrlMax
-            else -> 185.0
+            else -> SimulatorDefaults.TARGET_LOAD_PCT
         }.coerceIn(40.0, 480.0)
 
         val enforceMe7TorqueCap = candLdrxn != null ||
@@ -108,10 +129,11 @@ open class Me7StyleSimulatorAdapter(
         conditions: SimulationConditions
     ): EcuSimulatorAdapter.TargetPressureResult {
         val veScale = interpolateGrid(plant.airflow.rpmGrid, plant.airflow.veScaleByRpm, rpm).coerceIn(0.50, 1.85)
+        val camDeg = plant.airflow.camAngleAt(rpm)
         val ecuKfurl = if (calibration.kfurl != null) {
-            me7Cal.kfurlAt(rpm)
+            me7Cal.kfurlAt(rpm, camDeg)
         } else {
-            me7Cal.kfurlAt(rpm) * veScale
+            me7Cal.kfurlAt(rpm, camDeg) * veScale
         }
         val rawPssol = Plsol.pssol(
             pu = baroMbar,
@@ -120,7 +142,7 @@ open class Me7StyleSimulatorAdapter(
             tmot = cltC,
             kfurl = ecuKfurl,
             rlsol = rlsol,
-            kfprg = me7Cal.kfprgAt(rpm),
+            kfprg = me7Cal.kfprgAt(rpm, camDeg),
             fpbrkds = me7Cal.kfpbrkAt(rlsol.coerceIn(0.0, 480.0), rpm),
             ftbr = calibration.ftbrAt(rpm, rlsol, iatC, cltC)
         ).coerceIn(baroMbar, 5500.0)
@@ -160,7 +182,7 @@ open class Me7StyleSimulatorAdapter(
             tmot = cltC,
             kfurl = ecuKfurl,
             plsol = actualPressureMbar.coerceAtLeast(100.0),
-            kfprg = me7Cal.kfprgAt(rpm),
+            kfprg = me7Cal.kfprgAt(rpm, plant.airflow.camAngleAt(rpm)),
             fpbrkds = me7Cal.kfpbrkAt(trueLoadPct.coerceIn(0.0, 480.0), rpm),
             ftbr = calibration.ftbrAt(rpm, trueLoadPct, iatC, cltC),
             vpsspls = 1.0
@@ -190,50 +212,62 @@ open class Me7StyleSimulatorAdapter(
             ?: calibration.me7Pid1dGain(true, 'I', rpm)
         val q2Raw = calibration.pidGainAt(calibration.kfldrq2, rpm, lde)
 
-        val q0Per100 = BoschPidLaws.normalizePidGain(q0DynRaw, default = 5.5, maxGain = 60.0)
-        val q1DynPer100 = BoschPidLaws.normalizePidGain(q1DynRaw, default = 4.5, maxGain = 40.0)
-        val q2Native = BoschPidLaws.normalizePidGain(q2Raw, default = 0.6, maxGain = 60.0)
+        val q0Per100 = BoschPidLaws.normalizePidGain(q0DynRaw, default = SimulatorDefaults.ME7_Q0, maxGain = 60.0)
+        val q1DynPer100 = BoschPidLaws.normalizePidGain(q1DynRaw, default = SimulatorDefaults.ME7_Q1, maxGain = 40.0)
+        val q2Native = BoschPidLaws.normalizePidGain(q2Raw, default = SimulatorDefaults.ME7_Q2, maxGain = 60.0)
 
         val ldrq0s = if (calibration.kfldrq0 == null && calibration.ldrq0s != null) {
-            BoschPidLaws.normalizePidGain(calibration.ldrq0s, default = q0Per100 * 0.35, maxGain = 30.0)
+            BoschPidLaws.normalizePidGain(calibration.ldrq0s, default = q0Per100 * SimulatorDefaults.STATIONARY_SHARE, maxGain = 30.0)
         } else {
-            q0Per100 * 0.35
+            q0Per100 * SimulatorDefaults.STATIONARY_SHARE
         }
         val ldrq1st = if (calibration.kfldrq1 == null && calibration.ldrq1st != null) {
             BoschPidLaws.normalizePidGain(
                 calibration.me7Pid1dGain(false, 'I', rpm),
-                default = q1DynPer100 * 0.35,
+                default = q1DynPer100 * SimulatorDefaults.STATIONARY_SHARE,
                 maxGain = 20.0
             )
         } else {
-            q1DynPer100 * 0.35
+            q1DynPer100 * SimulatorDefaults.STATIONARY_SHARE
         }
-        // Bosch FR LDEIAU overboost pullback: once prevLde <= 0 and overshoot exceeds -dynamicThreshold,
-        // unwind lditv using dynamic Q1 instead of staying pinned on gentle stationary LDRQ1ST.
+        // Past the switching threshold on overshoot the I-term is unwound by at least a share of the dynamic gain. The
+        // function description has no such floor (me7-raw.txt:144361-144363): the coverage list shows it as a default.
         val effectiveStatI = if (pidMode == PidSimulator.PidMode.QUASI_STATIONARY && lde < -dynamicThreshold && prevLde <= 0.0) {
-            max(ldrq1st, q1DynPer100 * 0.5)
+            max(ldrq1st, q1DynPer100 * SimulatorDefaults.OVERSHOOT_I_SHARE)
         } else ldrq1st
 
-        // Velocity-form ME7: keep D-term full q2Native while preventing (Q0 - Q2) P-term inversion
-        // on stock BINs where KFLDRQ2 exceeds LDRQ0DY at mid-RPM.
-        val clampedQ2ForVelocityP = min(q2Native, q0Per100 * 0.6)
-        val baseStep = physics.computePidStep(
+        // P = (LDRQ0 - KFLDRQ2) * lde and D = KFLDRQ2 * (change of lde), with no bound between the two gains
+        // (me7-raw.txt:144361-144363).
+        return physics.computePidStep(
             mode = pidMode,
             stepIndex = if (timeSec > 0.0) 1 else 0,
             lde = lde,
             previousLde = if (timeSec > 0.0) prevLde else lde,
             q0 = q0Per100,
             q1 = q1DynPer100,
-            q2 = clampedQ2ForVelocityP,
+            q2 = q2Native,
             ldrq0s = ldrq0s,
             ldrq1st = effectiveStatI,
             dtMs = dtSec * 1000.0,
-            referenceCycleMs = 20.0
+            referenceCycleMs = boostControllerCycleMs
         )
-        val fullD = if (pidMode == PidSimulator.PidMode.DYNAMIC && timeSec > 0.0 && q2Native > clampedQ2ForVelocityP) {
-            val dtScale = (20.0 / (dtSec * 1000.0)).coerceIn(0.1, 4.0)
-            q2Native * (lde - prevLde) * dtScale / 100.0
-        } else baseStep.ldrdtv
-        return EcuPhysicsModel.PidStepResult(baseStep.ldptv, baseStep.deltaLditv, fullD)
+    }
+
+    companion object {
+        /** What the shared ME7-style chain reads. */
+        val SHARED_INPUTS: List<SimulatorInput> = listOf(
+                LDRXN, KFTARX, KFMIRL, KFMIOP, LDRXNZK, KFTARXZK,
+                KFLDHBN, KFURL, KFPRG, KFPBRK, KFFWTBR, FWFTBRTA, KFVPDKSD, CAM_ANGLE,
+                KFLDRL, KFLDIMX, LDIATA, KFLDIOPU, LDDIMXN, LDDIMNN, TVLDMX, LIMIT_ADAPTATION,
+                UMDYLDR, KFLDRQ0, KFLDRQ1, KFLDRQ2, LDRQ0S, LDRQ1ST, OVERSHOOT_I_FLOOR, KFDLULS, TULV1,
+                MLHFM, KRKTE, TVUB, FKKVS, KFKHFM, LAMFA, KFLBTS, TABGBTS, EXHAUST_TEMPERATURE,
+                KFZW, KFZW2, KFZWOP, KFZWOP2, KFZWWLNM, KFZWWLRL, FZWWLRLN, CAM_FACTOR,
+                TORQUE_INTERVENTIONS, LATE_LIMIT, EGR_LAMBDA_TIMING, BANK2_OFFSET, CONTINUOUS_CAM
+            )
+
+        private val UNCHECKED_INPUTS: Set<SimulatorInput> = setOf(
+                LDRXNZK, KFTARXZK, UMDYLDR, KFLDIOPU, LDDIMXN, LDDIMNN, TVLDMX, KFDLULS, TULV1,
+                KFZW2, KFZWOP2, KFZWWLNM, KFZWWLRL, FZWWLRLN
+            )
     }
 }

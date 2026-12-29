@@ -263,6 +263,8 @@ object EnginePlantCalibrator {
             }
         }
 
+        // The model is fitted at the cam row the ECU half reads, or the two disagree away from the fitted pressures.
+        val camAngleByRpm = byRpm(wotSamples) { it.camAngleDeg }
         val veRatios = validVe.map { s ->
             val modelRl = if (med17FupsByRpm != null) {
                 val fups = interpolateGrid(RPM_GRID, med17FupsByRpm, s.rpm)
@@ -274,9 +276,9 @@ object EnginePlantCalibrator {
                     ps = s.actualMapMbar,
                     tans = s.iatC,
                     tmot = s.coolantC,
-                    kfurl = me7Cal.kfurlAt(s.rpm),
+                    kfurl = me7Cal.kfurlAt(s.rpm, camAngleByRpm?.let { interpolateGrid(RPM_GRID, it, s.rpm) }),
                     plsol = s.actualMapMbar,
-                    kfprg = me7Cal.kfprgAt(s.rpm),
+                    kfprg = me7Cal.kfprgAt(s.rpm, camAngleByRpm?.let { interpolateGrid(RPM_GRID, it, s.rpm) }),
                     fpbrkds = me7Cal.kfpbrkAt(s.actualLoadPct.coerceIn(0.0, 480.0), s.rpm),
                     ftbr = baseCal.ftbrAt(s.rpm, s.actualLoadPct, s.iatC, s.coolantC),
                     vpsspls = 1.0
@@ -346,7 +348,10 @@ object EnginePlantCalibrator {
             displacementLiters = baseCal.displacementLiters,
             med17FupsrlsByRpm = med17FupsByRpm,
             med17PbrintsByRpm = med17PbrintsByRpm,
-            openThrottlePressureRatio = openThrottlePressureRatio(wotSamples)
+            openThrottlePressureRatio = openThrottlePressureRatio(wotSamples),
+            camAngleByRpm = camAngleByRpm,
+            camFactorByRpm = byRpm(wotSamples) { it.camFactor },
+            knockFallbackByRpm = knockFallbackShares(wotSamples)
         )
         var sqErr = 0.0
         var n = 0
@@ -361,6 +366,28 @@ object EnginePlantCalibrator {
             warnings += "Limited load/MAP samples (${validVe.size}); using nominal Bosch VE model."
         }
         return tempModel.copy(loadRmsePct = loadRmse)
+    }
+
+    /** The mean of [value] over the rows near each grid speed, gaps taking the nearest speed's; null when no row has one. */
+    private fun byRpm(samples: List<EngineLogSample>, value: (EngineLogSample) -> Double): DoubleArray? {
+        val seen = samples.filter { it.rpm.isFinite() && value(it).isFinite() }
+        if (seen.isEmpty()) return null
+        val means = RPM_GRID.map { rpm -> seen.filter { abs(it.rpm - rpm) <= 250.0 }.map(value).average() }
+        val covered = means.indices.filter { means[it].isFinite() }
+        if (covered.isEmpty()) return null
+        return DoubleArray(RPM_GRID.size) { i -> means[covered.minBy { abs(it - i) }] }
+    }
+
+    /**
+     * The share of the rows nearest each grid speed that show the knock fallback, over the rows that say either way; 0 at a
+     * speed none reaches, so that a neighbour's fallback never stands for it. Null where no row shows the fallback.
+     */
+    private fun knockFallbackShares(samples: List<EngineLogSample>): DoubleArray? {
+        if (samples.none { it.knockFallback == true }) return null
+        val said = samples.filter { it.knockFallback != null }.groupBy { gridIndexOf(RPM_GRID, it.rpm) }
+        return DoubleArray(RPM_GRID.size) { i ->
+            said[i]?.let { rows -> rows.count { it.knockFallback == true }.toDouble() / rows.size } ?: 0.0
+        }
     }
 
     private fun openThrottlePressureRatio(wotSamples: List<EngineLogSample>): Double {
