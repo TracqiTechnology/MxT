@@ -3,6 +3,7 @@ package ui.screens.me7maps
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
@@ -21,12 +22,10 @@ import data.project.draft.WriteTarget
 import di.rememberMe7ProtectionViewModel
 import domain.model.me7.MapSensorScalingResult
 import domain.model.me7.MapSensorWizard
-import domain.model.me7.MapSensorWizard.MapSensorPill
 import domain.port.BinWriteOutcome
 import kotlinx.coroutines.delay
 import ui.components.BinWriteStatus
 import ui.components.PageWithWriteBand
-import ui.components.parseDecimalOrNull
 import ui.components.WriteBand
 import ui.components.WriteBandValue
 import ui.components.WriteStatusLine
@@ -37,7 +36,8 @@ import ui.components.tq.StatusKind
 import ui.components.tq.TqButtonSize
 import ui.components.tq.TqOutlineButton
 import ui.components.tq.TqPillField
-import ui.components.tq.TqSegmented
+import ui.components.tq.TqShapes
+import ui.components.tq.TqTableRowDivider
 import ui.navigation.CarSection
 import ui.navigation.LocalNavigationState
 import ui.theme.TqTheme
@@ -52,7 +52,7 @@ internal fun BinWriteOutcome?.toWriteStatus(): BinWriteStatus = when (this) {
 /**
  * ME7 MAP Sensor linearization calculator (`Air Model -> MAP Sensor`).
  *
- * Composed from the TracQi design system (`Plate`, `TqSegmented`, `TqPillField`, `PageWithWriteBand`,
+ * Composed from the TracQi design system (`Plate`, `TqPillField`, `PageWithWriteBand`,
  * `WriteBand`) with a live 0–5 V / 0–6,000 hPa transfer chart comparing the open revision's curve
  * against the proposed sensor and the ECU's 5,120 hPa limit. Writes `DSLGRAD` and `DSLOFS` atomically.
  */
@@ -77,60 +77,63 @@ fun Me7ProtectionScreen(
     val curOfs = state.dslofsPair?.let(MapSensorWizard::ecuDslofs)
     val calcResult = state.calcResult
 
-    val bandValues = if (curGrad != null && curOfs != null && calcResult != null) {
-        listOf(
+    fun twoDecimals(value: Double) = String.format(Locale.ROOT, "%.2f", value)
+    val bandValues = listOfNotNull(
+        curGrad?.let {
             WriteBandValue(
                 label = "DSLGRAD · In $inRevLabel",
-                before = String.format(Locale.ROOT, "%.2f", curGrad),
-                after = String.format(Locale.ROOT, "%.2f", calcResult.ecuDslgradHpaPerV),
+                before = twoDecimals(it),
+                after = twoDecimals(state.storedConstants.dslgradHpaPerV ?: it),
                 unit = "hPa/V",
-            ),
+            )
+        },
+        curOfs?.let {
             WriteBandValue(
                 label = "DSLOFS · In $inRevLabel",
-                before = String.format(Locale.ROOT, "%.2f", curOfs),
-                after = String.format(Locale.ROOT, "%.2f", calcResult.ecuDslofsHpa),
+                before = twoDecimals(it),
+                after = twoDecimals(state.storedConstants.dslofsHpa ?: it),
                 unit = "hPa",
-            ),
-        )
-    } else emptyList()
+            )
+        },
+    )
+    // The constants a write takes, else the page's.
+    val written = state.changedConstants.ifEmpty {
+        listOfNotNull(state.dslgradPair?.first?.tableName, state.dslofsPair?.first?.tableName)
+    }.joinToString(" + ").ifEmpty { "DSLGRAD + DSLOFS" }
+    val status = state.mapSensorWriteOutcome?.toWriteStatus()
+        ?: if (state.nothingToWrite) BinWriteStatus.Blocked("Nothing changed") else BinWriteStatus.Idle
 
     PageWithWriteBand(
         modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 16.dp),
         band = {
             WriteBand(
                 title = "MAP Sensor",
-                what = "DSLGRAD + DSLOFS",
+                what = written,
                 target = writeTarget,
                 onWrite = { vm.requestMapSensorWrite(writeTarget) },
-                enabled = state.mapSensorChanged,
+                enabled = state.mapSensorRefusalReason == null,
+                alwaysWrite = true,
                 values = bandValues,
                 reason = state.mapSensorRefusalReason,
                 modifier = Modifier.testTag("map-sensor-write-band"),
                 options = {
-                    WriteStatusLine(state.mapSensorWriteOutcome.toWriteStatus(), Modifier.testTag("map-wizard-status"))
+                    WriteStatusLine(status, Modifier.testTag("map-wizard-status"))
                 },
             )
         },
     ) {
-        val missingMap = when {
-            !state.binLoaded -> null
-            state.dslgradPair == null -> "DSLGRAD"
-            state.dslofsPair == null -> "DSLOFS"
-            else -> null
-        }
-
-        if (missingMap != null) {
+        if (state.missingConstants.isNotEmpty()) {
             Plate(modifier = Modifier.fillMaxWidth().testTag("map-sensor-missing")) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = "$missingMap is not in this definition",
-                        style = TqTheme.typography.bodyMedium,
-                        color = TqTheme.colors.text2,
-                    )
+                    Column(Modifier.weight(1f)) {
+                        state.missingConstants.forEach {
+                            Text(text = it, style = TqTheme.typography.bodyMedium, color = TqTheme.colors.text2)
+                        }
+                    }
                     TqOutlineButton(
                         text = "Open Setup",
                         onClick = { nav?.openCarSection(CarSection.Setup) },
@@ -142,44 +145,22 @@ fun Me7ProtectionScreen(
             Spacer(Modifier.height(16.dp))
         }
 
-        Plate(modifier = Modifier.fillMaxWidth().testTag("map-wizard-result")) {
-            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                val sideBySide = maxWidth >= 740.dp
-                if (sideBySide) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(24.dp),
-                        verticalAlignment = Alignment.Top,
-                    ) {
-                        MapSensorInputsColumn(
-                            state = state,
-                            vm = vm,
-                            modifier = Modifier.width(340.dp),
-                        )
-                        MapSensorChartColumn(
-                            state = state,
-                            inRevLabel = inRevLabel,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                } else {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(20.dp),
-                    ) {
-                        MapSensorInputsColumn(
-                            state = state,
-                            vm = vm,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        MapSensorChartColumn(
-                            state = state,
-                            inRevLabel = inRevLabel,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            if (maxWidth >= 740.dp) {
+                Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.Top) {
+                    MapSensorPointsPlate(state, vm, Modifier.weight(1f))
+                    MapSensorConstantsPlate(state, vm, Modifier.weight(1f))
+                }
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    MapSensorPointsPlate(state, vm, Modifier.fillMaxWidth())
+                    MapSensorConstantsPlate(state, vm, Modifier.fillMaxWidth())
                 }
             }
+        }
+        Spacer(Modifier.height(16.dp))
+        Plate(modifier = Modifier.fillMaxWidth().testTag("map-wizard-result")) {
+            MapSensorChartColumn(state = state, inRevLabel = inRevLabel, modifier = Modifier.fillMaxWidth())
         }
     }
 
@@ -211,65 +192,57 @@ internal fun Me7ProtectionWriteDialog(
 }
 
 @Composable
-private fun MapSensorInputsColumn(
+private fun MapSensorPointsPlate(
     state: Me7ProtectionUiState,
     vm: Me7ProtectionViewModel,
-    modifier: Modifier = Modifier,
+    modifier: Modifier,
+) {
+    Plate(modifier.testTag("map-sensor-points")) {
+        Text("MAP Sensor", style = TqTheme.typography.titleMedium, color = TqTheme.colors.text)
+        @Composable
+        fun row(field: MapSensorField, label: String, value: String, unit: String, tag: String, type: (String) -> Unit) =
+            SensorFieldRow(label, value, unit, tag, field in state.typedFields, type)
+        row(MapSensorField.RANGE, "Range", state.rangeText, "mbar abs", "map-wizard-range", vm::updateRange)
+        row(MapSensorField.V1, "V1", state.v1Text, "V", "map-wizard-v1", vm::updateV1)
+        row(MapSensorField.P1, "P1", state.p1Text, "mbar abs", "map-wizard-p1", vm::updateP1)
+        row(MapSensorField.V2, "V2", state.v2Text, "V", "map-wizard-v2", vm::updateV2)
+        row(MapSensorField.P2, "P2", state.p2Text, "mbar abs", "map-wizard-p2", vm::updateP2)
+        state.hardwareError?.let { Text(it, style = TqTheme.typography.bodySmall, color = TqTheme.colors.bad) }
+    }
+}
+
+@Composable
+private fun MapSensorConstantsPlate(
+    state: Me7ProtectionUiState,
+    vm: Me7ProtectionViewModel,
+    modifier: Modifier,
 ) {
     val colors = TqTheme.colors
-    val pillOptions: List<MapSensorPill?> = MapSensorPill.entries
-
-    Column(
-        modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        TqSegmented(
-            options = pillOptions,
-            selected = state.selectedPill,
-            onSelect = { it?.let(vm::selectMapPill) },
-            label = { it!!.label },
-            optionTag = { "map-preset-${it!!.ordinal}" },
-        )
-
-        state.selectedPill?.let { pill ->
+    Plate(modifier.testTag("map-sensor-constants")) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(
-                text = pill.partNumber,
-                style = TqTheme.typography.monoNumbers,
-                color = colors.text3,
-                modifier = Modifier.testTag("map-sensor-part"),
+                "DSLGRAD · DSLOFS",
+                Modifier.weight(1f),
+                style = TqTheme.typography.titleMedium,
+                color = colors.text,
             )
+            if (MapSensorField.DSLGRAD in state.typedFields || MapSensorField.DSLOFS in state.typedFields) {
+                TqOutlineButton(
+                    text = "Reset",
+                    onClick = vm::resetConstants,
+                    size = TqButtonSize.SMALL,
+                    modifier = Modifier.testTag("map-wizard-reset"),
+                )
+            }
         }
-
-        SensorPointRow(
-            label = "V1",
-            value = state.v1Text,
-            unit = "V",
-            tag = "map-wizard-v1",
-            onValueChange = vm::updateV1,
-        )
-        SensorPointRow(
-            label = "P1",
-            value = state.p1Text,
-            unit = "hPa abs",
-            tag = "map-wizard-p1",
-            onValueChange = vm::updateP1,
-        )
-        SensorPointRow(
-            label = "V2",
-            value = state.v2Text,
-            unit = "V",
-            tag = "map-wizard-v2",
-            onValueChange = vm::updateV2,
-        )
-        SensorPointRow(
-            label = "P2",
-            value = state.p2Text,
-            unit = "hPa abs",
-            tag = "map-wizard-p2",
-            onValueChange = vm::updateP2,
-        )
-
-        state.hardwareError?.let { Text(it, style = TqTheme.typography.bodySmall, color = colors.bad) }
+        if (state.dslgradPair != null) {
+            SensorFieldRow("DSLGRAD", state.dslgradText, "hPa/V", "map-wizard-dslgrad",
+                MapSensorField.DSLGRAD in state.typedFields, vm::updateDslgrad)
+        }
+        if (state.dslofsPair != null) {
+            SensorFieldRow("DSLOFS", state.dslofsText, "hPa", "map-wizard-dslofs",
+                MapSensorField.DSLOFS in state.typedFields, vm::updateDslofs)
+        }
 
         val warnings = state.calcResult?.warnings.orEmpty()
         if (warnings.isNotEmpty()) {
@@ -283,11 +256,7 @@ private fun MapSensorInputsColumn(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         StatusDot(StatusKind.Warn, size = 8.dp, modifier = Modifier.padding(top = 5.dp))
-                        Text(
-                            text = warning,
-                            style = TqTheme.typography.bodySmall,
-                            color = colors.warn,
-                        )
+                        Text(text = warning, style = TqTheme.typography.bodySmall, color = colors.warn)
                     }
                 }
             }
@@ -300,46 +269,47 @@ private fun MapSensorInputsColumn(
                 modifier = Modifier.testTag("map-wizard-bin-hint"),
             ) {
                 StatusDot(StatusKind.Warn, size = 8.dp, modifier = Modifier.padding(top = 5.dp))
-                Text(
-                    text = hint,
-                    style = TqTheme.typography.bodySmall,
-                    color = colors.text2,
-                )
+                Text(text = hint, style = TqTheme.typography.bodySmall, color = colors.text2)
             }
         }
     }
 }
 
 @Composable
-private fun SensorPointRow(
+private fun SensorFieldRow(
     label: String,
     value: String,
     unit: String,
     tag: String,
+    typed: Boolean,
     onValueChange: (String) -> Unit,
 ) {
     val colors = TqTheme.colors
+    TqTableRowDivider()
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(
             text = label,
-            style = TqTheme.typography.monoNumbers,
-            color = colors.text2,
-            modifier = Modifier.width(32.dp),
+            style = TqTheme.typography.bodyMedium,
+            color = colors.text,
+            modifier = Modifier.weight(1f),
         )
         TqPillField(
             value = value,
             onValueChange = onValueChange,
-            modifier = Modifier.weight(1f).semantics { contentDescription = "$label, $unit" }.testTag(tag),
+            modifier = Modifier.width(132.dp)
+                .then(if (typed) Modifier.border(1.5.dp, colors.amber, TqShapes.Pill) else Modifier)
+                .semantics { contentDescription = "$label, $unit" }
+                .testTag(tag),
         )
         Text(
             text = unit,
             style = TqTheme.typography.monoNumbers,
             color = colors.text3,
-            modifier = Modifier.width(64.dp),
+            modifier = Modifier.width(72.dp),
         )
     }
 }
@@ -354,11 +324,7 @@ private fun MapSensorChartColumn(
     val binPhysical = if (state.dslgradPair != null && state.dslofsPair != null) {
         MapSensorWizard.physicalCurveFromBin(state.dslgradPair, state.dslofsPair, state.hack5120)
     } else null
-    val proposedLabel = state.selectedPill?.let { "${it.label} sensor" } ?: "Proposed sensor"
-    val v1 = state.v1Text.parseDecimalOrNull()
-    val p1 = state.p1Text.parseDecimalOrNull()
-    val v2 = state.v2Text.parseDecimalOrNull()
-    val p2 = state.p2Text.parseDecimalOrNull()
+    val proposedLabel = "Proposed sensor"
 
     Column(
         modifier = modifier,
@@ -420,8 +386,8 @@ private fun MapSensorChartColumn(
         MapSensorTransferChart(
             binPhysical = binPhysical,
             calcResult = state.calcResult,
-            p1Point = if (v1 != null && p1 != null) v1 to p1 else null,
-            p2Point = if (v2 != null && p2 != null) v2 to p2 else null,
+            p1Point = state.pointsLine.getOrNull(0),
+            p2Point = state.pointsLine.getOrNull(1),
             showNativeLimit = !state.hack5120 && (state.calcResult?.pressureAt5VHpa ?: 0.0) > 2560.0,
             modifier = Modifier.fillMaxWidth().height(320.dp).testTag("map-sensor-chart"),
         )

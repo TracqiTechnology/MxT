@@ -21,8 +21,21 @@ data class ConfigurationProfile(
     val optimizer: OptimizerConfig = OptimizerConfig(),
     val logHeaders: Map<String, String> = emptyMap(),
     val med17LogHeaders: Map<String, String> = emptyMap(),
-    val multiMapDefinitions: Map<String, List<MapDefinitionRef>> = emptyMap()
-)
+    val multiMapDefinitions: Map<String, List<MapDefinitionRef>> = emptyMap(),
+    /** Not set on the MED17 car this profile was saved from; [primaryFueling] holds a default nobody typed there. */
+    val displacementUnset: Boolean = false,
+    /** The same of the cylinder count. */
+    val cylindersUnset: Boolean = false,
+) {
+    /** ME7's default displacement and cylinder count, neither said to be typed or not, are no engine. */
+    private val hasNoEngine: Boolean
+        get() = !displacementUnset && !cylindersUnset && PrimaryFuelingConfig().let {
+            primaryFueling.displacement == it.displacement && primaryFueling.numCylinders == it.numCylinders
+        }
+
+    internal val bringsDisplacement: Boolean get() = !displacementUnset && !hasNoEngine
+    internal val bringsCylinders: Boolean get() = !cylindersUnset && !hasNoEngine
+}
 
 @Serializable
 data class MapDefinitionRef(

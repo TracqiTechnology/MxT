@@ -1,5 +1,6 @@
 package ui.screens.pressuresensors
 
+import domain.model.med17.PressureSensorPosition
 import domain.model.med17.highestSensorReadingMbar
 import domain.model.med17.resolvePressureSensors
 import kotlin.test.Test
@@ -19,7 +20,8 @@ class PressureSensorsElectricalCeilingTest {
             definition to if (volts == null) map else
                 domain.math.map.Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(volts)))
         }
-        assertEquals(listOf(2960.0, 2550.0), resolvePressureSensors(tables).readings().map { it?.highest })
+        val definition = resolvePressureSensors(tables)
+        assertEquals(listOf(2550.0, 2960.0), PressureSensorPosition.entries.map { definition.reading(it)?.highest })
         assertEquals(2550.0, highestSensorReadingMbar(tables))
     }
 }

@@ -11,7 +11,6 @@ import data.profile.FuelTrimConfig
 import data.profile.KfmiopConfig
 import data.profile.OpenLoopFuelingConfig
 import data.profile.OptimizerConfig
-import data.profile.PlsolConfig
 import data.profile.PrimaryFuelingConfig
 import data.project.Car
 import data.project.CarHardware
@@ -108,7 +107,7 @@ class StoreCarSettingsRepository(
     private val _plsolModelSettings = MutableStateFlow(readPlsolModel(currentProfile()))
     override val plsolModelSettings: StateFlow<PlsolModelSettings> = _plsolModelSettings.asStateFlow()
 
-    private val _plsolSettings = MutableStateFlow(readPlsol(currentProfile()))
+    private val _plsolSettings = MutableStateFlow(loadPlsolSettings())
     override val plsolSettings: StateFlow<PlsolSettings> = _plsolSettings.asStateFlow()
 
     private val _primaryFuelingSettings = MutableStateFlow(readPrimaryFueling(currentProfile()))
@@ -147,7 +146,7 @@ class StoreCarSettingsRepository(
         _fuelTrimSettings.value = readFuelTrim(profile)
         _kfmiopSettings.value = readKfmiop(profile)
         _plsolModelSettings.value = readPlsolModel(profile)
-        _plsolSettings.value = readPlsol(profile)
+        _plsolSettings.value = readPlsol(profile, sharedDisplacement = car?.family != EcuPlatform.MED17)
         _primaryFuelingSettings.value = readPrimaryFueling(profile)
         _dualInjectionSettings.value = readDualInjection(profile)
         _optimizerSettings.value = readOptimizer(profile)
@@ -286,23 +285,35 @@ class StoreCarSettingsRepository(
         )
     }
 
-    override fun loadPlsolSettings(): PlsolSettings = readPlsol(currentProfile())
+    override fun loadPlsolSettings(): PlsolSettings {
+        val car = currentCar()
+        return readPlsol(profileOf(car), sharedDisplacement = car?.family != EcuPlatform.MED17)
+    }
+
     override fun savePlsolSettings(settings: PlsolSettings) {
         val effectiveTyped = settings.typedPbrints?.takeIf { it == settings.pbrints }
-        mutateSettings { p ->
+        val sharedDisplacement = currentCar()?.family != EcuPlatform.MED17
+        val saved = mutateSettings { p ->
+            val current = readPlsol(p, sharedDisplacement).displacement
+            val requested = settings.displacement
+            val changed = requested.isFinite() && requested > 0.0 && requested != current
             p.copy(
-                plsol = PlsolConfig(
+                primaryFueling = if (sharedDisplacement && changed) p.primaryFueling.copy(displacement = requested)
+                else p.primaryFueling,
+                plsol = p.plsol.copy(
                     barometricPressure = settings.barometricPressure,
                     intakeAirTemperature = settings.intakeAirTemperature,
                     kfurl = settings.kfurl,
                     pbrints = settings.pbrints,
                     typedPbrints = effectiveTyped,
-                    displacement = settings.displacement,
+                    displacement = if (changed) requested else p.plsol.displacement,
                     rpm = settings.rpm,
                 )
             )
         }
-        _plsolSettings.value = settings.copy(typedPbrints = effectiveTyped)
+        val profile = saved?.let(::profileOf)
+        _plsolSettings.value = profile?.let { readPlsol(it, sharedDisplacement) } ?: settings.copy(typedPbrints = effectiveTyped)
+        if (profile != null && sharedDisplacement) _primaryFuelingSettings.value = readPrimaryFueling(profile)
         _plsolModelSettings.value = PlsolModelSettings(kfurl = settings.kfurl, pbrints = settings.pbrints)
     }
 
@@ -315,8 +326,11 @@ class StoreCarSettingsRepository(
 
     override fun loadPrimaryFuelingSettings(): PrimaryFuelingSettings = readPrimaryFueling(currentProfile())
     override fun savePrimaryFuelingSettings(settings: PrimaryFuelingSettings) {
+        val sharedDisplacement = currentCar()?.family != EcuPlatform.MED17
+        val litres = ProfileCatalog.totalDisplacement(settings.displacement, settings.numCylinders)
         val saved = mutateSettings { p ->
             p.copy(
+                plsol = if (sharedDisplacement) p.plsol.copy(displacement = litres) else p.plsol,
                 primaryFueling = PrimaryFuelingConfig(
                     airDensity = settings.airDensity,
                     displacement = settings.displacement,
@@ -331,7 +345,9 @@ class StoreCarSettingsRepository(
                 )
             )
         }
-        _primaryFuelingSettings.value = saved?.let { settings.copy(fuelInjectorSize = profileOf(it).primaryFueling.fuelInjectorSize) } ?: settings
+        val profile = saved?.let(::profileOf)
+        _primaryFuelingSettings.value = profile?.let(::readPrimaryFueling) ?: settings
+        if (profile != null && sharedDisplacement) _plsolSettings.value = readPlsol(profile, sharedDisplacement)
     }
 
     override fun loadDualInjectionSettings(): DualInjectionSettings = readDualInjection(currentProfile())
@@ -447,14 +463,14 @@ class StoreCarSettingsRepository(
             PlsolModelSettings(kfurl = it.kfurl, pbrints = it.pbrints)
         }
 
-        fun readPlsol(p: ConfigurationProfile) = p.plsol.let {
+        fun readPlsol(p: ConfigurationProfile, sharedDisplacement: Boolean) = p.plsol.let {
             PlsolSettings(
                 barometricPressure = it.barometricPressure,
                 intakeAirTemperature = it.intakeAirTemperature,
                 kfurl = it.kfurl,
                 pbrints = it.pbrints,
                 typedPbrints = it.typedPbrints,
-                displacement = it.displacement,
+                displacement = if (sharedDisplacement) readPrimaryFueling(p).displacement else it.displacement,
                 rpm = it.rpm,
             )
         }

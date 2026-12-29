@@ -3,6 +3,7 @@ package di
 import data.model.EcuPlatform
 import data.project.CarContext
 import data.project.draft.DraftCar
+import domain.model.me7.Me7Checksum
 import domain.port.BinWriteOutcome
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -167,6 +168,50 @@ class WriteQuestionTargetTest {
                 vm.requestSingleWrite()
                 assertEquals(BinWriteOutcome.Success, vm.confirmWrite())
                 assertContentEquals(KRKTE_550CC_BYTES, readBytesAt(draftBin, KRKTE_OFFSET, 2))
+            } finally {
+                vm.close()
+                scope.close()
+            }
+        }
+    }
+
+    @Test
+    fun `KRKTE writes KVB at operating flow in the same draft batch`(@TempDir tmp: File) {
+        val (bin, xdf) = copyPublicMe7(tmp)
+        TestCarFixture.unconfined(File(tmp, "store")).use { fixture ->
+            val opened = fixture.openCar(family = EcuPlatform.ME7, bin = bin, xdf = xdf, openDraft = true)
+            fixture.applyBundledProfile("/profiles/MBox.mxtprofile.json")
+            val draft = opened.draft!!.binFile
+            val stock = draft.readBytes()
+
+            val ctx = CarContext.forPlatform(EcuPlatform.ME7)
+            val (scope, _) = MxTKoin.openCarScope(fixture.koin, ctx, "krkte-kvb")
+            val vm = scope.get<KrkteViewModel> { parametersOf(ctx) }
+            try {
+                // sqrt(4 / 2.56) = 1.25; 468 rated gives exactly 585 at the rail.
+                vm.updateFuelInjectorSize("468")
+                vm.updateRatedPressureBar("2.56")
+                vm.updateOperatingPressureBar("4")
+                vm.setUsePressureAdjustment(true)
+                vm.updateOffsetPercent(0.1f)
+                vm.requestSingleWrite()
+                assertEquals(BinWriteOutcome.Success, vm.confirmWrite())
+                // KVB is an unsigned byte at 0x1A4D7 with 3.046875 cm³/min per count.
+                assertEquals(192, readBytesAt(draft, 0x1A4D7, 1).single().toUByte().toInt())
+                // 585 cc/min with a +0.1% KRKTE offset gives 522.495 counts.
+                assertContentEquals(byteArrayOf(0x0A, 0x02), readBytesAt(draft, KRKTE_OFFSET, 2))
+                val written = draft.readBytes()
+                val checksumSlots = Me7Checksum.checksumByteRanges(stock)
+                assertTrue(Me7Checksum.verify(written).allValid)
+                val calibrationDiff = stock.indices.filter { address ->
+                    stock[address] != written[address] && checksumSlots.none { address in it }
+                }
+                assertEquals(listOf(0x1A4D7, 0x1C2BC, 0x1C2BD), calibrationDiff)
+                fixture.awaitCalibrationState { it.readCommit > 0 && !it.isRereadPending }
+                assertTrue(!vm.hasChangeToWrite(vm.uiState.value))
+                vm.requestSingleWrite()
+                vm.confirmWrite()
+                assertContentEquals(written, draft.readBytes())
             } finally {
                 vm.close()
                 scope.close()

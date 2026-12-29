@@ -6,6 +6,7 @@ import data.project.Car
 import domain.model.med17.rows.Med17RowChannels
 import domain.model.platform.CalibrationPlatform
 import domain.port.CalibrationState
+import ecu.api.EcuLogAdapter.LogConsumer
 import ecu.registry.EcuModules
 import ui.screens.logs.LogTool
 import java.util.Locale
@@ -37,7 +38,9 @@ data class LoggerStepVariables(
                 if (tool != LogTool.DUAL_INJECTION && calibration.tables.isNotEmpty() &&
                     !workflow.offersStep(step, calibration.tables)) continue
                 val label = tool.labelFor(car.family, calibration.tables)
-                for (channel in LogChannelCheck.stepChannels(car, tool.consumer, ds1Reader, stock)) {
+                // The one MAF page reads a drive for both loops, so it is logged with what either of them needs.
+                val consumers = listOfNotNull(tool.consumer, LogConsumer.OPEN_LOOP.takeIf { tool == LogTool.MAF })
+                for (channel in consumers.flatMap { LogChannelCheck.stepChannels(car, it, ds1Reader, stock) }.distinct()) {
                     if (stock && channel.displayName in Med17RowChannels.STOCK_LOGGER) needsStockRows = true
                     val exact = channel.aliases.mapNotNull { byName[it.lowercase(Locale.ROOT)] }
                     val aliases = if (standardUds) exact else exact.take(1)

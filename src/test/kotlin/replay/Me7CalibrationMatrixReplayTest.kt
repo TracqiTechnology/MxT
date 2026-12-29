@@ -1,5 +1,7 @@
 package replay
 
+import androidx.compose.ui.test.hasTestTag
+import replay.ClosedOpenLoopW8.hasMafCorrection
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 
 import androidx.compose.ui.geometry.Size
@@ -128,7 +130,7 @@ class Me7CalibrationMatrixReplayTest : ProjectReplayTest() {
             waitForIdle()
             val expected550 = KrkteCalculator.calculateKrkte(1.2929, 2.6976 / 6.0, 550.0, 0.7, 14.7)
             assertEquals(expected550, krkteResultString().toDouble(), 1e-4, "EV14 550cc KRKTE")
-            onNodeWithText("Write KRKTE to Rev. 1").performClick()
+            onNodeWithText("Write 2 maps to Rev. 1").performClick()
             waitForIdle()
             onNodeWithText("Yes").performClick()
             waitForIdle()
@@ -276,44 +278,32 @@ class Me7CalibrationMatrixReplayTest : ProjectReplayTest() {
             val r1 = draftBin(store, car.id, 1)
 
             // 3a. Closed Loop polynomial degree sweep: fit degrees 2, 4, 6, 8; write degree 2 vs degree 8!
-            openStep(CalibrationStepId.CLOSED_LOOP)
+            openStep(CalibrationStepId.MAF)
             importOnTool(chooser, listOf(ME7_CL_LOG))
             waitUntil(timeoutMillis = WAIT_MS) { toolLogsLabel("tool-logs") == "1 log from Rev. 0" }
-            val clCorrTab = hasText("Correction") and hasClickAction()
-            waitUntil(timeoutMillis = 60_000L) {
-                runCatching { onNode(clCorrTab).assertIsEnabled(); true }.getOrDefault(false)
-            }
-            onNode(clCorrTab).performClick()
-            waitForIdle()
-            // Switch to MLHFM sub-tab on Correction if not already active (default sub-tab is MLHFM on ME7)
-            if (!exists("cl-fit-mlhfm")) {
-                val mlhfmTabs = onAllNodes(hasText("MLHFM") and hasClickAction()).fetchSemanticsNodes()
-                onAllNodes(hasText("MLHFM") and hasClickAction())[mlhfmTabs.lastIndex].performClick()
-                waitForIdle()
-            }
-            waitForTag("cl-fit-mlhfm")
+            waitUntil(timeoutMillis = 60_000L) { hasMafCorrection() }
+            waitForTag("maf-fit-mlhfm")
 
-            // Fit degrees 2, 4, 6, 8; verify no cl-fit-error, post-write sub-tab & degree persistence,
+            // Fit degrees 2, 4, 6, 8; verify no fit error, post-write sub-tab & degree persistence,
             // and distinct BIN bytes on disk at deg 2 vs deg 8
             lateinit var bytesDeg2: ByteArray
             for (deg in listOf(2, 4, 6, 8)) {
-                waitForTag("cl-poly-degree")
-                onNodeWithTag("cl-poly-degree").performTextReplacement(deg.toString())
+                waitForTag("maf-poly-degree")
+                onNodeWithTag("maf-poly-degree").performTextReplacement(deg.toString())
                 waitForIdle()
-                onNodeWithTag("cl-fit-mlhfm").performClick()
+                onNodeWithTag("maf-fit-mlhfm").performClick()
                 waitForIdle()
-                assertFalse(exists("cl-fit-error"), "Degree $deg fit must not error on Closed Loop")
+                assertFalse(exists("maf-fit-error"), "Degree $deg fit must not error on Closed Loop")
                 if (deg == 2 || deg == 8) {
-                    clickFuelingBandWrite("cl-write-band")
-                    onNodeWithText("Yes").performClick()
+                    clickFuelingBandWrite("maf-write-band")
                     waitForIdle()
                     waitUntil(timeoutMillis = WAIT_MS) {
                         val cur = projectFixture!!.findMap(CalibrationMapSlot.MLHFM)?.second
                         cur != null && cur.zAxis.all { r -> r.all { it.isFinite() && it >= 0.0 } }
                     }
                     // Regression check: writing MLHFM must keep the user on the MLHFM sub-tab with their degree preserved
-                    waitForTag("cl-poly-degree")
-                    val keptDeg = onNodeWithTag("cl-poly-degree").fetchSemanticsNode().config[SemanticsProperties.EditableText].text
+                    waitForTag("maf-poly-degree")
+                    val keptDeg = onNodeWithTag("maf-poly-degree").fetchSemanticsNode().config[SemanticsProperties.EditableText].text
                     assertEquals(deg.toString(), keptDeg, "Polynomial degree must survive post-write BIN re-read")
                     if (deg == 2) {
                         bytesDeg2 = r1.readBytes()
@@ -324,7 +314,7 @@ class Me7CalibrationMatrixReplayTest : ProjectReplayTest() {
             }
 
             // 3b. Open Loop filter threshold + polynomial degree sweep (degrees 3 & 6)
-            openStep(CalibrationStepId.OPEN_LOOP)
+            openStep(CalibrationStepId.MAF)
             importOnTool(chooser, listOf(ME7_OL_LOG, ME7_ZEIT_LOG))
             waitUntil(timeoutMillis = WAIT_MS) { toolLogsLabel("tool-logs-afr") == "1 log from Rev. 0" }
             keepOnly(ME7_OL_LOG.name)
@@ -341,23 +331,20 @@ class Me7CalibrationMatrixReplayTest : ProjectReplayTest() {
             onNodeWithTag("ol-filter-apply").performClick()
             waitForIdle()
 
-            val olCorrTab = hasText("Correction") and hasClickAction()
             waitUntil(timeoutMillis = 60_000L) {
-                runCatching { onNode(olCorrTab).assertIsEnabled(); true }.getOrDefault(false)
+                onAllNodes(hasTestTag("maf-open-percent") and hasText("%", substring = true)).fetchSemanticsNodes().isNotEmpty()
             }
-            onNode(olCorrTab).performClick()
-            waitForIdle()
 
             val beforeOlWrite = r1.readBytes()
             for (deg in listOf(3, 6)) {
-                waitForTag("ol-poly-degree")
-                onNodeWithTag("ol-poly-degree").performTextReplacement(deg.toString())
+                waitForTag("maf-poly-degree")
+                onNodeWithTag("maf-poly-degree").performTextReplacement(deg.toString())
                 waitForIdle()
-                onNodeWithTag("ol-fit-mlhfm").performClick()
+                onNodeWithTag("maf-fit-mlhfm").performClick()
                 waitForIdle()
-                assertFalse(exists("ol-fit-error"), "Degree $deg fit must not error on Open Loop")
+                assertFalse(exists("maf-fit-error"), "Degree $deg fit must not error on Open Loop")
             }
-            clickFuelingBandWrite("ol-write-band")
+            clickFuelingBandWrite("maf-write-band")
             waitUntil(timeoutMillis = WAIT_MS) { !r1.readBytes().contentEquals(beforeOlWrite) }
             // Verify live filter reactivity: raising maxAfr/minRpm filter recalculates Open Loop correction in place!
             val afterDefaultFilter = r1.readBytes()
@@ -367,15 +354,13 @@ class Me7CalibrationMatrixReplayTest : ProjectReplayTest() {
             onNodeWithTag("ol-filter-rpm").performTextReplacement("4200")
             onNodeWithTag("ol-filter-apply").performClick()
             waitForIdle()
-            waitUntil(timeoutMillis = 60_000L) {
-                runCatching { onNode(olCorrTab).assertIsEnabled(); true }.getOrDefault(false)
-            }
-            onNode(olCorrTab).performClick()
+            onNodeWithTag("maf-tab-0").performClick()
             waitForIdle()
-            waitForTag("ol-poly-degree")
-            onNodeWithTag("ol-fit-mlhfm").performClick()
+            waitUntil(timeoutMillis = 60_000L) { hasMafCorrection() }
+            waitForTag("maf-poly-degree")
+            onNodeWithTag("maf-fit-mlhfm").performClick()
             waitForIdle()
-            clickFuelingBandWrite("ol-write-band")
+            clickFuelingBandWrite("maf-write-band")
             waitForIdle()
             waitUntil(timeoutMillis = WAIT_MS) { !r1.readBytes().contentEquals(afterDefaultFilter) }
         }

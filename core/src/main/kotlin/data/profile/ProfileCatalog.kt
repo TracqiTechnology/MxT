@@ -335,6 +335,9 @@ class ProfileCatalog(
                 optimizer = mergedOptimizer,
                 logHeaders = baseMe7,
                 med17LogHeaders = baseMed17,
+                // A car keeps these with its hardware.
+                displacementUnset = false,
+                cylindersUnset = false,
             )
         }
 
@@ -393,6 +396,8 @@ class ProfileCatalog(
                 multiMapDefinitions = multiMapDefs,
                 logHeaders = me7Headers,
                 med17LogHeaders = med17Headers,
+                displacementUnset = car.setup.hardware.displacementUnset,
+                cylindersUnset = car.setup.hardware.cylindersUnset,
             )
         }
 
