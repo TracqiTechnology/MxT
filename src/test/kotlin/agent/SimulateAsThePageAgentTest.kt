@@ -357,6 +357,23 @@ class SimulateAsThePageAgentTest {
         }
     }
 
+    /** Rev. 0 holds an ECU drive and Rev. 1 holds only a wideband CSV; replacing with Rev. 1 selects zero ECU logs. */
+    @Test
+    fun `loading a revision that holds only a wideband log leaves the run with no ECU samples`(@TempDir dir: File) {
+        val car = twoRevisions(dir)
+        val store = ProjectStore(File(dir, "store"))
+        File("example/me7/logs/ziet/zeitronix.csv").copyTo(File(store.revisionLogDir(car, 1), "zeitronix.csv"))
+        MxTAgentEngine(File(dir, "store")).use { engine ->
+            engine.call("mxt_project", "action" to "open_car", "car_id" to car, "revision" to 0)
+            assertEquals(100, samples(engine.call("mxt_simulate")))
+
+            val loaded = engine.call("mxt_logs", "action" to "load", "revision" to 1, "replace" to true)
+            assertEquals(0, loaded["ecu_logs_loaded"]!!.jsonPrimitive.int)
+            assertEquals(1, loaded["afr_logs_loaded"]!!.jsonPrimitive.int)
+            assertEquals(0, samples(engine.call("mxt_simulate")))
+        }
+    }
+
     private companion object {
         const val XDF = "example/me7/xdf/8D0907551M-20190711.xdf"
         const val BIN = "example/me7/bin/8D0907551M-0002 (16Bit KFZW).bin"
