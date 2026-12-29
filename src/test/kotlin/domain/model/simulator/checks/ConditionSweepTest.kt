@@ -5,6 +5,9 @@ import domain.math.map.Map3d
 import domain.model.simulator.plant.ClosedLoopEngineSimulator
 import domain.model.simulator.plant.Stock551m
 import org.junit.jupiter.api.Test
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import kotlin.math.roundToInt
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
@@ -62,26 +65,33 @@ class ConditionSweepTest {
 
     @Test
     fun `lagging monitor load axis allows a part pedal violation and a matched axis clears it`() {
-        val tables = Stock551m.bin.inputStream().use { BinParser.parseToList(it, Stock551m.definitions) }
-        fun stretch(vararg names: String) = tables.map { (definition, map) ->
-            definition to when (definition.tableName.takeIf { it in names }) {
-                "KFMIOP" -> Map3d(map.xAxis.map { it * 1.5 }.toTypedArray(), map.yAxis, map.zAxis)
-                "KFMIRL" -> Map3d(map.xAxis, map.yAxis, map.zAxis.map { row -> row.map { it * 1.5 }.toTypedArray() }.toTypedArray())
-                "KFMI_UM" -> Map3d(map.xAxis, map.yAxis.map { it * 1.5 }.toTypedArray(), map.zAxis)
-                else -> map
+        val stockBytes = Stock551m.bin.readBytes()
+        val loadFactor = 1.5
+        fun monitor(bin: ByteArray) = assertNotNull(Me7TorqueMonitorCheck.fromMaps(
+            bin.inputStream().use { BinParser.parseToList(it, Stock551m.definitions) }
+        ))
+        fun scaleLoadCounts(bin: ByteArray, start: Int, count: Int) {
+            val data = ByteBuffer.wrap(bin).order(ByteOrder.LITTLE_ENDIAN)
+            for (index in 0 until count) {
+                val address = start + 2 * index
+                val scaled = ((data.getShort(address).toInt() and 0xffff) * loadFactor).roundToInt()
+                check(scaled in 0..0xffff)
+                data.putShort(address, scaled.toShort())
             }
         }
         val reference = ConditionCase(25.0, 1013.0, 3, true)
-        val stock = assertNotNull(Me7TorqueMonitorCheck.fromMaps(tables))
+        val stock = monitor(stockBytes)
         assertTrue(stock.staticPoints().all { it.first < 0.0 })
         assertFalse(stock.staticWorst(reference).fails)
 
         // KFMIOP's axis is at 0x162E8; KFMIRL's load cells are at 0x14BEE. Stretching only the former
         // leaves both the request for load and the monitor's own load-to-torque map unchanged.
-        val axisOnly = assertNotNull(Me7TorqueMonitorCheck.fromMaps(stretch("KFMIOP")))
+        val axisOnlyBytes = stockBytes.copyOf().also { scaleLoadCounts(it, 0x162E8, 11) }
+        val axisOnly = monitor(axisOnlyBytes)
         assertEquals(stock.staticWorst(reference), axisOnly.staticWorst(reference))
 
-        val lagging = assertNotNull(Me7TorqueMonitorCheck.fromMaps(stretch("KFMIOP", "KFMIRL")))
+        val laggingBytes = axisOnlyBytes.copyOf().also { scaleLoadCounts(it, 0x14BEE, 16 * 12) }
+        val lagging = monitor(laggingBytes)
         val worst = lagging.staticWorst(reference)
         // Public 551M: 5800 rpm, KFMPED_UM pedal knot (106-43)/(126-43) = 63/83 of span.
         // KFPED_0_A interpolates to 42.383% request; KFMIRL asks for 76.899% load (115.349% after stretch).
@@ -93,9 +103,32 @@ class ConditionSweepTest {
         assertTrue(worst.fails)
         assertTrue(lagging.staticPoints().filter { it.second.pedalPct == 100.0 }.all { it.first < 0.0 })
 
-        val matched = assertNotNull(Me7TorqueMonitorCheck.fromMaps(stretch("KFMIOP", "KFMIRL", "KFMI_UM")))
+        // KFMI_UM's 8-bit load axis (0x14087, 0.75 per count) already reaches 255. Hold the axis and
+        // interpolate the stock torque at each row's load divided by 1.5. Round each cell to a stored count.
+        fun count(address: Int) = stockBytes[address].toInt() and 0xff
+        val loadCounts = List(8) { count(0x14087 + it) }
+        val matchedBytes = laggingBytes.copyOf()
+        for ((row, load) in loadCounts.withIndex()) {
+            val stockLoad = (load / loadFactor).coerceAtLeast(loadCounts.first().toDouble())
+            val upper = loadCounts.indexOfFirst { it >= stockLoad }
+            val lower = (upper - 1).coerceAtLeast(0)
+            val weight = if (lower == upper) 0.0 else (stockLoad - loadCounts[lower]) / (loadCounts[upper] - loadCounts[lower])
+            for (column in 0 until 8) {
+                val from = count(0x14098 + 8 * lower + column)
+                val to = count(0x14098 + 8 * upper + column)
+                matchedBytes[0x14098 + 8 * row + column] = (from + (to - from) * weight).roundToInt().toByte()
+            }
+        }
+        val matched = monitor(matchedBytes)
         assertTrue(matched.staticPoints().all { it.first < 0.0 })
-        assertFalse(matched.staticWorst(reference).fails)
+        val clear = matched.staticWorst(reference)
+        // At 6000 rpm and zero pedal KFMIRL's scaled first cell is 278 × 0.023438 = 6.516% load.
+        // Below KFMI_UM's 9.75% first row, its torque is (14 + (17 - 14) × 2000/2520) × 0.390625.
+        // The permitted pedal torque and tolerance are (8 + 16) × 0.390625, giving 2.976 points clear.
+        assertEquals(6000.0, clear.where.rpm)
+        assertEquals(0.0, clear.where.pedalPct)
+        assertEquals(-2.976, clear.worstValue, 0.002)
+        assertFalse(clear.fails)
     }
 
     @Test
