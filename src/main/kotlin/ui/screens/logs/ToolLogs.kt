@@ -57,6 +57,7 @@ import data.logs.ImportResult
 import data.logs.LogChannelCheck
 import data.logs.LogRange
 import data.logs.LogPlatformWarning
+import data.logs.automaticLogExclusions
 import data.logs.platformWarnings
 import data.logs.LogKind
 import data.logs.LogScope
@@ -553,7 +554,7 @@ fun resolveToolLogs(
     }
 
     val candidates = sameEcuByRev.toSortedMap().filterKeys { it in defaultRevisions }.values.flatten()
-    val autoExcluded = outsideDateRange + stillAdapting + otherPlatform.keys + correctionExcluded
+    val autoExcluded = automaticLogExclusions(otherPlatform, outsideDateRange + stillAdapting + correctionExcluded)
     val defaultEligibleLogs = candidates.filterNot { it.id in autoExcluded }
     // A single-log tool prefers the default revision within the eligible pool.
     val own = defaultEligibleLogs.filter { it.revision == default }

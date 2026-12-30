@@ -2,6 +2,7 @@ package data.logs
 
 import data.model.EcuPlatform
 import data.parser.ecu.EcuFile
+import data.project.Car
 import domain.model.CalibrationDefaults
 import domain.model.platform.CalibrationPlatform
 
@@ -79,4 +80,29 @@ fun CarLogAnalysisSnapshot.platformWarnings(
             }
         }
     }
+}
+
+/** Platform warnings always exclude automatic ticks, along with any exclusions specific to the tool's scope. */
+fun automaticLogExclusions(
+    platformWarnings: Map<String, LogPlatformWarning>,
+    otherExclusions: Set<String> = emptySet(),
+): Set<String> = otherExclusions + platformWarnings.keys
+
+/** Resolve the same platform warnings as the picker for a caller that can wait for log analysis. */
+fun RevisionLogAnalyzer.readPlatformWarnings(
+    car: Car,
+    logsByRevision: Map<Int, List<StoredLog>>,
+    revision5120: Map<Int, Boolean>,
+): Map<String, LogPlatformWarning> {
+    val request = RevisionLogAnalyzer.AnalysisRequest(
+        car = car,
+        referenceRevision = null,
+        logsByRevision = logsByRevision,
+        headerConfig = LogChannelCheck.headerConfigFor(car),
+        fuelDefinitions = emptyList(),
+        revisionBins = emptyMap(),
+        revisionHack5120 = revision5120,
+    )
+    computeMissing(request, retryFiles = failedFiles(request))
+    return peekSnapshot(request).platformWarnings(car.family, logsByRevision, revision5120)
 }

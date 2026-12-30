@@ -8,6 +8,7 @@ import data.adapter.FileBinWriteGateway
 import data.adapter.PlantSimulationGateway
 import data.contract.LogHeaderConfig
 import data.contract.Me7LogFileContract
+import data.logs.RevisionLogAnalyzer
 import data.logs.RevisionLogStore
 import data.model.EcuPlatform
 import data.parser.csv.WithheldCsvMap
@@ -194,6 +195,7 @@ class MxTAgentEngine(
 
     /** As the Simulate page's: it keeps what it has read of the logs from one `mxt_simulate` to the next. */
     internal val simulationGateway = PlantSimulationGateway()
+    internal val simulationLogAnalyzer by lazy { RevisionLogAnalyzer() }
 
     /** The session was told which ECU logs to read, as ticking them on the page does; else a car's own are picked. */
     internal var logsPicked = false

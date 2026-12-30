@@ -1,6 +1,7 @@
 package replay
 
 import agent.MxTAgentEngine
+import data.logs.LogPlatformWarning
 import data.model.EcuPlatform
 import data.profile.ProfileCatalog
 import data.project.Car
@@ -12,10 +13,13 @@ import domain.model.logplotter.VehicleDynoProfile
 import domain.model.simulator.plant.BinComparisonResult
 import domain.port.CarLogLibraryRepository
 import domain.port.SimulationLogRef
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.double
+import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -33,6 +37,7 @@ import kotlin.math.abs
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
 
 /**
  * The Simulate page and `mxt_simulate` on one car in one store: the same BINs, the same logs, the same profile. The car
@@ -91,7 +96,11 @@ class SimulatorAgentParityReplayTest : ReplayTestBase() {
     }
 
     /** What the Simulate page shows for [car] as it opens: its logs as the screen hands them over, or with [logs] off none. */
-    private fun page(car: Car3, logs: Boolean = true): BinComparisonResult {
+    private fun page(
+        car: Car3,
+        logs: Boolean = true,
+        checkPicker: ((ui.screens.logs.ToolLogs) -> Unit)? = null,
+    ): BinComparisonResult {
         val fixture = TestCarFixture(root = car.root, deleteRootOnClose = false)
         fixture.controller.openCar(car.id)
         val open = assertNotNull(fixture.openCar)
@@ -101,7 +110,11 @@ class SimulatorAgentParityReplayTest : ReplayTestBase() {
             awaitFlow(fixture.calibration.state, "the BIN's maps") { state -> state.tables.any { it.first.tableName == "KFMIRL" } }
             val library = scope.get<CarLogLibraryRepository>()
             library.listCar(open)
+            if (checkPicker != null) {
+                awaitFlow(library.changes, "revision log analysis") { library.analysisSnapshot(open).ready }
+            }
             val read = resolveToolLogs(open, LogTool.SIMULATOR, library)
+            checkPicker?.invoke(read)
             fun refs(list: List<data.logs.StoredLog>) = list.map { SimulationLogRef(it.id, it.sha256, it.revision, it.file, kind = it.facts.kind) }
             return scope.get<SimulatorViewModel> { parametersOf(context) }.use { page ->
                 page.onToolLogsChanged(
@@ -163,6 +176,55 @@ class SimulatorAgentParityReplayTest : ReplayTestBase() {
         // Nor can they agree on the preset: the same car with no settings saved fits another engine to its drive.
         val preset = agent(car(dir, 3.1, savedDyno = false))
         assertNotEquals(preset.figure("base", "peak_hp"), answer.figure("base", "peak_hp"))
+    }
+
+    @Test
+    fun `page and agent skip the warned log in the automatic open revision fallback`(@TempDir dir: File) {
+        val root = File(dir, "store")
+        val store = ProjectStore(root)
+        val bin = ReplayFixtures.file("example/me7/bin/8D0907551M-0002.bin").copyTo(File(dir, "stock.bin"))
+        val xdf = ReplayFixtures.file("example/me7/xdf/8D0907551M-20190711.xdf").copyTo(File(dir, "stock.xdf"))
+        val car = store.createCar(
+            store.addCustomer("Shop").id, "S4", EcuPlatform.ME7, bin,
+            CarDefinitions(xdf = xdf.absolutePath), Car.NO_PROFILE, null,
+        )
+        store.importRevision(car.id, bin, "Candidate", null, onTheCar = false, parent = 0)
+        store.setActiveRevision(car.id, 1)
+        fun drive(name: String, rows: Int, baro: Double, pressure: Double) =
+            File(store.revisionLogDir(car.id, 1), name).apply {
+                writeText(buildString {
+                    appendLine("ME7Logger v1.20")
+                    appendLine("TimeStamp,nmot,wdkba,pus_w,pvdks_w,rlsol_w,rl_w")
+                    appendLine("sec,1/min,%DK,mbar,mbar,%,%")
+                    repeat(rows) { appendLine("${it * 0.05},${2000 + it * 40},100,$baro,$pressure,150,150") }
+                })
+            }
+        val normal = drive("normal.csv", 100, 1013.0, 1800.0)
+        val half = drive("half-scale.csv", 60, 506.5, 900.0)
+        val page = page(Car3(root, car.id)) { picker ->
+            assertTrue(picker.sameEcuAvailable[0].isNullOrEmpty(), "no base logs")
+            assertEquals(setOf(normal.name, half.name), picker.sameEcuAvailable.getValue(1).map { it.file.name }.toSet())
+            assertEquals(mapOf("R1/${half.name}" to LogPlatformWarning.HALF_LOG), picker.otherPlatform)
+            assertEquals(listOf(normal.name), picker.files.map { it.name })
+        }
+        assertEquals(100, page.plant.summary.totalSamples)
+
+        MxTAgentEngine(storeRoot = root).use { engine ->
+            fun call(tool: String, args: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit) =
+                engine.callTool(tool, buildJsonObject(args)).also { assertTrue(it.getValue("ok").jsonPrimitive.boolean, "$it") }
+            call("mxt_project") { put("action", "open_car"); put("car_id", car.id); put("revision", 1) }
+            val automatic = call("mxt_simulate") { put("mode", "plant") }
+            assertEquals(100, automatic.getValue("calibrated_from_samples").jsonPrimitive.int, "agent automatic samples")
+            assertEquals(page.baseResult.metrics.peakPowerHp, automatic.figure("base", "peak_hp"), 0.05 + 1e-9)
+            assertEquals(page.candidateResult.metrics.peakPowerHp, automatic.figure("candidate", "peak_hp"), 0.05 + 1e-9)
+
+            call("mxt_logs") {
+                put("action", "load")
+                put("paths", JsonArray(listOf(normal, half).map { JsonPrimitive(it.absolutePath) }))
+            }
+            val explicit = call("mxt_simulate") { put("mode", "plant") }
+            assertEquals(160, explicit.getValue("calibrated_from_samples").jsonPrimitive.int, "agent explicit samples")
+        }
     }
 
     /** Fitted to logs, the engine's power hardly depends on its displacement; with none it rests on it. */

@@ -13,6 +13,9 @@ import data.contract.Me7LogFileContract
 import data.logs.LogKind
 import data.logs.LogVerdicts
 import data.logs.RevisionLogStore
+import data.logs.automaticLogExclusions
+import data.logs.readPlatformWarnings
+import data.model.EcuPlatform
 import data.project.Car
 import data.writer.XdfPatchWriter
 import domain.model.logplotter.PlotterUnits
@@ -357,14 +360,31 @@ internal object AgentSimulationAndExportService {
         }
 
         val kinds = EcuModules.forPlatform(car.family).logs.supportedLogKinds(LogConsumer.SIMULATOR)
-        val byRevision = engine.logStore.listCar(car).mapValues { (_, logs) ->
+        val sameEcu = engine.logStore.listCar(car).mapValues { (_, logs) ->
             logs.filter { it.facts.kind in kinds && !LogVerdicts.otherEcu(car, it.facts) }
-                .map { SimulationLogRef(it.id, it.sha256, it.revision, it.file, engine.hack5120Of(it.file), it.facts.kind) }
+        }
+        val byRevision = sameEcu.mapValues { (_, logs) ->
+            logs.map { SimulationLogRef(it.id, it.sha256, it.revision, it.file, engine.hack5120Of(it.file), it.facts.kind) }
         }
         val openRevision = engine.activeRevisionNumber ?: car.resolvedActiveRevision()?.number
+        val effective = defaultSimulationLogs(byRevision, baseRevision) {
+            val open = byRevision[openRevision].orEmpty()
+            if (openRevision == null || open.isEmpty() || car.family != EcuPlatform.ME7) {
+                open
+            } else {
+                // Simulate's picker is scoped to this revision, so there are no date, settling or correction exclusions.
+                val warnings = engine.simulationLogAnalyzer.readPlatformWarnings(
+                    car = car,
+                    logsByRevision = mapOf(openRevision to sameEcu.getValue(openRevision)),
+                    revision5120 = mapOf(openRevision to open.first().hack5120),
+                )
+                val excluded = automaticLogExclusions(warnings)
+                open.filterNot { it.id in excluded }
+            }
+        }
         val unfiled = RevisionLogStore.UNASSIGNED_REVISION
         return copy(
-            effectiveLogs = defaultSimulationLogs(byRevision, byRevision[openRevision].orEmpty(), baseRevision),
+            effectiveLogs = effective,
             useCarHistory = true,
             sameEcuLogsByRevision = byRevision + (unfiled to byRevision[unfiled].orEmpty() + widebands(unfiled))
         )
