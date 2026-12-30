@@ -1394,7 +1394,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
 
         /** VE Model reads the same logs, and what its one write offers for the draft is written and checked in the file. */
         private fun SkikoComposeUiTest.veModel() {
-            if (pair.platform == "Motronic" || logs.isEmpty()) return
+            if (med17 || pair.platform == "Motronic" || logs.isEmpty()) return // neither family offers the page
             openStep(CalibrationStepId.VE_MODEL)
             useLogs()
             val write = bandWriteButton("vemodel-write-band") and isEnabled()
