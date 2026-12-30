@@ -657,7 +657,7 @@ private fun LimitRequestChart(
     val inFile = state.fileCurves[PlsolUiState.LIMIT_REQUEST]
     LineChart(
         series = listOfNotNull(
-            ChartSeries(name = "Requested", points = points(curve), color = Primary),
+            ChartSeries(name = "Request", points = points(curve), color = Primary),
             inFile?.let {
                 ChartSeries(name = "In ${state.request?.readLabel ?: "file"}", points = points(it), color = ChartRed)
             },

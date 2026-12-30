@@ -807,7 +807,7 @@ class BoostRequestWriteScreenTest {
             for (pill in listOf("Airflow", "Horsepower")) {
                 onNodeWithText(pill).performScrollTo().performClick()
                 waitForIdle()
-                val requested = limitSeries().single { it.name == "Requested" }.points.toMap().getValue(5000.0)
+                val requested = limitSeries().single { it.name == "Request" }.points.toMap().getValue(5000.0)
                 val (rpm, value) = assertNotNull(loggedPoints(), pill).single()
                 assertEquals(5000.0, rpm)
                 // Within the step the limit is stored in.
