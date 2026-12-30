@@ -2,6 +2,7 @@ package ui.screens.intaketemp
 
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -10,6 +11,7 @@ import data.model.EcuPlatform
 import data.parser.bin.BinParser
 import data.parser.xdf.XdfParser
 import replay.ComposeInteractions.clickBandWrite
+import replay.ComposeInteractions.editCell
 import support.PrivateTestData
 import support.RequiresPrivateTestData
 import support.TestCarFixture
@@ -18,6 +20,7 @@ import ui.components.MapCellCommit
 import ui.theme.MxTTheme
 import java.io.File
 import java.io.FileInputStream
+import java.util.Locale
 import kotlin.math.min
 import kotlin.math.sqrt
 import kotlin.test.Test
@@ -37,6 +40,47 @@ class Med17IntakeTempScreenTest {
                 (0 until 20).map { "${it * 0.1},${4000 + it * 10},99,990,20,2300,2300,60" })
                 .joinToString("\n") + "\n"
         )
+    }
+
+    @Test
+    @RequiresPrivateTestData
+    fun `a calculated LDIATA cell typed back to the file's value stays as typed, on screen and in the draft`() {
+        val xdf = PrivateTestData.file("example/med17/404E/404E_normal.xdf")
+        val stock = PrivateTestData.file("example/med17/404E/MED17_1_62_STOCK.bin")
+        val definitions = FileInputStream(xdf).use { XdfParser.parseToList(it).second }
+        fun ldiata(bin: File) = FileInputStream(bin).use { BinParser.parseToList(it, definitions) }
+            .single { it.first.tableDescription.startsWith("LDIATA ") }.second.zAxis.flatMap { it.toList() }
+        val inFile = ldiata(stock)
+        TestCarFixture.unconfined().use { car ->
+            val draft = car.openCar(family = EcuPlatform.MED17, bin = stock, xdf = xdf, openDraft = true).draft!!
+            runSkikoComposeUiTest(size = Size(1100f, 900f)) {
+                lateinit var vm: Med17IntakeTempViewModel
+                setContent {
+                    MxTTheme(darkTheme = true) {
+                        car.ProvideKoin {
+                            vm = di.rememberMed17IntakeTempViewModel()
+                            Med17IntakeTempScreen(viewModel = vm)
+                        }
+                    }
+                }
+                waitForIdle()
+                vm.onToolLogsChanged(listOf(onTargetLog()))
+                waitUntil(timeoutMillis = 10_000) { !vm.uiState.value.isAnalyzing && vm.uiState.value.proposal?.writes?.size == 1 }
+
+                // The coldest cell is calculated from the log, below what the file holds.
+                onNodeWithTag("iat-LDIATA-cell-0-0").performScrollTo()
+                editCell("iat-LDIATA-cell-0-0", String.format(Locale.ROOT, "%.2f", inFile[0]))
+                waitUntil(timeoutMillis = 10_000) { !vm.uiState.value.isAnalyzing }
+                waitForIdle()
+
+                val shown = vm.uiState.value.proposal!!.ldiata!!.proposed.zAxis.flatMap { it.toList() }
+                assertEquals(inFile[0], shown[0], 0.32)
+                onNodeWithTag("iat-LDIATA-by-hand").assertTextEquals("1 by hand")
+                clickBandWrite("iat-band")
+                waitForIdle()
+            }
+            assertEquals(inFile[0], ldiata(draft.binFile)[0], 0.32)
+        }
     }
 
     @Test

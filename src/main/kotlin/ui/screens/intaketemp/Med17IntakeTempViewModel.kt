@@ -135,7 +135,7 @@ class Med17IntakeTempViewModel(private val session: CarSession) : Closeable {
             commit.value.isFinite() && abs(commit.value - value) > half
         }
 
-        /** The entries with [cells] typed; a cell typed back to what the file holds is no entry. */
+        /** The entries with [cells] typed; where nothing is calculated, a cell typed back to the file's value is no entry. */
         fun <K> entered(before: Map<K, Double>, cells: List<Triple<K, Double, Double>>): Map<K, Double> {
             var out = before
             for ((key, value, inFile) in cells) out = if (abs(value - inFile) <= half) out - key else out + (key to value)
@@ -148,9 +148,10 @@ class Med17IntakeTempViewModel(private val session: CarSession) : Closeable {
                 val onX = table.current.xAxis.size > 1
                 val axis = if (onX) table.current.xAxis else table.current.yAxis
                 val cells = changes { r, c -> table.proposed.zAxis.getOrNull(r)?.getOrNull(c) }.map {
-                    Triple(axis[if (onX) it.column else it.row], it.value, table.current.zAxis[it.row][it.column])
+                    axis[if (onX) it.column else it.row] to it.value
                 }
-                typed.copy(ldiata = entered(typed.ldiata, cells))
+                // A cold cell is calculated, so the file's value typed there is a choice like any other.
+                typed.copy(ldiata = typed.ldiata + cells.map { it.first to it.second })
             }
             Med17IntakeMap.OUTSIDE_AIR -> {
                 val table = proposal.outsideAir ?: return
