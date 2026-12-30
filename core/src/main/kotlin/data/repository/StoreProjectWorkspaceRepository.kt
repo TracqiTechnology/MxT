@@ -280,7 +280,7 @@ class StoreProjectWorkspaceRepository(
         val (unresolvedMaps, unresolvedSwitch) = car?.let { controller.profileCatalog.profileRefsFor(it) }
             ?: (emptyMap<String, MapDefinitionRef>() to emptyList())
 
-        val settings = car?.setup?.settings
+        val settings = car?.let(controller::effectiveSettingsFor)
         return ProjectWorkspaceState(
             openCarId = car?.id,
             openCarFamily = car?.family,

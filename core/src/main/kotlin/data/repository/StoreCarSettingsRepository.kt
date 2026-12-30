@@ -76,7 +76,8 @@ class StoreCarSettingsRepository(
     private fun currentProfile(): ConfigurationProfile = profileOf(currentCar())
 
     private fun profileOf(car: Car?): ConfigurationProfile =
-        (car?.setup?.settings ?: ConfigurationProfile()).withHardware(car?.setup?.hardware ?: CarHardware())
+        (car?.let(controller::effectiveSettingsFor) ?: ConfigurationProfile())
+            .withHardware(car?.setup?.hardware ?: CarHardware())
 
     private val _profileVersion = MutableStateFlow(controller.profileVersion.value)
     override val profileVersion: StateFlow<Int> = _profileVersion.asStateFlow()
@@ -128,7 +129,12 @@ class StoreCarSettingsRepository(
 
     init {
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            combine(controller.openCar, controller.cars, controller.profileVersion) { openCar, allCars, pVer ->
+            combine(
+                controller.openCar,
+                controller.cars,
+                controller.profileVersion,
+                controller.userProfiles,
+            ) { openCar, allCars, pVer, _ ->
                 val target = if (pinnedCarId != null) allCars.firstOrNull { it.id == pinnedCarId } else openCar
                 target to pVer
             }.collect { (car, pVer) ->

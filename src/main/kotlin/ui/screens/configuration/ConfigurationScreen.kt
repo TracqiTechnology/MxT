@@ -752,8 +752,9 @@ private fun SetupErrorBanner(message: String) {
 }
 
 /**
- * Automatically applies the matching default profile when both definition and BIN files
- * are loaded (tables non-empty) and no map definitions are configured yet.
+ * Automatically applies the car's profile when both definition and BIN files are loaded
+ * (tables non-empty) and no map definitions are configured yet: assigns resolved maps, and
+ * brings the profile's settings only while the car has none.
  */
 @Composable
 internal fun AutoApplyProfile(navState: NavigationState, onlyWhenRecorded: Boolean = false) {
