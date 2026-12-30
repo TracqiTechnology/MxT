@@ -333,6 +333,10 @@ fun buildPfiShareWriteBatch(
     fallbackNativeAvg = fallbackNativeAvg,
 ).writes
 
+/** The value of an injector constant's map, or null where it holds none that can be used. */
+fun krkateValue(table: Pair<TableDefinition, Map3d>?): Double? =
+    table?.second?.zAxis?.firstOrNull()?.firstOrNull()?.takeIf { it.isFinite() && it > 0.0 }
+
 internal fun pfiShareProbe() = StepProbe(
     FlowStop(PFI_SHARE),
     maps = { inputs ->
@@ -376,11 +380,11 @@ private fun preparePfiShare(inputs: StepInputs): StepProposal? {
             data,
             selectedSwitch = displaySwitch,
             rowSwitches = rowSwitches,
+            namedPortKrkate = krkateValue(assigned.first() ?: port.nativeTables.firstOrNull()),
+            namedDirectKrkate = krkateValue(assigned.last() ?: direct.nativeTables.firstOrNull()),
         )
-        val pfiValue = ctx?.blendedPfiKrkate ?: (assigned.first() ?: port.nativeTables.firstOrNull())?.second?.zAxis?.singleOrNull()?.singleOrNull()
-            ?: return@StepProposal null
-        val gdiValue = ctx?.blendedGdiKrkate ?: (assigned.last() ?: direct.nativeTables.firstOrNull())?.second?.zAxis?.singleOrNull()?.singleOrNull()
-            ?: return@StepProposal null
+        val pfiValue = ctx?.blendedPfiKrkate ?: return@StepProposal null
+        val gdiValue = ctx.blendedGdiKrkate ?: return@StepProposal null
         val target = Med17InjectorCalculator.defaultTargetDiOnTimeMs(
             binFileName = bin?.name, tables = inputs.tables, directInjectorFlowCcMin = settings.directInjectorFlowRateCcMin,
             gdiKrkateMsPerPct = gdiValue,

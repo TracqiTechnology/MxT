@@ -17,6 +17,7 @@ import data.profile.ConfigurationProfile
 import data.project.CarHardware
 import data.project.withHardware
 import domain.math.map.Map3d
+import domain.model.calibration.MapSlotResolver
 import domain.model.fueltrim.FuelTrimAnalyzer
 import domain.model.fueltrim.FuelTrimBulkApply
 import domain.model.fueltrim.FuelTrimRowWeights
@@ -34,6 +35,7 @@ import domain.model.presets.FuelPresets
 import domain.model.simulator.plant.EcuCalibrationSnapshot
 import domain.port.CalibrationMapSlot
 import domain.session.formatInjectorInput
+import domain.session.krkateValue
 import domain.session.normalizeReferenceGdiPressureBar
 import domain.session.planPfiShareWriteBatch
 import ecu.api.MapWriteTargetPolicy
@@ -455,13 +457,8 @@ internal object AgentMed17Calibrators {
                         }
                     } else null
 
-                    fun assignedScalar(slot: CalibrationMapSlot): Double? {
-                        val assignment = car?.setup?.maps?.get(slot.storageKey) ?: return null
-                        val title = assignment.title ?: return null
-                        return engine.mapList.firstOrNull { (def, _) ->
-                            def.tableName.equals(title, ignoreCase = true)
-                        }?.second?.zAxis?.firstOrNull()?.firstOrNull()?.takeIf { it.isFinite() && it > 0.0 }
-                    }
+                    fun assigned(slot: CalibrationMapSlot) =
+                        MapSlotResolver.resolve(car?.setup?.maps?.get(slot.storageKey), engine.mapList)
                     val portCatalog = policy.discoverTargets(CalibrationMapFamily.KRKATE_PFI, engine.mapList)
                     val directCatalog = policy.discoverTargets(CalibrationMapFamily.KRKATE_GDI, engine.mapList)
                     val ctx = PfiShareCalculator.resolveBinKrkateContext(
@@ -469,19 +466,13 @@ internal object AgentMed17Calibrators {
                         logData,
                         selectedSwitch = targetSwitches.firstOrNull(),
                         rowSwitches = rowSwitches,
+                        namedPortKrkate = krkateValue(assigned(CalibrationMapSlot.KRKTE_PFI) ?: portCatalog.nativeTables.firstOrNull()),
+                        namedDirectKrkate = krkateValue(assigned(CalibrationMapSlot.KRKTE_GDI) ?: directCatalog.nativeTables.firstOrNull()),
                     )
-                    val filePfiValue = assignedScalar(CalibrationMapSlot.KRKTE_PFI)
-                        ?: ctx?.blendedPfiKrkate
-                        ?: portCatalog.nativeTables.firstOrNull()?.second?.zAxis?.singleOrNull()?.singleOrNull()
-                            ?.takeIf { it.isFinite() && it > 0.0 }
-                    val fileGdiValue = assignedScalar(CalibrationMapSlot.KRKTE_GDI)
-                        ?: ctx?.blendedGdiKrkate
-                        ?: directCatalog.nativeTables.firstOrNull()?.second?.zAxis?.singleOrNull()?.singleOrNull()
-                            ?.takeIf { it.isFinite() && it > 0.0 }
-                    val fallbackPortKrkte = filePfiValue?.let { String.format(Locale.ROOT, "%.6f", it).toDouble() }
+                    val fallbackPortKrkte = ctx?.blendedPfiKrkate?.let { String.format(Locale.ROOT, "%.6f", it).toDouble() }
                         ?: args.dbl("krkte_pfi")
                         ?: 0.032
-                    val fallbackDirectKrkte = fileGdiValue?.let { String.format(Locale.ROOT, "%.6f", it).toDouble() }
+                    val fallbackDirectKrkte = ctx?.blendedGdiKrkate?.let { String.format(Locale.ROOT, "%.6f", it).toDouble() }
                         ?: args.dbl("krkte_gdi")
                         ?: 0.015
 

@@ -129,6 +129,9 @@ internal object PfiLogRefiner {
     /**
      * Resolve E0 Gasoline & E100 Ethanol `KRKATE` (DI) and `KRKATEPFI` (PFI) from the loaded
      * MED17 BIN and blend them according to the DS1 log's active `mapswitch` and `ethanolpercent`.
+     *
+     * [namedPortKrkate] and [namedDirectKrkate] are the values of the maps the Injectors page writes. They stand
+     * for a constant the file holds once, for every switch; a title is searched for only without them.
      */
     fun resolveBinKrkateContext(
         maps: List<Pair<TableDefinition, Map3d>>,
@@ -136,6 +139,8 @@ internal object PfiLogRefiner {
         minThrottlePercent: Double = 80.0,
         selectedSwitch: Int? = null,
         rowSwitches: Set<Int>? = null,
+        namedPortKrkate: Double? = null,
+        namedDirectKrkate: Double? = null,
     ): BinKrkateContext? {
         if (maps.isEmpty()) return null
 
@@ -167,6 +172,8 @@ internal object PfiLogRefiner {
         }
 
         fun findNativeScalar(isGdi: Boolean): Double? {
+            val named = if (isGdi) namedDirectKrkate else namedPortKrkate
+            if (named != null && named.isFinite() && named > 0.0) return named
             val found = maps.firstOrNull { (def, m) ->
                 if (def.zAxis.rowCount > 1 || def.zAxis.columnCount > 1) return@firstOrNull false
                 val text = "${def.tableDescription} ${def.tableName}"

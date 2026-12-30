@@ -490,7 +490,11 @@ object PfiShareCalculator {
         minThrottlePercent: Double = 80.0,
         selectedSwitch: Int? = null,
         rowSwitches: Set<Int>? = null,
-    ): BinKrkateContext? = PfiLogRefiner.resolveBinKrkateContext(maps, logData, minThrottlePercent, selectedSwitch, rowSwitches)
+        namedPortKrkate: Double? = null,
+        namedDirectKrkate: Double? = null,
+    ): BinKrkateContext? = PfiLogRefiner.resolveBinKrkateContext(
+        maps, logData, minThrottlePercent, selectedSwitch, rowSwitches, namedPortKrkate, namedDirectKrkate,
+    )
 
     fun extractLoggedEthanolPercent(
         logData: Map<Header, List<Double>>,

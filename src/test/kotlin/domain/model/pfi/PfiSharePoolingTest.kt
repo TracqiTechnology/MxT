@@ -351,6 +351,47 @@ class PfiSharePoolingTest {
     }
 
     @Test
+    fun `a row of unknown blend converts by the constants of the table's own fuel`() {
+        val tables = ds1Tables(
+            switches = listOf(1, 4),
+            gdiGasBySwitch = mapOf(1 to 0.032, 4 to 0.040),
+            gdiEthBySwitch = mapOf(1 to 0.048, 4 to 0.072),
+        )
+        val log = mapOf(
+            Header.RPM_COLUMN_HEADER to listOf(4000.0),
+            Header.ENGINE_LOAD_HEADER to listOf(100.0),
+            Header.PFI_SPLIT_FACTOR_HEADER to listOf(0.0),
+            Header.FUEL_INJECTOR_ON_TIME_HEADER to listOf(8.0),
+            Header.THROTTLE_PLATE_ANGLE_HEADER to listOf(99.0),
+            Header.MAP_SWITCH_HEADER to listOf(1.0),
+        )
+
+        val batch = buildPfiShareWriteBatch(
+            catalog = PfiShareCalculator.enumerateDs1PfiShareTables(tables),
+            tables = tables,
+            policy = policy,
+            targetSwitches = listOf(1, 4),
+            logData = log,
+            useLoggedDi = true,
+            targetDi = 6.0,
+            loadBins = loadBins,
+            fallbackPortKrkte = 0.24,
+            fallbackDirectKrkte = 0.032,
+            pressure = alreadyCompensated,
+            lambda = 1.0,
+            deadTime = 0.0,
+            diWindowDeg = null,
+        ).associate { it.first.tableName to it.second }
+
+        // Gasoline 4: 8.0 * 0.040 / 0.032 = 10.0 ms -> 1 - 6.0 / 10.0 = 40 %.
+        // Ethanol 4: 8.0 * 0.072 / 0.048 = 12.0 ms -> 1 - 6.0 / 12.0 = 50 %. Switch 1 keeps the logged 8.0 ms, 25 %.
+        assertEquals(0.40, batch.getValue("PFI share normal op HOM warm Gasoline 4").zAxis[0][0], 0.005)
+        assertEquals(0.50, batch.getValue("PFI share normal op HOM warm Ethanol 4").zAxis[0][0], 0.005)
+        assertEquals(0.25, batch.getValue("PFI share normal op HOM warm Gasoline 1").zAxis[0][0], 0.005)
+        assertEquals(0.25, batch.getValue("PFI share normal op HOM warm Ethanol 1").zAxis[0][0], 0.005)
+    }
+
+    @Test
     fun `stock definition native warm and average-temperature writes stay unchanged with map-switch column`() {
         val nativeWarm = tableDef("PFI share normal op HOM warm", "InjSys_facPrtnPfiGdiHomNrmWrm_GM", 0x1000) to shareMap()
         val nativeAvg = tableDef("PFI share normal op HOM avg temp", "InjSys_facPrtnPfiGdiHomNrmMid_GM", 0x1200) to

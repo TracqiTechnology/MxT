@@ -26,6 +26,7 @@ import domain.port.DualInjectionSettings
 import domain.port.PrimaryFuelingSettings
 import domain.session.buildPfiShareWriteBatch
 import domain.session.calculatePfiReversal
+import domain.session.krkateValue
 import domain.session.normalizeReferenceGdiPressureBar
 import domain.session.planPfiShareWriteBatch
 import ecu.api.MapWriteTargetPolicy
@@ -176,6 +177,8 @@ internal object DualInjectionHelpers {
             loadedLogData,
             selectedSwitch = selectedSplitSwitch.takeIf { splitSwitches.isNotEmpty() },
             rowSwitches = rowSwitches,
+            namedPortKrkate = krkateValue(pfiMap),
+            namedDirectKrkate = krkateValue(gdiMap),
         )
         val nextUseExtendedLoadBins = if (state.split.useExtendedLoadBinsUserEdited) {
             state.split.useExtendedLoadBins
