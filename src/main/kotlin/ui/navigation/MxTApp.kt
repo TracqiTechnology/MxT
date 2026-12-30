@@ -67,6 +67,13 @@ fun MxTApp(
     val appCarContext = remember(openedCar, platform) {
         if (openedCar != null && platform != null) CarContext.forCar(openedCar, platform) else null
     }
+    val availableSteps = remember(appCarContext?.module, calState.tables, carCheck.missingSteps, carCheck.failedSteps) {
+        appCarContext?.module?.workflow?.let { workflow ->
+            val hidden = carCheck.missingSteps + carCheck.failedSteps
+            workflow.calibrationGroups.flatMap { workflow.offeredSteps(it.id, calState.tables, hidden) }.toSet()
+        }.orEmpty()
+    }
+    SideEffect { navState.syncStepAvailability(openedCar?.id?.takeIf { appCarContext != null }, availableSteps) }
     val carFlow = appCarContext?.let { scans.currentFlow(openedCar, it) } ?: CarFlow()
     val visibleFlow = if (calState.isReading || calState.isRereadPending) carFlow.copy(closing = null) else carFlow
 

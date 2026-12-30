@@ -389,14 +389,20 @@ enum class LogTool(
 }
 
 /**
- * Opens the page [tool] is on. Where the open car's [tables] have no port injection, PFI Share is not offered and
- * Dual injection is a page of Injectors.
+ * The step a log tool links to. On a definition without PFI Share, the Dual injection link opens Injectors.
  */
+internal fun LogTool.destinationStep(family: EcuPlatform, tables: List<Pair<TableDefinition, Map3d>>): CalibrationStepId? {
+    val step = step()
+    return if (step == CalibrationStepId.PFI_SHARE &&
+        !EcuModules.forPlatform(family).workflow.offersStep(step, tables)
+    ) CalibrationStepId.INJECTORS else step
+}
+
 fun NavigationState.openTool(tool: LogTool, tables: List<Pair<TableDefinition, Map3d>>) {
-    val step = tool.step()
+    val step = tool.destinationStep(ecuPlatform, tables)
     when {
         step == null -> openCarSection(CarSection.Simulate)
-        step == CalibrationStepId.PFI_SHARE && !EcuModules.forPlatform(ecuPlatform).workflow.offersStep(step, tables) ->
+        tool.step() == CalibrationStepId.PFI_SHARE && step == CalibrationStepId.INJECTORS ->
             openStep(CalibrationStepId.INJECTORS, DUAL_INJECTION_VIEW)
         else -> openStep(step, tool.stepView())
     }

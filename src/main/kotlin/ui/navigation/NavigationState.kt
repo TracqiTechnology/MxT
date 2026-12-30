@@ -211,6 +211,15 @@ class NavigationState(
     }
 
     private var displayedStep by mutableStateOf<Pair<CalibrationGroupId, CalibrationStepId>?>(null)
+    private var stepAvailability by mutableStateOf<Pair<String, Set<CalibrationStepId>>?>(null)
+
+    internal fun syncStepAvailability(carId: String?, offered: Set<CalibrationStepId>) {
+        stepAvailability = carId?.let { it to offered }
+    }
+
+    fun isStepOffered(step: CalibrationStepId): Boolean =
+        currentWorkflow().groupOf(step) != null &&
+            stepAvailability?.takeIf { it.first == openCarId }?.let { step in it.second } != false
 
     internal fun recordDisplayedStep(group: CalibrationGroupId, step: CalibrationStepId) {
         displayedStep = group to step
@@ -260,10 +269,10 @@ class NavigationState(
 
     /**
      * Opens [step]'s calibration group on [step], remembering it for the open car, and optionally
-     * selecting [view] inside the step. Returns false and changes nothing when the open family does
-     * not list [step].
+     * selecting [view] inside the step. Returns false when the open car cannot offer [step].
      */
     fun openStep(step: CalibrationStepId, view: String? = null): Boolean {
+        if (!isStepOffered(step)) return false
         val workflow = currentWorkflow()
         val group = workflow.groupOf(step) ?: return false
         rememberedSteps[openCarId to group] = step

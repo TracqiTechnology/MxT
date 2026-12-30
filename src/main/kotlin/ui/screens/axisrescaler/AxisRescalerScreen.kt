@@ -104,7 +104,7 @@ fun AxisRescalerScreen(
     preloadedMap: Map3d? = null,
     viewModel: AxisRescalerViewModel? = null,
     loadAxis: List<Double>? = null,
-    onOpenTorqueTiming: () -> Unit = {},
+    onOpenTorqueTiming: (() -> Unit)? = {},
 ) {
     var local by remember(preloadedMap) {
         mutableStateOf(
@@ -574,7 +574,7 @@ private fun RescalerBand(
     state: AxisRescalerUiState,
     source: RescalerSource.FromCar,
     viewModel: AxisRescalerViewModel,
-    onOpenTorqueTiming: () -> Unit,
+    onOpenTorqueTiming: (() -> Unit)?,
 ) {
     val target = rememberWriteTarget()
     val name = "${source.definition.tableName.substringBefore(" (").trim()} axes"
@@ -608,7 +608,7 @@ private fun RescalerBand(
                 }
             }
         },
-        action = if (write == RescalerWrite.OpenTorqueTiming) {
+        action = if (write == RescalerWrite.OpenTorqueTiming && onOpenTorqueTiming != null) {
             WriteBandAction("Open Torque & Timing", onOpenTorqueTiming)
         } else {
             null
