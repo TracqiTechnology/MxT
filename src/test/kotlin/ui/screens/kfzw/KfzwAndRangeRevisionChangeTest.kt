@@ -31,7 +31,7 @@ import kotlin.test.assertTrue
  * keeping typed edits when Rev. 1 itself opens via [FirstDraftWrite].
  */
 @OptIn(ExperimentalCoroutinesApi::class)
-class KfzwRevisionChangeTest {
+class KfzwAndRangeRevisionChangeTest {
 
     // ── KFZW switch-map mode ────────────────────────────────────────────────
 

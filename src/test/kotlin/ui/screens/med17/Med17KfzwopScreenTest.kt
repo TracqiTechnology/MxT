@@ -2,6 +2,7 @@ package ui.screens.med17
 
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
@@ -10,7 +11,9 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import data.model.EcuPlatform
 import domain.port.CalibrationMapSlot
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 import support.runComposeUiTest
 import support.runSkikoComposeUiTest
 import ui.navigation.MxTApp
@@ -50,9 +53,18 @@ class Med17KfzwopScreenTest : Med17ScreenTestBase() {
         val decimals = DecimalFormatSymbols(Locale.ROOT)
         val cell = DecimalFormat("#.##", decimals).format(input.zAxis[0][0])
         val axis = DecimalFormat("0.00", decimals).format(input.xAxis[0])
-        val nav = NavigationState().also { it.navigateToTools(ToolsTab.AXIS_RESCALER) }
+        val nav = NavigationState().apply {
+            syncEcuFamily(EcuPlatform.MED17)
+            syncCar(checkNotNull(fixture.openCar).id)
+            syncOpen(hasCustomer = true, hasCar = true)
+            assertTrue(openStep(CalibrationStepId.TORQUE_TIMING, view = "KFZWOP"))
+        }
         setFixtureContent { MxTApp(nav) }
         waitForIdle()
+
+        onNodeWithTag("torque-timing-pill-kfmiop").assertIsDisplayed()
+        onNodeWithTag("torque-timing-pill-kfzwop").assertDoesNotExist()
+        runOnIdle { nav.navigateToTools(ToolsTab.AXIS_RESCALER) }
 
         onNodeWithTag("axis-car-map").performScrollTo().performClick()
         val tag = "map-picker-item-${definition.tableName}"
