@@ -489,6 +489,13 @@ fun resolveToolLogs(
         else -> emptySet()
     }
 
+    // Fuel Trim corrects the open file's maps. Logs that ran other fueling than that file are left to a pick by hand,
+    // whatever is on the car: what they measured is corrected there already, or does not fit it.
+    val fueling = snapshot.correctionFingerprints[CorrectionMapGroup.FUELING].orEmpty()
+    val fuelOtherThanOpen: Set<Int> = if (tool == LogTool.FUEL_TRIM) {
+        fueling[openRevision]?.let { open -> fueling.filterValues { it != open }.keys }.orEmpty()
+    } else emptySet()
+
     val autoExclusionReasons = LinkedHashMap<Int, ExclusionReason>()
     if (default != null && correctionReason != null) autoExclusionReasons[default] = correctionReason
     val defaultRevisions: Set<Int> = when (scope) {
@@ -528,7 +535,12 @@ fun resolveToolLogs(
                         autoExclusionReasons[rev] = ExclusionReason.FUEL_DIFFERS
                     }
                 }
-                sameEcuByRev.keys.filter { it in agreeing }.toSet()
+                for (rev in fuelOtherThanOpen) {
+                    if (sameEcuByRev[rev].orEmpty().isNotEmpty()) {
+                        autoExclusionReasons.putIfAbsent(rev, ExclusionReason.CORRECTION_FUEL_DIFFERS)
+                    }
+                }
+                sameEcuByRev.keys.filter { it in agreeing && it !in fuelOtherThanOpen }.toSet()
             }
         }
     }

@@ -32,6 +32,7 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.unit.dp
 import data.logs.CarLogAnalysisSnapshot
+import data.logs.CorrectionMapGroup
 import data.logs.CarLogListing
 import data.logs.ImportResult
 import data.logs.halved5120
@@ -183,6 +184,36 @@ class ToolLogsScopeAndDialogTest {
             assertEquals(listOf(second), resolved.logs, tool.label)
             assertFalse(resolved.customised, tool.label)
         }
+    }
+
+    @Test
+    fun `Fuel Trim leaves out logs that ran other fueling than the open revision, whatever is on the car`() {
+        // Rev. 0 is on the car. Rev. 1 has its fueling; Rev. 2 holds the correction made from Rev. 0's log.
+        val car = twoRevisionCar("corrected").copy(
+            family = EcuPlatform.MED17,
+            revisions = listOf(rev(0, "stock", onTheCar = true), rev(1, "same fuel"), rev(2, "corrected")),
+        )
+        val log = ds1Log(car.id, 0, "trims.csv")
+        val lib = FakeCarLogLibraryRepository().apply {
+            putLogs(car.id, 0, listOf(log))
+            snapshotProvider = {
+                CarLogAnalysisSnapshot(
+                    ready = true,
+                    fuelAgreeingRevisions = setOf(0, 1),
+                    correctionFingerprints = mapOf(CorrectionMapGroup.FUELING to mapOf(0 to "stock", 1 to "stock", 2 to "corrected")),
+                )
+            }
+        }
+
+        assertEquals(listOf(log), resolveToolLogs(car.copy(activeRevision = 1), LogTool.FUEL_TRIM, lib).logs)
+
+        val corrected = resolveToolLogs(car.copy(activeRevision = 2), LogTool.FUEL_TRIM, lib)
+        assertEquals(emptyList(), corrected.logs)
+        assertEquals(listOf(0), corrected.excludedRevisions.map { it.number })
+
+        // A pick by hand stays.
+        lib.setChoice(car.id, LogTool.FUEL_TRIM.key, CarLogLibraryRepository.ToolLogChoice(2, setOf(log.id)))
+        assertEquals(listOf(log), resolveToolLogs(car.copy(activeRevision = 2), LogTool.FUEL_TRIM, lib).logs)
     }
 
     @Test
