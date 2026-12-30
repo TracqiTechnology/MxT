@@ -372,11 +372,12 @@ object Ds1LimitCalculator {
                 val written = stored(table, asked, storage, ::refuse)
                 if (written == table.ratios) continue
                 writes += table.definition to table.withRatios(written)
-                // What the file will ask for, which the storing may round above the number typed.
                 val before = seaLevelMbar(table)
-                val after = seaLevelMbar(table, written)
-                table.rpm.indices.filter { abs(after[it] - before[it]) > 1e-6 }.maxOfOrNull { after[it] }
+                val typed = seaLevelMbar(table, asked)
+                table.rpm.indices.filter { abs(typed[it] - before[it]) > 1e-6 }.maxOfOrNull { typed[it] }
                     ?.let { changedMax = maxOf(changedMax ?: 0.0, it) }
+                // The limits have to hold what the file will ask for, which the storing may round above what was typed.
+                val after = seaLevelMbar(table, written)
                 // Only an engine speed that asks for more can need a limit lifted.
                 val raised = table.rpm.indices.filter { after[it] > before[it] + 1e-6 }
                 if (raised.isEmpty()) continue

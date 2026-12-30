@@ -325,7 +325,7 @@ class PlsolViewModel(
     fun enterCeilingPressure(text: String) = entered { editor.enterCeilingPressure(text) }
     fun selectMapSwitch(mapSwitch: Int) = entered { sessionState.request.mapSwitch = mapSwitch }
     fun setAllMapSwitches(all: Boolean) = entered { sessionState.request.allSwitches = all }
-    fun resetRequest() = entered { editor.reset() }
+    fun resetRequest(table: BoostRequestTable) = entered { editor.reset(table) }
 
     private fun entered(change: () -> Unit) {
         change()

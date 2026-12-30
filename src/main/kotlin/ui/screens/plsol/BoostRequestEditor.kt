@@ -56,6 +56,9 @@ data class PendingBoostWrite(
     val target: WriteTarget,
 )
 
+/** A table of the page that is typed into and reset on its own. */
+enum class BoostRequestTable { LDRXN, KNOCK, CEILING, BOOST_LIMIT, CEILING_PRESSURE }
+
 /** The ME7 and MED9 request: LDRXN, its knock companion and the KFLDHBN ceiling. */
 data class LoadRequestView(
     val file: LoadRequestFile,
@@ -63,6 +66,8 @@ data class LoadRequestView(
     val conditions: RequestConditions,
     /** The highest boost over ambient any full-load sample reached, by LDRXN column (mbar). */
     val mostLogged: Map<Int, Double>,
+    /** What was typed: the engine speeds of LDRXN and LDRXNZK, and KFLDHBN's (intake °C, rpm). */
+    val typed: LoadRequestEdits,
 )
 
 /** The MED17 request of one map switch, or of a stock file's one table. */
@@ -75,6 +80,10 @@ data class Ds1RequestView(
     val ceilingText: String,
     /** What the one boost number reads: what was typed, else the highest sea-level boost of the table. */
     val boostText: String,
+    /** The boost limit's (rpm, ambient mbar) set by hand, and how much was typed: those cells and the one number. */
+    val typedCells: Set<Pair<Double, Double>>,
+    val typedBoost: Int,
+    val typedCeiling: Int,
 )
 
 /** What Boost Request would write, as of the open file, the page's inputs and the tuner's entries. */
@@ -233,7 +242,7 @@ class BoostRequestEditor(
             }
         }
         return BoostRequestWrite(
-            load = LoadRequestView(file, proposal, conditions, mostLogged(state, file)),
+            load = LoadRequestView(file, proposal, conditions, mostLogged(state, file), edits.load),
             writes = proposal.writes,
             refusal = missing ?: proposal.refusal ?: invalidInput,
             warnings = warnings,
@@ -319,12 +328,20 @@ class BoostRequestEditor(
         edits.load = edits.load.copy(ceiling = edits.load.ceiling + entered)
     }
 
-    fun reset() {
-        edits.load = LoadRequestEdits()
-        edits.switches.remove(edits.mapSwitch)
-        edits.boostTexts.remove(edits.mapSwitch)
-        edits.ceiling = null
-        edits.ceilingText = null
+    fun reset(table: BoostRequestTable) {
+        when (table) {
+            BoostRequestTable.LDRXN -> edits.load = edits.load.copy(ldrxn = emptyMap())
+            BoostRequestTable.KNOCK -> edits.load = edits.load.copy(knock = emptyMap())
+            BoostRequestTable.CEILING -> edits.load = edits.load.copy(ceiling = emptyMap())
+            BoostRequestTable.BOOST_LIMIT -> {
+                edits.switches.remove(edits.mapSwitch)
+                edits.boostTexts.remove(edits.mapSwitch)
+            }
+            BoostRequestTable.CEILING_PRESSURE -> {
+                edits.ceiling = null
+                edits.ceilingText = null
+            }
+        }
     }
 
     // ── MED17 ─────────────────────────────────────────────────────────────
@@ -378,11 +395,15 @@ class BoostRequestEditor(
             addAll(proposal.warnings)
         }
         val peak = proposal.fuels.first().requestMbar.maxOrNull()
+        val typedCells = switchEdits.steps.filterIsInstance<BoostStep.Cell>().map { it.rpm to it.ambientMbar }.toSet()
+        val typedNumber = edits.boostTexts[picked] != null || switchEdits.steps.any { it is BoostStep.Fill }
         return BoostRequestWrite(
             ds1 = Ds1RequestView(
                 file, picked, edits.allSwitches, proposal, conditions,
                 edits.ceilingText ?: proposal.ceilingMbar?.let(::whole).orEmpty(),
                 edits.boostTexts[picked] ?: peak?.let(::whole).orEmpty(),
+                typedCells, typedCells.size + if (typedNumber) 1 else 0,
+                if (edits.ceilingText != null) 1 else 0,
             ),
             writes = proposal.writes,
             refusal = missing ?: proposal.refusal ?: invalidInput,

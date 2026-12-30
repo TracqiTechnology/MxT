@@ -159,9 +159,81 @@ class BoostRequestWriteScreenTest {
             assertEquals("200", text("plsol-ldrxn-cell-0-7"), "never clamped")
             assertTrue("191.3" in bandText(), bandText())
 
-            click("plsol-reset")
+            click("plsol-ldrxn-reset")
             assertEquals("139", text("plsol-ldrxn-cell-0-7"))
             assertContentEquals(before, draft.readBytes())
+        }
+
+    @Test
+    fun `each table counts what was typed in it, and its Reset leaves the others`() =
+        onBoostRequest(EcuPlatform.ME7, bin551m, xdf551m) { _ ->
+            click("plsol-unit-mbar")
+            val ratioInFile = text("plsol-ceiling-cell-0-0")
+            editCell("plsol-boost-cell-0-7", "987")
+            onNodeWithTag("plsol-ldrxnzk-scroll").performScrollTo()
+            editCell("plsol-ldrxnzk-cell-0-7", "150")
+            onNodeWithTag("plsol-ceiling-cell-0-0").performScrollTo()
+            editCell("plsol-ceiling-cell-0-0", "1.5")
+
+            for (table in listOf("plsol-ldrxn", "plsol-ldrxnzk", "plsol-ceiling")) {
+                onNodeWithTag("$table-by-hand").performScrollTo()
+                assertEquals("1 by hand", text("$table-by-hand"), table)
+            }
+            onNodeWithTag("plsol-reset").assertDoesNotExist()
+
+            click("plsol-ldrxnzk-reset")
+            assertEquals("141.7", text("plsol-ldrxnzk-cell-0-7"), "15 % below the boost typed again")
+            assertEquals("166.7", text("plsol-ldrxn-cell-0-7"))
+            assertEquals("1.5", text("plsol-ceiling-cell-0-0"))
+            onNodeWithTag("plsol-ldrxnzk-reset").assertDoesNotExist()
+
+            onNodeWithTag("plsol-ldrxnzk-scroll").performScrollTo()
+            editCell("plsol-ldrxnzk-cell-0-7", "150")
+            click("plsol-ldrxn-reset")
+            assertEquals("139", text("plsol-ldrxn-cell-0-7"))
+            assertEquals("150", text("plsol-ldrxnzk-cell-0-7"))
+
+            click("plsol-ceiling-reset")
+            assertEquals(ratioInFile, text("plsol-ceiling-cell-0-0"))
+            assertEquals("150", text("plsol-ldrxnzk-cell-0-7"))
+        }
+
+    @Test
+    @RequiresPrivateTestData
+    fun `a DS1 ceiling and boost limit are each reset on their own`() =
+        onDs1({ it.flat("KFVNTUXS", 0, 2.0) }) { _, _, _ ->
+            val ceilingInFile = onNodeWithTag("plsol-ds1-ceiling").fieldText()
+            typeBoost("2300")
+            onNodeWithTag("plsol-ds1-ceiling").performScrollTo()
+            onNodeWithTag("plsol-ds1-ceiling").performTextReplacement("2500")
+            waitForIdle()
+
+            click("plsol-ds1-ceiling-reset")
+            assertEquals(ceilingInFile, onNodeWithTag("plsol-ds1-ceiling").fieldText())
+            assertEquals("2300", boostField())
+
+            onNodeWithTag("plsol-ds1-ceiling").performScrollTo()
+            onNodeWithTag("plsol-ds1-ceiling").performTextReplacement("2500")
+            waitForIdle()
+            click("plsol-ds1-ratio-reset")
+            assertEquals("2026", boostField())
+            assertEquals("2500", onNodeWithTag("plsol-ds1-ceiling").fieldText())
+        }
+
+    @Test
+    @RequiresPrivateTestData
+    fun `fuels whose load limits differ are each named with their own lift`() =
+        onDs1({ it.flat("KFVNTUXS", 0, 2.0) + it.flat("KFRLXTSRN", 0, gasoline = 200.0, ethanol = 210.0) }) { _, vm, _ ->
+            vm.updateKfurl("0.1")
+            vm.updatePbrints("100")
+            waitForIdle()
+            typeBoost("2400")
+
+            // (2400 - 100) * 0.1 is 230 % of load: both go to 5 % over it.
+            val band = bandText()
+            assertTrue("Load limit · Gasoline" in band, band)
+            assertTrue("Load limit · Ethanol" in band, band)
+            assertTrue("200" in band && "210" in band, band)
         }
 
     @Test
