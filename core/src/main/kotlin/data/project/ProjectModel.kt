@@ -404,6 +404,11 @@ data class Car(
      */
     val copyNoticePending: Boolean = false,
     val logRange: LogDateRange? = null,
+    /**
+     * The newest finished revision there was when the tuner last marked one on the car by hand. New logs stay with
+     * the marked one until a newer revision is finished. null when no mark was made by hand.
+     */
+    val manualMarkThroughRevision: Int? = null,
 ) {
     /** The profile recorded on this car among [bundled] and [users]; the family's first bundled one when none is. */
     fun profileFrom(

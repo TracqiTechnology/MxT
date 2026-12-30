@@ -4,6 +4,7 @@ import data.logs.CarLogListing
 import data.project.Car
 import data.project.draft.DraftState
 import domain.model.ldrpid.FixedDutyRevision
+import domain.port.CarLogLibraryRepository
 import java.io.File
 
 sealed interface CarCardState {
@@ -44,12 +45,10 @@ data class CarCardMetadata private constructor(
 ) {
     companion object {
         fun read(car: Car, draft: DraftState, logs: CarLogListing): CarCardMetadata {
-            val latest = car.latestRevision?.number
-            // A log that could not be read is a log all the same: its revision does not wait for one.
             val notRead = logs.unread + logs.unreadable
-            val waiting = latest?.takeIf { revision ->
-                draft == DraftState.None && logs.byRevision[revision].isNullOrEmpty() &&
-                    notRead.none { it.parentFile?.parentFile?.name == "R$revision" }
+            // The card waits where the next log goes, while that has none.
+            val waiting = CarLogLibraryRepository.logTarget(car, logs)?.number?.takeIf {
+                draft == DraftState.None && !CarLogLibraryRepository.holdsLogs(logs, it)
             }
             val known = logs.byRevision.values.flatten()
             val files = buildList {

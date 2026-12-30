@@ -434,7 +434,11 @@ class GuidedStepsReplayTest {
             waitUntil(timeoutMillis = DEFAULT_TIMEOUT_MS) {
                 fixture.openCar?.latestRevision?.number == 1 && fixture.drafts.draftOf(draftCar) == null
             }
-            // Leave the completed steps' logs unchecked so this scenario can proceed to Import.
+            // Leave the completed steps' logs unchecked so this scenario can proceed to Import. Rev. 0 has been the one
+            // on the car since its first log, so its logs still offer to Rev. 1. A tick belongs to the open revision.
+            waitUntil(timeoutMillis = DEFAULT_TIMEOUT_MS) {
+                fixture.logLibrary.defaultRevision(requireNotNull(fixture.openCar))?.number == 1
+            }
             selectTools(emptyMap())
             afterFinish()
             val import = hasAnyAncestor(hasTestTag(band)) and hasText("Import logs into Rev. 1…") and isEnabled()
@@ -447,6 +451,11 @@ class GuidedStepsReplayTest {
             waitUntil(timeoutMillis = DEFAULT_TIMEOUT_MS) {
                 val car = requireNotNull(fixture.openCar)
                 fixture.logLibrary.listCarCached(car).byRevision[1].orEmpty().any { it.originalName == log.name }
+            }
+            // The first log of the finished BIN puts it on the car, with no button pressed.
+            waitUntil(timeoutMillis = DEFAULT_TIMEOUT_MS) {
+                fixture.store.cars.value.single { it.id == id }.revisions.filter { it.onTheCar }.map { it.number } ==
+                    listOf(1)
             }
             val history = fixture.koin.get<CarFlowHistory>()
             waitUntil(timeoutMillis = DEFAULT_TIMEOUT_MS) {

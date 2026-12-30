@@ -240,7 +240,7 @@ class DraftBannerTest {
     }
 
     @Test
-    fun `finish needs a name, closes the draft into the next revision and offers mark flashed`() = runComposeUiTest {
+    fun `finish needs a name, closes the draft into the next revision and asks for no mark`() = runComposeUiTest {
         fixture.drafts.create(car); fixture.drafts.open(car)
         setContent { fixture.ProvideKoin { DraftBanner() } }
         awaitTag("draft-banner")
@@ -261,9 +261,7 @@ class DraftBannerTest {
             fixture.controller.openBinFlow.value.canonicalFile
         )
 
-        onNodeWithText("Mark Rev. 1 flashed").performClick()
-        awaitTag("draft-mark-flashed", present = false)
-        assertEquals(1, fixture.controller.draftProjects.onTheCar(car.id))
+        assertFalse(onAllNodesWithTagExists("draft-mark-flashed"), "logs mark the revision, not a button")
         onNodeWithText("Create draft from Rev. 1").performClick()
         awaitTag("draft-banner")
         assertEquals("Rev. 2 DRAFT from Rev. 1", collectedText("draft-banner-summary"))
@@ -673,7 +671,7 @@ class DraftBannerTest {
             if (kind == "signed") {
                 val signed = DraftCar(opened.car.id, fixture.store.carDir(opened.car.id))
                 fixture.drafts.finish(signed, "First tune")
-                val readOnly = listOf("draft-bar-state", "draft-context-bin", "draft-context-def", "draft-mark-flashed")
+                val readOnly = listOf("draft-bar-state", "draft-context-bin", "draft-context-def")
                 // The light run presses Create draft, so Rev. 2 is left to continue from Rev. 1.
                 check("finished", readOnly + "draft-create")
                 fixture.controller.openRevision(1)
@@ -692,7 +690,6 @@ class DraftBannerTest {
             "draft-context-bin",
             "draft-context-def",
             "draft-bar-reason",
-            "draft-mark-flashed",
             "draft-create",
             "draft-continue",
             "draft-discard-lost",

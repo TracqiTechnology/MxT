@@ -540,6 +540,8 @@ class StatefulUiFuzzerAndRaceReplayTest : ProjectReplayTest() {
             openStep(CalibrationStepId.MAF)
             importOnTool(chooser, listOf(clLog), revision = 0)
             waitUntil(timeoutMillis = WAIT_MS) { exists("tool-logs-reload") }
+            // Nothing is flashed in this scenario: the first log marked a revision, so take the mark off.
+            projectFixture!!.store.setOnTheCar(projectFixture!!.openCar!!.id, null)
             // Finish R1 while the ClosedLoopLogParser.loadFiles that Reload started is unfinished!
             reloadHeldUntil(gate) { finishDraftAndWait("R1 MidParse CL") }
             onNodeWithTag("maf-fit-mlhfm").assertIsNotEnabled()

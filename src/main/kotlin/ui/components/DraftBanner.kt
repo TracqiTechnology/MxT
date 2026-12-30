@@ -918,7 +918,6 @@ private fun NoDraftBar(
     var busy by remember { mutableStateOf(false) }
     var showDiscardUnreadable by remember { mutableStateOf(false) }
     val base = remember(car, version) { draftRepo.baseRevision(car) }
-    val markable = remember(car, version) { draftRepo.markableRevision(car) }
 
     val stateLabel = when {
         viewedRevision != null && viewedRevision.onTheCar -> "ON THE CAR"
@@ -936,11 +935,6 @@ private fun NoDraftBar(
             openBin.path.isNotEmpty() -> openBin.name
             else -> null
         }
-    }
-    val markTarget = when {
-        viewedRevision != null && !viewedRevision.onTheCar -> viewedRevision.number
-        viewedRevision == null -> markable?.number
-        else -> null
     }
     // With no draft yet the reason only repeats the button beside it: "Create draft from Rev. <n>".
     // A car with no BIN has no revision to draft from, and its pages already say to import one.
@@ -998,31 +992,6 @@ private fun NoDraftBar(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(DraftControlGap),
                     ) {
-                        if (markTarget != null) {
-                            DraftSecondaryAction(
-                                text = "Mark ${revLabel(markTarget)} flashed",
-                                tag = "draft-mark-flashed",
-                                enabled = !busy,
-                            ) {
-                                if (busy) return@DraftSecondaryAction
-                                busy = true
-                                scope.launch {
-                                    try {
-                                        withContext(dispatchers.io + NonCancellable) {
-                                            draftRepo.markFlashed(car, markTarget)
-                                        }
-                                        failure = null
-                                    } catch (e: DraftRefused) {
-                                        failure = e.reason
-                                    } catch (e: Exception) {
-                                        failure = e.message ?: "Could not mark ${revLabel(markTarget)} flashed"
-                                    } finally {
-                                        busy = false
-                                    }
-                                }
-                            }
-                        }
-
                         when (state) {
                             is DraftState.Open -> {
                                 DraftPrimaryAction(

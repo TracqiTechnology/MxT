@@ -466,6 +466,8 @@ class AdversarialUiRound2ReplayTest : ProjectReplayTest() {
             // 6A. Closed Loop: load log on R0 -> open Correction tab -> Finish R1 (0 logs) -> the correction must go!
             openStep(CalibrationStepId.MAF)
             importOnTool(chooser, listOf(clLog))
+            // Nothing is flashed in this scenario: the first log marked a revision, so take the mark off.
+            projectFixture!!.store.setOnTheCar(projectFixture!!.openCar!!.id, null)
             waitUntil(timeoutMillis = WAIT_MS) { hasMafCorrection() }
             click("maf-tab-1")
             finishDraftAndWait("R1 CL")
@@ -478,6 +480,7 @@ class AdversarialUiRound2ReplayTest : ProjectReplayTest() {
             openStep(CalibrationStepId.MAF)
             importOnTool(chooser, listOf(olMe7Log), revision = 1)
             importOnTool(chooser, listOf(olAfrLog), revision = 1, prefix = "tool-logs-afr")
+            projectFixture!!.store.setOnTheCar(projectFixture!!.openCar!!.id, null)
             click("maf-tab-0")
             waitUntil(timeoutMillis = WAIT_MS) { hasMafCorrection() && tagText("maf-open-percent").endsWith("%") }
             click("maf-tab-1")
@@ -490,6 +493,7 @@ class AdversarialUiRound2ReplayTest : ProjectReplayTest() {
             createDraftAndWait()
             openStep(CalibrationStepId.BOOST_CONTROL)
             importOnTool(chooser, listOf(ldrLog), revision = 2)
+            projectFixture!!.store.setOnTheCar(projectFixture!!.openCar!!.id, null)
             waitForTag("ldrpid-nonlinear-root", timeoutMs = WAIT_MS)
 
             finishDraftAndWait("R3 LDRPID")
@@ -503,6 +507,7 @@ class AdversarialUiRound2ReplayTest : ProjectReplayTest() {
             createDraftAndWait()
             openStep(CalibrationStepId.BOOST_REQUEST)
             importOnTool(chooser, listOf(badPlsolLog), revision = 3)
+            projectFixture!!.store.setOnTheCar(projectFixture!!.openCar!!.id, null)
             // PLSOL pools the revisions, and good logs raise no problem: pick the bad one alone for R3.
             click("tool-logs-change")
             waitForTag("change-logs-all-check")

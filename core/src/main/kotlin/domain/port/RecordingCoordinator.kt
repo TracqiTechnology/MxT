@@ -30,7 +30,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 sealed interface RecordingSaveStatus {
     data object None : RecordingSaveStatus
     data class Saved(val revision: Int, val fileName: String) : RecordingSaveStatus
-    data class Failed(val revision: Int?, val reason: String) : RecordingSaveStatus
+    /** [savedAs] is the log's name when it is stored and only the revision's mark is not. */
+    data class Failed(val revision: Int?, val reason: String, val savedAs: String? = null) : RecordingSaveStatus
 }
 
 /**
@@ -54,7 +55,7 @@ class RecordingCoordinator(
 
     enum class Reason { QUIT, SWITCH }
 
-    /** Where a recording goes: the car as it was and the revision on it when the recording started. */
+    /** Where a recording goes: the car as it was, and the revision new logs went to, when the recording started. */
     data class Target(val car: Car, val revision: Int)
 
     class Pending(val reason: Reason, val action: () -> Unit)
@@ -78,7 +79,7 @@ class RecordingCoordinator(
         private val stateMutex = Mutex()
         internal var job: Job? = null
 
-        /** Freezes the destination at Start: the revision on the car right now. */
+        /** Freezes the destination at Start: where new logs go right now. */
         fun begin(car: Car) {
             this.car = car
             pendingTarget = freeze(car)
@@ -146,12 +147,11 @@ class RecordingCoordinator(
             while (currentRecording != null) {
                 val saving = _target.value
                 val recording = currentRecording
-                val outcome = if (saving == null) {
-                    RecordingSaveStatus.Failed(null, "no revision was on the car when the recording started")
-                } else {
-                    val name = "mxt_log_" + Instant.ofEpochMilli(recording.startTime)
-                        .atZone(ZoneId.systemDefault())
-                        .format(DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss", Locale.ROOT)) + ".csv"
+                checkNotNull(saving) { "a recording has a destination from its start" }
+                val name = "mxt_log_" + Instant.ofEpochMilli(recording.startTime)
+                    .atZone(ZoneId.systemDefault())
+                    .format(DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss", Locale.ROOT)) + ".csv"
+                _save.value = try {
                     val result = withContext(dispatchers.io) {
                         logs.saveRecording(saving.car, saving.revision, recording, name)
                     }
@@ -161,8 +161,9 @@ class RecordingCoordinator(
                         is ImportResult.Refused -> RecordingSaveStatus.Failed(saving.revision, result.reason)
                         is ImportResult.Failed -> RecordingSaveStatus.Failed(saving.revision, result.reason)
                     }
+                } catch (e: LogSavedButNotMarked) {
+                    RecordingSaveStatus.Failed(saving.revision, e.message.orEmpty(), savedAs = e.log.name)
                 }
-                _save.value = outcome
                 currentRecording = stateMutex.withLock {
                     val startedDuringSave = loggingStartedWhileSaving
                     loggingStartedWhileSaving = false
@@ -218,10 +219,10 @@ class RecordingCoordinator(
         managers.clear()
     }
 
-    private fun freeze(car: Car): Target? {
+    private fun freeze(car: Car): Target {
         val current = projects.openCar.value?.takeIf { it.id == car.id } ?: car
-        if (current.revisions.isEmpty()) return Target(current, CarLogLibraryRepository.UNASSIGNED_REVISION)
-        return logs.onTheCar(current)?.let { Target(current, it.number) }
+        val target = CarLogLibraryRepository.logTarget(current, logs.listCarCached(current))
+        return Target(current, target?.number ?: CarLogLibraryRepository.UNASSIGNED_REVISION)
     }
 
     /** The watch of [logger] for [car]; started on first use and kept after the screen that asked is gone. */
