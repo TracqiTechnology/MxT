@@ -186,4 +186,51 @@ class AgentRevisionAssignmentsTest {
             assertFalse("KFLDIMX" in engine.pendingProposals)
         }
     }
+
+    @Test
+    fun `opened revision with empty assignments does not inherit current setup overrides`(@TempDir dir: File) {
+        val bin = stock.copyTo(File(dir, "stock.bin"))
+        val slot = CalibrationMapSlot.KFLDRQ2
+        val role = slot.name
+        val alternate = "${role}_ALT"
+        fun tablePattern(title: String) =
+            Regex("""<XDFTABLE\b(?:(?!</XDFTABLE>).)*?<title>$title</title>.*?</XDFTABLE>""", RegexOption.DOT_MATCHES_ALL)
+        val xdf = definition.readText().replace(tablePattern("KFLDRL"), "")
+        val table = requireNotNull(tablePattern(role).find(xdf)).value
+        val olderXdf = File(dir, "older-empty-maps.xdf").apply {
+            writeText(xdf.replaceFirst(table, table + "\n" + table.replace("<title>$role</title>", "<title>$alternate</title>")))
+        }
+        val currentXdf = olderXdf.copyTo(File(dir, "current-custom-maps.xdf"))
+        val altDef = currentXdf.inputStream().use { XdfParser.parseToList(it) }.second.first { it.tableName == alternate }
+        val currentPick = mapOf(slot.storageKey to MapAssignment(alternate, altDef.tableDescription, altDef.zAxis.unit))
+
+        val root = File(dir, "store")
+        val store = ProjectStore(root)
+        val car = store.createCar(
+            store.addCustomer("Shop").id, "Test car", EcuPlatform.ME7, bin,
+            CarDefinitions(xdf = currentXdf.absolutePath), Car.NO_PROFILE, null,
+        )
+        val older = store.addDefinition(car.id, CarDefinitions(xdf = olderXdf.absolutePath), maps = emptyMap())
+        store.setRevisionDefinition(car.id, 0, older.id)
+        store.importRevision(car.id, bin, "Current", null, onTheCar = false, definitionId = Car.LEGACY_DEFINITION_ID)
+        store.updateCar(car.id) {
+            it.copy(
+                activeRevision = 1,
+                workingBin = store.revisionBin(car.id, 1).absolutePath,
+                setup = it.setup.copy(maps = currentPick),
+            )
+        }
+
+        MxTAgentEngine(storeRoot = root).use { engine ->
+            engine.open(car.id, 0)
+            engine.load(pull)
+            engine.call("mxt_optimize") { put("targets", JsonArray(listOf(JsonPrimitive(role)))) }
+            assertEquals(role, engine.pendingProposals.getValue(role).first.tableName)
+
+            engine.open(car.id, 1)
+            engine.load(pull)
+            engine.call("mxt_optimize") { put("targets", JsonArray(listOf(JsonPrimitive(role)))) }
+            assertEquals(alternate, engine.pendingProposals.getValue(role).first.tableName)
+        }
+    }
 }
