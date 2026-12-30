@@ -233,9 +233,8 @@ class Bundled551mDefinitionsTest {
         assertEcuAxes(BinParser.parseToList(ByteArrayInputStream(bin), KpDefinitionAdapter.toTableDefinitions(KpHintParser.parseFileDefinitions(File(KP_2019)))), KP_2019)
     }
 
-    // DAMOS FZWWLRLN $811DF3: u8, /SPW 63 (1.992 at 255, so X/128), rpm from SNM12ESUB $810096 and load from
-    // SRL06ESUB $8100E1 (count, then the bytes: x 40 rpm and x 0.75 %). The ECU weighs KFZWWLNM with it, me7-raw.txt
-    // lines 151482 and 151556.
+    // DAMOS FZWWLRLN: u8, /SPW 63 (1.992 at 255, so X/128), rpm from SNM12ESUB and load from SRL06ESUB (count, then
+    // the bytes: x 40 rpm and x 0.75 %). The ECU weighs KFZWWLNM with it, me7-raw.txt lines 151482 and 151556.
     @Test
     fun `FZWWLRLN weighs KFZWWLNM, on its rpm axis, in every bundled definition`() {
         val xdfs = ALL + "binaries/me7/8D0907551M-0002.xdf" + "binaries/me7/8D0907551M-0002-5120-16bit-kfzw.xdf"
