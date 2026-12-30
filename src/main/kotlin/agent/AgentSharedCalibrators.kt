@@ -21,7 +21,6 @@ import domain.model.kfzw.Kfzw
 import domain.model.kfzw.KfzwKnockOverlay
 import domain.model.kfzw.Me7IatKnockSplit
 import domain.model.kfzw.Med17StockIgnition
-import domain.model.kfzw.StockIgnitionMaps
 import domain.model.kfzw.StockKnock
 import domain.model.simulator.plant.EngineLogSample
 import domain.model.simulator.plant.PlantLogLoader
@@ -331,7 +330,7 @@ internal object AgentSharedCalibrators {
                     !args.bool("sync_x_from_kfmiop", default = false) && !args.bool("sync_y_from_kfmiop", default = false)) {
                     "apply_knock_retard writes the stock base ignition maps on their own axes: change axes in a separate call."
                 }
-                return stockKnock(engine, stock, Med17StockIgnition.knock(stock, knockSamples, knockSafety, knockThreshold), apply, dryRun)
+                return stockKnock(engine, Med17StockIgnition.knock(stock, knockSamples, knockSafety, knockThreshold), apply, dryRun)
             }
         }
         // A DS1 file's knock goes by map switch and ignition blend, as on the Knock page.
@@ -546,7 +545,6 @@ internal object AgentSharedCalibrators {
 
     private fun stockKnock(
         engine: MxTAgentEngine,
-        maps: StockIgnitionMaps,
         knock: StockKnock,
         apply: Boolean,
         dryRun: Boolean,
@@ -560,9 +558,8 @@ internal object AgentSharedCalibrators {
             else target to (target.definition to pulled)
         }
         val writes = changed.map { it.second }
-        val listed = engine.mapList.mapTo(HashSet()) { it.first.zAxis.address }
         val writeRes = if ((apply || dryRun) && writes.isNotEmpty()) {
-            engine.commitMultiTableBatch(writes + Med17StockIgnition.anchors(maps, listed, writes), dryRun = dryRun)
+            engine.commitMultiTableBatch(writes, dryRun = dryRun)
         } else null
         return okObj {
             put("calculator", "kfzw")

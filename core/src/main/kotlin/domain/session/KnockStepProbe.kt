@@ -81,8 +81,7 @@ private fun prepareKnock(inputs: StepInputs): StepProposal? {
                 stock.maps.map { it.copy(map = onRevision[it.definition.zAxis.address] ?: it.map) }, stock.missingCopies
             )
             val knock = Med17StockIgnition.knock(before, samples)
-            val changed = knock.targets.map { it.definition to pulled(it.definition, it.map, knock.overlays.getValue(it.definition.zAxis.address)) }
-            changed + Med17StockIgnition.anchors(before, inputs.tables.mapTo(HashSet()) { it.first.zAxis.address }, changed)
+            knock.targets.map { it.definition to pulled(it.definition, it.map, knock.overlays.getValue(it.definition.zAxis.address)) }
         } else if (useDs1) {
             val samples = withContext(session.dispatchers.io) { PlantLogLoader.loadFiles(files, inputs.car.family) }
             val direction = KfzwKnockOverlay.analyzeDs1KnockSamples(

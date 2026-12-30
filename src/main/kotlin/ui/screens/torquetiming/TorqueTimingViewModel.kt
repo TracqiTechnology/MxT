@@ -837,7 +837,7 @@ class TorqueTimingViewModel(
             tableDefinitions = cal.definitionsInBin,
             tables = cal.tables,
             binFile = cal.binFile,
-            writes = candidates + zwVm.knockWriteAnchors(candidates),
+            writes = candidates,
             families = cal.axisFamilies,
             along = RangeAxes.quantities(workflow.range, cal.definitionsInBin, cal.tables),
             checkBatch = { file, batch -> session.binWriter.checkBatch(file, batch) },

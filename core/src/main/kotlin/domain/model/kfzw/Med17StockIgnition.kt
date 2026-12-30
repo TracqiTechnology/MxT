@@ -113,24 +113,6 @@ object Med17StockIgnition {
     }
 
     /** The knock of [samples] against [maps]: a row counts in full for every state it had a share in. */
-    /**
-     * The listed map that has to go unchanged into a write of [candidates] which holds only maps the definition in use
-     * does not list: a stock file takes those in one batch with a listed map of their axis family. [listed] holds the
-     * table addresses the definition lists. It is not one of the maps the knock changes, so no band counts it.
-     */
-    fun anchors(
-        maps: StockIgnitionMaps,
-        listed: Set<Int>,
-        candidates: List<Pair<TableDefinition, Map3d>>,
-    ): List<Pair<TableDefinition, Map3d>> {
-        if (candidates.isEmpty() || candidates.any { it.first.zAxis.address in listed }) return emptyList()
-        val addresses = candidates.mapTo(HashSet()) { it.first.zAxis.address }
-        val states = maps.maps.filter { it.definition.zAxis.address in addresses }.mapTo(HashSet()) { it.state }
-        return listOfNotNull(
-            maps.maps.firstOrNull { it.state in states && it.definition.zAxis.address in listed }?.let { it.definition to it.map }
-        )
-    }
-
     fun knock(
         maps: StockIgnitionMaps,
         samples: List<EngineLogSample>,

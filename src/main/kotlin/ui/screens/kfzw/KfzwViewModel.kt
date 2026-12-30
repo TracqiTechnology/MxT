@@ -1069,13 +1069,6 @@ class KfzwViewModel(
             ?: stockMaps?.maps?.firstOrNull { it.definition.zAxis.address == address }?.map
     }
 
-    /** See [Med17StockIgnition.anchors]. */
-    internal fun knockWriteAnchors(candidates: List<Pair<TableDefinition, Map3d>>): List<Pair<TableDefinition, Map3d>> {
-        val maps = stockMaps ?: return emptyList()
-        val listed = session.calibration.state.value.tables.mapTo(HashSet()) { it.first.zAxis.address }
-        return Med17StockIgnition.anchors(maps, listed, candidates)
-    }
-
     /** Whether an axis of [map] is not the [file]'s because KFMIOP's changes moved it, and not the tuner here. */
     internal fun standsOnKfmiopsAxes(map: Map3d, file: Map3d): Boolean = synchronized(pageLock) {
         if (med17Axes?.replacements?.isNotEmpty() == true) {
