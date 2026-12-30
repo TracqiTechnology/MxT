@@ -399,8 +399,21 @@ class DualInjectionViewModel(
 
     // ── "On-time..." inputs that change the suggested table ───────────────
 
-    fun updateSplitPortKrkte(v: String) = editPfiInput { it.copy(portKrkte = v) }
-    fun updateSplitDiKrkte(v: String) = editPfiInput { it.copy(diKrkte = v) }
+    fun updateSplitPortKrkte(v: String) {
+        if (DualInjectionHelpers.filePortKrkte(_uiState.value) != null) {
+            updateSplit { it.copy(portKrkte = v, calculatorError = null) }
+        } else {
+            editPfiInput { it.copy(portKrkte = v) }
+        }
+    }
+
+    fun updateSplitDiKrkte(v: String) {
+        if (DualInjectionHelpers.fileDirectKrkte(_uiState.value) != null) {
+            updateSplit { it.copy(diKrkte = v, calculatorError = null) }
+        } else {
+            editPfiInput { it.copy(diKrkte = v) }
+        }
+    }
     fun updateSplitReferencePfiPressure(v: String) = editPfiInput { it.copy(referencePfiPressure = v) }
     fun updateSplitOperatingPfiRailPressure(v: String) = editPfiInput { it.copy(operatingPfiRailPressure = v) }
     fun updateSplitOperatingManifoldPressure(v: String) = editPfiInput { it.copy(operatingManifoldPressure = v) }
@@ -409,7 +422,9 @@ class DualInjectionViewModel(
     fun updateSplitTargetLambda(v: String) = editPfiInput { it.copy(targetLambdaText = v) }
     fun updateSplitPortDeadTime(v: String) = editPfiInput { it.copy(portDeadTimeText = v) }
     fun updateSplitDiWindowCrankDeg(v: String) = editPfiInput { it.copy(diWindowCrankDegText = v) }
-    fun setUseExtendedLoadBins(extended: Boolean) = editPfiInput { it.copy(useExtendedLoadBins = extended) }
+    fun setUseExtendedLoadBins(extended: Boolean) = editPfiInput {
+        it.copy(useExtendedLoadBins = extended, useExtendedLoadBinsUserEdited = true)
+    }
     fun setReverseCalcMode(mode: ReverseCalcMode) = editPfiInput { it.copy(reverseCalcMode = mode) }
 
     fun setPressureAlreadyCompensated(compensated: Boolean) {
@@ -463,6 +478,7 @@ class DualInjectionViewModel(
                 projectCalibration(updated),
                 loadedLogData,
                 session.calibration.state.value.tables,
+                session.ecuModule.writeTargetPolicy,
                 preserveEditedGrid = false,
             )
         }
@@ -526,6 +542,7 @@ class DualInjectionViewModel(
                 current.copy(split = current.split.copy(suggestedEdits = null)),
                 loadedLogData,
                 session.calibration.state.value.tables,
+                session.ecuModule.writeTargetPolicy,
                 preserveEditedGrid = false,
             )
         }
@@ -602,11 +619,14 @@ class DualInjectionViewModel(
                 if (runId != pfiLogGeneration.get()) return@launch
 
                 val logData = mergeMed17PfiLogs(parsedList)
-                val loadBins = PfiShareCalculator.selectLoadBinsForLog(logData)
+                val currentSplit = _uiState.value.split
+                val rowSwitches = DualInjectionHelpers.targetSplitSwitches(currentSplit)
+                    .toSet()
+                    .takeIf { currentSplit.switches.isNotEmpty() && it.isNotEmpty() }
+                val loadBins = PfiShareCalculator.selectLoadBinsForLog(logData, rowSwitches = rowSwitches)
                 val refined = PfiShareCalculator.refineFromLog(logData)
                 val refined2d = PfiShareCalculator.refineFromLog2d(logData, loadBins = loadBins)
                 val railDiag = FuelRailDiagnostics.analyze(logData)
-                val usedExtendedBins = loadBins.contentEquals(PfiShareCalculator.EXTENDED_2D_LOAD_BINS)
                 if (runId != pfiLogGeneration.get()) return@launch
                 loadedLogData = logData
 
@@ -643,7 +663,6 @@ class DualInjectionViewModel(
                                 hasLogDiTime = hasLogDiTime,
                                 loggedFileCount = files.size,
                                 railDiagnostics = railDiag.takeIf { it.hasAnyData },
-                                useExtendedLoadBins = usedExtendedBins || current.split.useExtendedLoadBins,
                                 reverseCalcMode = if (hasLogDiTime) ReverseCalcMode.LOG_DRIVEN else current.split.reverseCalcMode,
                                 pfiShareSource = nextSource,
                                 suggestedEdits = null,
@@ -952,7 +971,7 @@ class DualInjectionViewModel(
 
     /** Saves the typed pressures and works the suggestion out again. */
     fun calculateReversePfi() {
-        try {
+        val pressureCtx = try {
             buildAndPersistPressureContext(_uiState.value.split)
         } catch (e: Exception) {
             updateSplit {
@@ -964,12 +983,42 @@ class DualInjectionViewModel(
             }
             return
         }
-        mutateState {
-            DualInjectionHelpers.recomputePfiShare(
-                it.copy(split = it.split.copy(calculatorError = null)),
+        mutateState { current ->
+            val recomputed = DualInjectionHelpers.recomputePfiShare(
+                current.copy(split = current.split.copy(calculatorError = null)),
                 loadedLogData,
                 session.calibration.state.value.tables,
+                session.ecuModule.writeTargetPolicy,
             )
+            val split = recomputed.split
+            val useLoggedDi = loadedLogData != null && split.hasLogDiTime && split.reverseCalcMode == ReverseCalcMode.LOG_DRIVEN
+            if (useLoggedDi) return@mutateState recomputed
+            val targetDi = split.targetDiOnTimeMs.toDoubleOrNull()?.takeIf { it > 0.0 } ?: return@mutateState recomputed
+            val pKrkte = split.portKrkte.toDoubleOrNull()?.takeIf { it > 0.0 } ?: return@mutateState recomputed
+            val dKrkte = split.diKrkte.toDoubleOrNull()?.takeIf { it > 0.0 } ?: return@mutateState recomputed
+            val lambda = split.targetLambdaText.toDoubleOrNull()?.takeIf { it > 0.0 } ?: 1.0
+            val deadTime = split.portDeadTimeText.toDoubleOrNull()?.takeIf { it >= 0.0 } ?: 0.0
+            val diWindowDeg = split.activeDiWindowCrankDeg
+            val loadBins = if (split.useExtendedLoadBins) {
+                PfiShareCalculator.EXTENDED_2D_LOAD_BINS
+            } else {
+                PfiShareCalculator.DEFAULT_2D_LOAD_BINS
+            }
+            val dialogReverse = runCatching {
+                PfiShareCalculator.reverseCalculate(
+                    targetDiOnTimeMs = targetDi,
+                    rpmBins = PfiShareCalculator.DEFAULT_2D_RPM_BINS,
+                    loadBins = loadBins,
+                    portKrkte = pKrkte,
+                    directKrkte = dKrkte,
+                    diMaxOnTimeMs = targetDi,
+                    pressureContext = pressureCtx,
+                    targetLambda = lambda,
+                    portDeadTimeMs = deadTime,
+                    diWindowCrankDeg = diWindowDeg,
+                )
+            }.getOrNull() ?: return@mutateState recomputed
+            recomputed.copy(split = split.copy(reverseResult = dialogReverse))
         }
     }
 
@@ -1029,6 +1078,7 @@ class DualInjectionViewModel(
                 it.copy(split = transform(it.split).copy(suggestedEdits = null, calculatorError = null)),
                 loadedLogData,
                 session.calibration.state.value.tables,
+                session.ecuModule.writeTargetPolicy,
                 preserveEditedGrid = false,
             )
         }

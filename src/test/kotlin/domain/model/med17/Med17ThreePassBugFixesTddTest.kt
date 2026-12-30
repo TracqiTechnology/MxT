@@ -995,12 +995,15 @@ class Med17ThreePassBugFixesTddTest {
             assertEquals(0.044800, dualVm.uiState.value.split.diKrkte.toDouble(), 0.0002, "Auto-populated diKrkte must refresh after intermediate null binKrkateContext")
 
             // Clicking 'Load from BIN' (loadBinKrkateIntoSplit) restores BIN auto-tracking (0.026000 on E80 Switch 1),
-            // AND subsequent multiSwitchLog load (modal Switch 0 @ E5 -> < 0.0200 PFI KRKATE, 4.2 ms DI) must:
-            //   1) refresh portKrkte from 0.026000 -> Switch 0 E5 (< 0.0200) instead of freezing at 0.026000 or blending E80/E85,
+            // AND subsequent multiSwitchLog load pools all picked switches by default; narrowing the switch picker to
+            // Switch 0 (E5, 4.2 ms DI) must:
+            //   1) refresh portKrkte from 0.026000 -> Switch 0 E5 (0.018500) instead of freezing at 0.026000 or blending E80/E85,
             //   2) isolate Switch 0's 4.2 ms DI rows (0 over-target cells) and target Gasoline 0 in LOG_DRIVEN calculateReversePfi!
             dualVm.loadBinKrkateIntoSplit()
             assertEquals(0.026000, dualVm.uiState.value.split.portKrkte.toDouble(), 0.0002)
             dualVm.loadPfiLog(multiSwitchLog)
+            assertEquals(8.2, dualVm.uiState.value.split.logDrivenResult?.maxLoggedDiMs ?: -1.0, 0.05, "Default all-switches pooling must include Switch 1/2 rows")
+            dualVm.selectPfiMapSwitches(setOf(0))
             assertEquals(
                 0.018500,
                 dualVm.uiState.value.split.portKrkte.toDouble(),
