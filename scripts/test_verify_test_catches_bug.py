@@ -631,6 +631,14 @@ class EveryGradleTaskRuns(unittest.TestCase):
         self.verdicts(self.plan("Failed", "Failed"), self.plan("Passed", "Passed"))
         self.assertEqual([True, True], ["-Pkotlin.incremental=false" in args for args in self.sent])
 
+    def test_both_runs_disable_file_watching_and_build_cache(self):
+        self.verdicts(self.plan("Failed", "Failed"), self.plan("Passed", "Passed"))
+        self.assertEqual(2, len(self.sent))
+        for label, args in zip(("without-fix", "with-fix"), self.sent):
+            for flag in ("--no-watch-fs", "--no-build-cache"):
+                with self.subTest(run=label, flag=flag):
+                    self.assertIn(flag, args)
+
     def test_a_task_that_never_ran_without_the_fix_is_broken_not_missing(self):
         verdicts = self.verdicts(self.plan("Failed", "Failed", never_runs=["replayTest"]),
                                  self.plan("Passed", "Passed"))
