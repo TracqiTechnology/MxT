@@ -129,6 +129,8 @@ interface EcuWorkflowDescriptor {
         val hasTeminCard: Boolean = true,
         val hasFkkvsTab: Boolean = false,
         val hasTorqueMonitor: Boolean = false,
+        /** Torque & Timing has a Pedal tab where the definition holds a driver pedal map. */
+        val hasPedalMaps: Boolean = false,
         /** The torque request goes to load through KFMIRL, the inverse of KFMIOP. */
         val hasKfmirl: Boolean = true,
         /** MDNORM and KFMDS are written along with a KFMIOP that goes onto another torque scale. */

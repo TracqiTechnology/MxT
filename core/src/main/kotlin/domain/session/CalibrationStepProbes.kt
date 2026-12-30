@@ -1,5 +1,6 @@
 package domain.session
 
+import domain.model.med17.torque.Med17TorqueMaps
 import domain.model.injector.InjectorTables
 import domain.model.krkte.InjectorConsumption
 import domain.model.krkte.KrkteCalculator
@@ -51,7 +52,11 @@ internal fun calibrationStepProbes(
     add(ownership(TORQUE_TIMING, "KFZW", listOf(KFZW), "KFZW2"))
     add(knockProbe())
     add(ownership(TORQUE_TIMING, "Torque Monitor", emptyList(), "KFMI_UM", "KFMIZUFIL", "KFMIZUOF", "KFZW_UM"))
-    add(ownership(TORQUE_TIMING, "Pedal", emptyList(), "KFPED", "KFPEDR", "KFPEDL"))
+    add(StepProbe(FlowStop(TORQUE_TIMING, "Pedal"), { inputs ->
+        // MED17 names its driver pedal maps otherwise; ME7 has the monitor's map behind the Pedal tab's tick.
+        Med17TorqueMaps.driverPedals(inputs.tables).map { it.first } +
+            inputs.definitionsNamed("KFPED", "KFPEDR", "KFPEDL", "KFMPED_UM")
+    }))
     add(StepProbe(FlowStop(BOOST_REQUEST), { inputs ->
         listOf(Me7MapSpec.LDRXN, Me7MapSpec.LDRXNZK, Me7MapSpec.KFLDHBN).mapNotNull {
             Me7ProtectionMaps.resolve(inputs.tables, it, inputs.workspace.openCarHack5120)?.first

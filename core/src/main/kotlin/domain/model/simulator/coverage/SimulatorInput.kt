@@ -43,6 +43,7 @@ enum class SimulatorInput(
     KFMDRLMXNMOT("KFMDRLMXNMOT", LOADS, presentIn = { it.kfmdrlmxnmot != null }),
     KFRLXTSRN("KFRLXTSRN", LOADS, presentIn = { it.kfrlxtsrn != null }),
     MDNORM("MDNORM", setOf(TORQUE), presentIn = { it.mdnorm != null }),
+    ACCPED_FULL_PEDAL("AccPed_trqEng1_MAP", LOADS, presentIn = { it.fullPedalMap != null }),
 
     // Pressure
     KFLDHBN("KFLDHBN", PRESSURES, presentIn = { it.kfldhbn != null }),

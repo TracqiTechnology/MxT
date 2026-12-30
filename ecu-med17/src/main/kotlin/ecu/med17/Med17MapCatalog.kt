@@ -79,6 +79,11 @@ object Med17MapCatalog : EcuMapCatalog, SourcedMapCatalog {
         val kfvvtvatu = ctx.symbol("KFVVTVATU", require2d = true, preferNameContains = sw)
         val pvdsrxabs = ctx.scalar(ctx.symbol("PVDSRXABS", requireScalar = true))
         val mdnorm = ctx.scalar(ctx.symbol("MDNORM", requireScalar = true))
+        // The normal program's map at higher vehicle speed, in either automatic variant (FR:2027028-2027050,
+        // FR:2027097-2027164). `[0]` is the body-style copy every definition lists (FR:1748511-1748536).
+        val fullPedal = ctx.symbolPair("AccPed_trqEng1_MAP[0]", require2d = true)
+            ?: ctx.symbolPair("AccPed_trqEng1_MAP", require2d = true)
+        fullPedal?.let { sources?.put(SimulatorInput.ACCPED_FULL_PEDAL, it) }
         val ds1BoostTarget = if (useSwitchTables) ctx.symbol("DS1_BoostTarget", "BstCtl_pTgt", preferNameContains = sw) else null
         val imxAmbOffset = ctx.symbol("BstCtl_rIntglLimAmbT_M", require2d = true)
 
@@ -149,6 +154,7 @@ object Med17MapCatalog : EcuMapCatalog, SourcedMapCatalog {
             kfvvtvatu = kfvvtvatu,
             pvdsrxabs = pvdsrxabs,
             mdnorm = mdnorm,
+            fullPedalMap = fullPedal?.second,
             ds1BoostTarget = ds1BoostTarget,
             imxAmbOffset = imxAmbOffset,
             pfiSplitWarm = pfiSplitWarm,

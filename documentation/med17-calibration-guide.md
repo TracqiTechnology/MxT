@@ -327,7 +327,7 @@ KFMIRL converts requested torque at each RPM back to load. It follows the KFMIOP
 
 MxT raises the held torque-limit cells that sit below the top of the KFMIRL torque axis. Cells already at or above the top keep their stored values. The band names and counts the limits that change. A slightly lower Max Load can increase boost on a stock file when those limits previously held the request below the new setting.
 
-Simulate can show the whole Max Load after this write while the full-pedal request in the file is lower.
+Simulate takes the lower of the torque limit and what full pedal asks for: the full-pedal cell of `AccPed_trqEng1_MAP` over `MDNORM`.
 
 <img src="/documentation/images/med17/kfmirl_med17.png" alt="MED17 KFMIRL preview on the new torque-to-load calibration" width="800">
 
@@ -353,6 +353,20 @@ On a stock file the maps are found by name, without assigning them: the base ign
 * With both cams at target and the flap open there are also three market maps. A market copy the definition does not list is written only if the file holds it byte for byte like the listed map; otherwise it is left alone and counted.
 
 On a DS1 file a row counts for the Gasoline and the Ethanol table of its map switch by the ignition blend: the logged blend, else the file's curve at the logged ethanol content, else both. Any share above 0 counts in full.
+
+### Pedal maps
+
+The **Pedal** tab lists every driver pedal map the definition holds, in Nm, with engine speed down and pedal position across. Type over any cell, or use the knobs:
+
+- **Boost from** sets, per engine speed, the pedal position at which the maps first ask for as much torque as the engine makes without boost.
+- **Response** bends the curve below that line: above 0 brings torque in earlier, below 0 later.
+- **Full pedal** sets the top of each curve as a percentage of `MDNORM`, stretching only what is above the line.
+
+**Applies to** chooses the maps the knobs move. Engine speeds below 1250 rpm stay as they are. Boost from moves every map's line by the same ratio; where that would put a line past the end of the pedal, the map keeps its line and the band counts the point. Each table counts the cells typed by hand and can reset them; maps that share a title carry their Bosch name.
+
+The **Torque Monitor** tick comes on when a change asks for more torque than before. It raises `MoX_trqEngAPP_MAP` and every `MoF_trqEngAPP` variant the definition holds to at least what the driver maps ask, and both full-pedal maxima when the raise passes them. Nothing is lowered. The monitor's last pedal point, just short of 100 %, is compared with what the driver maps ask at 100 %, so a change under full pedal leaves the maxima alone. The band also counts points where sport mode, by its factor or the full-pedal maximum, still holds the monitor below the new request.
+
+<img src="/documentation/images/med17/pedal_med17.png" alt="The Pedal tab on MED17 with its knobs, Applies to and the write band" width="800">
 
 ---
 

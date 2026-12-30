@@ -28,6 +28,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import data.project.draft.WriteTarget
+import di.rememberPedalViewModel
 import di.rememberTorqueTimingViewModel
 import domain.model.me7.MonitorMap
 import domain.model.me7.MonitorTable
@@ -67,6 +68,9 @@ import ui.screens.kfzw.toWriteStatus
 import ui.screens.torquetiming.med17.Med17TorqueTick
 import ui.screens.torquetiming.med17.Med17TorqueTicks
 import ui.screens.torquetiming.med17.bandValues
+import ui.screens.torquetiming.pedal.PedalView
+import ui.screens.torquetiming.pedal.PedalViewModel
+import ui.screens.torquetiming.pedal.PedalWriteBand
 import ui.screens.logs.LogTool
 import ui.screens.logs.rememberToolLogs
 import ui.theme.MxtDimens
@@ -84,6 +88,7 @@ fun TorqueTimingScreen(
     navState: NavigationState? = LocalNavigationState.current,
     viewModel: TorqueTimingViewModel? = null,
     initialPill: TorqueTimingPill? = null,
+    pedalViewModel: PedalViewModel? = null,
 ) {
     val vm = viewModel ?: rememberTorqueTimingViewModel()
     val state by vm.uiState.collectAsState()
@@ -247,13 +252,20 @@ fun TorqueTimingScreen(
             TorqueTimingPill.KFMIRL -> showKfmirlPicker = true
             TorqueTimingPill.KFZWOP, TorqueTimingPill.KFZWOP2 -> showKfzwopPicker = true
             TorqueTimingPill.KFZW, TorqueTimingPill.KFZW2, TorqueTimingPill.KNOCK -> showKfzwPicker = true
+            TorqueTimingPill.PEDAL -> Unit
         }
     }
+
+    // Only where the Pedal pill is: it reads the car's logs for the sensor's scaling.
+    val pedal = if (TorqueTimingPill.PEDAL in state.visibleLeadingPills) pedalViewModel ?: rememberPedalViewModel() else null
+    val pedalState = pedal?.uiState?.collectAsState()?.value
 
     PageWithWriteBand(
         modifier = Modifier.fillMaxSize().testTag("torque-timing-page"),
         band = {
-            TorqueTimingWriteBand(
+            if (state.activePill == TorqueTimingPill.PEDAL && pedal != null && pedalState != null) {
+                PedalWriteBand(pedalState, pedal, writeTarget)
+            } else TorqueTimingWriteBand(
                 state = state,
                 writeTarget = writeTarget,
                 knockPending = knockLogs?.readingFiles == true || (knockLogs?.files.orEmpty().isNotEmpty() &&
@@ -272,8 +284,8 @@ fun TorqueTimingScreen(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // Top Target & Axes Plate (hidden only on Knock pill).
-            if (state.activePill != TorqueTimingPill.KNOCK) {
+            // Top Target & Axes Plate (hidden on the Knock and Pedal pills).
+            if (state.activePill != TorqueTimingPill.KNOCK && state.activePill != TorqueTimingPill.PEDAL) {
                 TargetAndAxesPlate(state = state, vm = vm)
             }
 
@@ -311,6 +323,7 @@ fun TorqueTimingScreen(
 
             // Active Pill Content
             when (state.activePill) {
+                TorqueTimingPill.PEDAL -> if (pedal != null && pedalState != null) PedalView(pedalState, pedal)
                 TorqueTimingPill.KNOCK -> TorqueTimingKnockView(
                     state = state,
                     toolLogs = knockLogs,
@@ -542,7 +555,7 @@ private fun axisTags(state: TorqueTimingUiState): Pair<String, String> = when (s
     TorqueTimingPill.KFZWOP, TorqueTimingPill.KFZWOP2 -> "kfzwop-output-x" to "kfzwop-output-y"
     TorqueTimingPill.KFZW, TorqueTimingPill.KFZW2 ->
         if (state.kfzwState.useMultiSwitchMode) "kfzw-switch-x" to "kfzw-switch-y" else "kfzw-input-x" to "kfzw-output-y"
-    TorqueTimingPill.KFMIOP, TorqueTimingPill.TORQUE_MONITOR, TorqueTimingPill.KNOCK -> "kfmiop-shared-x" to "kfmiop-output-y"
+    TorqueTimingPill.KFMIOP, TorqueTimingPill.TORQUE_MONITOR, TorqueTimingPill.KNOCK, TorqueTimingPill.PEDAL -> "kfmiop-shared-x" to "kfmiop-output-y"
 }
 
 private fun activeLoadAxisSpec(state: TorqueTimingUiState): Triple<String, Array<Double>, Boolean> =
@@ -565,7 +578,7 @@ private fun activeLoadAxisSpec(state: TorqueTimingUiState): Triple<String, Array
             }
             Triple("Load Axis (Editable)", axis, axis.isNotEmpty())
         }
-        TorqueTimingPill.KFMIOP, TorqueTimingPill.TORQUE_MONITOR, TorqueTimingPill.KNOCK -> {
+        TorqueTimingPill.KFMIOP, TorqueTimingPill.TORQUE_MONITOR, TorqueTimingPill.KNOCK, TorqueTimingPill.PEDAL -> {
             val axis = state.kfmiopState.typedLoadAxis ?: state.kfmiopState.finalOutputKfmiop?.xAxis
                 ?: state.kfmiopState.normalizedKfmiop?.xAxis
                 ?: emptyArray()
@@ -586,7 +599,7 @@ private fun activeRpmAxisValues(state: TorqueTimingUiState): Array<Double> =
             else if (zw.useMultiSwitchMode) zw.editedSwitchYAxis.firstOrNull() ?: emptyArray()
             else zw.editedYAxis.firstOrNull() ?: emptyArray()
         }
-        TorqueTimingPill.KFMIOP, TorqueTimingPill.TORQUE_MONITOR, TorqueTimingPill.KNOCK ->
+        TorqueTimingPill.KFMIOP, TorqueTimingPill.TORQUE_MONITOR, TorqueTimingPill.KNOCK, TorqueTimingPill.PEDAL ->
             state.kfmiopState.editedYAxis.firstOrNull()
                 ?: state.kfmiopState.normalizedKfmiop?.yAxis
                 ?: emptyArray()

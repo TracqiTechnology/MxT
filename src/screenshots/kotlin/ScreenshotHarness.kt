@@ -1750,6 +1750,7 @@ private fun captureMed17TorqueTiming(layoutEvidence: Boolean) {
     capture("workflow/med17-calibration.png", "KFMIOP")
     capture("med17/kfmirl_med17.png", "KFMIRL")
     capture("med17/kfzw_med17.png", "KFZW")
+    capturePedal("med17/pedal_med17.png", "narrow/med17_pedal".takeIf { layoutEvidence })
     if (layoutEvidence) {
         for (width in listOf(1100, 1440, 2000)) {
             capture("narrow/med17_torque_timing_${width}_tick.png", "KFMIOP", width, 1050, tick)
@@ -2541,6 +2542,33 @@ private fun timingState() = carNavState().also {
     it.openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
 }
 
+/**
+ * The Pedal tab with its line moved: the capture's picture, and the same page at the three widths with a knob focused.
+ */
+private fun capturePedal(filename: String, layoutPrefix: String?) {
+    val step = CalibrationStepId.TORQUE_TIMING
+    fun capture(file: String, width: Int, height: Int, focus: String? = null) = captureInteractive(
+        filename = file, width = width, height = height,
+        readyTags = setOf("pedal-view", "pedal-write-band"),
+        interact = { scene, frame ->
+            scene.awaitTag("pedal-response", frame)
+            val speeds = scene.taggedNodes().keys.filter { it.startsWith("pedal-boost-from-") }
+                .sortedBy { it.removePrefix("pedal-boost-from-").toDouble() }
+            for (tag in speeds.drop(1).take(3)) scene.setTagText(tag, "30", frame)
+            scene.setTagText("pedal-response", "20", frame)
+            // Where it is offered off, as on ME7, the picture shows it ticked; on MED17 it comes on by itself.
+            scene.taggedNodes()["pedal-monitor-tick"]
+                ?.takeIf { it.config.getOrNull(SemanticsProperties.ToggleableState) == androidx.compose.ui.state.ToggleableState.Off }
+                ?.let { scene.clickTag("pedal-monitor-tick", frame) }
+            focus?.let { scene.requestFocus(it, frame) }
+        },
+    ) { AppBehindDialog(step, "Pedal") }
+    capture(filename, 1480, 1080)
+    if (layoutPrefix != null) for (width in listOf(1100, 1440, 2000)) {
+        capture("${layoutPrefix}_$width.png", width, if (width == 1100) 800 else 1080, "pedal-response")
+    }
+}
+
 private fun captureTorqueTimingTables(layoutEvidence: Boolean = false) {
     val car = checkNotNull(harnessController.openCar.value)
     val step = CalibrationStepId.TORQUE_TIMING
@@ -2556,6 +2584,7 @@ private fun captureTorqueTimingTables(layoutEvidence: Boolean = false) {
         capture("kfmirl.png", "KFMIRL", "kfmirl-calculated-root")
         capture("kfzwop.png", "KFZWOP", "kfzwop-calculated-root")
         capture("kfzw.png", "KFZW", "kfzw-calculated-root")
+        capturePedal("pedal.png", "narrow/pedal".takeIf { layoutEvidence })
         captureInteractive(
             filename = "dialogs/write_confirmation.png",
             readyTags = setOf("kfmiop-output-root"),

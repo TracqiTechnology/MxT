@@ -45,6 +45,24 @@ object CalibrationDefaults {
     val SWEEP_INTAKE_TEMPERATURES_C = listOf(0.0, -15.0, 45.0)
     val SWEEP_AMBIENT_PRESSURES_MBAR = listOf(850.0, 1040.0)
 
+    /** Engine speed from which the Pedal tab's knobs shape a pedal map; below it is creep and pulling away. */
+    const val PEDAL_KNOBS_FROM_RPM = 1250.0
+
+    /** The Response knob runs from minus to plus this, bending the part below the line with these two exponents. */
+    const val PEDAL_RESPONSE_RANGE = 100.0
+    const val PEDAL_RESPONSE_MIN_POWER = 0.5
+    const val PEDAL_RESPONSE_MAX_POWER = 2.0
+
+    /** The relative load MED17 reaches with the manifold at ambient pressure (handoff of December 27, "The line in each map"). */
+    const val PEDAL_MED17_AMBIENT_LOAD_PCT = 100.0
+
+    // Fitting the pedal sensor's scaling from logs: a sample counts while the pedal stays within this range over the
+    // samples on each side of it, and the fit needs this many of them over this much pedal travel.
+    const val PEDAL_STEADY_SAMPLES_EACH_SIDE = 5
+    const val PEDAL_STEADY_RANGE_PCT = 1.0
+    const val PEDAL_FIT_MIN_SAMPLES = 20
+    const val PEDAL_FIT_MIN_TRAVEL_PCT = 40.0
+
     /** How close logged airflow comes to a KFMLDMX cell before the cell is lifted to leave this much above it. */
     const val MAF_LIMIT_MARGIN = 0.10
 
