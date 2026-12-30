@@ -504,7 +504,7 @@ class PedalViewModel(
             if (stayed > 0) add("Boost from not moved at ${points(stayed)}")
             if (reference != null) {
                 if (!on && offered) add("Torque monitor not raised at ${points(proposal.points)}")
-                if (proposal.sportCapped > 0) add("Sport factors cap at ${points(proposal.sportCapped)}")
+                if (proposal.sportCapped > 0) add("Sport mode caps at ${points(proposal.sportCapped)}")
             }
             proposal.maximaBehind.forEach { add("$it stays behind") }
         }

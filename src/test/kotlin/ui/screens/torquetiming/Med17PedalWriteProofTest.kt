@@ -74,10 +74,13 @@ class Med17PedalWriteProofTest {
         }
     }
 
-    private fun <T> withPage(dir: File, pair: BinPair, block: Page.() -> T): T {
+    private fun <T> withPage(dir: File, pair: BinPair, block: Page.() -> T): T =
+        withPage(dir, PrivateTestData.file(pair.xdfPath), PrivateTestData.file(pair.binPath), block)
+
+    private fun <T> withPage(dir: File, definition: File, bin: File, block: Page.() -> T): T {
         dir.mkdirs()
-        val xdf = PrivateTestData.file(pair.xdfPath).copyTo(File(dir, "definition.xdf"))
-        val source = PrivateTestData.file(pair.binPath).copyTo(File(dir, "source.bin"))
+        val xdf = definition.copyTo(File(dir, "definition.xdf"))
+        val source = bin.copyTo(File(dir, "source.bin"))
         return TestCarFixture.unconfined().use { fixture ->
             val opened = fixture.openCar(EcuPlatform.MED17, bin = source, xdf = xdf, openDraft = true)
             val raw = RawXdf(xdf)
@@ -124,8 +127,10 @@ class Med17PedalWriteProofTest {
             val step = table.z.oneCount(before)
             for ((s, speed) in speeds.withIndex()) for ((p, pedal) in pedals.withIndex()) {
                 val (row, column) = if (onX) p to s else s to p
-                val asked = asked(after, pedal, speed)
-                if (asked > asked(before, pedal, speed) + 1e-6) {
+                // The last pedal point is what the monitor reads at 100 % too.
+                val position = if (p == pedals.lastIndex) 100.0 else pedal
+                val asked = asked(after, position, speed)
+                if (asked > asked(before, position, speed) + 1e-6) {
                     assertTrue(new[row][column] >= asked - step - 1e-6, "${table.symbol} falls short at $pedal % $speed rpm")
                 } else {
                     assertEquals(old[row][column], new[row][column], "${table.symbol} moved at $pedal % $speed rpm")
@@ -255,6 +260,33 @@ class Med17PedalWriteProofTest {
         }
         assertTrue(stayed > 0, "the case needs a map whose line would pass the end of the pedal")
         assertTrue("Boost from not moved at $stayed points" in state.notices, "${state.notices}, $stayed stayed")
+    }
+
+    /**
+     * The public 404E, whose stock driver maps already ask for more at full pedal than the monitor's map holds: a
+     * change under full pedal must not lift that, although the monitor's last pedal point lies just short of 100 %.
+     */
+    @Test
+    fun `with full pedal unchanged a DS1 definition writes neither maximum`(@TempDir dir: File) = withPage(
+        dir, File("example/med17/404E/404E_normal.xdf"), File("example/med17/404E/MED17_1_62_STOCK.bin"),
+    ) {
+        val before = bin.readBytes()
+        for (knob in state.boostFrom.drop(1).take(3)) vm.setBoostFrom(knob.rpm, "30")
+        vm.setResponse("20")
+        assertTrue(state.tickOn)
+        val after = write()
+        assertTrue(assertMonitorFollows(before, after) > 0)
+        assertEquals(2, maxima.size)
+        for (maximum in maxima) assertContentEquals(
+            before.sliceArray(maximum.z.bytes!!), after.sliceArray(maximum.z.bytes!!), maximum.symbol,
+        )
+        for (table in monitor) assertEquals(fullPedalColumn(table, before), fullPedalColumn(table, after), table.symbol)
+    }
+
+    /** The monitor map's values at its last pedal point, by engine speed. */
+    private fun fullPedalColumn(table: RawXdf.Table, bin: ByteArray): List<Double> {
+        val values = table.z.values(bin)
+        return if (table.speedAxis(bin) === table.x) values.last() else values.map { it.last() }
     }
 
     @Test

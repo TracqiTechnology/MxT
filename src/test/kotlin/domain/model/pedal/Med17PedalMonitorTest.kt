@@ -117,6 +117,28 @@ class Med17PedalMonitorTest {
     }
 
     @Test
+    fun `sport mode holds a raise above the maximum even where the factor is one`() {
+        val withSport = tables + (definition("MoF_facSprtMode0_MAP") to
+            Map3d(rpm, pedal, arrayOf(arrayOf(1.0, 1.0), arrayOf(1.0, 1.0), arrayOf(1.0, 1.0))))
+        // 270 Nm at half pedal passes the stored 250 while full pedal stays at 250, so no maximum follows. Two cells in
+        // each of the four maps: level 1 has its maximum and no factor, level 2 both.
+        val proposal = propose(listOf(map(270.0, 200.0), driver[1]), ticked = true, held = withSport)
+        assertEquals(8, proposal.sportCapped)
+        assertEquals(4, proposal.writes.size)
+    }
+
+    @Test
+    fun `a monitor whose last pedal point lies short of 100 percent is held to what is asked at 100`() {
+        val short = arrayOf(0.0, 50.0, 99.0)
+        val monitor = listOf(definition("MoX_trqEngAPP_MAP") to Map3d(rpm, short, arrayOf(arrayOf(0.0, 0.0), arrayOf(100.0, 100.0), arrayOf(150.0, 150.0))))
+        // The stored monitor is far under the driver maps' 250 Nm already. The second map's half pedal goes from 60 to
+        // 90 Nm, under what the first asks there: at 99 % it moves what is asked by under 1 Nm, and at 100 % not at all.
+        val proposal = propose(listOf(driver[0], map(90.0, 250.0)), held = monitor + maxima)
+        assertEquals(emptyList(), proposal.writes)
+        assertEquals(0, proposal.points)
+    }
+
+    @Test
     fun `without a reference the raise is measured from the file and no sport factor is counted`() {
         val proposal = propose(listOf(map(130.0, 200.0), driver[1]), reference = null)
         assertEquals(8, proposal.points)
