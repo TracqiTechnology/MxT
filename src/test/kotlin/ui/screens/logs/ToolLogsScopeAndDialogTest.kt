@@ -186,6 +186,30 @@ class ToolLogsScopeAndDialogTest {
     }
 
     @Test
+    fun `Import logs files into a newer finished revision while it waits for its first log`() {
+        val car = twoRevisionCar("waiting").copy(revisions = listOf(rev(1, "stock", onTheCar = true), rev(2, "next")))
+        val lib = FakeCarLogLibraryRepository().apply {
+            putLogs(car.id, 1, listOf(me7Log(car.id, 1, "first.csv")))
+            snapshotProvider = { CarLogAnalysisSnapshot(ready = true) }
+        }
+        val koinApp = koinApplication { modules(fakeMxTModule(DefaultDispatcherProvider, logLibrary = lib)) }
+        try {
+            runDesktopComposeUiTest(width = 1100, height = 800) {
+                setContent {
+                    CompositionLocalProvider(LocalMxTKoin provides koinApp.koin) {
+                        MxTTheme { ToolLogsBar(resolveToolLogs(car, LogTool.MAF, lib)) }
+                    }
+                }
+                // The page still reads the logs of what is on the car; only new ones go to Rev. 2.
+                onNodeWithTag("tool-logs-label").assertTextContains("Rev. 1", substring = true)
+                onNodeWithTag("tool-logs-import").assertTextEquals("Import logs into Rev. 2…")
+            }
+        } finally {
+            koinApp.close()
+        }
+    }
+
+    @Test
     fun `on-car pages fall back to the newest usable logs until a revision is marked`() {
         for (tool in listOf(LogTool.MAF, LogTool.VE_MODEL, LogTool.KFZW, LogTool.PID_GAINS)) {
             assertFallsBackUntilMarked(tool)

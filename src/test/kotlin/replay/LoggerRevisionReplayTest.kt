@@ -453,6 +453,35 @@ class LoggerRevisionReplayTest : ReplayTestBase() {
     }
 
     @Test
+    fun `a saved recording that cannot mark the car says so, and Retry marks it without a second file`() {
+        val car = LogsCar.install(EcuPlatform.ME7, me7Bin, me7Xdf)
+        car.fixture.store.importRevision(car.id, me7Bin, "Second tune", null, onTheCar = false)
+        val nav = NavigationState()
+        val mock = MockLoggerProcess(replayDelayMs = 60, holdAfterSamples = 5)
+        run(nav, mock = mock) {
+            onUi { nav.openCarSection(CarSection.Logger) }
+            startRecording(withBothBoostChannels)
+            // A folder where car.json goes: nothing can be moved onto it, on any system.
+            val carJson = File(car.fixture.store.carDir(car.id), "car.json")
+            val kept = carJson.readBytes()
+            assertTrue(carJson.delete())
+            assertTrue(File(carJson, "in the way").mkdirs())
+            mock.release()
+            waitUntil(timeoutMillis = 30_000) {
+                textUnderTag("logger-state") == "Saved to Rev. 1, not marked on the car"
+            }
+            assertEquals(1, car.fixture.logLibrary.count(car.id, 1))
+
+            carJson.walkBottomUp().forEach { it.delete() }
+            carJson.writeBytes(kept)
+            onNodeWithTag("logger-retry-save").performClick()
+            awaitLoggerSaved(1)
+            assertTrue(car.stored(1).onTheCar)
+            assertEquals(1, car.fixture.logLibrary.count(car.id, 1), "no second file")
+        }
+    }
+
+    @Test
     fun `an unmarked car logs to its newest revision`() {
         val car = LogsCar.install(EcuPlatform.ME7, me7Bin, me7Xdf)
         car.fixture.store.setOnTheCar(car.id, null)

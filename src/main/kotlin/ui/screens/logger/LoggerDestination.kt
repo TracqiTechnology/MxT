@@ -135,7 +135,8 @@ internal fun RecordingState(status: LoggerStatus, save: RecordingSaveStatus, onR
         save is RecordingSaveStatus.Failed -> StatusKind.Bad to (
             save.revision?.takeIf { it != RevisionLogStore.UNASSIGNED_REVISION }
                 ?.let {
-                    if (save.savedAs != null) "Saved to ${revLabel(it)}, not marked on the car: ${save.reason}"
+                    // The reason is a file system's, paths and all: it would push Retry off the row.
+                    if (save.savedAs != null) "Saved to ${revLabel(it)}, not marked on the car"
                     else "Couldn't save to ${revLabel(it)}: ${save.reason}"
                 }
                 ?: "Couldn't save the recording: ${save.reason}"
