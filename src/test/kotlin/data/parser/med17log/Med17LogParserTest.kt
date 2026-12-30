@@ -72,6 +72,26 @@ class Med17LogParserTest {
     }
 
     @Test
+    fun `pooled boost logs blank only the file with multiple nonzero valve lift values`(@TempDir dir: File) {
+        fun log(name: String, firstLift: Int, secondLift: Int): File = dir.resolve("$name.csv").apply {
+            writeText(
+                "TimeStamp,nmot_w,wdkba,pu_w,psrg_w,pvds_w,rl_w,tvldste_w,rlsol_w,Ign_bVlvLExNxtIAs\n" +
+                    "0.0,3000,95,1000,1800,1900,150,60,160,$firstLift\n" +
+                    "0.1,3100,95,1000,1850,1900,155,60,160,$secondLift\n"
+            )
+        }
+        val files = listOf(log("masked", 0, 4), log("whole-byte", 8, 12), log("other-mask", 16, 0))
+
+        val rows = parser.parseLogFiles(Med17LogParser.LogType.OPTIMIZER, files) { _, _ -> }
+
+        assertEquals(listOf(3000.0, 3100.0, 3000.0, 3100.0, 3000.0, 3100.0), rows[H.RPM_COLUMN_HEADER])
+        val expected = listOf(0.0, 4.0, Double.NaN, Double.NaN, 16.0, 0.0)
+        for (column in listOf(H.VALVE_LIFT_STATE_HEADER, H.ROW_VALVE_LIFT_STATE_HEADER)) {
+            assertEquals(expected, rows[column], column.name)
+        }
+    }
+
+    @Test
     fun `zero and one nonzero valve lift value keep sparse samples and held row values`(@TempDir dir: File) {
         val log = dir.valveLiftLog("masked", """
             0.0,2000,50,1.10,0
