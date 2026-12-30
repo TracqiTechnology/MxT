@@ -16,7 +16,7 @@ import kotlin.test.assertTrue
 /**
  * Verifies the canonical stock binaries and dedicated ECU definitions under `binaries/`:
  * - ME7 stock (`8D0907551M-0002.{bin,xdf}`) and ME7 5120 + 16-bit KFZW
- *   (`8D0907551M-0002-5120-16bit-kfzw.{bin,xdf}`) have valid 68/68 checksums, zero
+ *   (`8D0907551M-0002-5120-16bit-kfzw.{bin,xdf}`) have valid 73/73 checksums, zero
  *   duplicate Bosch tuning-map collisions, exact 8-bit vs 16-bit KFZW axis routing, and
  *   identical physical engineering values through [EcuCalibrationSnapshot.fromBin]
  *   (no double-scaling in 5120 mode).
@@ -52,7 +52,7 @@ class CanonicalBinariesVerificationTest {
             assertTrue(f.isFile, "Missing canonical ME7 file: ${f.path}")
         }
 
-        // 1. Both ME7 binaries have 68/68 valid checksums
+        // 1. Both ME7 binaries have 73/73 valid checksums
         val stockCs = Me7Checksum.verify(ME7_STOCK_BIN.readBytes())
         assertTrue(stockCs.allValid, "Stock 551M checksums must be valid: ${stockCs.formatSummary()}")
         val h5120Cs = Me7Checksum.verify(ME7_5120_BIN.readBytes())
