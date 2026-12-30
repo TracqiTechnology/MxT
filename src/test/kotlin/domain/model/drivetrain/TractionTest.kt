@@ -1,11 +1,16 @@
 package domain.model.drivetrain
 
 import data.model.EcuPlatform
+import data.parser.xdf.AxisDefinition
+import data.parser.xdf.XdfParser
 import domain.math.map.Map3d
 import domain.model.me7settings.Me7Settings
 import domain.model.me7settings.Me7SettingsFixture
+import domain.port.BinWriteGateway
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 import ecu.registry.EcuModules
+import java.io.File
+import org.junit.jupiter.api.io.TempDir
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -15,6 +20,9 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class TractionTest {
+
+    @TempDir
+    lateinit var temp: File
 
     private val page = EcuModules.forPlatform(EcuPlatform.ME7).workflow.settingsPages
         .first { it.step == CalibrationStepId.TRACTION }
@@ -81,90 +89,161 @@ class TractionTest {
     }
 
     @Test
-    fun `requesting ASR Off is refused and never writes NASNOTKL`() {
-        val before = Me7SettingsFixture.STOCK.readBytes()
-        val bin = Me7SettingsFixture.copy(before)
-        val gw = Me7SettingsFixture.gateway(Me7SettingsFixture.xdf2017)
-        val snap = Me7Settings.read(Me7SettingsFixture.state(Me7SettingsFixture.xdf2017, bin), page)
+    fun `ASR Off writes only the three expected maps and On restores stock on all three 551M definitions`() {
+        val stock = Me7SettingsFixture.STOCK.readBytes()
+        val guide = File("example/me7/xdf/8D0907551M-20190711.xdf").inputStream().use { XdfParser.parseToList(it).second }
+        for (xdf in listOf(Me7SettingsFixture.xdf, Me7SettingsFixture.xdf2017, guide)) {
+            val bin = Me7SettingsFixture.copy(stock)
+            val gateway = Me7SettingsFixture.gateway(xdf)
+            val initial = Me7Settings.read(Me7SettingsFixture.state(xdf, bin), page)
+            val off = Traction.plan(initial, TractionEdits(asr = AsrMode.OFF), TractionRestore(), gateway)
+            assertNull(off.refusal)
+            val offBatch = initial.prepare(off.values, bin, gateway).getOrThrow()
+            assertEquals(listOf("CWMSRCAN", "KLDMASRL", "NASNOTKL"), offBatch.map { it.first.tableName })
+            for (name in listOf("KLDMASRL", "NASNOTKL")) {
+                val before = initial.tables.getValue(name).second
+                val after = off.values.getValue(name)
+                assertContentEquals(before.xAxis, after.xAxis)
+                assertContentEquals(before.yAxis, after.yAxis)
+                assertEquals(before.zAxis.map { it.size }, after.zAxis.map { it.size })
+            }
+            gateway.writeBatchToFile(bin, offBatch)
+            val offBytes = bin.readBytes()
+            assertEquals(
+                Me7SettingsFixture.expect(stock, 0x11585 to "06", 0x1158E to "FF FF FF FF FF", 0x19C14 to "FF FF FF FF"),
+                Me7SettingsFixture.changes(stock, offBytes),
+            )
 
-        val plan = Traction.plan(snap, TractionEdits(asr = AsrMode.OFF), TractionRestore(), gw)
-        assertNotNull(plan.refusal)
-        assertTrue(plan.values.isEmpty())
-        assertContentEquals(before, bin.readBytes())
+            val reread = Me7Settings.read(Me7SettingsFixture.state(xdf, bin), page)
+            assertEquals(AsrMode.OFF, Traction.state(reread, gateway).asr)
+            assertEquals(List(4) { 10200.0 }, Traction.curveCells(reread.tables.getValue("NASNOTKL").second))
+            val repeated = Traction.plan(reread, TractionEdits(asr = AsrMode.OFF), TractionRestore(), gateway)
+            assertNull(repeated.refusal)
+            assertTrue(reread.prepare(repeated.values, bin, gateway).getOrThrow().isEmpty())
+
+            val restore = TractionRestore(
+                kldmasrl = initial.tables.getValue("KLDMASRL").second,
+                nasnotkl = initial.tables.getValue("NASNOTKL").second,
+            )
+            val ignition = Traction.plan(reread, TractionEdits(asr = AsrMode.IGNITION_ONLY), restore, gateway)
+            assertNull(ignition.refusal)
+            val ignitionBatch = reread.prepare(ignition.values, bin, gateway).getOrThrow()
+            assertEquals(listOf("NASNOTKL"), ignitionBatch.map { it.first.tableName })
+            val ignitionBin = Me7SettingsFixture.copy(offBytes)
+            gateway.writeBatchToFile(ignitionBin, ignitionBatch)
+            assertEquals(
+                Me7SettingsFixture.expect(offBytes, 0x19C14 to "1C 1A 18 17"),
+                Me7SettingsFixture.changes(offBytes, ignitionBin.readBytes()),
+            )
+            val ignitionFile = Me7Settings.read(Me7SettingsFixture.state(xdf, ignitionBin), page)
+            assertEquals(AsrMode.IGNITION_ONLY, Traction.state(ignitionFile, gateway).asr)
+
+            val on = Traction.plan(reread, TractionEdits(asr = AsrMode.ON), restore, gateway)
+            assertNull(on.refusal)
+            val onBatch = reread.prepare(on.values, bin, gateway).getOrThrow()
+            assertEquals(listOf("CWMSRCAN", "KLDMASRL", "NASNOTKL"), onBatch.map { it.first.tableName })
+            gateway.writeBatchToFile(bin, onBatch)
+            assertContentEquals(stock, bin.readBytes())
+        }
     }
 
     @Test
-    fun `existing ASR Off is detected and restored via ancestor or manual entry while rejecting NASNOTKL above 2550 rpm`() {
-        val stockBytes = Me7SettingsFixture.STOCK.readBytes()
-        val offBytes = stockBytes.copyOf().apply {
-            this[0x11585] = 0x06.toByte() // bit 2 set, bit 1 preserved
-            fill(0xFF.toByte(), 0x1158E, 0x11593) // KLDMASRL topped
-            fill(0xFF.toByte(), 0x19C14, 0x19C18) // NASNOTKL topped (10200 rpm > 2550 rpm)
+    fun `Off tops NASNOTKL using the active XDF scaling`() {
+        val definition = File("example/me7/xdf/8D0907551M-20170411-16bit-kfzw.xdf")
+        val text = definition.readText(Charsets.ISO_8859_1)
+        val tableStart = text.lastIndexOf("<XDFTABLE", text.indexOf("<title>NASNOTKL</title>"))
+        val math = """<MATH equation="40.000000 * X">"""
+        val zStart = text.indexOf("id=\"z\"", tableStart)
+        val zEnd = text.indexOf("</XDFAXIS>", zStart)
+        val axisText = text.substring(zStart, zEnd)
+        assertEquals(2, axisText.split(math).size, "NASNOTKL Z must have the stock 40 rpm/count equation")
+        val scaled = File(temp, "twenty-rpm.xdf").apply {
+            val newAxis = axisText.replace(math, """<MATH equation="20.000000 * X">""")
+            writeText(text.replaceRange(zStart, zEnd, newAxis), Charsets.ISO_8859_1)
         }
-        val gw = Me7SettingsFixture.gateway(Me7SettingsFixture.xdf2017)
-        val stockSnap = Me7Settings.read(Me7SettingsFixture.state(Me7SettingsFixture.xdf2017, Me7SettingsFixture.copy(stockBytes)), page)
+        val xdf = scaled.inputStream().use { XdfParser.parseToList(it).second }
+        val bin = Me7SettingsFixture.copy()
+        val gateway = Me7SettingsFixture.gateway(xdf)
+        val stock = Me7Settings.read(Me7SettingsFixture.state(xdf, bin), page)
+        val axis = stock.definition("NASNOTKL")!!.zAxis
+        assertNull(Traction.validateNasnotklCells(listOf(5100.0), axis, gateway))
+        assertEquals("NASNOTKL: 5120 is outside 0 to 5100", Traction.validateNasnotklCells(listOf(5120.0), axis, gateway))
+        assertEquals("NASNOTKL: enter a finite number", Traction.validateNasnotklCells(listOf(Double.NaN), axis, gateway))
+        val off = Traction.plan(stock, TractionEdits(asr = AsrMode.OFF), TractionRestore(), gateway)
+        assertNull(off.refusal)
+        gateway.writeBatchToFile(bin, stock.prepare(off.values, bin, gateway).getOrThrow())
+        assertContentEquals(ByteArray(4) { 0xFF.toByte() }, bin.readBytes().copyOfRange(0x19C14, 0x19C18))
+        val reread = Me7Settings.read(Me7SettingsFixture.state(xdf, bin), page)
+        assertEquals(List(4) { 5100.0 }, Traction.curveCells(reread.tables.getValue("NASNOTKL").second))
+        assertEquals(AsrMode.OFF, Traction.state(reread, gateway).asr)
+    }
 
-        // 1. Existing Off detected and restored using stock ancestor.
-        val binOff = Me7SettingsFixture.copy(offBytes)
-        val snapOff = Me7Settings.read(Me7SettingsFixture.state(Me7SettingsFixture.xdf2017, binOff), page)
-        assertEquals(AsrMode.OFF, Traction.state(snapOff, gw).asr)
-
-        val restore = TractionRestore(
-            kldmasrl = stockSnap.tables.getValue("KLDMASRL").second,
-            nasnotkl = stockSnap.tables.getValue("NASNOTKL").second,
-        )
-        val planOn = Traction.plan(snapOff, TractionEdits(asr = AsrMode.ON), restore, gw)
-        assertNull(planOn.refusal)
-        val batchOn = snapOff.prepare(planOn.values, binOff, gw).getOrThrow()
-        assertEquals(listOf("CWMSRCAN", "KLDMASRL", "NASNOTKL"), batchOn.map { it.first.tableName })
-        gw.writeBatchToFile(binOff, batchOn)
-        assertEquals(
-            Me7SettingsFixture.expect(offBytes, 0x11585 to "02", 0x1158E to "00 00 00 00 00", 0x19C14 to "1C 1A 18 17"),
-            Me7SettingsFixture.changes(offBytes, binOff.readBytes()),
-        )
-
-        // 2. Without ancestor, missing curves are named and partial restoration is refused.
-        val binManual = Me7SettingsFixture.copy(offBytes)
-        val snapManual = Me7Settings.read(Me7SettingsFixture.state(Me7SettingsFixture.xdf2017, binManual), page)
-        val noAncestor = Traction.plan(snapManual, TractionEdits(asr = AsrMode.ON), TractionRestore(), gw)
-        assertNotNull(noAncestor.refusal)
-        assertTrue("KLDMASRL" in noAncestor.missingRestores && "NASNOTKL" in noAncestor.missingRestores)
-        assertTrue(noAncestor.needsManualKldmasrl && noAncestor.needsManualNasnotkl)
-        assertTrue(noAncestor.values.isEmpty(), "Must not partially restore when a source is missing")
-
-        // 3. Manual NASNOTKL above 2550 before encoding (2560, 2600) is refused!
-        val manualKld = (0..4).associateWith { 0.0 }
-        for (badRpm in listOf(2560.0, 2600.0)) {
-            val badPlan = Traction.plan(
-                snapManual,
-                TractionEdits(asr = AsrMode.ON, kldmasrl = manualKld, nasnotkl = mapOf(0 to badRpm, 1 to 1000.0, 2 to 960.0, 3 to 920.0)),
-                TractionRestore(),
-                gw,
+    @Test
+    fun `external Off depends on the whole NASNOTKL curve and an MSR edit leaves it as imported`() {
+        val xdf = Me7SettingsFixture.xdf2017
+        val gateway = Me7SettingsFixture.gateway(xdf)
+        for ((code, runningMode) in listOf(0xAA to AsrMode.ON, 0xAC to AsrMode.IGNITION_ONLY)) {
+            val external = Me7SettingsFixture.STOCK.readBytes().apply {
+                this[0x11585] = code.toByte()
+                fill(0xFF.toByte(), 0x19C14, 0x19C18)
+            }
+            val bin = Me7SettingsFixture.copy(external)
+            val snapshot = Me7Settings.read(Me7SettingsFixture.state(xdf, bin), page)
+            assertEquals(AsrMode.OFF, Traction.state(snapshot, gateway).asr)
+            val msr = Traction.plan(snapshot, TractionEdits(msrOn = false), TractionRestore(), gateway)
+            assertNull(msr.refusal)
+            val batch = snapshot.prepare(msr.values, bin, gateway).getOrThrow()
+            assertEquals(listOf("CWMSRCAN"), batch.map { it.first.tableName })
+            gateway.writeBatchToFile(bin, batch)
+            assertEquals(
+                mapOf(0x11585 to if (code == 0xAA) "AB" else "AD"),
+                Me7SettingsFixture.changes(external, bin.readBytes()),
             )
-            assertNotNull(badPlan.refusal, "Expected refusal for NASNOTKL=$badRpm")
-            assertTrue("NASNOTKL" in badPlan.refusal!! && "2550" in badPlan.refusal!!, badPlan.refusal)
-            assertTrue(badPlan.values.isEmpty())
-        }
-        // Post-encoding check: a value <= 2550 that encodes above 2550 (e.g. 2540 on a decreasing axis 2560 - 40*X -> 2560) is also refused!
-        val decreasingAxis = snapManual.definition("NASNOTKL")!!.zAxis.copy(equation = "2560 - 40 * X")
-        val postEncodeErr = Traction.validateNasnotklCells(listOf(2540.0), decreasingAxis, gw)
-        assertNotNull(postEncodeErr, "Expected post-encoding refusal when stored value exceeds 2550 rpm")
-        assertTrue("encodes to 2560" in postEncodeErr && "2550" in postEncodeErr, postEncodeErr)
 
-        // 4. Manual NASNOTKL at 2520 rpm (0x3F = 63*40 = 2520 <= 2550) succeeds!
-        val okPlan = Traction.plan(
-            snapManual,
-            TractionEdits(asr = AsrMode.ON, kldmasrl = manualKld, nasnotkl = mapOf(0 to 2520.0, 1 to 1040.0, 2 to 960.0, 3 to 920.0)),
-            TractionRestore(),
-            gw,
-        )
-        assertNull(okPlan.refusal)
-        val okBatch = snapManual.prepare(okPlan.values, binManual, gw).getOrThrow()
-        gw.writeBatchToFile(binManual, okBatch)
-        assertEquals(
-            Me7SettingsFixture.expect(offBytes, 0x11585 to "02", 0x1158E to "00 00 00 00 00", 0x19C14 to "3F 1A 18 17"),
-            Me7SettingsFixture.changes(offBytes, binManual.readBytes()),
-        )
+            val mixed = external.copyOf().apply { this[0x19C16] = 0xFE.toByte() }
+            val mixedBin = Me7SettingsFixture.copy(mixed)
+            val mixedSnapshot = Me7Settings.read(Me7SettingsFixture.state(xdf, mixedBin), page)
+            assertEquals(runningMode, Traction.state(mixedSnapshot, gateway).asr)
+            val off = Traction.plan(mixedSnapshot, TractionEdits(asr = AsrMode.OFF), TractionRestore(), gateway)
+            assertNull(off.refusal)
+            gateway.writeBatchToFile(mixedBin, mixedSnapshot.prepare(off.values, mixedBin, gateway).getOrThrow())
+            val changed = Me7SettingsFixture.changes(mixed, mixedBin.readBytes())
+            assertEquals(
+                Me7SettingsFixture.expect(mixed, 0x11585 to if (code == 0xAA) "AE" else "AC",
+                    0x1158E to "FF FF FF FF FF", 0x19C16 to "FF"),
+                changed,
+            )
+        }
+    }
+
+    @Test
+    fun `Off refuses each missing map or unknown curve maximum by name without proposing a partial write`() {
+        val xdf = Me7SettingsFixture.xdf2017
+        val bin = Me7SettingsFixture.copy()
+        val off = TractionEdits(asr = AsrMode.OFF, leftFootBraking = true)
+        for (name in listOf("CWMSRCAN", "KLDMASRL", "NASNOTKL")) {
+            val partial = xdf.filterNot { it.tableName == name }
+            val gateway = Me7SettingsFixture.gateway(partial)
+            val snapshot = Me7Settings.read(Me7SettingsFixture.state(partial, bin), page)
+            assertTrue(AsrMode.OFF !in Traction.offeredAsr(AsrMode.ON, snapshot.tables.keys))
+            assertTrue(AsrMode.OFF in Traction.offeredAsr(AsrMode.OFF, snapshot.tables.keys))
+            val plan = Traction.plan(snapshot, off, TractionRestore(), gateway)
+            assertEquals("$name is not in this definition", plan.refusal)
+            assertTrue(plan.values.isEmpty())
+        }
+        val snapshot = Me7Settings.read(Me7SettingsFixture.state(xdf, bin), page)
+        val real = Me7SettingsFixture.gateway(xdf)
+        for (name in listOf("KLDMASRL", "NASNOTKL")) {
+            val unreadableAxis = snapshot.definition(name)!!.zAxis
+            val gateway = object : BinWriteGateway by real {
+                override fun encodableRange(axis: AxisDefinition) =
+                    if (axis == unreadableAxis) null else real.encodableRange(axis)
+            }
+            val plan = Traction.plan(snapshot, off, TractionRestore(), gateway)
+            assertEquals("$name: cannot determine maximum encodable value", plan.refusal)
+            assertTrue(plan.values.isEmpty())
+        }
+        assertContentEquals(Me7SettingsFixture.STOCK.readBytes(), bin.readBytes())
     }
 
     @Test

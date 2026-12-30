@@ -75,7 +75,7 @@ internal class TractionViewModel(
         vwpmbbr = vwpmbbr.takeIf { it != written.vwpmbbr },
     )
 
-    /** Off picked while a write turns ASR on is no longer offered once the file is read again. */
+    /** Retain a concurrent ASR choice only if it is still available after the write. */
     override fun TractionEdits.reread(before: SettingsSnapshot, after: SettingsSnapshot): TractionEdits {
         val offered = Traction.offeredAsr(Traction.state(after, gateway).asr, after.tables.keys)
         return copy(asr = asr?.takeIf { it in offered })
@@ -86,7 +86,7 @@ internal class TractionViewModel(
         unreadable = emptyList()
         val fileState = Traction.state(snapshot, gateway)
         var needKld = fileState.kldmasrlTopped && Traction.KLDMASRL in snapshot.tables
-        var needNas = fileState.nasnotklAboveBound && Traction.NASNOTKL in snapshot.tables
+        var needNas = fileState.nasnotklTopped && Traction.NASNOTKL in snapshot.tables
         var needNw = fileState.nwpmbbrTopped && Traction.NWPMBBR in snapshot.tables
         var needVw = fileState.vwpmbbrTopped && Traction.VWPMBBR in snapshot.tables
         if (!needKld && !needNas && !needNw && !needVw) return
@@ -137,8 +137,7 @@ internal class TractionViewModel(
             if (needKld && kldPair != null) {
                 val cand = read[kldPair.first]
                 if (cand != null &&
-                    Traction.curveMatchesShapeAndAxes(cand, kldPair.second) &&
-                    !Traction.isCurveTopped(cand, kldPair.first.zAxis, gateway)
+                    Traction.canRestoreCurve(cand, kldPair.second, kldPair.first.zAxis, gateway)
                 ) {
                     foundKld = cand
                     foundKldRev = at
@@ -148,8 +147,7 @@ internal class TractionViewModel(
             if (needNas && nasPair != null) {
                 val cand = read[nasPair.first]
                 if (cand != null &&
-                    Traction.curveMatchesShapeAndAxes(cand, nasPair.second) &&
-                    !Traction.isNasnotklAboveBound(cand)
+                    Traction.canRestoreCurve(cand, nasPair.second, nasPair.first.zAxis, gateway)
                 ) {
                     foundNas = cand
                     foundNasRev = at

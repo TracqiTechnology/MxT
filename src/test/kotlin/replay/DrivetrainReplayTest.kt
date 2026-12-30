@@ -11,6 +11,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
@@ -150,13 +151,10 @@ class DrivetrainReplayTest : ReplayTestBase() {
                 }
                 assertTrue(stepStatus("step-TRACTION") == null)
 
-                // Switch to Traction: ASR Off is omitted; Ignition only + MSR off + LFB on writes 4 maps.
+                // Switch to Traction: Ignition only + MSR off + LFB on writes 4 maps.
                 openStep(CalibrationStepId.TRACTION)
                 await("Traction card", "Traction control (ASR)")
-                assertTrue(
-                    onAllNodesWithTag("asr-OFF").fetchSemanticsNodes().isEmpty(),
-                    "ASR Off must not be offered on a stock file",
-                )
+                onNodeWithTag("asr-OFF").assertIsDisplayed()
                 click("asr-IGNITION_ONLY")
                 click("msr-switch")
                 click("lfb-switch")
@@ -338,6 +336,73 @@ class DrivetrainReplayTest : ReplayTestBase() {
     }
 
     @Test
+    fun `Traction Off names the gearbox effect and three maps, writes one entry, and reverses to On`() {
+        LogsCar.install(EcuPlatform.ME7, bin, xdf2017).use { car ->
+            val stock = bin.readBytes()
+            val draftCar = DraftCar(car.id, car.fixture.store.carDir(car.id))
+            runReplayUiTest(size = Size(1100f, 1080f), testTimeout = 5.minutes, paint = true) {
+                showCarApp(FakeFileChooser(), NavigationState())
+                openStep(CalibrationStepId.TRACTION)
+                await("Traction card", "Traction control (ASR)")
+                onNodeWithTag("asr-ON").assertIsSelected()
+
+                val band = hasAnyAncestor(hasTestTag("traction-page-write-band"))
+                val warning = hasText("Automatic gearbox loses shift torque reduction") and band
+                val offWrite = button("Write 3 maps to Rev. 1") and band
+                click("asr-OFF")
+                waitUntil("three-map Off write available", timeoutMillis = REPARSE_TIMEOUT_MS) {
+                    onAllNodes(offWrite and isEnabled()).fetchSemanticsNodes().size == 1
+                }
+                onNode(warning, useUnmergedTree = true).assertIsDisplayed()
+                onNode(hasText("CWMSRCAN · KLDMASRL · NASNOTKL") and band, useUnmergedTree = true).assertIsDisplayed()
+                save("traction-off-write-1100-dark")
+
+                click("asr-ON")
+                onNode(warning, useUnmergedTree = true).assertDoesNotExist()
+                onNode(offWrite).assertDoesNotExist()
+                assertNull(car.fixture.drafts.draftOf(draftCar))
+
+                click("asr-OFF")
+                waitUntil("Off write available again", timeoutMillis = REPARSE_TIMEOUT_MS) {
+                    onAllNodes(offWrite and isEnabled()).fetchSemanticsNodes().size == 1
+                }
+                onNode(offWrite).performClick()
+                await("Traction Off written", "Written successfully")
+                onNodeWithTag("asr-off-warning").assertIsDisplayed()
+                onNodeWithTag("asr-OFF").assertIsSelected()
+                onNode(warning, useUnmergedTree = true).assertDoesNotExist()
+                onNode(offWrite).assertDoesNotExist()
+                val draft = requireNotNull(car.fixture.drafts.draftOf(draftCar))
+                assertEquals(listOf("Traction: CWMSRCAN, KLDMASRL, NASNOTKL"), car.fixture.drafts.changedMaps(
+                    draftCar, car.fixture.calibration.state.value.allTableDefinitions,
+                ))
+                val expected = stock.copyOf().apply {
+                    this[0x11585] = 0x06.toByte()
+                    fill(0xFF.toByte(), 0x1158E, 0x11593)
+                    fill(0xFF.toByte(), 0x19C14, 0x19C18)
+                }
+                val applied = draft.binFile.readBytes()
+                assertEquals(
+                    listOf(0x11585) + (0x1158E..0x11592) + (0x19C14..0x19C17),
+                    SweepOracles.nonChecksumChangedOffsets(stock, applied),
+                )
+                assertTrue(SweepOracles.nonChecksumChangedOffsets(expected, applied).isEmpty())
+
+                click("asr-ON")
+                waitUntil("the On reversal will restore three maps", timeoutMillis = REPARSE_TIMEOUT_MS) {
+                    onAllNodes(offWrite and isEnabled()).fetchSemanticsNodes().size == 1
+                }
+                onNode(warning, useUnmergedTree = true).assertDoesNotExist()
+                onNode(offWrite).performClick()
+                await("Traction On written", "Written successfully")
+                onNodeWithTag("asr-off-warning").assertDoesNotExist()
+                onNodeWithTag("asr-ON").assertIsSelected()
+                assertContentEquals(stock, draft.binFile.readBytes())
+            }
+        }
+    }
+
+    @Test
     fun `Traction without KLDMASRL in the definition offers no Ignition only and still writes MSR off`() {
         val title = "<title>KLDMASRL</title>"
         val text = xdf2017.readText(Charsets.ISO_8859_1)
@@ -358,6 +423,7 @@ class DrivetrainReplayTest : ReplayTestBase() {
                     onAllNodesWithTag("asr-IGNITION_ONLY").fetchSemanticsNodes().isEmpty(),
                     "Ignition only needs KLDMASRL",
                 )
+                onNodeWithTag("asr-OFF").assertDoesNotExist()
                 click("msr-switch")
                 val write = button("Write CWMSRCAN to Rev. 1")
                 waitUntil("MSR write button", timeoutMillis = REPARSE_TIMEOUT_MS) {
@@ -370,6 +436,36 @@ class DrivetrainReplayTest : ReplayTestBase() {
                 // Bit 0 on the stock 0x02; nothing else moves.
                 assertEquals(listOf(0x11585), SweepOracles.nonChecksumChangedOffsets(original, written))
                 assertEquals(0x03, written[0x11585].toInt() and 0xFF)
+            }
+        }
+    }
+
+    @Test
+    fun `Traction with NASNOTKL missing still offers Ignition only and drops Off`() {
+        val title = "<title>NASNOTKL</title>"
+        val text = xdf2017.readText(Charsets.ISO_8859_1)
+        assertEquals(2, text.split(title).size, "NASNOTKL must be in the definition exactly once")
+        val withoutCurve = File.createTempFile("no-nasnotkl-", ".xdf").apply {
+            deleteOnExit()
+            writeText(text.replace(title, "<title>UNUSED</title>"), Charsets.ISO_8859_1)
+        }
+        // Compare the complete definition first so absence cannot pass vacuously on a build with no Off option.
+        LogsCar.install(EcuPlatform.ME7, bin, xdf2017).use {
+            runReplayUiTest(size = Size(1100f, 1080f), testTimeout = 5.minutes) {
+                showCarApp(FakeFileChooser(), NavigationState())
+                openStep(CalibrationStepId.TRACTION)
+                await("Traction card", "Traction control (ASR)")
+                onNodeWithTag("asr-OFF").assertIsDisplayed()
+            }
+        }
+        LogsCar.install(EcuPlatform.ME7, bin, withoutCurve).use {
+            runReplayUiTest(size = Size(1100f, 1080f), testTimeout = 5.minutes) {
+                showCarApp(FakeFileChooser(), NavigationState())
+                openStep(CalibrationStepId.TRACTION)
+                await("the missing map is named", "NASNOTKL")
+                onNodeWithTag("asr-ON").assertIsSelected()
+                onNodeWithTag("asr-IGNITION_ONLY").assertIsDisplayed()
+                onNodeWithTag("asr-OFF").assertDoesNotExist()
             }
         }
     }
@@ -437,6 +533,12 @@ class DrivetrainReplayTest : ReplayTestBase() {
                     click("asr-IGNITION_ONLY")
                     assertInside(width, "asr-IGNITION_ONLY", "msr-switch", "lfb-switch", "traction-page-write-band")
                     save("traction-$width-$theme")
+                    click("asr-OFF")
+                    val warning = hasText("Automatic gearbox loses shift torque reduction") and
+                        hasAnyAncestor(hasTestTag("traction-page-write-band"))
+                    onNode(warning, useUnmergedTree = true).assertIsDisplayed()
+                    assertInside(width, "asr-OFF", "traction-page-write-band")
+                    save("traction-off-pending-$width-$theme")
                 }
             }
         }
