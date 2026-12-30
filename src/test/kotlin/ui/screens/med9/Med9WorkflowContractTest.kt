@@ -26,7 +26,7 @@ class Med9WorkflowContractTest : Med9ScreenTestBase() {
                 CalibrationGroup(CalibrationGroupId.FUELING, listOf(CalibrationStepId.INJECTORS)),
                 CalibrationGroup(CalibrationGroupId.AIR_MODEL, listOf(CalibrationStepId.VE_MODEL, CalibrationStepId.ALPHA_N)),
                 CalibrationGroup(CalibrationGroupId.TORQUE_TIMING, listOf(CalibrationStepId.TORQUE_TIMING)),
-                CalibrationGroup(CalibrationGroupId.BOOST, listOf(CalibrationStepId.SIGNAL_CHAIN, CalibrationStepId.BOOST_REQUEST, CalibrationStepId.THROTTLE_HANDOFF, CalibrationStepId.BOOST_CONTROL)),
+                CalibrationGroup(CalibrationGroupId.BOOST, listOf(CalibrationStepId.BOOST_REQUEST, CalibrationStepId.THROTTLE_HANDOFF, CalibrationStepId.BOOST_CONTROL)),
             ),
             groups,
         )

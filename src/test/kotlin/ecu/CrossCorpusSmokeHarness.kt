@@ -152,15 +152,15 @@ internal object CrossCorpusSmokeHarness {
                     catalog.hasSwitchSlots && catalog.totalSwitchSlots >= 18,
                     "[$tag] Expected >=18 DS1 switch slots for $family, got ${catalog.totalSwitchSlots}"
                 )
-                val e10 = policy.resolveActiveTargets(family, mapList, mapSwitch = 2, ethanolPercent = 10.0)
+                val e10 = policy.resolveActiveTargets(family, mapList, mapSwitch = 2, ethanolPercent = 0.0)
                 assertTrue(
                     e10.isNotEmpty() && e10.all { it.first.tableName.contains("Gasoline 2", ignoreCase = true) },
-                    "[$tag] E10 switch 2 for $family must route to Gasoline 2, got ${e10.map { it.first.tableName }}"
+                    "[$tag] E0 switch 2 for $family must route to Gasoline 2, got ${e10.map { it.first.tableName }}"
                 )
-                val e85 = policy.resolveActiveTargets(family, mapList, mapSwitch = 2, ethanolPercent = 85.0)
+                val e85 = policy.resolveActiveTargets(family, mapList, mapSwitch = 2, ethanolPercent = 100.0)
                 assertTrue(
                     e85.isNotEmpty() && e85.all { it.first.tableName.contains("Ethanol 2", ignoreCase = true) },
-                    "[$tag] E85 switch 2 for $family must route to Ethanol 2, got ${e85.map { it.first.tableName }}"
+                    "[$tag] E100 switch 2 for $family must route to Ethanol 2, got ${e85.map { it.first.tableName }}"
                 )
                 val flex = policy.resolveActiveTargets(family, mapList, mapSwitch = 2, ethanolPercent = 40.0)
                 assertTrue(

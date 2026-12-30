@@ -142,7 +142,6 @@ class ToolLogsScopeAndDialogTest {
             assertEquals(LogScope.ON_THE_CAR, LogTool.VE_MODEL.scope(family))
             assertEquals(LogScope.AGREEING_REVISIONS, LogTool.KFVPDKSD.scope(family))
             assertEquals(LogScope.AGREEING_REVISIONS, LogTool.INTAKE_TEMP.scope(family))
-            assertEquals(LogScope.THIS_REVISION, LogTool.OPTIMIZER.scope(family))
             assertEquals(LogScope.SINCE_FUEL_CHANGE, LogTool.FUEL_TRIM.scope(family))
             assertEquals(LogScope.SINCE_FUEL_CHANGE, LogTool.DUAL_INJECTION.scope(family))
             assertEquals(LogScope.EVERY_REVISION, LogTool.OPEN_LOOP_AFR.scope(family))
@@ -1453,8 +1452,6 @@ class ToolLogsScopeAndDialogTest {
 
         assertEquals(mapOf("R2/neither.csv" to listOf("msdk_w")), veModel.missingChannelsByLogId)
         assertEquals(listOf("1 without msdk_w"), veModel.leftOutBadges)
-        // The Optimizer has one reader only.
-        assertTrue("pssol_w" in resolveToolLogs(car, LogTool.OPTIMIZER, lib).missingChannelsByLogId.getValue("R2/alpha_n.csv"))
     }
 
     @Test

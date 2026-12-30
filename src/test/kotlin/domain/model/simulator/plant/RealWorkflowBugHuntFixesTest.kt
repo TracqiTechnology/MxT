@@ -2349,6 +2349,13 @@ class RealWorkflowBugHuntFixesTest {
         val optBad = runOpt(bin5120, badCsv, "opt-bad-csv")
         assertFalse(optBad["ok"]!!.jsonPrimitive.boolean, "Unusable optimizer CSV must surface parseOptimizerLogs fatalError")
 
+        // A real ME7 log without requested pressure: the refusal names the column it lacks.
+        val noPssolLog = File("example/me7/logs/me7/log_typical_20190105_094614.csv")
+        val optNoPssol = runOpt(stockBin, noPssolLog, "opt-no-pssol")
+        assertFalse(optNoPssol["ok"]!!.jsonPrimitive.boolean, "A log without pssol_w is not usable")
+        val refusal = optNoPssol["error"]!!.jsonPrimitive.content
+        assertTrue("No usable log data" in refusal && "pssol_w" in refusal, refusal)
+
         // Real ME7 log: stock and 5120 BIN must agree on non-PSSOL dominant_error
         val optLog = File("example/me7/logs/me7/log_typical_20180722_131032.csv")
         assertTrue(optLog.exists(), "Required public ME7 log not found: ${optLog.path}")
@@ -4289,18 +4296,18 @@ class RealWorkflowBugHuntFixesTest {
                 assertEquals(0.0388, revSlotKrk["krkte_gdi"]!!.jsonPrimitive.double, 1e-4, "reverse_pfi_split must forward activeCar selectedMaps[KRKTE_GDI]")
             }
 
-            // Exact DS1 switched boundary pins for Ds1MapWriteTargetPolicy.resolveActiveTargets:
-            // ethanol_pct=60.0 -> ONLY Ethanol 0 (size 1); ethanol_pct=20.0 -> ONLY Gasoline 0 (size 1)!
-            val revDs1E60 = eng.callTool("mxt_calibrate_med17", buildJsonObject {
+            // The two ends of the blend for Ds1MapWriteTargetPolicy.resolveActiveTargets:
+            // ethanol_pct=100.0 -> ONLY Ethanol 0 (size 1); ethanol_pct=0.0 -> ONLY Gasoline 0 (size 1)!
+            val revDs1E100 = eng.callTool("mxt_calibrate_med17", buildJsonObject {
                 put("calculator", "dual_injection"); put("sub_action", "reverse_pfi_split")
-                put("map_switch", 0); put("ethanol_pct", 60.0)
+                put("map_switch", 0); put("ethanol_pct", 100.0)
             })
-            assertEquals(listOf("PFI share normal op HOM warm Ethanol 0"), revDs1E60["pfi_warm_targets"]!!.jsonArray.map { it.jsonPrimitive.content })
-            val revDs1E20 = eng.callTool("mxt_calibrate_med17", buildJsonObject {
+            assertEquals(listOf("PFI share normal op HOM warm Ethanol 0"), revDs1E100["pfi_warm_targets"]!!.jsonArray.map { it.jsonPrimitive.content })
+            val revDs1E0 = eng.callTool("mxt_calibrate_med17", buildJsonObject {
                 put("calculator", "dual_injection"); put("sub_action", "reverse_pfi_split")
-                put("map_switch", 0); put("ethanol_pct", 20.0)
+                put("map_switch", 0); put("ethanol_pct", 0.0)
             })
-            assertEquals(listOf("PFI share normal op HOM warm Gasoline 0"), revDs1E20["pfi_warm_targets"]!!.jsonArray.map { it.jsonPrimitive.content })
+            assertEquals(listOf("PFI share normal op HOM warm Gasoline 0"), revDs1E0["pfi_warm_targets"]!!.jsonArray.map { it.jsonPrimitive.content })
 
             // Partial explicit KRKATE override during mid-blend (ethanol_pct=40.0): providing ONLY krkte_pfi must still
             // interpolate krkte_gdi (not fall back to pure Gasoline), and providing ONLY krkte_gdi must still interpolate krkte_pfi!
@@ -4475,7 +4482,7 @@ class RealWorkflowBugHuntFixesTest {
                 assertEquals("KRKATE Gasoline 1", natEng.callTool("mxt_inspect_map", buildJsonObject { put("map_name", "KRKATE") })["name"]!!.jsonPrimitive.content)
 
                 // Round-13 Bug-Hunter Non-Blocking #6: asymmetric DS1 slot indices (Gasoline 1 + Ethanol 0) with out-of-range
-                // map_switch=99 must resolve per-bank fallback ("Ethanol 0" for E85, "Gasoline 1" + "Ethanol 0" for E40),
+                // map_switch=99 must resolve per-bank fallback ("Ethanol 0" for E100, "Gasoline 1" + "Ethanol 0" for E40),
                 // NOT look up non-existent "Ethanol 1"!
                 val asymPfiGas1Def = TableDefinition("PFI share normal op HOM warm Gasoline 1", "PFI Gas 1", null, null, AxisDefinition("z", 0x02, 0x80, 4, 16, 2, 2, "-", "0.000030517578125 * X", "X", emptyList()))
                 val asymPfiEth0Def = TableDefinition("PFI share normal op HOM warm Ethanol 0", "PFI Eth 0", null, null, AxisDefinition("z", 0x02, 0x84, 4, 16, 2, 2, "-", "0.000030517578125 * X", "X", emptyList()))
@@ -4491,13 +4498,13 @@ class RealWorkflowBugHuntFixesTest {
                     asymKrGdiGas1 to Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(0.030))),
                     asymKrGdiEth0 to Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(0.050))),
                 )
-                val asymE85 = natEng.callTool("mxt_calibrate_med17", buildJsonObject {
+                val asymE100 = natEng.callTool("mxt_calibrate_med17", buildJsonObject {
                     put("calculator", "dual_injection"); put("sub_action", "reverse_pfi_split")
-                    put("map_switch", 99); put("ethanol_pct", 85.0)
+                    put("map_switch", 99); put("ethanol_pct", 100.0)
                 })
-                assertTrue(asymE85["ok"]!!.jsonPrimitive.boolean, "Asymmetric E85 reverse_pfi_split failed: $asymE85")
-                assertEquals(0.040, asymE85["krkte_pfi"]!!.jsonPrimitive.double, 1e-5, "Asymmetric E85 map_switch=99 must resolve Ethanol 0 KRKATEPFI (0.040)")
-                assertEquals(0.050, asymE85["krkte_gdi"]!!.jsonPrimitive.double, 1e-5, "Asymmetric E85 map_switch=99 must resolve Ethanol 0 KRKATE (0.050)")
+                assertTrue(asymE100["ok"]!!.jsonPrimitive.boolean, "Asymmetric E100 reverse_pfi_split failed: $asymE100")
+                assertEquals(0.040, asymE100["krkte_pfi"]!!.jsonPrimitive.double, 1e-5, "Asymmetric E100 map_switch=99 must resolve Ethanol 0 KRKATEPFI (0.040)")
+                assertEquals(0.050, asymE100["krkte_gdi"]!!.jsonPrimitive.double, 1e-5, "Asymmetric E100 map_switch=99 must resolve Ethanol 0 KRKATE (0.050)")
                 val asymE40 = natEng.callTool("mxt_calibrate_med17", buildJsonObject {
                     put("calculator", "dual_injection"); put("sub_action", "reverse_pfi_split")
                     put("map_switch", 99); put("ethanol_pct", 40.0)
@@ -4632,23 +4639,23 @@ class RealWorkflowBugHuntFixesTest {
             assertEquals(0.0627, revNativeEth["krkte_pfi"]!!.jsonPrimitive.double, 1e-4)
             assertEquals(0.0490, revNativeEth["krkte_gdi"]!!.jsonPrimitive.double, 1e-4)
 
-            // Exact Ds1MapWriteTargetPolicy threshold boundaries: 60.0 -> Ethanol, 59.0 -> mid-blend, 20.0 -> Gasoline, 21.0 -> mid-blend
-            val revNativeE60 = eng.callTool("mxt_calibrate_med17", buildJsonObject {
-                put("calculator", "dual_injection"); put("sub_action", "reverse_pfi_split"); put("map_switch", 0); put("ethanol_pct", 60.0)
+            // 100 % is the ethanol constant and 0 % the gasoline one; every content between blends the two.
+            val revNativeE100 = eng.callTool("mxt_calibrate_med17", buildJsonObject {
+                put("calculator", "dual_injection"); put("sub_action", "reverse_pfi_split"); put("map_switch", 0); put("ethanol_pct", 100.0)
             })
-            assertEquals(0.0627, revNativeE60["krkte_pfi"]!!.jsonPrimitive.double, 1e-4, "Native PFI ethanol_pct=60.0 must select full Ethanol 0 KRKATE")
-            assertEquals(0.0490, revNativeE60["krkte_gdi"]!!.jsonPrimitive.double, 1e-4)
+            assertEquals(0.0627, revNativeE100["krkte_pfi"]!!.jsonPrimitive.double, 1e-4, "Native PFI ethanol_pct=100.0 must select full Ethanol 0 KRKATE")
+            assertEquals(0.0490, revNativeE100["krkte_gdi"]!!.jsonPrimitive.double, 1e-4)
 
             val revNativeE59 = eng.callTool("mxt_calibrate_med17", buildJsonObject {
                 put("calculator", "dual_injection"); put("sub_action", "reverse_pfi_split"); put("map_switch", 0); put("ethanol_pct", 59.0)
             })
             assertEquals(0.0410 + (0.0627 - 0.0410) * 0.59, revNativeE59["krkte_pfi"]!!.jsonPrimitive.double, 1e-4, "ethanol_pct=59.0 must blend")
 
-            val revNativeE20 = eng.callTool("mxt_calibrate_med17", buildJsonObject {
-                put("calculator", "dual_injection"); put("sub_action", "reverse_pfi_split"); put("map_switch", 0); put("ethanol_pct", 20.0)
+            val revNativeE0 = eng.callTool("mxt_calibrate_med17", buildJsonObject {
+                put("calculator", "dual_injection"); put("sub_action", "reverse_pfi_split"); put("map_switch", 0); put("ethanol_pct", 0.0)
             })
-            assertEquals(0.0410, revNativeE20["krkte_pfi"]!!.jsonPrimitive.double, 1e-4, "Native PFI ethanol_pct=20.0 must select full Gasoline 0 KRKATE")
-            assertEquals(0.0320, revNativeE20["krkte_gdi"]!!.jsonPrimitive.double, 1e-4)
+            assertEquals(0.0410, revNativeE0["krkte_pfi"]!!.jsonPrimitive.double, 1e-4, "Native PFI ethanol_pct=0.0 must select full Gasoline 0 KRKATE")
+            assertEquals(0.0320, revNativeE0["krkte_gdi"]!!.jsonPrimitive.double, 1e-4)
 
             val revNativeE21 = eng.callTool("mxt_calibrate_med17", buildJsonObject {
                 put("calculator", "dual_injection"); put("sub_action", "reverse_pfi_split"); put("map_switch", 0); put("ethanol_pct", 21.0)

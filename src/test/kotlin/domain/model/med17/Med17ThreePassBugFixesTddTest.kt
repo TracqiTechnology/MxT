@@ -810,6 +810,15 @@ class Med17ThreePassBugFixesTddTest {
             val maxCorr = modBins.maxOf { it.jsonObject["correction_pct"]!!.jsonPrimitive.double }
             assertTrue(maxCorr > 8.0, "Expected > +8% correction for switch 0, got $maxCorr")
 
+            // Fuel trim takes each row by its share of the table's fuel, so the ethanol tables need ethanol rows.
+            val e100TrimLog = File(tmp, "e100_sw0_trim.csv").apply {
+                writeText(multiSwitchLog.readLines().joinToString("\n", postfix = "\n") { it.replace(",5.0,0", ",100.0,0") })
+            }
+            assertTrue(engine.callTool("mxt_logs", buildJsonObject {
+                put("action", "load")
+                put("path", e100TrimLog.absolutePath)
+            })["ok"]!!.jsonPrimitive.boolean)
+
             val sw0EthTrim = engine.callTool("mxt_calibrate_med17", buildJsonObject {
                 put("calculator", "fuel_trim")
                 put("map_switch", 0)
@@ -823,6 +832,10 @@ class Med17ThreePassBugFixesTddTest {
                 sw0EthTrim["write_result"]!!.jsonObject["ok"]!!.jsonPrimitive.boolean,
                 "Erased-flash 0xFFFF HO3 Ethanol 0 must be skipped so calibrated HO1/HO2 Ethanol 0 write cleanly: $sw0EthTrim"
             )
+            assertTrue(engine.callTool("mxt_logs", buildJsonObject {
+                put("action", "load")
+                put("path", multiSwitchLog.absolutePath)
+            })["ok"]!!.jsonPrimitive.boolean)
 
             // Multi-switch auto_tune_from_log on map_switch=0 MUST isolate Switch 0's 4.2 ms WOT DI rows (0 over-target cells)
             // instead of contaminating Gasoline 0 with Switch 1's 8.0 ms E80 DI pulsewidths!

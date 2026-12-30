@@ -12,7 +12,6 @@ import support.PrivateTestData
 import support.RequiresPrivateTestData
 import support.runReplayUiTest
 import ui.screens.ldrpid.LdrpidViewModel
-import ui.screens.signalchain.StepWrite
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -221,7 +220,6 @@ class Med17FixedDutyReplayTest : ReplayTestBase() {
                     vm.uiState.value.fixedDuty?.warning == "Rev. 3 still has a run's overboost cut." &&
                         !vm.uiState.value.showProgress
                 }
-                runOnIdle { assertIs<StepWrite.Refused>(vm.stepWrite()) }
                 finishAndVerify(final)
 
                 fixture.drafts.discard(car)
@@ -234,7 +232,6 @@ class Med17FixedDutyReplayTest : ReplayTestBase() {
                     vm.uiState.value.fixedDuty?.warning == "Rev. 3 still has the 10 % run's overboost cut." &&
                         !vm.uiState.value.showProgress
                 }
-                runOnIdle { assertIs<StepWrite.Refused>(vm.stepWrite()) }
                 finishAndVerify(final)
 
                 fixture.drafts.discard(car)

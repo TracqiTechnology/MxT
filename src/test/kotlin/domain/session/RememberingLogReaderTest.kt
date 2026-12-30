@@ -71,9 +71,9 @@ class RememberingLogReaderTest {
         val logs = listOf(log("pull 1.csv"), log("pull 2.csv"))
         val first = boost(logs)
         assertSame(first, boost(logs.toList()))
-        reader.parseOptimizerLogs(med17, logs, "Signal Chain", 80.0)
+        reader.parseOptimizerLogs(med17, logs, "Boost Control", 80.0)
         assertSame(first, boost(logs))
-        reader.parseOptimizerLogs(med17, logs, "Signal Chain", 80.0)
+        reader.parseOptimizerLogs(med17, logs, "Boost Control", 80.0)
         assertEquals(listOf("ldrpid [pull 1.csv, pull 2.csv] 10.0 false", "optimizer"), parses)
     }
 

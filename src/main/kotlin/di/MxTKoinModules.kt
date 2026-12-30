@@ -88,7 +88,6 @@ import ui.screens.fueling.MlhfmWrites
 import ui.screens.plotter.LogPlotterViewModel
 import ui.screens.plsol.PlsolSessionState
 import ui.screens.plsol.PlsolViewModel
-import ui.screens.signalchain.SignalChainViewModel
 import ui.screens.simulator.SimulatorViewModel
 import ui.screens.torquetiming.TorqueTimingViewModel
 import ui.screens.torquetiming.pedal.PedalViewModel
@@ -185,7 +184,7 @@ private fun ScopeDSL.registerCarViewModels() {
     }
     // What VE Model has written stays with the open car: leaving the page must not offer it again.
     scoped { (_: CarContext) -> VeModelWrites() }
-    // Scoped like Torque & Timing: Signal Chain writes what these two pages hold, typed cells included.
+    // Scoped like Torque & Timing: typed cells stay with the open car.
     scoped { (carContext: CarContext) ->
         VeModelViewModel(session = get { parametersOf(carContext) }, writes = get { parametersOf(carContext) })
     } onClose { it?.close() }
@@ -209,14 +208,6 @@ private fun ScopeDSL.registerCarViewModels() {
     }
     factory { (carContext: CarContext) ->
         SimulatorViewModel(session = get { parametersOf(carContext) }, cars = get<AppProjectRepository>().cars)
-    }
-    factory { (carContext: CarContext) ->
-        SignalChainViewModel(
-            session = get { parametersOf(carContext) },
-            torque = get { parametersOf(carContext) },
-            veModel = get { parametersOf(carContext) },
-            boost = get { parametersOf(carContext) },
-        )
     }
     factory { (carContext: CarContext) ->
         LogPlotterViewModel(

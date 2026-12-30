@@ -123,6 +123,8 @@ fun TorqueTimingScreen(
         state.activePill,
         state.kfzwState.useMultiSwitchMode,
         state.kfzwState.activeSwitchIndex,
+        // The maps the knock is read against, which on a stock file are found once its tables are read.
+        state.kfzwState.knockMaps,
         // Knock is binned on the breakpoints that would be written.
         state.kfzwState.outputKfzw?.let { it.xAxis.toList() to it.yAxis.toList() },
         state.kfzwState.switchOutputs.values.map { it.second.xAxis.toList() to it.second.yAxis.toList() },
@@ -325,7 +327,6 @@ fun TorqueTimingScreen(
                 TorqueTimingPill.KNOCK -> TorqueTimingKnockView(
                     state = state,
                     toolLogs = knockLogs,
-                    onOpenSetup = onOpenSetup,
                 )
                 TorqueTimingPill.TORQUE_MONITOR -> TorqueTimingMonitorView(
                     state = state,
@@ -351,8 +352,6 @@ private fun pillFromViewLabel(view: String?, state: TorqueTimingUiState): Torque
     return all.firstOrNull { state.pillLabel(it).equals(trimmed, ignoreCase = true) }
 }
 
-/** Says that the calculated KFMIOP is Signal Chain's, and which rows it could not raise. */
-@OptIn(ExperimentalLayoutApi::class)
 /** Names the monitoring maps that do not fit the file: KFMI_UM left behind cuts fuel at part throttle. */
 @Composable
 private fun MonitorMismatchNotice(page: String, off: List<MonitorTable>, onShow: () -> Unit) {

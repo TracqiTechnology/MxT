@@ -61,7 +61,7 @@ The `.ecu` doubles the pressure factors, because the 5120-hack stores half the p
 
 MxT has two major workflows — **Calibration** and **Optimization** — and who needs each is different.
 
-**Signal Chain: yes, you probably need it.** It analyzes WOT logs and corrects your boost control (KFLDRL/KFLDIMX) and volumetric efficiency model (KFPBRK) so that actual pressure tracks requested pressure and actual load tracks requested load. This is useful at **any power level** — even a completely stock K03 car benefits from having an accurate VE model and properly linearized wastegate duty cycle. If your car runs ME7 and you datalog, Signal Chain can improve your tune.
+**Log-driven corrections: yes, you probably need them.** [Boost Control](#ldrpid-feed-forward-pid) (KFLDRL/KFLDIMX) and [VE Model](#ve-model) (KFPBRK) read WOT logs so that actual pressure tracks requested pressure and actual load tracks requested load. This is useful at **any power level** — even a completely stock K03 car benefits from having an accurate VE model and properly linearized wastegate duty cycle. If your car runs ME7 and you datalog, they can improve your tune.
 
 **Calibration: Only if you've changed hardware.** The Calibration tools are for engines where the base maps no longer match reality — typically because you've upgraded turbos, injectors, MAF housings, or increased the MAP sensor limit. For most applications, the stock M-box calibration is sufficient to support K03 and basic K04 configurations without recalibration.
 
@@ -76,7 +76,7 @@ The stock MAP limit is the brick wall. A stock M-box has *just* enough overhead 
 Read [MAP Sensor](https://s4wiki.com/wiki/Manifold_air_pressure)
 Read [5120 Hack](http://nefariousmotorsports.com/forum/index.php?topic=3027.0)
 
-Unless you're planning on making more than 2.5 bar absolute (~22.45 psi relative) of pressure, you don't need the Calibration workflow. You may still benefit from [Signal Chain](#optimizer).
+Unless you're planning on making more than 2.5 bar absolute (~22.45 psi relative) of pressure, you don't need the Calibration workflow. You may still benefit from the [log-driven corrections](#corrections-from-wot-logs).
 
 ##### Turbo Airflow
 
@@ -84,7 +84,7 @@ Unless you're planning on making more than 2.5 bar absolute (~22.45 psi relative
 
 Note: Remember to multiply by the number of turbos. The 2.7T has two turbos. (Yes, people forget this. No, we won't stop reminding you.)
 
-Unless you are maxing your K04's or running a larger turbo frame, you don't need the Calibration workflow. The [Signal Chain](#optimizer) can still improve your tune at any power level.
+Unless you are maxing your K04's or running a larger turbo frame, you don't need the Calibration workflow. The [log-driven corrections](#corrections-from-wot-logs) can still improve your tune at any power level.
 
 ##### MAF Airflow
 
@@ -92,7 +92,7 @@ Unless you are maxing your K04's or running a larger turbo frame, you don't need
 
 Read [MAF Sensor](https://s4wiki.com/wiki/Mass_air_flow)
 
-Unless you are maxing the stock MAF or running a larger housing, you don't need MAF recalibration. The [Signal Chain](#optimizer) can still improve your tune at any power level.
+Unless you are maxing the stock MAF or running a larger housing, you don't need MAF recalibration. The [log-driven corrections](#corrections-from-wot-logs) can still improve your tune at any power level.
 
 ##### Fuel for Airflow (10:1 AFR)
 
@@ -141,7 +141,7 @@ By the groups and steps of the car's rail.
 
 **Boost**
 
-12. [Signal Chain](#optimizer)
+12. [Corrections from WOT logs](#corrections-from-wot-logs)
 13. Boost Request: [PLSOL - Pressure to Load Conversion](#plsol---pressure-to-load-conversion)
 14. Throttle Handoff: [KFVPDKSD (Throttle Transition)](#kfvpdksd-throttle-transition)
 15. Boost Control: [LDRPID (Feed-Forward PID)](#ldrpid-feed-forward-pid)
@@ -462,7 +462,7 @@ Raw boost/protection and WOT fueling table editors live under **Tools → Limit 
 
 ### VE Model
 
-**Air Model → VE Model** (ME7 and MED9) fits the BGSRM VE maps to the pressures in your logs. Log Signal Chain's signals, or `nmot`, `pvdks_w`, `pus_w`, `rl_w`, `mshfm_w` and `msdk_w`, ideally with `wdkba` and `tans`, over full-throttle pulls.
+**Air Model → VE Model** (ME7 and MED9) fits the BGSRM VE maps to the pressures in your logs. Log `nmot`, `wdkba`, `ldtvm`, `pus_w`, `pvdks_w`, `pssol_w`, `rlsol_w` and `rl_w`, or `nmot`, `pvdks_w`, `pus_w`, `rl_w`, `mshfm_w` and `msdk_w`, ideally with `wdkba` and `tans`, over full-throttle pulls.
 
 - **Measured** counts the samples by RPM and manifold pressure. Pick an RPM to see its measured load against the line of the maps in the file and the fitted one
 - **KFURL**, **KFPRG** and **KFPBRK** show the file's map beside the calculated one, which can be edited or pasted over
@@ -470,7 +470,7 @@ Raw boost/protection and WOT fueling table editors live under **Tools → Limit 
 - KFPRG is not offered when the fit ends at the 0–400 hPa limit of its search, over all rows or over some engine speeds with fewer than two others that fit: that is no fit, usually a sign the logs do not cover enough of the pressure range or that KFURL is far from the engine
 - KFPRG keeps the file's offsets between cam rows. Where that would put a cell below 0 hPa, KFPRG is not offered. Nothing is clamped: a cell the table cannot hold is refused at the write
 - KFURL is always the open file's. Without one there is no fit and no line on the chart
-- VE Model keeps its own choice of logs, apart from Signal Chain's
+- VE Model keeps its own choice of logs, apart from the other pages'
 - A selection can mix setpoint logs and Alpha-N-only logs. MxT reads and normalizes each file independently
 - KFPRG is fitted to what is left after KFURL's shape over engine speed, and KFPBRK to what is left after the KFURL and KFPRG the write holds, so one write does not correct the same error twice. When boost tracks `pssol_w` within 30 mbar, only the matching samples correct KFPBRK and each map row within 2% of the file stays as it is. With no matching samples or no `pssol_w`, every sample is used and the whole map stays as it is if all corrections are within 2%
 - Maps written from a set of logs are not offered again from the same logs. Log the car again for a further correction. Hand edits appear in amber, the table counts them, and **Reset** restores the calculation. Editing a written map makes it available for another write
@@ -550,7 +550,7 @@ Where each input comes from, and what MxT does when it is missing (**Air Model �
 | KLAF | The curve of that name in the loaded definitions, read at 0.95 | None in the definitions: the isentropic curve of air (κ = 1.4, 1 below the critical ratio 0.528, 0.4493 at 0.95), named on screen. A curve whose axis does not reach 0.95, or whose value there is outside (0, 1]: not calculated |
 | Cam angle | The tool's logs, column *Intake Cam Angle* of Setup → Log Headers (default `wnwsrm_w`, °KW) | No log, or no full-throttle sample at a breakpoint: the first cam row of KFURL/KFPRG, and the page lists the breakpoints. A log without the column: the page refuses, naming the file |
 
-**Cam angle and WOT rule.** KFURL and KFPRG are addressed by the cam angle, which the ECU logs as `wnwsrm_w`. The column names come from Setup → Log Headers like every other log column (*Intake Cam Angle*, default `wnwsrm_w`): if you log `wnwi_w`, the actual angle, set it there; there is no automatic fallback. MxT reads every log picked on the page and keeps the full-throttle samples (`wdkba` at least 80, the same threshold as Signal Chain's default). Each sample belongs to the WDKUGDN breakpoint whose rpm bin holds it (bins end halfway between neighbouring breakpoints; the outer bins reach half a gap beyond the first and last), and a breakpoint's cam angle is the mean angle of its samples across all logs. KFURL and KFPRG are read at that mean angle. The page shows the angle used at each breakpoint and the column it came from, and Write waits until the logs are read. If a loaded log lacks `nmot`, `wdkba` or the cam column, the page does not calculate and names the file, the column and Setup → Log Headers.
+**Cam angle and WOT rule.** KFURL and KFPRG are addressed by the cam angle, which the ECU logs as `wnwsrm_w`. The column names come from Setup → Log Headers like every other log column (*Intake Cam Angle*, default `wnwsrm_w`): if you log `wnwi_w`, the actual angle, set it there; there is no automatic fallback. MxT reads every log picked on the page and keeps the full-throttle samples (`wdkba` at least 80, the same as Setup's default Min Throttle Angle). Each sample belongs to the WDKUGDN breakpoint whose rpm bin holds it (bins end halfway between neighbouring breakpoints; the outer bins reach half a gap beyond the first and last), and a breakpoint's cam angle is the mean angle of its samples across all logs. KFURL and KFPRG are read at that mean angle. The page shows the angle used at each breakpoint and the column it came from, and Write waits until the logs are read. If a loaded log lacks `nmot`, `wdkba` or the cam column, the page does not calculate and names the file, the column and Setup → Log Headers.
 
 The calculation follows whatever the loaded definitions say. The bundled 2019 XDF and KP give KFURL and KUMSRL at Bosch's own scales (0.3/65536 and 1/128000), and the 6000 rpm value is about 58.6 % (58.2 % through the KP, which has no KLAF). The older XDFs and the KP hold KFURL rounded (0.000005, or 0.000003 for a 5120 hPa sensor); MxT puts Bosch's scale back when it reads them. The 2017 XDFs may list KFURL and KFPRG for the 5120 hPa sensor alone; for a file with the stock sensor MxT converts both. The 2017 XDF rounds KUMSRL too (0.000008), and MxT leaves that as it is.
 
@@ -749,7 +749,7 @@ For the 2.7T twin-turbo V6, each compressor feeds 3 cylinders of 2.7L total disp
 
 The turbo that came on every B5 S4. Peak efficiency of ~73% at modest pressure ratios. The efficiency island extends to about PR 2.0 (1.0 bar relative / 2.0 bar absolute) before falling off rapidly. The K03 was designed for the stock power target (~265 hp from the pair) and runs out of breath quickly above 1.0 bar relative. At the 2.7T's flow rates, you can push slightly past PR 2.0, but you're falling off the efficiency cliff — compressor outlet temperatures rise, you lose intercooler margin, and the turbo shaft speed approaches its limit.
 
-**MxT implications:** Stock MAP sensor (2.5 bar) is more than adequate. Maximum efficient load is ~191%, well within the stock KFMIOP range. **Signal Chain alone** is sufficient for this turbo — no KFMIOP/KFMIRL recalibration needed.
+**MxT implications:** Stock MAP sensor (2.5 bar) is more than adequate. Maximum efficient load is ~191%, well within the stock KFMIOP range. **The log-driven corrections alone** are sufficient for this turbo — no KFMIOP/KFMIRL recalibration needed.
 
 ##### K04-2078 EYE (Common Upgrade)
 
@@ -757,7 +757,7 @@ The turbo that came on every B5 S4. Peak efficiency of ~73% at modest pressure r
 
 The bolt-on upgrade that launched a thousand forum builds. Same bearing housing and turbine as the K03 with a larger compressor wheel. The efficiency island is wider in both flow and pressure ratio, extending to about PR 2.5 (1.5 bar relative / 2.5 bar absolute) at 2.7T flow rates. Peak efficiency is ~73% over a broader range than the K03.
 
-**MxT implications:** The stock 2.5 bar MAP sensor is *exactly* at the limit — 2.5 bar absolute is the sensor ceiling and the K04-2078's efficient limit simultaneously. This is no coincidence — the K04 was designed as a factory upgrade (RS4 used a variant). At 2.5 bar you're at ~215% load, which is the top of the stock KFMIOP axis. You can get away with **Signal Chain only** for most K04-2078 builds, but if you're pushing maximum boost on warm days, you may want to rescale KFMIOP to give yourself headroom. Borderline — your call.
+**MxT implications:** The stock 2.5 bar MAP sensor is *exactly* at the limit — 2.5 bar absolute is the sensor ceiling and the K04-2078's efficient limit simultaneously. This is no coincidence — the K04 was designed as a factory upgrade (RS4 used a variant). At 2.5 bar you're at ~215% load, which is the top of the stock KFMIOP axis. You can get away with **log-driven corrections only** for most K04-2078 builds, but if you're pushing maximum boost on warm days, you may want to rescale KFMIOP to give yourself headroom. Borderline — your call.
 
 ##### K04-0025
 
@@ -823,8 +823,8 @@ This table summarizes what each turbo means for your ME7 calibration. The boost 
 
 | Turbo | Max Efficient Boost | Max Load (approx) | MAP Sensor | Calibration Needed |
 |-------|--------------------:|-------------------:|:----------:|:-------------------|
-| **K03** (stock) | ~1.0 bar / 2.0 bar abs | ~191% | Stock 2.5 bar | Signal Chain only |
-| **K04-2078** | ~1.5 bar / 2.5 bar abs | ~215% | Stock 2.5 bar (at limit) | Signal Chain + maybe KFMIOP |
+| **K03** (stock) | ~1.0 bar / 2.0 bar abs | ~191% | Stock 2.5 bar | Log corrections only |
+| **K04-2078** | ~1.5 bar / 2.5 bar abs | ~215% | Stock 2.5 bar (at limit) | Log corrections + maybe KFMIOP |
 | **K04-0025** | ~1.8 bar / 2.8 bar abs | ~240% | 3 bar minimum | Full calibration |
 | **K14** | ~2.0 bar / 3.0 bar abs | ~270% | 3 bar+ | Full calibration |
 | **K16** | ~2.2 bar / 3.2 bar abs | ~300% | 4 bar | Full calibration |
@@ -832,7 +832,7 @@ This table summarizes what each turbo means for your ME7 calibration. The boost 
 | **K26** | ~3.0+ bar / 4.0 bar abs | ~400%+ | 4 bar+ | Full calibration |
 | **RS2** | ~2.5+ bar / 3.5 bar abs | ~340% | 4 bar | Full calibration |
 
-The pattern is clear: once you exceed what the stock 2.5 bar MAP sensor can measure, you need the full Calibration workflow. Below that threshold, Signal Chain handles most of what you need. The K04-2078 is the inflection point — it's exactly at the stock MAP sensor limit, which is why it's such a popular upgrade. It's the most turbo you can bolt on without recalibrating the torque model.
+The pattern is clear: once you exceed what the stock 2.5 bar MAP sensor can measure, you need the full Calibration workflow. Below that threshold, the log-driven corrections handle most of what you need. The K04-2078 is the inflection point — it's exactly at the stock MAP sensor limit, which is why it's such a popular upgrade. It's the most turbo you can bolt on without recalibrating the torque model.
 
 #### Usage
 
@@ -958,6 +958,8 @@ The input KFZW/2 is extrapolated to the input KFZW/2 x-axis range (engine load f
 The **Knock** pill on the **Torque & Timing** page projects logged knock retard (`° crank`) over `rpm × load`. It reads `dwkrz_0` to `dwkrz_5` (or `dwkrz_1` to `dwkrz_6`) from the selected revision's logs and counts samples at 40% load or more.
 
 * A sample counts for the map the ECU was reading: `KFZW` with `fnwue` at 0, `KFZW2` with `fnwue > 0`, and both when `fnwue` is absent from the logs.
+* Knock of 0.75° or more counts, in the cell at the nearest rpm and load breakpoint. All of it comes out of `KFZW` and `KFZW2`, whatever the intake temperature was.
+* Only cells the logs show knock in are lowered, by no more than the largest retard logged there (times 1.25 if picked). Where the map cannot store that exactly, the cell keeps the next value with less retard.
 * Toggle **1.0×** / **1.25×** in the write band, check **Largest change** (`0.00 → -X.XX ° crank`), and commit the retard directly in one atomic write.
 * While `KFMIOP` has a new target or load axis that is not written yet, the retard cannot be written: write `KFMIOP` or reset it first.
 
@@ -984,35 +986,14 @@ The **Torque Monitor** tick also raises KFMPED_UM, by as much as KFPED was raise
 
 ## Boost
 
-### Signal Chain
+### Corrections from WOT logs
 
-#### Optimizer
-
-What the Optimizer screen did is now **Signal Chain**, the first screen of **Boost** on the car's rail. Each map it used to
-write belongs to its own step page, and Signal Chain writes what those pages calculate, together.
-
-It reads the revision's WOT logs and shows the chain the ECU follows, LDRXN → rlsol → pssol → pvdks_w → rl_w, with a card
-for the step behind each link:
-
-| Link | Step | Maps |
-|------|------|------|
-| Torque | **Torque & Timing** | KFMIOP, KFMIRL |
-| PLSOL | **VE Model** | KFURL |
-| Boost | **Boost Control** | KFLDRL or KFLDIMX |
-| VE | **VE Model** | KFPBRK |
-
-Each card says how many WOT rows were on target, and the link to work on is marked **Fix first**. **Show rows** draws what
-was counted, requested against actual over engine speed. The Torque card opens **Torque & Timing** with that page's own proposal.
-Use the Signal Chain write band to write the KFMIOP proposal calculated from the logs.
-
-The load target is the file's **LDRXN** at each engine speed. It is not typed. A warning appears only for what the logs
-reached: MAF sensor, MAF voltage, injectors, turbo, MAP sensor, throttle body, boost ceiling or a lean wideband.
-
-The [README](../README.md#how-signal-chain-works) gives the method in short.
+[Boost Control](#ldrpid-feed-forward-pid) and [VE Model](#ve-model) read the revision's full-throttle pulls, and each
+writes its own maps into the draft. Correct boost control first, then fit the VE maps to new logs.
 
 #### Prerequisites
 
-Before using Signal Chain, you should have already:
+Before using them, you should have already:
 
 1. **Calibrated KRKTE and TVUB** (Fuel) so the ECU knows the correct injector constant and dead times
 2. **Scaled MLHFM** (MAF sensor) on the MAF page so that fuel trims are near 0% and actual AFR matches requested AFR
@@ -1033,8 +1014,7 @@ In **Setup** under Maps in the definition, select:
 | **KFPBRK** | Volumetric efficiency multiplier (cams off) |
 | **KFURL** | Pressure-to-load slope |
 
-Signal Chain names a map the definition lacks and links to Setup. Where the definition has no KFURL, type its value
-beside that warning. Where it lists KFURL twice, assign one: until then PLSOL and VE are not judged and KFPBRK is not offered.
+Where the definition lists KFURL twice, assign one: until then VE Model does not offer KFURL, KFPRG or KFPBRK.
 
 ##### Log Headers
 
@@ -1052,20 +1032,13 @@ In **Setup** under Log Headers, the headers must match the column names in your 
 | Engine Load | `rl_w` | Actual measured engine load (%) |
 | Actual Load | `rl` | Actual load (optional, alternative to rl_w) |
 
-#### How It Works
-
-Each map comes from its step page's own calculation, described in that page's section of this guide:
-[KFMIOP](#kfmiop-loadfill-to-torque), [KFMIRL](#kfmirl-torque-request-to-loadfill-request), [VE Model](#ve-model) and
-[LDRPID](#ldrpid-feed-forward-pid). A KFMIOP row whose new torque the map cannot store stays as the BIN has it and is named.
-
 #### Usage
 
-1. Open **Signal Chain** under **Boost**
-2. Import the logs or pick them with **Change logs**. The logs bar counts the WOT rows and their rpm range. Each step reads
-   its own page's choice of logs; where it differs, the step says which
-3. MAP Tolerance, KFLDIMX Overhead and Min Throttle Angle are on **Setup**, under **Signal Chain Parameters**
-4. In the write band, tick the steps to write and press **Write**. The confirmation names every map and carries the
-   warnings of the pages. All of it goes into the draft in one write, or nothing does
+1. Open **Boost Control** under **Boost**, or **VE Model** under **Air Model**
+2. Import the logs or pick them with **Change logs**. The logs bar counts the WOT rows and their rpm range. Each page
+   keeps its own choice of logs
+3. MAP Tolerance, KFLDIMX Overhead and Min Throttle Angle are on **Setup**, under **Boost Control Parameters**
+4. Press the page's **Write**. The confirmation names what it writes
 5. Preview the draft on **Simulate**, which shows the predicted boost and load against their targets. **Simulator inputs**
    counts what it read from each BIN, and **Show list** names each map or constant with its address, or the default used in
    its place, or that it is not modelled. A figure marked **default** rests on such a default in one of the two BINs.
@@ -1113,16 +1086,16 @@ Each map comes from its step page's own calculation, described in that page's se
    sidebar and it is gone.
 
    <img src="/documentation/images/workflow/me7-simulate-plotter.png" alt="ME7 Plotter showing a logged pull with the simulated base and candidate pulls in power, boost and ignition panes">
-6. Flash, log again, and work on the next link
+6. Flash, log again, and take the next correction
 
 **Collect WOT logs** with `nmot`, `wdkba`, `ldtvm`, `pus_w`, `pvdks_w`, `pssol_w`, `rlsol_w` and `rl_w`, across the full
 rpm range.
 
-`mxt-cli optimize` and the MCP tool `mxt_optimize` run the same analysis headless.
+`mxt-cli optimize` and the MCP tool `mxt_optimize` analyse the same logs headless.
 
 #### Sensor Voltage Saturation Detection
 
-All ME7 analog sensors output 0–5 V. When a tuned engine pushes a sensor beyond its measurement range, the voltage clips at or near 5 V and the ECU cannot measure the real value. Signal Chain detects this automatically — because garbage in, garbage out, and now the tool tells you about the garbage.
+All ME7 analog sensors output 0–5 V. When a tuned engine pushes a sensor beyond its measurement range, the voltage clips at or near 5 V and the ECU cannot measure the real value. `mxt-cli optimize` and `mxt_optimize` warn about this — because garbage in, garbage out.
 
 ##### Detected Sensors
 
@@ -1139,7 +1112,7 @@ All ME7 analog sensors output 0–5 V. When a tuned engine pushes a sensor beyon
 
 2. **MAP Sensor Type Auto-Detection:** The analysis classifies the installed MAP sensor type (3-bar, 4-bar, 5-bar, etc.) from the observed maximum `pvdks_w` pressure, then checks whether samples are plateauing near that sensor's ceiling.
 
-3. **Data Reliability Warning:** When any sensor is saturated, the analysis marks solver suggestions at affected operating points as potentially unreliable, and Signal Chain warns that the sensor was at its limit.
+3. **Data Reliability Warning:** When any sensor is saturated, the analysis marks solver suggestions at affected operating points as potentially unreliable and warns that the sensor was at its limit.
 
 ##### Recommended Logging
 

@@ -40,7 +40,6 @@ interface EcuLogAdapter {
         val me7FormatValues: Map<Me7LogFileContract.Header, List<Double>>,
         val rawMed17Values: Map<Med17LogFileContract.Header, List<Double>>? = null,
         val logSummaries: List<LogSummary> = emptyList(),
-        val boostChannel: String? = null,
         val diagnostics: Med17LogParser.ParseDiagnostics? = null,
         val warning: String? = null,
         val fatalError: String? = null,

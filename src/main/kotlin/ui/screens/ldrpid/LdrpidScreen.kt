@@ -313,7 +313,7 @@ internal fun MapChoices(state: LdrpidUiState, vm: LdrpidViewModel) {
     KfldimxAxisChoice(state, vm::chooseKfldimxAxis)
 }
 
-/** The car's boost control: the tuner's choice, shared with Signal Chain. */
+/** The car's boost control: the tuner's choice. */
 @Composable
 internal fun BoostStrategyChoice(feedForward: Boolean, onSelect: (Boolean) -> Unit, tag: String) {
     TqSegmented(

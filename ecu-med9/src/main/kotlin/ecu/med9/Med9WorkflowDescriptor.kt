@@ -72,7 +72,6 @@ object Med9WorkflowDescriptor : EcuWorkflowDescriptor {
         CalibrationGroup(
             CalibrationGroupId.BOOST,
             listOf(
-                CalibrationStepId.SIGNAL_CHAIN,
                 CalibrationStepId.BOOST_REQUEST,
                 CalibrationStepId.THROTTLE_HANDOFF,
                 CalibrationStepId.BOOST_CONTROL
@@ -105,7 +104,7 @@ object Med9WorkflowDescriptor : EcuWorkflowDescriptor {
 
     override fun stepGuide(step: CalibrationStepId, view: String?): String = "technical/med9/med9-tuning-workflow.md" + when (step) {
         CalibrationStepId.INJECTORS -> "#injectors-krkate"
-        CalibrationStepId.VE_MODEL, CalibrationStepId.SIGNAL_CHAIN -> "#optimizer"
+        CalibrationStepId.VE_MODEL -> "#ve-model"
         CalibrationStepId.ALPHA_N -> "#wdkugdn-throttle-angle-without-restriction"
         CalibrationStepId.TORQUE_TIMING ->
             if (isTimingView(view)) "#kfzwop-and-kfzw-ignition" else "#kfmiop-optimal-torque"

@@ -57,7 +57,7 @@ class LogsRevisionReplayTest : ReplayTestBase() {
         }
 
     @Test
-    fun `ME7 car - three imported logs are what LDRPID, PLSOL, Closed Loop and the Optimizer read, with no file dialog`() {
+    fun `ME7 car - three imported logs are what LDRPID, PLSOL, Closed Loop and VE Model read, with no file dialog`() {
         val car = LogsCar.install(EcuPlatform.ME7, me7Bin, me7Xdf)
         val nav = NavigationState()
         val chooser = FakeFileChooser()
@@ -77,11 +77,11 @@ class LogsRevisionReplayTest : ReplayTestBase() {
                 onUi { nav.openStep(step) }
                 awaitLabel("3 logs from Rev. 0")
             }
-            onUi { nav.openStep(CalibrationStepId.SIGNAL_CHAIN) }
+            onUi { nav.openStep(CalibrationStepId.VE_MODEL) }
             awaitLabel("3 logs from Rev. 0")
             assertEquals(listOf("Import logs into Rev. 0"), chooser.openTitles, "the only file dialog of the session is the import")
 
-            // Change logs: tick two of the three. The pick is the Optimizer's; the other tools keep reading all three.
+            // Change logs: tick two of the three. The pick is VE Model's; the other tools keep reading all three.
             keepOnly(me7Logs[0].name, me7Logs[1].name)
             awaitLabel("2 logs from Rev. 0")
             onUi { nav.openStep(CalibrationStepId.BOOST_REQUEST) }
@@ -151,7 +151,7 @@ class LogsRevisionReplayTest : ReplayTestBase() {
 
     @Test
     @RequiresPrivateTestData
-    fun `MED17 404E car - DS1 logs are what Fuel Trim, PLSOL, LDRPID and the Optimizer read, and an ME7 log is refused`() {
+    fun `MED17 404E car - DS1 logs are what Fuel Trim, PLSOL and LDRPID read, and an ME7 log is refused`() {
         val pair = LdrpidW4.med17Pairs().first()
         val ds1 = pair.platform.logs.map(PrivateTestData::file)
         LogsCar.install(EcuPlatform.MED17, PrivateTestData.file(pair.bin), PrivateTestData.file(pair.platform.xdf))
@@ -174,8 +174,6 @@ class LogsRevisionReplayTest : ReplayTestBase() {
                 onUi { nav.openStep(step) }
                 awaitLabel("${ds1.size} logs from Rev. 0")
             }
-            onUi { nav.openStep(CalibrationStepId.SIGNAL_CHAIN) }
-            awaitLabel("${ds1.size} logs from Rev. 0")
             assertEquals(List(2) { "Import logs into Rev. 0" }, chooser.openTitles, "one refused and one accepted import, no other dialog")
         }
     }

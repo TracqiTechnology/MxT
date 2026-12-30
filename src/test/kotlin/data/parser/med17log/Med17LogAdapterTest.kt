@@ -1,7 +1,11 @@
 package data.parser.med17log
 
 import data.contract.Me7LogFileContract
+import data.contract.LogHeaderConfig
 import data.contract.Med17LogFileContract
+import data.model.EcuPlatform
+import ecu.registry.EcuModules
+import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import kotlin.test.*
 import support.PrivateTestData
@@ -140,5 +144,48 @@ class Med17LogAdapterTest {
         val me7Rpms = me7Data[Me7LogFileContract.Header.RPM_COLUMN_HEADER]!!
         assertEquals(med17Rpms[0], me7Rpms[0], 0.001, "RPM should pass through unchanged")
         assertEquals(949, me7Rpms.size, "Should have 949 LDRPID rows")
+    }
+
+    @Test
+    fun `an incomplete DS1 log is refused alone, naming what it lacks, and skipped beside a usable one`(@TempDir dir: File) {
+        val incomplete = File(dir, "no_requested_load.csv").apply {
+            writeText(
+                """
+                DS1 firmware:test,MED17
+                Time(s),Eng spd(nmot_w) (1/min),Throttle(wdkba) (%),Load rel(rl_w) (%),Pres pre throt(pvdg1_w) (hPa),Pres tgt before throt(pvds_w) (hPa),Pres atmo(pu_w) (hPa),WGDC(tvldste_w) (%)
+                0.0,3500,99.0,160.0,2100.0,2150.0,1000.0,65.0
+                0.1,4000,99.0,175.0,2200.0,2250.0,1000.0,70.0
+                """.trimIndent() + "\n"
+            )
+        }
+        val usable = File(dir, "usable.csv").apply {
+            writeText(
+                """
+                DS1 firmware:test,MED17
+                Time(s),Eng spd(nmot_w) (1/min),Throttle(wdkba) (%),Load rel(rl_w) (%),Load tgt(rlsol_w) (%),Pres intake manifold abs(psrg_w) (hPa),Pres tgt before throt(pvds_w) (hPa),Pres atmo(pu_w) (hPa),WGDC(tvldste_w) (%)
+                0.0,3600,99.0,180.0,185.0,2210.5,2240.0,1005.0,62.0
+                0.1,4200,99.0,192.0,195.0,2315.25,2330.0,1005.0,66.0
+                """.trimIndent() + "\n"
+            )
+        }
+        val adapter = EcuModules.forPlatform(EcuPlatform.MED17).logs
+        fun parse(vararg files: File) = adapter.parseOptimizerLogs(files.toList(), "the logs", 80.0, headers = LogHeaderConfig.DEFAULT)
+
+        val alone = parse(incomplete)
+        val refusal = assertNotNull(alone.fatalError)
+        assertTrue(refusal.startsWith("No usable log data in the logs:"), refusal)
+        assertTrue(incomplete.name in refusal && "rlsol_w" in refusal, refusal)
+        assertTrue(alone.me7FormatValues.isEmpty())
+
+        val mixed = parse(incomplete, usable)
+        assertNull(mixed.fatalError)
+        val warning = assertNotNull(mixed.warning)
+        assertTrue(warning.startsWith("Skipped 1 incomplete log(s):"), warning)
+        assertTrue(incomplete.name in warning && "rlsol_w" in warning, warning)
+        assertEquals(
+            listOf(2210.5, 2315.25),
+            mixed.me7FormatValues[Me7LogFileContract.Header.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER],
+        )
+        assertEquals(listOf(usable.name to 2), mixed.logSummaries.map { it.fileName to it.wotSampleCount })
     }
 }

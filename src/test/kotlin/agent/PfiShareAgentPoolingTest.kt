@@ -286,6 +286,79 @@ class PfiShareAgentPoolingTest {
         }
     }
 
+    /** Tunes switch 0 from two full-throttle rows at [ethanol] % and returns the tables written and the BIN. */
+    private fun tuneSwitch0(dir: File, ethanol: Int, fuelType: String? = null): Pair<kotlinx.serialization.json.JsonObject, ByteArray> {
+        val (xdf, bin, _) = buildSyntheticDs1Fixtures(dir)
+        val log = File(dir, "e$ethanol.csv").apply {
+            writeText(
+                "TIME,nmot_w,rl_w,wdkba,ti_l,InjSys_facPrtnPfiTar,mapswitch,ethanolpercent\n" +
+                    "0.0,4000,100,99,8.0,0.0,0,$ethanol\n" +
+                    "0.1,4000,200,99,12.0,0.0,0,$ethanol\n"
+            )
+        }
+        // Both warm tables start at 100 %, so a table that is written is told from one that is not.
+        bin.writeBytes(bin.readBytes().also { bytes -> (gas0Warm + eth0Warm).forEach { bytes[it] = 100 } })
+        val draft = File(dir, "draft.bin")
+        return MxTAgentEngine(File(dir, "store")).use { engine ->
+            assertTrue(engine.callTool("mxt_load_ecu", buildJsonObject {
+                put("platform", "MED17")
+                put("definition_path", xdf.absolutePath)
+                put("bin_path", bin.absolutePath)
+                put("create_draft", true)
+                put("draft_path", draft.absolutePath)
+            })["ok"]!!.jsonPrimitive.boolean)
+            assertTrue(engine.callTool("mxt_logs", buildJsonObject {
+                put("action", "load"); put("path", log.absolutePath)
+            })["ok"]!!.jsonPrimitive.boolean)
+            val res = engine.callTool("mxt_calibrate_med17", buildJsonObject {
+                put("calculator", "dual_injection")
+                put("sub_action", "auto_tune_from_log")
+                put("map_switch", 0)
+                put("apply_to_draft", true)
+                fuelType?.let { put("fuel_type", it) }
+            })
+            assertTrue(res["ok"]!!.jsonPrimitive.boolean, "$res")
+            res to draft.readBytes()
+        }
+    }
+
+    private val gas0Warm = 0x100..0x103
+    private val eth0Warm = 0x110..0x113
+
+    private fun targetsOf(result: kotlinx.serialization.json.JsonObject) =
+        result["pfi_warm_targets"]!!.jsonArray.map { it.jsonPrimitive.content }
+
+    @Test
+    fun `agent PFI share from an E10 log writes the gasoline table and says which bank it took`(@TempDir dir: File) {
+        val (res, bytes) = tuneSwitch0(dir, ethanol = 10)
+
+        assertEquals(listOf("PFI share normal op HOM warm Gasoline 0"), targetsOf(res))
+        assertEquals("GASOLINE", res["fuel_bank"]!!.jsonPrimitive.content)
+        assertEquals("90", res["fuel_bank_share_pct"]!!.jsonPrimitive.content)
+        assertTrue(res["warning"]!!.jsonPrimitive.content.contains("fuel_type='ETHANOL'"), "$res")
+        assertTrue(gas0Warm.any { bytes[it] != 100.toByte() }, "the gasoline table is written")
+        assertTrue(eth0Warm.all { bytes[it] == 100.toByte() }, "the ethanol table keeps its bytes")
+    }
+
+    @Test
+    fun `agent PFI share from a log mostly on ethanol writes the ethanol table`(@TempDir dir: File) {
+        val (res, bytes) = tuneSwitch0(dir, ethanol = 80)
+
+        assertEquals(listOf("PFI share normal op HOM warm Ethanol 0"), targetsOf(res))
+        assertEquals("ETHANOL", res["fuel_bank"]!!.jsonPrimitive.content)
+        assertEquals("80", res["fuel_bank_share_pct"]!!.jsonPrimitive.content)
+        assertTrue(eth0Warm.any { bytes[it] != 100.toByte() }, "the ethanol table is written")
+        assertTrue(gas0Warm.all { bytes[it] == 100.toByte() }, "the gasoline table keeps its bytes")
+    }
+
+    @Test
+    fun `agent PFI share takes the bank fuel_type names over the log's`(@TempDir dir: File) {
+        val (res, bytes) = tuneSwitch0(dir, ethanol = 10, fuelType = "ETHANOL")
+
+        assertEquals(listOf("PFI share normal op HOM warm Ethanol 0"), targetsOf(res))
+        assertTrue(gas0Warm.all { bytes[it] == 100.toByte() })
+    }
+
     @Test
     fun `agent with explicit map_switch uses engine default target_di_ms when omitted`(@TempDir dir: File) {
         val (xdf, bin, _) = buildSyntheticDs1Fixtures(dir)

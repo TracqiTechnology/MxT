@@ -1,5 +1,6 @@
 package replay
 
+import replay.OptimizerW9Interactions
 import replay.ComposeInteractions.setMe7MapRange
 import androidx.compose.ui.test.hasAnyAncestor
 import replay.ComposeInteractions.clickBandWrite
@@ -37,11 +38,6 @@ import replay.ComposeInteractions.editCell
 import replay.LdrpidW4Interactions.awaitCleared
 import replay.LdrpidW4Interactions.cells
 import replay.LdrpidW4Interactions.write as writeLdrpidMap
-import replay.OptimizerW9Interactions.awaitSteadyDutyAnalysis
-import replay.OptimizerW9Interactions.exportSelected
-import replay.OptimizerW9Interactions.offeredExports
-import replay.OptimizerW9Interactions.selectLink
-import replay.OptimizerW9Interactions.uncheckExport
 import replay.RevisionLogsInteractions.importOnTool
 import replay.RevisionLogsInteractions.keepOnly
 import replay.RevisionLogsInteractions.reloadTool
@@ -603,27 +599,13 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
                 val imxAfterLdrpid = findDiskMap(parseFromDisk(r2, defs), CalibrationMapSlot.KFLDIMX, "KFLDIMX after LDRPID")
                 assertTrue(imxAfterLdrpid.xAxis.last() > 900.0, "R2 KFLDIMX x-axis scaled for high boost")
 
-                // ── R2 Step 15: Optimizer multi-log ALL 4 Links + Export ALL VE/Boost Maps ─
-                openStep(CalibrationStepId.SIGNAL_CHAIN)
-                keepOnly(logWot1.name, logWot3.name)
-                awaitSteadyDutyAnalysis(1488)
-                for (link in listOf("TORQUE", "PLSOL", "BOOST", "VE")) {
-                    selectLink(link)
-                }
-                val offered = offeredExports()
-                assertTrue("kfldimx" in offered, "R2 Optimizer must offer KFLDIMX, got $offered")
-                // Keep our 900 HP 4500-mbar KFMIOP/KFMIRL intact while exporting ALL VE/Boost maps offered!
-                val preserve = setOf("kfmiop", "kfmirl")
-                var exportCount = 0
-                for (key in offered) {
-                    if (key in preserve) uncheckExport(key) else exportCount++
-                }
-                assertTrue(exportCount >= 1, "Expected >= 1 VE/Boost Optimizer export")
-                assertEquals(OptimizerW9.written(exportCount), exportSelected(exportCount, draftNumber = 2), "R2 Optimizer multi-map export")
-                val diskAfterOpt = parseFromDisk(r2, defs)
-                r2KfldimxAfterOpt = findDiskMap(diskAfterOpt, CalibrationMapSlot.KFLDIMX, "KFLDIMX after Optimizer")
-                if ("kfurl" in offered) r2KfurlAfterAlphaNOrOpt = findDiskMap(diskAfterOpt, CalibrationMapSlot.KFURL, "KFURL after Opt")
-                if ("kfpbrk" in offered) r2KfpbrkAfterAlphaNOrOpt = findDiskMap(diskAfterOpt, CalibrationMapSlot.KFPBRK, "KFPBRK after Opt")
+                // ── R2 Step 15: KFLDIMX again, from the logged steady duty ──────
+                awaitCleared()
+                reloadTool()
+                OptimizerW9Interactions.run { steadyDutyOnBoostControl() }
+                openView("KFLDIMX")
+                assertEquals("Written", writeLdrpidMap("KFLDIMX"), "R2 KFLDIMX from the steady duty")
+                r2KfldimxAfterOpt = findDiskMap(parseFromDisk(r2, defs), CalibrationMapSlot.KFLDIMX, "KFLDIMX from steady duty")
 
                 // ── R2 Step 16: Tools -> Axis Rescaler 900 HP Extrapolation Beyond Bounds ─
                 openSection("Tools")

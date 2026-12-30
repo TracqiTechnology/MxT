@@ -53,8 +53,8 @@ class TorqueTimingKnockAndUiTest {
             fakeTableDef(name, name, "deg", rows = 2, cols = 3, zAddress = z) to Map3d(load, rpm, Array(2) { Array(3) { 15.0 } })
         }
         val tables = listOf(slot("Gasoline 0", 0x100), slot("Gasoline 2", 0x200), slot("Ethanol 0", 0x300), slot("Ethanol 2", 0x400))
-        val petrol = EngineLogSample(timeSec = 0.0, rpm = 5000.0, throttlePct = 100.0, actualLoadPct = 200.0, maxKnockRetardDeg = 3.0, mapSwitch = 0, ethanolPct = 10.0)
-        val ethanol = EngineLogSample(timeSec = 0.1, rpm = 5000.0, throttlePct = 100.0, actualLoadPct = 200.0, maxKnockRetardDeg = 1.5, mapSwitch = 2, ethanolPct = 85.0)
+        val petrol = EngineLogSample(timeSec = 0.0, rpm = 5000.0, throttlePct = 100.0, actualLoadPct = 200.0, maxKnockRetardDeg = 3.0, mapSwitch = 0, ethanolPct = 10.0, ignitionBlendPct = 0.0)
+        val ethanol = EngineLogSample(timeSec = 0.1, rpm = 5000.0, throttlePct = 100.0, actualLoadPct = 200.0, maxKnockRetardDeg = 1.5, mapSwitch = 2, ethanolPct = 85.0, ignitionBlendPct = 100.0)
 
         val targeted = KfzwKnockOverlay.partitionDs1KnockTargets(policy, tables, listOf(petrol, ethanol))
 

@@ -248,7 +248,7 @@ class EcuModuleArchitectureTest {
                     CalibrationStepId.MAP_SENSOR, CalibrationStepId.VE_MODEL, CalibrationStepId.ALPHA_N, CalibrationStepId.DISPLACEMENT,
                 )),
                 CalibrationGroup(CalibrationGroupId.TORQUE_TIMING, listOf(CalibrationStepId.TORQUE_TIMING)),
-                CalibrationGroup(CalibrationGroupId.BOOST, listOf(CalibrationStepId.SIGNAL_CHAIN, CalibrationStepId.BOOST_REQUEST, CalibrationStepId.THROTTLE_HANDOFF, CalibrationStepId.BOOST_CONTROL, CalibrationStepId.INTAKE_TEMP)),
+                CalibrationGroup(CalibrationGroupId.BOOST, listOf(CalibrationStepId.BOOST_REQUEST, CalibrationStepId.THROTTLE_HANDOFF, CalibrationStepId.BOOST_CONTROL, CalibrationStepId.INTAKE_TEMP)),
                 CalibrationGroup(CalibrationGroupId.ENGINE_SPEED, listOf(CalibrationStepId.REV_LIMIT, CalibrationStepId.IDLE)),
                 CalibrationGroup(CalibrationGroupId.DRIVETRAIN, listOf(CalibrationStepId.SPEED_LIMIT, CalibrationStepId.WHEELS_GEARS, CalibrationStepId.TRACTION)),
             ),
@@ -259,7 +259,7 @@ class EcuModuleArchitectureTest {
                 CalibrationGroup(CalibrationGroupId.FUELING, listOf(CalibrationStepId.INJECTORS, CalibrationStepId.PFI_SHARE, CalibrationStepId.FUEL_TRIM, CalibrationStepId.LAMBDA_TARGET)),
                 CalibrationGroup(CalibrationGroupId.AIR_MODEL, listOf(CalibrationStepId.PRESSURE_SENSORS)),
                 CalibrationGroup(CalibrationGroupId.TORQUE_TIMING, listOf(CalibrationStepId.TORQUE_TIMING)),
-                CalibrationGroup(CalibrationGroupId.BOOST, listOf(CalibrationStepId.SIGNAL_CHAIN, CalibrationStepId.BOOST_REQUEST, CalibrationStepId.BOOST_CONTROL)),
+                CalibrationGroup(CalibrationGroupId.BOOST, listOf(CalibrationStepId.BOOST_REQUEST, CalibrationStepId.BOOST_CONTROL)),
             ),
             EcuModules.forPlatform(EcuPlatform.MED17).workflow.calibrationGroups,
         )
@@ -268,7 +268,7 @@ class EcuModuleArchitectureTest {
                 CalibrationGroup(CalibrationGroupId.FUELING, listOf(CalibrationStepId.INJECTORS)),
                 CalibrationGroup(CalibrationGroupId.AIR_MODEL, listOf(CalibrationStepId.VE_MODEL, CalibrationStepId.ALPHA_N)),
                 CalibrationGroup(CalibrationGroupId.TORQUE_TIMING, listOf(CalibrationStepId.TORQUE_TIMING)),
-                CalibrationGroup(CalibrationGroupId.BOOST, listOf(CalibrationStepId.SIGNAL_CHAIN, CalibrationStepId.BOOST_REQUEST, CalibrationStepId.THROTTLE_HANDOFF, CalibrationStepId.BOOST_CONTROL)),
+                CalibrationGroup(CalibrationGroupId.BOOST, listOf(CalibrationStepId.BOOST_REQUEST, CalibrationStepId.THROTTLE_HANDOFF, CalibrationStepId.BOOST_CONTROL)),
             ),
             EcuModules.forPlatform(EcuPlatform.MED9).workflow.calibrationGroups,
         )
@@ -297,14 +297,9 @@ class EcuModuleArchitectureTest {
                 "$platform LAMBDA_TARGET availability"
             )
             assertEquals(
-                module.workflow.capabilities.supportsOptimizer,
-                CalibrationStepId.SIGNAL_CHAIN in allSteps,
-                "SIGNAL_CHAIN parity with supportsOptimizer for $platform"
-            )
-            assertEquals(
-                module.optimizer.hasStaticVeTab,
+                platform == EcuPlatform.ME7 || platform == EcuPlatform.MED9,
                 CalibrationStepId.VE_MODEL in allSteps,
-                "VE_MODEL parity with optimizer.hasStaticVeTab for $platform"
+                "$platform VE_MODEL availability"
             )
             for (group in groups) {
                 for (step in group.steps) {
@@ -421,12 +416,13 @@ class EcuModuleArchitectureTest {
         assertTrue(rkw404e.totalSwitchSlots >= 18, "404E rk_w switch slots")
         assertNotNull(policy.nativeWriteOverwriteWarning(CalibrationMapFamily.PFI_SHARE_WARM, maps404e))
 
-        // Active-switch targeting: E85 -> Ethanol 2, E10 -> Gasoline 2, E40 -> both
-        val e85Targets = policy.resolveActiveTargets(CalibrationMapFamily.PFI_SHARE_WARM, maps404e, mapSwitch = 2, ethanolPercent = 85.0)
+        // Active-switch targeting by the file's blend curve: E100 -> Ethanol 2, E0 -> Gasoline 2, any blend between -> both
+        val e85Targets = policy.resolveActiveTargets(CalibrationMapFamily.PFI_SHARE_WARM, maps404e, mapSwitch = 2, ethanolPercent = 100.0)
         assertEquals(1, e85Targets.size)
         assertTrue(e85Targets.single().first.tableName.endsWith("Ethanol 2"))
 
-        val e10Targets = policy.resolveActiveTargets(CalibrationMapFamily.PFI_SHARE_WARM, maps404e, mapSwitch = 2, ethanolPercent = 10.0)
+        assertEquals(2, policy.resolveActiveTargets(CalibrationMapFamily.PFI_SHARE_WARM, maps404e, mapSwitch = 2, ethanolPercent = 10.0).size)
+        val e10Targets = policy.resolveActiveTargets(CalibrationMapFamily.PFI_SHARE_WARM, maps404e, mapSwitch = 2, ethanolPercent = 0.0)
         assertEquals(1, e10Targets.size)
         assertTrue(e10Targets.single().first.tableName.endsWith("Gasoline 2"))
 
@@ -454,12 +450,13 @@ class EcuModuleArchitectureTest {
         )
         val asymMaps = listOf(gas1Def to unit2x2, eth0Def to unit2x2)
 
-        // Asymmetric per-bank fallback with targetDef == null across all 4 ethanolPercent branches:
-        val e85 = med17Policy.resolveFuelSlotWeights(CalibrationMapFamily.PFI_SHARE_WARM, asymMaps, targetDef = null, mapSwitch = 99, ethanolPercent = 85.0)
+        // Asymmetric per-bank fallback with targetDef == null. These maps have no blend curve: E0 and E100 are one fuel,
+        // any content between is both, by the content.
+        val e85 = med17Policy.resolveFuelSlotWeights(CalibrationMapFamily.PFI_SHARE_WARM, asymMaps, targetDef = null, mapSwitch = 99, ethanolPercent = 100.0)
         assertEquals("Ethanol 0", e85.primaryLabel)
         assertNull(e85.secondaryLabel)
 
-        val e10 = med17Policy.resolveFuelSlotWeights(CalibrationMapFamily.PFI_SHARE_WARM, asymMaps, targetDef = null, mapSwitch = 99, ethanolPercent = 10.0)
+        val e10 = med17Policy.resolveFuelSlotWeights(CalibrationMapFamily.PFI_SHARE_WARM, asymMaps, targetDef = null, mapSwitch = 99, ethanolPercent = 0.0)
         assertEquals("Gasoline 1", e10.primaryLabel)
         assertNull(e10.secondaryLabel)
 
@@ -467,6 +464,10 @@ class EcuModuleArchitectureTest {
         assertEquals("Gasoline 1", e40.primaryLabel)
         assertEquals("Ethanol 0", e40.secondaryLabel)
         assertEquals(0.40, e40.secondaryWeight, 1e-6)
+
+        val e85Blend = med17Policy.resolveFuelSlotWeights(CalibrationMapFamily.PFI_SHARE_WARM, asymMaps, targetDef = null, mapSwitch = 99, ethanolPercent = 85.0)
+        assertEquals("Ethanol 0", e85Blend.secondaryLabel)
+        assertEquals(0.85, e85Blend.secondaryWeight, 1e-6)
 
         val noEth = med17Policy.resolveFuelSlotWeights(CalibrationMapFamily.PFI_SHARE_WARM, asymMaps, targetDef = null, mapSwitch = 99, ethanolPercent = null)
         assertEquals("Gasoline 1", noEth.primaryLabel)
@@ -2757,18 +2758,12 @@ class EcuModuleArchitectureTest {
             "ui/screens/draft/FinishDraftDialog.kt",
             "domain/model/simulator/plant/ClosedLoopEngineSimulator.kt",
             "domain/model/simulator/plant/EnginePlantModel.kt",
-            "domain/model/optimizer/SignalChain.kt",
-            "ui/screens/signalchain/SignalChainScreen.kt",
-            "ui/screens/signalchain/SignalChainBand.kt",
-            "ui/screens/signalchain/SignalChainViewModel.kt",
-            "ui/screens/signalchain/StepWrite.kt",
             "ui/screens/simulator/SimulatorPull.kt",
             "ui/screens/simulator/SimulatorViewModel.kt",
             "ui/screens/ldrpid/LdrpidViewModel.kt",
             "ui/screens/kfmiop/KfmiopViewModel.kt",
             "ui/screens/vemodel/VeModelViewModel.kt",
             "domain/model/ldrpid/BoostControlProposal.kt",
-            "domain/model/optimizer/FileTargets.kt",
             "domain/model/simulator/plant/DraftPrediction.kt",
             "ui/screens/simulator/SimulatorScreen.kt",
             "ui/screens/configuration/ConfigurationScreen.kt",

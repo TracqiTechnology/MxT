@@ -36,9 +36,6 @@ import org.junit.jupiter.api.Tag
 import replay.AxisRescalerKfzwSession.tagText
 import replay.ComposeInteractions.editCell
 import replay.LdrpidW4Interactions.refusedWrite
-import replay.OptimizerW9Interactions.awaitAnalysis
-import replay.OptimizerW9Interactions.awaitSteadyDutyAnalysis
-import replay.OptimizerW9Interactions.offeredExports
 import replay.RevisionLogsInteractions.importOnTool
 import replay.RevisionLogsInteractions.keepOnly
 import replay.TunerSession404e.allTexts
@@ -58,7 +55,6 @@ import kotlin.test.assertTrue
  * Thorough corner-case, boundary, and invalid-input E2E replay tests for MED17.1.62.
  *
  * Exercises real private corpus logs (including incomplete/cold/problematic logs) and invalid inputs:
- *  - BUG 1: MED17 Optimizer with real DS1 log missing `rlsol_w`/`rlsol` (alone AND mixed with valid WOT log)
  *  - BUG 2: MED17 PLSOL with sparse/NaN `fupsrls_w`/`tans`, multi-file row alignment, missing `psrg_w`, and real log missing `pbrints_w`
  *  - BUG 3: MED17 KRKATE zero / negative / blank / non-numeric inputs (must NEVER enable Write or write 0x0000!)
  *  - BUG 4: MED17 KFLMIOP invalid / sub-residual-gas pressures (0, -100, 50 mbar) & 16-bit torque overflow
@@ -66,7 +62,7 @@ import kotlin.test.assertTrue
  *  - Dual Injection corner/invalid cases (zero/negative flow, 16-bit overflow scaling refusal, boost >= PFI rail,
  *    invalid manual share, DI_OVER_LIMIT / PFI_NEAR_LIMIT flags, DS1 log lacking InjSys_facPrtnPfiTar)
  *  - Wrong-platform (ME7Logger & Zeitronix) & corrupt CSV refusal on MED17
- *  - Cold-start / zero-WOT real DS1 log across Fuel Trim, LDRPID, and Optimizer
+ *  - Cold-start / zero-WOT real DS1 log across Fuel Trim and LDRPID
  *  - Fuel Trim MED17 FR contamination filters (cold tmot, B_lr=0, B_sa, B_te, B_vl, B_lamkh, B_ukg, lamsbg_w,
  *    rapid RPM transient, ORA rka_w vs longft1_w) + KFZWOP non-monotonic refusal + BinWriter guards
  */
@@ -81,7 +77,6 @@ class Med17CornerAndInvalidCasesReplayTest : ProjectReplayTest() {
         const val XDF_404E = "example/med17/404E/404E_normal.xdf"
         const val BIN_404E_STOCK = "example/med17/404E/MED17_1_62_STOCK.bin"
         const val DS1_COLD_LOG = "example/med17/logs/2023-05-19_21.08.33_log.csv"
-        const val DS1_WOT_LOG = "example/med17/logs/2023-05-19_21.31.12_log.csv"
         const val DS1_NO_RLSOL_LOG = "example/med17/logs/2026-03-22_18.13.11_log.csv"
     }
 
@@ -99,80 +94,6 @@ class Med17CornerAndInvalidCasesReplayTest : ProjectReplayTest() {
     private fun SkikoComposeUiTest.awaitMapParsed(predicate: (List<Pair<TableDefinition, Map3d>>) -> Boolean) {
         waitUntil(timeoutMillis = WAIT_MS) { predicate(projectFixture!!.tables) }
         waitForIdle()
-    }
-
-    // ── 1. Bug 1 regression: Incomplete DS1 log missing rlsol_w/rlmds_w on MED17 Optimizer (+ real rlmds_w fallback log) ──
-
-    @Test
-    fun `MED17 Optimizer handles incomplete DS1 log missing requested load cleanly alone and when mixed with a valid WOT log`() {
-        val stockBin = prepare404eCarFiles()
-        val stockBytes = stockBin.readBytes()
-        val logsDir = tempDir("mxt-med17-bug1-logs")
-        // Synthetic DS1 log with all boost/throttle/RPM columns EXCEPT rlsol_w / rlmds_w:
-        // Previously crashed OptimizerScreen's coroutine with uncaught IllegalArgumentException & hung the spinner forever!
-        val noReqLoadLog = File(logsDir, "ds1_missing_rlsol.csv").apply {
-            writeText(
-                """
-                DS1 firmware:test,MED17
-                Time(s),Eng spd(nmot_w) (1/min),Throttle(wdkba) (%),Load rel(rl_w) (%),Pres pre throt(pvdg1_w) (hPa),Pres tgt before throt(pvds_w) (hPa),Pres atmo(pu_w) (hPa),WGDC(tvldste_w) (%)
-                0.0,3500,99.0,160.0,2100.0,2150.0,1000.0,65.0
-                0.1,4000,99.0,175.0,2200.0,2250.0,1000.0,70.0
-                """.trimIndent() + "\n"
-            )
-        }
-        val validWotLog = PrivateTestData.file(DS1_WOT_LOG).copyTo(File(logsDir, File(DS1_WOT_LOG).name))
-        // Real corpus log that lacks rlsol_w but provides rlmds_w (alt requested load) and lacks pbrints_w:
-        val rlmdsFallbackLog = PrivateTestData.file(DS1_NO_RLSOL_LOG).copyTo(File(logsDir, File(DS1_NO_RLSOL_LOG).name))
-
-        val storeRoot = tempDir("mxt-med17-bug1-store")
-        val store = firstStart(storeRoot)
-        val chooser = FakeFileChooser()
-
-        OptimizerW9Interactions.withDefaultParameters {
-            app(chooser, window = WINDOW_SIZE) {
-                addCustomer("Bug1 Customer")
-                val car = createCar(chooser, stockBin, "RS3 Bug1", chooseProfileOption = 0)
-                openSection("Setup")
-                awaitMapParsed { projectFixture!!.findMap(CalibrationMapSlot.KFMIOP) != null }
-                openStep(CalibrationStepId.INJECTORS)
-                click("draft-create")
-                waitForTag("draft-banner")
-                val r1 = draftBin(store, car.id, 1)
-
-                // A. Alone in R0: ds1_missing_rlsol.csv lacks both rlsol_w and rlmds_w!
-                // Must NOT crash/hang forever: must display sc-log-problem naming rlsol_w & the file, and offer no writes!
-                openStep(CalibrationStepId.SIGNAL_CHAIN)
-                val importA = importOnTool(chooser, listOf(noReqLoadLog))
-                assertTrue(importA.any { it.startsWith("Imported ") }, "DS1 log must import into R0: $importA")
-                waitUntil(timeoutMillis = WAIT_MS) { exists("sc-log-problem") }
-                val aloneProblem = text("sc-log-problem")
-                assertTrue(
-                    "rlsol_w" in aloneProblem && noReqLoadLog.name in aloneProblem,
-                    "Signal Chain must report missing rlsol_w and filename, got: '$aloneProblem'"
-                )
-                assertTrue(offeredExports().isEmpty(), "Incomplete log alone must offer no exports")
-
-                // B. Mixed with valid WOT log in R0: MUST NOT crash or discard the valid log!
-                // Must analyze all 208 WOT rows (wdkba >= 80%) of 2023-05-19_21.31.12_log.csv AND report the skipped incomplete file!
-                importOnTool(chooser, listOf(validWotLog))
-                awaitSteadyDutyAnalysis(208)
-                waitUntil(timeoutMillis = WAIT_MS) { exists("sc-log-problem") }
-                val mixedNotice = text("sc-log-problem")
-                assertTrue(
-                    noReqLoadLog.name in mixedNotice && "rlsol_w" in mixedNotice,
-                    "Mixed logs must still note skipped file '${noReqLoadLog.name}', got: '$mixedNotice'"
-                )
-                assertTrue("kfldimx" in offeredExports(), "Valid WOT log must still produce KFLDIMX suggestion")
-
-                // C. Real corpus 2026-03-22_18.13.11_log.csv (lacks rlsol_w, uses rlmds_w alt requested-load channel):
-                // Must analyze cleanly with 138 WOT rows (wdkba >= 80%) and no sc-log-problem!
-                importOnTool(chooser, listOf(rlmdsFallbackLog))
-                keepOnly(rlmdsFallbackLog.name)
-                awaitSteadyDutyAnalysis(138)
-                assertFalse(exists("sc-log-problem"), "rlmds_w fallback log must analyze without sc-log-problem")
-                assertContentEquals(stockBytes, r1.readBytes())
-            }
-        }
     }
 
     // ── 2. Bug 2 regression: MED17 PLSOL NaN poisoning, multi-file alignment, missing psrg_w, missing pbrints_w ──
@@ -523,11 +444,6 @@ class Med17CornerAndInvalidCasesReplayTest : ProjectReplayTest() {
                 openStep(CalibrationStepId.BOOST_CONTROL)
                 waitUntil(timeoutMillis = WAIT_MS) { exists("ldrpid-write-band") }
                 assertTrue(!with(LdrpidW4Interactions) { ldrpidWriteOffered() }, "no full-throttle row, so nothing to write")
-
-                // On Signal Chain: cold/zero-WOT log has 0 WOT rows and offers no maps
-                openStep(CalibrationStepId.SIGNAL_CHAIN)
-                awaitAnalysis(0)
-                assertTrue(offeredExports().isEmpty(), "Zero-WOT MED17 Signal Chain must offer no maps")
 
                 // Refuse both a decreasing ignition row and two distinct inputs that store as the same count.
                 openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")

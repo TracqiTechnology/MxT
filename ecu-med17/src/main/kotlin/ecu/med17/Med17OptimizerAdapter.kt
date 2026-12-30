@@ -7,14 +7,12 @@ import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
 import domain.model.ldrpid.IlimitMaps
 import domain.model.ldrpid.IlimitTerms
-import domain.model.optimizer.withFileTargets
 import domain.model.optimizer.OptimizerCalculator
 import domain.model.optimizer.OptimizerCalculator.BoostControlMode
 import domain.model.optimizer.OptimizerCalculator.OptimizerResult
 import domain.model.optimizer.SuggestedMaps
 import domain.model.optimizer.PidGainOptimizer
 import domain.model.optimizer.PullSegmenter
-import domain.model.optimizer.SignalChain
 import domain.model.plsol.Plsol
 import domain.model.simulator.EnvironmentalCorrector
 import domain.model.simulator.Me7Simulator
@@ -23,37 +21,18 @@ import domain.model.simulator.PidSimulator
 import domain.model.simulator.SafetyModeDetector
 import domain.model.simulator.ThrottleBodyChecker
 import domain.model.simulator.TransientDetector
-import domain.model.simulator.plant.EcuCalibrationSnapshot
 import ecu.api.EcuOptimizerAdapter
 import ecu.shared.OptimizerBoostMaps
 import java.util.Locale
 import kotlin.math.abs
 
 /**
- * Optimizer pipeline for Bosch MED17: 2-checked-link signal chain (`TORQUE`, `BOOST`) with
- * ECU-adapted PLSOL/VE steps, `fupsrls_w` convergence check, parallel `%/1000 hPa` PID gain
+ * Optimizer pipeline for Bosch MED17: ECU-adapted PLSOL/VE, `fupsrls_w` convergence check, parallel `%/1000 hPa` PID gain
  * optimization, and unified DI/PFI/STFT/HPFP fueling health summary.
  */
 object Med17OptimizerAdapter : EcuOptimizerAdapter {
 
     override val supported: Boolean = true
-    override val hasStaticVeTab: Boolean = false
-    override val checkedLinks: List<SignalChain.LinkId> = listOf(
-        SignalChain.LinkId.TORQUE,
-        SignalChain.LinkId.BOOST
-    )
-
-    /**
-     * Simulate's line between MED17's two limits ([Med17SimulatorAdapter.computeTargetLoadCeiling]): torque holds a row
-     * back only where the torque limit is below 96 % of KFRLXTSRN, or the file has no KFRLXTSRN.
-     */
-    override fun limitBelowTorque(calibration: EcuCalibrationSnapshot, rpm: Double, iatC: Double, gear: Int): String? {
-        val temperature = calibration.kfrlxtsrnAt(rpm, iatC) ?: return null
-        val torque = calibration.med17MaxTorquePctAt(rpm, gear)?.let { calibration.kfmirlAt(rpm, it) }
-        return if (torque != null && torque < temperature * TORQUE_HOLDS_BACK_BELOW) null else "KFRLXTSRN"
-    }
-
-    private const val TORQUE_HOLDS_BACK_BELOW = 0.96
 
     override fun analyze(request: EcuOptimizerAdapter.AnalysisRequest): OptimizerResult {
         val values = request.values
@@ -75,7 +54,8 @@ object Med17OptimizerAdapter : EcuOptimizerAdapter {
         val rawMed17Values = request.rawMed17Values
 
         val filteredData = OptimizerCalculator.filterWotEntriesWithOptionalData(values, minThrottleAngle)
-        val (wotEntries, ldrxnTarget) = withFileTargets(filteredData.wotEntries, request.ldrxnTarget, request.targetAt)
+        val wotEntries = filteredData.wotEntries
+        val ldrxnTarget = request.ldrxnTarget
 
         // ── KFLDRL / KFLDIMX suggestions ────────────────────────────
         val detectedMode = OptimizerCalculator.detectBoostControlMode(kfldimxMap, kfldrlMap)
@@ -118,13 +98,12 @@ object Med17OptimizerAdapter : EcuOptimizerAdapter {
                 kfldrlMap.lookup(imxDuty, entry.rpm).takeIf { it.isFinite() }?.coerceIn(0.0, 100.0) ?: imxDuty
             } else 0.0
             val isCapped = OptimizerCalculator.isMed17TorqueCapped(entry, ldrxnTarget)
-            val target = entry.targetLoad(ldrxnTarget)
             Me7Simulator.SimulationResult(
                 rpm = entry.rpm,
-                ldrxnTarget = target ?: Double.NaN,
+                ldrxnTarget = ldrxnTarget,
                 rlsol = entry.requestedLoad,
                 torqueLimited = isCapped,
-                torqueHeadroom = if (isCapped) target!! - entry.requestedLoad else 0.0,
+                torqueHeadroom = if (isCapped) ldrxnTarget - entry.requestedLoad else 0.0,
                 simulatedPssol = simPsrs,
                 actualPssol = entry.requestedMap,
                 pssolError = 0.0,
@@ -142,13 +121,12 @@ object Med17OptimizerAdapter : EcuOptimizerAdapter {
                     OptimizerCalculator.isMed17BoostOff(entry, toleranceMbar) -> Me7Simulator.ErrorSource.BOOST_SHORTFALL
                     else -> Me7Simulator.ErrorSource.ON_TARGET
                 },
-                totalLoadDeficit = if (isCapped) target!! - entry.requestedLoad else 0.0
+                totalLoadDeficit = if (isCapped) ldrxnTarget - entry.requestedLoad else 0.0
             )
         }
 
         val kfmiopSuggestion = if (kfmiopMap != null && syntheticSimResults.any { it.torqueLimited }) {
-            OptimizerCalculator.suggestKfmiopRows(syntheticSimResults, kfmiopMap, ldrxnTarget, maxEncodable = kfmiopMaxEncodable,
-                useRowTargets = request.targetAt != null)
+            OptimizerCalculator.suggestKfmiopRows(syntheticSimResults, kfmiopMap, ldrxnTarget, maxEncodable = kfmiopMaxEncodable)
         } else null
         val kfmiopDelta = kfmiopSuggestion?.delta
 
@@ -322,7 +300,6 @@ object Med17OptimizerAdapter : EcuOptimizerAdapter {
             simulatedLoadSeries = emptyList(),
             chainDiagnosis = chainDiagnosis,
             suggestedMaps = suggestedMaps,
-            kfmiopKeptRpm = kfmiopSuggestion?.keptRpm.orEmpty(),
             perRpmAnalysis = perRpmAnalysis,
             prediction = prediction,
             logSummaries = logSummaries,

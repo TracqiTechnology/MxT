@@ -14,6 +14,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import data.model.EcuPlatform
+import domain.port.CarLogLibraryRepository
 import replay.RevisionLogsInteractions.importOnTool
 import replay.RevisionLogsInteractions.keepOnly
 import replay.RevisionLogsInteractions.markUnderTag
@@ -98,8 +99,7 @@ class LogDetailReplayTest : ReplayTestBase() {
             // Used by: the tools that read all of R0's logs state what the log contributed and how many others they read with it.
             waitUntil(timeoutMillis = 30_000) { textUnderTag("log-used-by-ldrpid") == "Boost Control0 WOT rows · with 2 other logs →" }
             assertEquals("Boost Control0 WOT rows · with 2 other logs →", textUnderTag("log-used-by-ldrpid"))
-            // This log has plsol and no pssol_w, which Signal Chain cannot read without; its 60 rows are all the MAF page claims.
-            assertEquals("Signal ChainNo pssol_w · with 2 other logs →", textUnderTag("log-used-by-optimizer"))
+            // Its 60 rows are all the MAF page claims.
             assertEquals("MAF60 rows read · with 2 other logs →", textUnderTag("log-used-by-closed-loop"))
             // VE Model reads it through the Alpha-N reader, which needs no requested pressure.
             assertEquals("VE Model60 rows read · with 2 other logs →", textUnderTag("log-used-by-ve-model"))
@@ -112,13 +112,6 @@ class LogDetailReplayTest : ReplayTestBase() {
             assertTrue("Signals (" in raw && "nmot" in raw, "the signal names are listed")
 
             // Used-by links open the right calibration step (and view for KFZW).
-            onNodeWithTag("log-used-by-optimizer").performClick()
-            waitUntil(timeoutMillis = 30_000) {
-                onAllNodesWithTag("step-SIGNAL_CHAIN").fetchSemanticsNodes().any {
-                    it.config.getOrNull(SemanticsProperties.Selected) == true
-                } && toolLogsLabel()?.startsWith("3 logs from Rev. 0") == true
-            }
-
             onUi { nav.openCarSection(CarSection.LogDetail(id)) }
             awaitTag("log-used-by-ve-model")
             onNodeWithTag("log-used-by-ve-model").performClick()
@@ -162,6 +155,23 @@ class LogDetailReplayTest : ReplayTestBase() {
     }
 
     @Test
+    fun `a log tick kept for a step the app no longer has is ignored`() {
+        LogsCar.install(EcuPlatform.ME7, bin, xdf).use { car ->
+            val chooser = FakeFileChooser()
+            val nav = NavigationState()
+            run(chooser, nav) {
+                importIntoR0(chooser, nav, listOf(logs[0]))
+                val log = car.fixture.logLibrary.list(car.id, 0).single()
+                car.fixture.logLibrary.setChoice(car.id, "optimizer", CarLogLibraryRepository.ToolLogChoice(0, setOf(log.id)))
+                onUi { nav.openCarSection(CarSection.LogDetail(log.id)) }
+                waitUntil(timeoutMillis = 30_000) { textUnderTag("log-used-by-ldrpid")?.endsWith("WOT rows →") == true }
+                assertTrue(!tagExists("log-used-by-optimizer"), "no step reads the tick: ${textUnderTag("log-used-by-optimizer")}")
+                assertTrue("Signal Chain" !in screenText(), screenText())
+            }
+        }
+    }
+
+    @Test
     fun `a MED9 car's log links to VE Model`() {
         LogsCar.install(EcuPlatform.MED9, ReplayFixtures.MED9_BIN, ReplayFixtures.MED9_XDF).use { car ->
             val chooser = FakeFileChooser()
@@ -178,7 +188,7 @@ class LogDetailReplayTest : ReplayTestBase() {
     }
 
     @Test
-    fun `VE Model and the Optimizer each keep their own choice of logs`() {
+    fun `VE Model and Boost Control each keep their own choice of logs`() {
         LogsCar.install(EcuPlatform.ME7, bin, xdf).use { car ->
             val chooser = FakeFileChooser()
             val nav = NavigationState()
@@ -203,10 +213,10 @@ class LogDetailReplayTest : ReplayTestBase() {
                 open(CalibrationStepId.VE_MODEL, "2 logs from Rev. 0")
                 keepOnly(logs[0].name)
                 open(CalibrationStepId.VE_MODEL, "1 log from Rev. 0")
-                open(CalibrationStepId.SIGNAL_CHAIN, "2 logs from Rev. 0")
+                open(CalibrationStepId.BOOST_CONTROL, "2 logs from Rev. 0")
 
                 keepOnly(logs[1].name)
-                open(CalibrationStepId.SIGNAL_CHAIN, "1 log from Rev. 0")
+                open(CalibrationStepId.BOOST_CONTROL, "1 log from Rev. 0")
                 assertPick(ticked = second, other = first)
                 open(CalibrationStepId.VE_MODEL, "1 log from Rev. 0")
                 assertPick(ticked = first, other = second)
@@ -283,8 +293,8 @@ class LogDetailReplayTest : ReplayTestBase() {
             assertEquals("Boost Control0 WOT rows →", textUnderTag("log-used-by-ldrpid"))
 
             // The default "N logs from R0" leaves the MED9 log out; Change logs lists it, not ticked, with the reason.
-            onUi { nav.openStep(CalibrationStepId.SIGNAL_CHAIN) }
-            waitUntil(timeoutMillis = 30_000) { toolLogsLabel() == "1 log from Rev. 0" }
+            onUi { nav.openStep(CalibrationStepId.BOOST_CONTROL) }
+            waitUntil(timeoutMillis = 30_000) { toolLogsLabel()?.startsWith("1 log from Rev. 0") == true }
             onNodeWithTag("tool-logs-change").performClick()
             awaitTag("change-logs-row-${med9.id}")
             onNodeWithTag("change-logs-check-${med9.id}").assertIsOff()
@@ -295,7 +305,7 @@ class LogDetailReplayTest : ReplayTestBase() {
             // Ticked by hand, it is read.
             onNodeWithTag("change-logs-check-${med9.id}").performClick()
             onNodeWithTag("change-logs-apply").performClick()
-            waitUntil(timeoutMillis = 30_000) { toolLogsLabel() == "2 logs from Rev. 0" }
+            waitUntil(timeoutMillis = 30_000) { toolLogsLabel()?.startsWith("2 logs from Rev. 0") == true }
         }
     }
 
@@ -306,7 +316,7 @@ class LogDetailReplayTest : ReplayTestBase() {
         val nav = NavigationState()
         run(chooser, nav) {
             importIntoR0(chooser, nav, listOf(med9Log))
-            onUi { nav.openStep(CalibrationStepId.SIGNAL_CHAIN) }
+            onUi { nav.openStep(CalibrationStepId.BOOST_CONTROL) }
             waitUntil(timeoutMillis = 30_000) { toolLogsLabel()?.startsWith("No logs in Rev. 0 for this car's ECU") == true }
             assertEquals(
                 "No logs in Rev. 0 for this car's ECU. Not read: ${med9Log.name} (ECU in the log is not this car's)", toolLogsLabel(),
@@ -326,13 +336,13 @@ class LogDetailReplayTest : ReplayTestBase() {
             awaitTag("log-detail-title")
             assertEquals("Not checked: this car has no part number on record", textUnderTag("log-linked-car-verdict"))
             assertEquals("amber", markUnderTag("log-linked-car-verdict"))
-            onUi { nav.openStep(CalibrationStepId.SIGNAL_CHAIN) }
-            waitUntil(timeoutMillis = 30_000) { toolLogsLabel() == "2 logs from Rev. 0" }
+            onUi { nav.openStep(CalibrationStepId.BOOST_CONTROL) }
+            waitUntil(timeoutMillis = 30_000) { toolLogsLabel()?.startsWith("2 logs from Rev. 0") == true }
         }
     }
 
     /**
-     * A fresh 551M car (part number on record unless [partNumber] is null) whose Optimizer reads one hand-picked log
+     * A fresh 551M car (part number on record unless [partNumber] is null) whose Boost Control reads one hand-picked log
      * (`logs[0]`) of R0's two (`logs[0]`, `logs[1]`); [test] then imports `med9Log` and `logs[2]` into it.
      */
     private fun withHandPick(partNumber: String?, test: SkikoComposeUiTest.(car: LogsCar, chooser: FakeFileChooser, nav: NavigationState) -> Unit) {
@@ -341,10 +351,10 @@ class LogDetailReplayTest : ReplayTestBase() {
         val nav = NavigationState()
         run(chooser, nav) {
             importIntoR0(chooser, nav, listOf(logs[0], logs[1]))
-            onUi { nav.openStep(CalibrationStepId.SIGNAL_CHAIN) }
-            waitUntil(timeoutMillis = 30_000) { toolLogsLabel() == "2 logs from Rev. 0" }
+            onUi { nav.openStep(CalibrationStepId.BOOST_CONTROL) }
+            waitUntil(timeoutMillis = 30_000) { toolLogsLabel()?.startsWith("2 logs from Rev. 0") == true }
             keepOnly(logs[0].name)
-            waitUntil(timeoutMillis = 30_000) { toolLogsLabel() == "1 log from Rev. 0" }
+            waitUntil(timeoutMillis = 30_000) { toolLogsLabel()?.startsWith("1 log from Rev. 0") == true }
             test(car, chooser, nav)
         }
     }
@@ -367,11 +377,11 @@ class LogDetailReplayTest : ReplayTestBase() {
         onNodeWithTag("change-logs-check-${b.id}").assertIsOff()
     }
 
-    private fun SkikoComposeUiTest.assertOptimizerDoesNotReadMed9(car: LogsCar, nav: NavigationState) {
+    private fun SkikoComposeUiTest.assertBoostControlDoesNotReadMed9(car: LogsCar, nav: NavigationState) {
         val med9 = logNamed(car, med9Log)
         onUi { nav.openCarSection(CarSection.LogDetail(med9.id)) }
         awaitTag("log-detail-title")
-        assertTrue(!tagExists("log-used-by-optimizer"), "the Optimizer does not read the MED9 log")
+        assertTrue(!tagExists("log-used-by-ldrpid"), "Boost Control does not read the MED9 log")
     }
 
     @Test
@@ -381,12 +391,12 @@ class LogDetailReplayTest : ReplayTestBase() {
             assertEquals(2, results.count { it.startsWith("Imported ") }, "both logs are imported: $results")
             // A + the imported 551M log; on master the MED9 log is read too ("3 logs from R0").
             waitUntil(timeoutMillis = 30_000) { toolLogsLabel()?.startsWith("2 logs from Rev. 0") == true || toolLogsLabel()?.startsWith("3 logs from Rev. 0") == true }
-            assertEquals("2 logs from Rev. 0", toolLogsLabel())
+            assertEquals("2 logs from Rev. 0", toolLogsLabel()?.substringBefore(" · "))
             onNodeWithTag("tool-logs-change").performClick()
             assertPickAfterImport(car)
             onNodeWithTag("change-logs-cancel").performClick()
             waitForIdle()
-            assertOptimizerDoesNotReadMed9(car, nav)
+            assertBoostControlDoesNotReadMed9(car, nav)
         }
     }
 
@@ -401,13 +411,13 @@ class LogDetailReplayTest : ReplayTestBase() {
             waitUntil(timeoutMillis = 30_000) { car.fixture.logLibrary.count(car.id, 0) == 4 }
             assertPickAfterImport(car)
             onNodeWithTag("change-logs-apply").performClick()
-            waitUntil(timeoutMillis = 30_000) { toolLogsLabel() == "2 logs from Rev. 0" }
+            waitUntil(timeoutMillis = 30_000) { toolLogsLabel()?.startsWith("2 logs from Rev. 0") == true }
             // The pick the dialog applied still leaves the MED9 log unticked.
             onNodeWithTag("tool-logs-change").performClick()
             assertPickAfterImport(car)
             onNodeWithTag("change-logs-cancel").performClick()
             waitForIdle()
-            assertOptimizerDoesNotReadMed9(car, nav)
+            assertBoostControlDoesNotReadMed9(car, nav)
         }
     }
 
@@ -416,7 +426,7 @@ class LogDetailReplayTest : ReplayTestBase() {
         withHandPick(null) { car, chooser, _ ->
             val results = importOnTool(chooser, listOf(med9Log))
             assertEquals(1, results.count { it.startsWith("Imported ") }, "$results")
-            waitUntil(timeoutMillis = 30_000) { toolLogsLabel() == "2 logs from Rev. 0" }
+            waitUntil(timeoutMillis = 30_000) { toolLogsLabel()?.startsWith("2 logs from Rev. 0") == true }
             onNodeWithTag("tool-logs-change").performClick()
             val med9 = logNamed(car, med9Log)
             awaitTag("change-logs-row-${med9.id}")
@@ -440,7 +450,7 @@ class LogDetailReplayTest : ReplayTestBase() {
             onNodeWithTag("change-logs-check-${med9.id}").assertIsOn()
             assertTrue(!tagExists("change-logs-other-ecu-${med9.id}"), "a log that could not be checked carries no other-ECU reason")
             onNodeWithTag("change-logs-apply").performClick()
-            waitUntil(timeoutMillis = 30_000) { toolLogsLabel() == "2 logs from Rev. 0" }
+            waitUntil(timeoutMillis = 30_000) { toolLogsLabel()?.startsWith("2 logs from Rev. 0") == true }
         }
     }
 

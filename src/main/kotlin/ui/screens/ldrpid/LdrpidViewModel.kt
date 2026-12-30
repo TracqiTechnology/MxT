@@ -71,8 +71,6 @@ import ui.components.isWritable
 import ui.components.writeQuestion
 import java.io.Closeable
 import java.io.File
-import ui.screens.signalchain.StepWrite
-import ui.screens.signalchain.sharedAxisWarning
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
 
@@ -835,35 +833,6 @@ class LdrpidViewModel(
                     kfldrlTwin = kfldrlTwin
                 )
             )
-        }
-    }
-
-    /** What [requestWrite] would ask about and [confirmWrite] would write, for Signal Chain. */
-    fun stepWrite(): StepWrite {
-        val state = _uiState.value
-        val refusal = state.fixedDuty?.warning ?: state.fixedDuty?.history?.refusal
-        if (refusal != null) return StepWrite.Refused(refusal)
-        if (state.fixedDutyLoading) return StepWrite.Refused("Reading the sweep's original maps.")
-        if (state.nothingToWrite) return StepWrite.Nothing(state.nothingToWriteReason)
-        state.writeBlockReason?.let { return StepWrite.Refused(it) }
-        val kfldrl = if (state.writesKfldrl) kfldrlWrite(state) else null
-        val kfldrlTwin = kfldrl?.let { kfldrlTwin(state, it) }
-        val kfldimx = if (state.writesKfldimx) kfldimxPlan(state) else null
-        val names = listOfNotNull(
-            kfldrl?.let { "KFLDRL" },
-            kfldrlTwin?.let { "KFLDRLAVS" },
-            kfldimx?.let { "KFLDIMX" },
-            if (kfldimx != null && state.fixedDuty?.current?.kfldimxLowLift != null) "KFLDIAVSMX" else null
-        )
-        if (names.isEmpty()) return StepWrite.Nothing()
-        val batch = try {
-            listOfNotNull(kfldrl, kfldrlTwin) + kfldimx?.buildBatch().orEmpty()
-        } catch (e: Exception) {
-            return StepWrite.Refused(e.message ?: e.javaClass.simpleName)
-        }
-        val warnings = if (kfldimx == null) emptyList() else axisWarnings(state) + listOfNotNull(sharedAxisWarning(kfldimx.listEntries))
-        return StepWrite.Ready(names, batch, warnings) { outcome ->
-            _uiState.update { it.copy(writeOutcome = outcome) }
         }
     }
 

@@ -127,36 +127,6 @@ class VeModelReplayTest : ProjectReplayTest() {
             assertTrue(changed.none { it in KFPRG }, "a refused KFPRG was written")
         }
 
-    /** #300/#315: Signal Chain offers the maps that fit and says why KFPRG is left out, whatever view VE Model is on. */
-    @Test
-    fun `Signal Chain's VE row says why KFPRG is left out and writes what VE Model writes, whatever view is open`() {
-        var onPage: ByteArray? = null
-        car(pull(kfurl = 0.030)) { draft, before ->
-            click("vemodel-view-kfurl")
-            clickBandWrite("vemodel-write-band")
-            confirm()
-            waitUntil("VE Model writes the maps that fit", timeoutMillis = WAIT_MS) { !draft.readBytes().contentEquals(before) }
-            onPage = draft.readBytes()
-        }
-        for (view in listOf("kfprg", "kfurl")) car(pull(kfurl = 0.030)) { draft, before ->
-            click("vemodel-view-$view")
-            openStep(CalibrationStepId.SIGNAL_CHAIN)
-            waitUntil("Signal Chain offers VE Model's maps with the $view view left open", timeoutMillis = WAIT_MS) {
-                exists("sc-maps-VE")
-            }
-            assertEquals("KFURL · KFPBRK", textUnder("sc-maps-VE"), "with the $view view left open")
-            assertEquals(LIMIT, textUnder("sc-note-VE"), "with the $view view left open")
-            for (step in listOf("TORQUE", "BOOST")) if (exists("sc-tick-$step")) click("sc-tick-$step")
-            clickBandWrite("sc-write-band")
-            confirm()
-            waitUntil("Signal Chain writes the maps that fit", timeoutMillis = WAIT_MS) { !draft.readBytes().contentEquals(before) }
-
-            val changed = SweepOracles.nonChecksumChangedOffsets(before, draft.readBytes())
-            assertTrue(changed.all { it in KFURL || it in KFPBRK }, "more than KFURL and KFPBRK changed, with the $view view left open")
-            assertContentEquals(onPage, draft.readBytes(), "Signal Chain and VE Model write the same draft")
-        }
-    }
-
     @Test
     fun `paired pressure views keep the stock KFURL available without a Setup assignment`() =
         car(pull(kfurl = 0.105), assignPressureViews = false) { draft, before ->

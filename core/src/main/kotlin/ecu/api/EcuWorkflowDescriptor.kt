@@ -40,7 +40,6 @@ interface EcuWorkflowDescriptor {
         ALPHA_N,
         DISPLACEMENT,
         TORQUE_TIMING,
-        SIGNAL_CHAIN,
         BOOST_REQUEST,
         THROTTLE_HANDOFF,
         BOOST_CONTROL,
@@ -138,6 +137,8 @@ interface EcuWorkflowDescriptor {
         val scalesTorqueReference: Boolean = false,
         /** The intake cam switches between two timing maps: KFZW and KFZW2, KFZWOP and KFZWOP2. */
         val hasCamSwitchedTiming: Boolean = false,
+        /** Intake Temp writes KFZWWLNM, so Knock can leave it the knock that rises with intake temperature. */
+        val intakeTempWritesKfzwwlnm: Boolean = false,
         val usesFgat0InsteadOfKrkte: Boolean = false,
         val supportsPressureBasedKfmiop: Boolean = true,
         val supportsPressureBasedLdrpid: Boolean = true,

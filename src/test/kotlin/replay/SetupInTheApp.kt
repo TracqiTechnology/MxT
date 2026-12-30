@@ -10,8 +10,8 @@ import androidx.compose.ui.test.performTextReplacement
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 
 /**
- * In the whole app: opens Setup from the rail, replaces each field named by its tag, and returns to Signal
- * Chain.
+ * In the whole app: opens Setup from the rail, replaces each field named by its tag, and returns to Boost
+ * Control.
  */
 @OptIn(ExperimentalTestApi::class)
 internal fun ComposeUiTest.setInSetup(vararg fields: Pair<String, String>) {
@@ -22,5 +22,5 @@ internal fun ComposeUiTest.setInSetup(vararg fields: Pair<String, String>) {
         onNodeWithTag(tag).performScrollTo().performTextReplacement(text)
         waitForIdle()
     }
-    openStep(CalibrationStepId.SIGNAL_CHAIN)
+    openStep(CalibrationStepId.BOOST_CONTROL)
 }
