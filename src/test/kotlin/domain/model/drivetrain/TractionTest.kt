@@ -217,6 +217,33 @@ class TractionTest {
     }
 
     @Test
+    fun `reselecting imported Off without KLDMASRL allows an MSR-only write`() {
+        val xdf = Me7SettingsFixture.xdf2017.filterNot { it.tableName == "KLDMASRL" }
+        val gateway = Me7SettingsFixture.gateway(xdf)
+        val imported = Me7SettingsFixture.STOCK.readBytes().apply {
+            this[0x11585] = 0xAA.toByte()
+            fill(0xFF.toByte(), 0x19C14, 0x19C18)
+        }
+        val bin = Me7SettingsFixture.copy(imported)
+        val snapshot = Me7Settings.read(Me7SettingsFixture.state(xdf, bin), page)
+        assertEquals(AsrMode.OFF, Traction.state(snapshot, gateway).asr)
+
+        // Choosing On and then Off again leaves an explicit Off selection pending.
+        val on = TractionEdits(asr = AsrMode.ON)
+        val plan = Traction.plan(snapshot, on.copy(asr = AsrMode.OFF, msrOn = false), TractionRestore(), gateway)
+        assertNull(plan.refusal)
+        val batch = snapshot.prepare(plan.values, bin, gateway).getOrThrow()
+        assertEquals(listOf("CWMSRCAN"), batch.map { it.first.tableName })
+        gateway.writeBatchToFile(bin, batch)
+        assertEquals(mapOf(0x11585 to "AB"), Me7SettingsFixture.changes(imported, bin.readBytes()))
+
+        val reread = Me7Settings.read(Me7SettingsFixture.state(xdf, bin), page)
+        val file = Traction.state(reread, gateway)
+        assertEquals(AsrMode.OFF, file.asr)
+        assertFalse(file.msrOn)
+    }
+
+    @Test
     fun `Off refuses each missing map or unknown curve maximum by name without proposing a partial write`() {
         val xdf = Me7SettingsFixture.xdf2017
         val bin = Me7SettingsFixture.copy()

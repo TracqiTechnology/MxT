@@ -201,7 +201,7 @@ object Traction {
         val refusals = mutableListOf<String>()
 
         val requiredAsrMaps = when {
-            edits.asr == AsrMode.OFF -> offMaps
+            asrChanged && requestedAsr == AsrMode.OFF -> offMaps
             asrChanged && requestedAsr == AsrMode.IGNITION_ONLY -> listOf(CWMSRCAN, KLDMASRL)
             edits.asr != null || edits.msrOn != null -> listOf(CWMSRCAN)
             else -> emptyList()
