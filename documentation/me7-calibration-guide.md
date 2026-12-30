@@ -1042,8 +1042,8 @@ In **Setup** under Log Headers, the headers must match the column names in your 
 5. Preview the draft on **Simulate**, which shows the predicted boost and load against their targets. **Simulator inputs**
    counts what it read from each BIN, and **Show list** names each map or constant with its address, or the default used in
    its place, or that it is not modelled. A figure marked **default** rests on such a default in one of the two BINs.
-   Where a run stays over the KFDLULS overboost limit long enough, the pull chart marks those steps and says from which
-   speed the cut starts; the run does not react to it. The intake cam angle is read under the column named on
+   When boost exceeds its request by more than KFDLULS for TULV1, the pull chart marks the cut. With LDORXN and TULV1
+   from the BIN, load is capped from the next step to the end. The intake cam angle is read under the column named on
    **Setup → Log Headers**
 
    **Calibration diff** shows all maps that changed between the two files. **Checks over 60 conditions** runs the

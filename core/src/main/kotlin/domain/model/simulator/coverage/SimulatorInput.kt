@@ -8,6 +8,7 @@ import domain.model.simulator.coverage.SimulatedFigure.KNOCK
 import domain.model.simulator.coverage.SimulatedFigure.LAMBDA
 import domain.model.simulator.coverage.SimulatedFigure.LOAD
 import domain.model.simulator.coverage.SimulatedFigure.POWER
+import domain.model.simulator.coverage.SimulatedFigure.THROTTLE
 import domain.model.simulator.coverage.SimulatedFigure.TORQUE
 import domain.model.simulator.coverage.SimulatedFigure.WASTEGATE_DUTY
 import domain.model.simulator.plant.EcuCalibrationSnapshot
@@ -61,6 +62,13 @@ enum class SimulatorInput(
     FUPSRLS("fupsrls_w (log)", PRESSURES, "KFURL and KFPRG"),
     PBRINTS("pbrints_w (log)", PRESSURES, "0 hPa"),
 
+    // Throttle opening in the Plotter
+    KUMSRL("KUMSRL", setOf(THROTTLE), absentNote = "throttle angle blank", presentIn = { it.kumsrl != null }),
+    KLAF("KLAF", setOf(THROTTLE), absentNote = "throttle angle blank", presentIn = { it.klaf != null }),
+    KFWDKMSN("KFWDKMSN", setOf(THROTTLE), absentNote = "throttle angle blank", presentIn = { it.kfwdkmsn != null }),
+    WDKUGDN("WDKUGDN", setOf(THROTTLE), absentNote = "upper throttle range blank", presentIn = { it.wdkugdn != null }),
+    PSPVDKUG("PSPVDKUG", setOf(THROTTLE), absentNote = "throttle angle blank", presentIn = { it.pspvdkug != null }),
+
     // Boost control
     KFLDRL("KFLDRL", setOf(WASTEGATE_DUTY, BOOST), "duty passed through", presentIn = { it.kfldrl != null }),
     KFLDIMX("KFLDIMX", CONTROL, "${D.ME7_MAX_WGDC_PCT} %", presentIn = { it.kfldimx != null }),
@@ -87,6 +95,7 @@ enum class SimulatorInput(
     ),
     KFDLULS("KFDLULS", setOf(BOOST), absentNote = "no overboost cut shown", presentIn = { it.kfdluls != null }),
     TULV1("TULV1", setOf(BOOST), "${D.TULV1_SEC} s", presentIn = { it.tulv1 != null }),
+    LDORXN("LDORXN", LOADS + BOOST, absentNote = "overboost mark only", presentIn = { it.ldorxn != null }),
 
     // Fuel
     MLHFM("MLHFM", FUEL + LOAD, presentIn = { it.mlhfm != null }),
