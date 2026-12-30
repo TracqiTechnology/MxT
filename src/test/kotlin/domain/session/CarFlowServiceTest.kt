@@ -382,11 +382,11 @@ class CarFlowServiceTest {
         val parser = object : LogSessionRepository by session.logs {
             override suspend fun parseLdrpidLogs(
                 ecuModule: EcuModule, files: List<File>, label: String, emptyMessage: String?,
-                kfldimxXSlope: Double?, carIs5120: Boolean, onProgress: (Int, Int) -> Unit,
+                kfldimxXSlope: Double?, carIs5120: Boolean, onProgress: (Int, Int) -> Unit, minThrottleAngle: Double,
             ): EcuLogAdapter.ParsedLdrpidLogs {
                 reads += "boost"
                 return session.logs.parseLdrpidLogs(
-                    ecuModule, files, label, emptyMessage, kfldimxXSlope, carIs5120, onProgress,
+                    ecuModule, files, label, emptyMessage, kfldimxXSlope, carIs5120, onProgress, minThrottleAngle,
                 )
             }
 

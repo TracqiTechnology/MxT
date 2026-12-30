@@ -239,9 +239,13 @@ internal fun wotRows(car: Car, tool: LogTool, log: StoredLog): Int? = runCatchin
     val headers = LogChannelCheck.headerConfigFor(car)
     when (tool) {
         LogTool.LDRPID -> {
-            val values = adapter.parseLdrpidLogs(listOf(log.file), log.name, headers = headers).me7FormatValues
+            val minThrottle = car.setup.settings?.optimizer?.minThrottleAngle ?: 80.0
+            val values = adapter.parseLdrpidLogs(
+                listOf(log.file), log.name, headers = headers, minThrottleAngle = minThrottle
+            ).me7FormatValues
             // One rpm row takes every sample, so the sum is the page's "WOT rows".
-            LdrpidCalculator.analyzeLogDiagnostics(values, arrayOf(0.0)).takeIf { it.isNotEmpty() }?.sumOf { it.sampleCount }
+            LdrpidCalculator.analyzeLogDiagnostics(values, arrayOf(0.0), minThrottleAngle = minThrottle)
+                .takeIf { it.isNotEmpty() }?.sumOf { it.sampleCount }
         }
         else -> null
     }

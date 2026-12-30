@@ -80,6 +80,8 @@ class OptimizerW9ReplayTest {
                 val directory = logDirectoryWithoutPvdg1(log).also { logs = it }
                 val stock = open.bytes()
                 OptimizerW9Interactions.openCarWithLogs(directory)
+                val settings = open.fixture.settings
+                settings.saveOptimizerSettings(settings.optimizerSettings.value.copy(mapToleranceMbar = OptimizerW9.STEADY_TOLERANCE_HPA))
                 runReplayUiTest(testTimeout = 5.minutes) {
                     showBoostControl(open)
                     awaitSteadyDutyAnalysis(OptimizerW9.PVDG1_LOG_WOT_ROWS)
@@ -112,7 +114,7 @@ class OptimizerW9ReplayTest {
                 if (pair.label == "404E Stage 1") {
                     feedForwardWriteSession(pair, file)
                 }
-                session(pair, file)
+                session(OptimizerW9.withLoggedDuties(pair, file), file)
             }.exceptionOrNull()?.let { pair.label to it }
         }
         if (failures.isNotEmpty()) {
@@ -255,7 +257,7 @@ class OptimizerW9ReplayTest {
                 val activeFixture = mutableStateOf<TestCarFixture?>(open.fixture)
                 // The screen reads the car's logs as soon as it shows: it starts with the overhead the test types.
                 open.fixture.settings.saveOptimizerSettings(
-                    open.fixture.settings.optimizerSettings.value.copy(kfldimxOverheadPercent = 0.0)
+                    open.fixture.settings.optimizerSettings.value.copy(kfldimxOverheadPercent = 0.0, mapToleranceMbar = OptimizerW9.STEADY_TOLERANCE_HPA)
                 )
                 runReplayUiTest(testTimeout = 10.minutes) {
                     setContent {

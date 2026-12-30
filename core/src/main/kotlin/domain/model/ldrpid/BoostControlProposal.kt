@@ -36,9 +36,6 @@ object BoostControlProposal {
     fun heldRun(kfldrl: Map3d, duty: Double): Map3d =
         Map3d(kfldrl.xAxis, kfldrl.yAxis, Array(kfldrl.zAxis.size) { row -> Array(kfldrl.zAxis[row].size) { duty } })
 
-    /** How far a row may be off its request and still count as steady for KFLDIMX, hPa. */
-    private const val STEADY_TOLERANCE_MBAR = 50.0
-
     data class Options(
         val mode: BoostControlMode = BoostControlMode.AUTO,
         /**
@@ -208,14 +205,15 @@ object BoostControlProposal {
         val sweep = sweepLogs.takeIf { it.isNotEmpty() }?.let {
             FixedDutyMeasurements.prepare(
                 it,
-                LdrpidCalculator.deriveRpmAxis(pooled.values, kfldrl.yAxis),
+                LdrpidCalculator.deriveRpmAxis(pooled.values, kfldrl.yAxis, minThrottleAngle = options.minThrottleAngle),
                 LdrpidCalculator.deriveDutyAxis(kfldrl.xAxis),
                 options.correctTo20C && pooled.correctedTo20C,
                 options.minThrottleAngle,
                 options.filterTransients
             )
         }
-        val rpmAxis = sweep?.curve?.rpm ?: LdrpidCalculator.deriveRpmAxis(pooled.values, kfldrl.yAxis)
+        val rpmAxis = sweep?.curve?.rpm
+            ?: LdrpidCalculator.deriveRpmAxis(pooled.values, kfldrl.yAxis, minThrottleAngle = options.minThrottleAngle)
         val baseBoostShift = if (ilimitMaps.cwldimxAboveZero) {
             baseBoostOverAmbient(
                 values = values,
@@ -261,11 +259,12 @@ object BoostControlProposal {
             baseBoostOverAmbientByRpm = baseBoostShift.byRpm,
             ilimitOffsetByRpm = linearizedSummary?.offsetByRpm.orEmpty(),
             dutyStep = storedDutyStep,
+            minThrottleAngle = options.minThrottleAngle,
         ).let {
             // Tracking figures are about what the car did, so they read the log as it was recorded.
             it.copy(
                 logDiagnostics = LdrpidCalculator.analyzeLogDiagnostics(
-                    values, it.nonLinearOutput.yAxis, it.nonLinearSampleCounts, pressureUnit
+                    values, it.nonLinearOutput.yAxis, it.nonLinearSampleCounts, pressureUnit, options.minThrottleAngle
                 )
             )
         }
@@ -420,10 +419,19 @@ object BoostControlProposal {
             runFileKfldimxByRow = runFileKfldimxByRow,
         )
         val entries = wot.entries
+        // Check zero-duty on the logged duty before subtracting I-limit terms so a low-duty log
+        // whose adjusted duty reaches 0 % is not misclassified as a 0 % wastegate log.
         val zeroDuty = OptimizerCalculator.isZeroWgdcCondition(entries)
-        val delta = if (zeroDuty || entries.isEmpty()) null else OptimizerCalculator.suggestKfldimxDelta(
-            entries, null, kfldimx, options.overheadPercent,
-            trackingToleranceMbar = STEADY_TOLERANCE_MBAR * pressureUnit,
+        val adjustedEntries = if (inverted) entries else entries.map { entry ->
+            if (entry.ilimitOffsetPct == 0.0) entry
+            else entry.copy(
+                wgdc = subtractControllerTermsThroughKfldrl(kfldrl, entry.rpm, entry.wgdc, entry.ilimitOffsetPct),
+                ilimitOffsetPct = 0.0,
+            )
+        }
+        val delta = if (zeroDuty || adjustedEntries.isEmpty()) null else OptimizerCalculator.suggestKfldimxDelta(
+            adjustedEntries, null, kfldimx, options.overheadPercent,
+            trackingToleranceMbar = options.toleranceMbar * pressureUnit,
             currentKfldrl = kfldrl.takeIf { inverted }, invertThroughKfldrl = inverted
         )
         val supported = delta?.sampleCounts?.any { row -> row.any { it > 0 } } == true
@@ -731,5 +739,64 @@ object BoostControlProposal {
             )
         }
         return WotExtraction(entries, missingWarmCoolant, missingBatteryVoltage)
+    }
+
+    /**
+     * Subtract controller-domain additive I-limit [terms] (%) from actuator-domain [measuredActuatorDuty] (%)
+     * by inverting through [kfldrl], subtracting in controller domain, and mapping forward again.
+     *
+     * Outside [kfldrl]'s outer breakpoints the curve extends piecewise-linearly with slope 1 so an identity
+     * [kfldrl] matches direct subtraction at every duty and sign. Falls back to direct subtraction when
+     * [kfldrl] has fewer than 2 duty points.
+     */
+    private fun subtractControllerTermsThroughKfldrl(
+        kfldrl: Map3d,
+        rpm: Double,
+        measuredActuatorDuty: Double,
+        terms: Double,
+    ): Double {
+        if (terms == 0.0) return measuredActuatorDuty
+        if (kfldrl.xAxis.size < 2 || kfldrl.yAxis.isEmpty() || kfldrl.zAxis.isEmpty()) {
+            return (measuredActuatorDuty - terms).coerceIn(0.0, 100.0)
+        }
+        val rpmIdx = Index.getInsertIndex(kfldrl.yAxis.toList(), rpm).coerceIn(0, kfldrl.zAxis.lastIndex)
+        val outRow = kfldrl.zAxis[rpmIdx]
+        val inAxis = kfldrl.xAxis
+        if (outRow.size != inAxis.size || outRow.size < 2) {
+            return (measuredActuatorDuty - terms).coerceIn(0.0, 100.0)
+        }
+        val controllerDuty = invertDutyWithUnitEnds(inAxis, outRow, measuredActuatorDuty)
+        val shiftedController = controllerDuty - terms
+        return forwardDutyWithUnitEnds(inAxis, outRow, shiftedController).coerceIn(0.0, 100.0)
+    }
+
+    private fun invertDutyWithUnitEnds(inAxis: Array<Double>, outRow: Array<Double>, y: Double): Double {
+        if (y < outRow.first()) return inAxis.first() + (y - outRow.first())
+        if (y > outRow.last()) return inAxis.last() + (y - outRow.last())
+        for (i in 0 until outRow.size - 1) {
+            val y0 = outRow[i]
+            val y1 = outRow[i + 1]
+            if (y1 > y0 && y in y0..y1) {
+                val t = (y - y0) / (y1 - y0)
+                return inAxis[i] + t * (inAxis[i + 1] - inAxis[i])
+            }
+        }
+        val flatIdx = outRow.indexOfFirst { it == y }
+        return if (flatIdx >= 0) inAxis[flatIdx] else y
+    }
+
+    private fun forwardDutyWithUnitEnds(inAxis: Array<Double>, outRow: Array<Double>, x: Double): Double {
+        if (x < inAxis.first()) return outRow.first() + (x - inAxis.first())
+        if (x > inAxis.last()) return outRow.last() + (x - inAxis.last())
+        for (i in 0 until inAxis.size - 1) {
+            val x0 = inAxis[i]
+            val x1 = inAxis[i + 1]
+            if (x1 > x0 && x in x0..x1) {
+                val t = (x - x0) / (x1 - x0)
+                return outRow[i] + t * (outRow[i + 1] - outRow[i])
+            }
+        }
+        val flatIdx = inAxis.indexOfFirst { it == x }
+        return if (flatIdx >= 0) outRow[flatIdx] else x
     }
 }

@@ -105,6 +105,7 @@ interface EcuLogAdapter {
         carIs5120: Boolean = false,
         onProgress: (Int, Int) -> Unit = { _, _ -> },
         headers: LogHeaderConfig = LogHeaderConfig.DEFAULT,
+        minThrottleAngle: Double = 80.0,
     ): ParsedLdrpidLogs
 
     /** Parse & normalize log files for PLSOL overlay. */

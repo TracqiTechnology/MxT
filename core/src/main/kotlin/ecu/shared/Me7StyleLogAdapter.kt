@@ -97,6 +97,7 @@ open class Me7StyleLogAdapter(
         carIs5120: Boolean,
         onProgress: (Int, Int) -> Unit,
         headers: LogHeaderConfig,
+        minThrottleAngle: Double,
     ): EcuLogAdapter.ParsedLdrpidLogs =
         parseLdrpidLogs(files, label, kfldimxXSlope, carIs5120, onProgress, headers) { carIs5120 }
 

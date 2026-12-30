@@ -103,21 +103,20 @@ def main():
     print(f"  FRLFSDP @ 5000 rpm, 150% load, 50% PFI, 1.5 bar boost:")
     print(f"    effPfi={eff_pfi:.5f}, effGdi={eff_gdi:.5f}, port={port_ms:.4f} ms, gdi={gdi_ms:.4f} ms, total={port_ms+gdi_ms:.4f} ms, window={window_ms:.2f} ms")
 
-    # ── Step 10: Optimizer KFLDIMX chained AFTER LDRPID writes KFLDIMX x-axis ──
-    # Derive LDRPID's new KFLDIMX x-axis (1c rule: flat-prefix start, loggedLow..loggedHigh,
-    # and file's highest boost request top) and the chained Optimizer KFLDIMX cells (8% overhead
-    # after subtracting MED17 I-limit terms) directly from the raw XDF, BINs, and WOT logs.
+    # ── Step 9: the KFLDIMX x-axis LDRPID writes ──
+    # Derive it (1c rule: flat-prefix start, loggedLow..loggedHigh, and file's highest boost request top)
+    # directly from the raw XDF, BINs, and WOT logs. The steady-duty cells of step 10 are checked by LogOracle.kt.
     import sys
     sys.path.insert(0, str(ROOT / "src/test/resources/ldrpid"))
     import derive_ldrpid_w4 as w4
 
     doc = w4.XdfDocument(ROOT / "example/med17/404E/404E_normal.xdf")
-    step10_pairs = [
+    step9_pairs = [
         ("404E stock", STOCK_BIN),
         ("404E OTS stage-1", STAGE1_BIN),
     ]
-    print("\n[Step 10] MED17 Optimizer on LDRPID's new KFLDIMX x-axis (overhead 8%, I-limit subtracted):")
-    for label, bin_path in step10_pairs:
+    print("\n[Step 9] LDRPID's new KFLDIMX x-axis:")
+    for label, bin_path in step9_pairs:
         image = bin_path.read_bytes()
         drl = doc.table_by_title("KF to linearize boost pressure = fTV")
         imx = doc.table_by_title("LDR I controller limitation map")
@@ -128,7 +127,7 @@ def main():
         imx_z_words = [imx["z"].words(image, 128)[r * 8:(r + 1) * 8] for r in range(16)]
         stock_imx_z = [[w * imx["z"].factor for w in row] for row in imx_z_words]
 
-        # I-limit terms for Step 9 & Step 10 (logged ldimxr_w - R0 KFLDIMX on CWLDIMX=0 stock;
+        # I-limit terms (logged ldimxr_w - R0 KFLDIMX on CWLDIMX=0 stock;
         # map fallback KFLDIOPU + KFLDIWL + LDIATA + KFLDIBS on CWLDIMX=1 stage-1 without plsolr_w/plgru_w).
         kfldiopu = w4.read_table_2d(doc.find_symbol_table("KFLDIOPU", 2), image, orient_rpm_on_y=True)
         ldiata = w4.read_table_1d(doc.find_symbol_table("LDIATA", 1), image)
@@ -265,50 +264,7 @@ def main():
                     break
                 axis_w = sorted(axis_w + [best_mid])
         ldrpid_imx_x_words = axis_w
-        ldrpid_imx_x = [w * xf for w in ldrpid_imx_x_words]
-
-        cell_duties = {}
-        tracking_count = 0
-        for lp in WOT_LOGS:
-            for (number, wdk, nmot, pvd, pu, duty, req, plsolr, plgru, tans, tmot, ub, ldimxr, ldimxrk) in w4.med17_samples(lp):
-                if wdk < 80.0 or not math.isfinite(req) or abs(req - pvd) > 50.0 or pvd <= pu:
-                    continue
-                tracking_count += 1
-                rel_req_bin = plsolr if math.isfinite(plsolr) else (req - pu)
-                if math.isfinite(plsolr):
-                    rel_req_il = plsolr
-                elif cwldimx_above_zero:
-                    rel_req_il = (req - plgru) if math.isfinite(plgru) else float("nan")
-                else:
-                    rel_req_il = req - pu
-                adapt = (ldimxrk - ldimxr) if (math.isfinite(ldimxr) and math.isfinite(ldimxrk)) else 0.0
-                if math.isfinite(ldimxr) and math.isfinite(rel_req_il):
-                    stat = ldimxr - w4.lookup_2d(stock_imx_x, rpm_axis, stock_imx_z, rel_req_il, nmot)
-                else:
-                    if math.isfinite(tmot) and (tmot >= w4.WARM_COOLANT_MIN_C or tmot >= kfldiwl_warm_thresh):
-                        p_baro = pu * 0.5 if kfldiopu_half else pu
-                        pu_term = w4.lookup_2d(kfldiopu[0], kfldiopu[1], kfldiopu[2], p_baro, nmot) + kfldiwl_warm
-                    else:
-                        pu_term = 0.0
-                    iat_term = w4.lookup_1d(ldiata[0], ldiata[1], tans) if math.isfinite(tans) else 0.0
-                    if math.isfinite(ub):
-                        v = ub * 1000.0 if (kfldibs_mv and ub < 100.0) else (ub / 1000.0 if (not kfldibs_mv and ub > 100.0) else ub)
-                        batt_term = w4.lookup_2d(kfldibs[0], kfldibs[1], kfldibs[2], v, nmot)
-                    else:
-                        batt_term = 0.0
-                    stat = pu_term + iat_term + batt_term
-                adj = min(max(duty - (stat + adapt), 0.0), 100.0)
-                ri = insert_index(rpm_axis, nmot)
-                ci = insert_index(ldrpid_imx_x, rel_req_bin)
-                cell_duties.setdefault((ri, ci), []).append(adj)
-
-        print(f"  {label}: tracking={tracking_count}")
-        print(f"    LDRPID_NEW_IMX_X = {ldrpid_imx_x_words}")
-        print(f"    CHAINED_OPT_IMX_CELLS ({len(cell_duties)} cells):")
-        for (ri, ci), duties in sorted(cell_duties.items()):
-            mx = max(duties)
-            w8 = round(min(100.0, mx * 1.08) / 0.005)
-            print(f"      ({ri} to {ci}) to {w8}, // rpm={rpm_axis[ri]:.0f} x={ldrpid_imx_x[ci]:.2f} hPa n={len(duties)} max={mx:.3f}")
+        print(f"  {label}: LDRPID_NEW_IMX_X = {ldrpid_imx_x_words}")
 
 
 if __name__ == "__main__":

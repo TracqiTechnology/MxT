@@ -42,9 +42,10 @@ class RememberingLogReader(
         kfldimxXSlope: Double?,
         carIs5120: Boolean,
         onProgress: (Int, Int) -> Unit,
+        minThrottleAngle: Double,
     ): EcuLogAdapter.ParsedLdrpidLogs =
-        parses.remember(files, "ldrpid", ecuModule.platform, label, emptyMessage, kfldimxXSlope, carIs5120) {
-            reader.parseLdrpidLogs(ecuModule, files, label, emptyMessage, kfldimxXSlope, carIs5120, onProgress)
+        parses.remember(files, "ldrpid", ecuModule.platform, label, emptyMessage, kfldimxXSlope, carIs5120, minThrottleAngle) {
+            reader.parseLdrpidLogs(ecuModule, files, label, emptyMessage, kfldimxXSlope, carIs5120, onProgress, minThrottleAngle)
         }
 
     override suspend fun parseOptimizerLogs(

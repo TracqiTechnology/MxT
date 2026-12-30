@@ -81,6 +81,7 @@ class OptimizerKfldimxAxisTest {
             kfldrlMap = kfldrl,
             kfldimxMap = kfldimx,
             kfpbrkMap = null,
+            toleranceMbar = 50.0, // the 2018 row is 49 hPa off its request
             kfldimxOverheadPercent = 0.0
         ).suggestedMaps.kfldimx!!
 

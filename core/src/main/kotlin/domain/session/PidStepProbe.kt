@@ -67,6 +67,7 @@ private fun preparePid(inputs: StepInputs): StepProposal? {
             inputs.logReader.parseLdrpidLogs(
                 module, selected.map(FlowLog::file), "PID gains", null,
                 BoostControlProposal.loadAxisSlope(imx), carHack,
+                minThrottleAngle = options.minThrottleAngle,
             ).me7FormatValues
         }
         fun rowsByRpm(map: Map3d) = if (EcuCalibrationSnapshot.isRpmOnXAxis(map)) Map3d.transpose(map) else map
@@ -108,6 +109,7 @@ private fun preparePid(inputs: StepInputs): StepProposal? {
             ilimitChannels = ilimitRead.channels,
             runFileKfldimxByRow = runFileKfldimxByRow,
             dutyStepPct = dutyStepPct,
+            minThrottleAngle = options.minThrottleAngle,
         )
         val proposed = calculateDynamicPid(
             DynamicPidInputs(
@@ -115,7 +117,7 @@ private fun preparePid(inputs: StepInputs): StepProposal? {
                 sweep, factorState, edited = emptyMap(), declined = emptyMap(), holdsOscillationRun = false,
                 lastSuggested = emptyMap(),
             ),
-            pidOperatingPoints(values, 1.0 / BoostControlProposal.pressureUnitOf(values)),
+            pidOperatingPoints(values, 1.0 / BoostControlProposal.pressureUnitOf(values), options.minThrottleAngle),
             session.binWriter::storedValue,
         )
         entries.mapNotNull { entry ->

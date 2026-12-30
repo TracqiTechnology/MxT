@@ -459,31 +459,23 @@ class Med17CalibrationMatrixReplayTest : ProjectReplayTest() {
                 importOnTool(chooser, listOf(wot1, wot2))
                 awaitAnalysis(584)
 
-                // Setup's WOT throttle angle picks the rows KFLDIMX is read from when it comes from the steady duty.
-                fun steadyDutyProposal(minThrottle: String): List<String?> {
-                    setInSetup("setup-min-throttle" to minThrottle)
+                // Setup's WOT throttle angle picks the rows of the whole page (#664) and its MAP tolerance the ones on their
+                // request. Feed-forward corrects KFLDRL from both; with these logs the KFLDIMX cells whose highest steady
+                // duty changes with the angle are at their stop either way.
+                fun feedForwardProposal(minThrottle: String, tolerance: String): List<String?> {
+                    setInSetup("setup-min-throttle" to minThrottle, "setup-map-tolerance" to tolerance)
                     return OptimizerW9Interactions.run {
-                        awaitSteadyDutyAnalysis(584)
-                        openView("KFLDIMX")
-                        settledProposal("ldrpid-kfldimx-calculated")
-                    }
-                }
-                val at99 = steadyDutyProposal("99")
-                val at70 = steadyDutyProposal("70")
-                assertTrue(at99 != at70, "KFLDIMX from steady duty must follow Setup's WOT throttle angle")
-
-                // Setup's MAP tolerance picks the rows that are on their request, which Feed-forward corrects KFLDRL from.
-                fun feedForwardProposal(tolerance: String): List<String?> {
-                    setInSetup("setup-min-throttle" to "80", "setup-map-tolerance" to tolerance)
-                    return OptimizerW9Interactions.run {
-                        awaitAnalysis(584)
+                        awaitAnalysis(wotRows(listOf(wot1, wot2), minThrottle.toDouble()))
                         openView("KFLDRL")
                         selectBoostControlMode(OptimizerCalculator.BoostControlMode.FEED_FORWARD_PRECONTROL)
                         settledProposal("ldrpid-kfldrl-calculated")
                     }
                 }
-                val at20 = feedForwardProposal("20")
-                val at100 = feedForwardProposal("100")
+                val at99 = feedForwardProposal("99", "50")
+                val at70 = feedForwardProposal("70", "50")
+                assertTrue(at99 != at70, "Feed-forward must follow Setup's WOT throttle angle")
+                val at20 = feedForwardProposal("80", "20")
+                val at100 = feedForwardProposal("80", "100")
                 assertTrue(at20 != at100, "Feed-forward must follow Setup's MAP tolerance")
                 setInSetup("setup-map-tolerance" to "50")
                 OptimizerW9Interactions.run {

@@ -71,13 +71,14 @@ object LdrpidCalculator {
     internal fun deriveRpmAxis(
         values: Map<Me7LogFileContract.Header, List<Double>>,
         existingAxis: Array<Double>,
-        numRows: Int = DEFAULT_RPM_ROWS
+        numRows: Int = DEFAULT_RPM_ROWS,
+        minThrottleAngle: Double = 80.0
     ): Array<Double> {
         val rpms = values[Me7LogFileContract.Header.RPM_COLUMN_HEADER] ?: return existingAxis
         val throttles = values[Me7LogFileContract.Header.THROTTLE_PLATE_ANGLE_HEADER] ?: return existingAxis
 
-        // Collect WOT RPM samples (throttle >= 80%)
-        val wotRpms = rpms.zip(throttles).filter { it.second >= 80.0 }.map { it.first }
+        // Collect WOT RPM samples (throttle >= minThrottleAngle)
+        val wotRpms = rpms.zip(throttles).filter { it.second >= minThrottleAngle }.map { it.first }
         if (wotRpms.isEmpty()) return existingAxis
 
         val minRpm = wotRpms.min()
@@ -123,12 +124,14 @@ object LdrpidCalculator {
         values: Map<Me7LogFileContract.Header, List<Double>>,
         kfldrlMap: Map3d,
         wastegateSpringPsi: Double? = null,
-        filterTransients: Boolean = false
+        filterTransients: Boolean = false,
+        minThrottleAngle: Double = 80.0
     ): Map3d = calculateNonLinearTableWithCounts(
         values = values,
         kfldrlMap = kfldrlMap,
         wastegateSpringPsi = wastegateSpringPsi,
-        filterTransients = filterTransients
+        filterTransients = filterTransients,
+        minThrottleAngle = minThrottleAngle
     ).first
 
     /**
@@ -139,9 +142,10 @@ object LdrpidCalculator {
         values: Map<Me7LogFileContract.Header, List<Double>>,
         kfldrlMap: Map3d,
         wastegateSpringPsi: Double? = null,
-        filterTransients: Boolean = false
+        filterTransients: Boolean = false,
+        minThrottleAngle: Double = 80.0
     ): Pair<Map3d, Array<IntArray>> =
-        pool(values, kfldrlMap, wastegateSpringPsi, filterTransients).let { it.table to it.counts }
+        pool(values, kfldrlMap, wastegateSpringPsi, filterTransients, minThrottleAngle = minThrottleAngle).let { it.table to it.counts }
 
     private class Pooled(val table: Map3d, val counts: Array<IntArray>, val ambient: Array<DoubleArray>)
 
@@ -167,7 +171,8 @@ object LdrpidCalculator {
         kfldrlMap: Map3d,
         wastegateSpringPsi: Double?,
         filterTransients: Boolean,
-        sweepCurve: FixedDutyMeasurements.Curve? = null
+        sweepCurve: FixedDutyMeasurements.Curve? = null,
+        minThrottleAngle: Double = 80.0
     ): Pooled {
         val throttlePlateAngles = values[Me7LogFileContract.Header.THROTTLE_PLATE_ANGLE_HEADER]!!
         val rpms = values[Me7LogFileContract.Header.RPM_COLUMN_HEADER]!!
@@ -176,7 +181,7 @@ object LdrpidCalculator {
         val absoluteBoostPressures = values[Me7LogFileContract.Header.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER]!!
         val timestamps = values[Me7LogFileContract.Header.TIME_STAMP_COLUMN_HEADER]
 
-        val rpmAxis = sweepCurve?.rpm ?: deriveRpmAxis(values, kfldrlMap.yAxis)
+        val rpmAxis = sweepCurve?.rpm ?: deriveRpmAxis(values, kfldrlMap.yAxis, minThrottleAngle = minThrottleAngle)
         val dutyAxis = deriveDutyAxis(kfldrlMap.xAxis)
 
         val nonLinearTable = Array(rpmAxis.size) { Array(dutyAxis.size) { 0.0 } }
@@ -201,7 +206,7 @@ object LdrpidCalculator {
             if (!tps.isFinite() || !rpm.isFinite() || !dutyCycle.isFinite() ||
                 !barometricPressure.isFinite() || !absoluteBoostPressure.isFinite()
             ) continue
-            if (tps >= 80) {
+            if (tps >= minThrottleAngle) {
                 if (filterTransients && isSpoolTransient(i, absoluteBoostPressures, dutyCycles, timestamps)) continue
                 val relativeBoostPressure = absoluteBoostPressure - barometricPressure
 
@@ -1167,8 +1172,9 @@ object LdrpidCalculator {
         baseBoostOverAmbientByRpm: List<Double>? = null,
         ilimitOffsetByRpm: List<Double> = emptyList(),
         dutyStep: Double = DEFAULT_KFLDIMX_DUTY_STEP,
+        minThrottleAngle: Double = 80.0,
     ): LdrpidResult {
-        val pooled = pool(values, kfldrlMap, wastegateSpringPsi, filterTransients, sweepCurve)
+        val pooled = pool(values, kfldrlMap, wastegateSpringPsi, filterTransients, sweepCurve, minThrottleAngle)
         val measuredNonLinear = pooled.table
         val nonLinearCounts = pooled.counts
         val result = deriveTables(
@@ -1182,7 +1188,9 @@ object LdrpidCalculator {
             dutyStep = dutyStep,
         )
         return result.copy(
-            logDiagnostics = analyzeLogDiagnostics(values, result.nonLinearOutput.yAxis, nonLinearCounts),
+            logDiagnostics = analyzeLogDiagnostics(
+                values, result.nonLinearOutput.yAxis, nonLinearCounts, minThrottleAngle = minThrottleAngle
+            ),
             nonLinearAmbient = pooled.ambient
         )
     }
@@ -1209,11 +1217,15 @@ object LdrpidCalculator {
         return result
     }
 
+    /** Reported tracking band (hPa) for diagnostic `percentWithinTolerance` / `within_tolerance_pct`; filters no write. */
+    private const val DIAGNOSTIC_TRACKING_TOLERANCE_MBAR = 50.0
+
     fun analyzeLogDiagnostics(
         values: Map<Me7LogFileContract.Header, List<Double>>,
         rpmAxis: Array<Double>,
         nonLinearCounts: Array<IntArray> = emptyArray(),
         pressureUnit: Double = BoostControlProposal.pressureUnitOf(values),
+        minThrottleAngle: Double = 80.0,
     ): List<LogDiagnosticRow> {
         val rpm = values[Me7LogFileContract.Header.RPM_COLUMN_HEADER].orEmpty()
         val throttle = values[Me7LogFileContract.Header.THROTTLE_PLATE_ANGLE_HEADER].orEmpty()
@@ -1232,7 +1244,7 @@ object LdrpidCalculator {
         val accumulators = Array(rpmAxis.size) { Accumulator() }
         val rowCount = minOf(rpm.size, throttle.size, actual.size)
         for (index in 0 until rowCount) {
-            if (throttle[index] < 80.0) continue
+            if (throttle[index] < minThrottleAngle) continue
             val rpmIndex = Index.getInsertIndex(rpmAxis.toList(), rpm[index])
             val accumulator = accumulators[rpmIndex]
             accumulator.samples++
@@ -1241,7 +1253,7 @@ object LdrpidCalculator {
             accumulator.targetSamples++
             accumulator.absoluteError += kotlin.math.abs(error)
             accumulator.overshoot = maxOf(accumulator.overshoot, error)
-            if (kotlin.math.abs(error) <= 50.0) accumulator.withinTolerance++
+            if (kotlin.math.abs(error) <= DIAGNOSTIC_TRACKING_TOLERANCE_MBAR) accumulator.withinTolerance++
         }
 
         return rpmAxis.indices.map { index ->
@@ -1300,7 +1312,8 @@ object LdrpidCalculator {
      * and will produce unreliable KFLDRL output.
      */
     fun checkLogConsistency(
-        perFileData: List<Map<Me7LogFileContract.Header, List<Double>>>
+        perFileData: List<Map<Me7LogFileContract.Header, List<Double>>>,
+        minThrottleAngle: Double = 80.0,
     ): String? {
         if (perFileData.size <= 1) return null
 
@@ -1310,7 +1323,7 @@ object LdrpidCalculator {
             val baros = fileData[Me7LogFileContract.Header.BAROMETRIC_PRESSURE_HEADER] ?: return@mapNotNull null
 
             val wotBoosts = throttles.indices
-                .filter { throttles[it] >= 80.0 }
+                .filter { throttles[it] >= minThrottleAngle }
                 .map { boosts[it] - baros[it] }
                 .filter { it > 0 }
 

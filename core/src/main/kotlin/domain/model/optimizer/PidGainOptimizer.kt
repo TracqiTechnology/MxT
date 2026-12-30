@@ -352,8 +352,15 @@ object PidGainOptimizer {
     ): List<LoadStep> = buildList {
         for (pull in pulls) {
             if (pull.isEmpty()) continue
-            if ((pull[0].requestedMap - pull[0].actualMap) <= toleranceMbar) continue
-            var settle = 0
+            val firstError = pull.indexOfFirst { (it.requestedMap - it.actualMap) > toleranceMbar }
+            if (firstError < 0) continue
+            val start = when {
+                firstError == 0 -> 0
+                pull[firstError].requestedMap > pull[firstError - 1].requestedMap &&
+                    (1..firstError).all { k -> pull[k].requestedMap >= pull[k - 1].requestedMap } -> firstError
+                else -> continue
+            }
+            var settle = start
             while (settle < pull.size && (pull[settle].requestedMap - pull[settle].actualMap) > toleranceMbar) {
                 settle++
             }
@@ -362,8 +369,8 @@ object PidGainOptimizer {
             while (postEnd < maxPost && (pull[postEnd].requestedMap - pull[postEnd].actualMap) <= toleranceMbar) {
                 postEnd++
             }
-            if (settle >= 2) {
-                add(LoadStep(pull, 0, settle, postEnd))
+            if (settle - start >= 2) {
+                add(LoadStep(pull, start, settle, postEnd))
             }
         }
     }

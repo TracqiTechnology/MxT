@@ -1,6 +1,7 @@
 package ecu.shared
 
 import data.model.EcuPlatform
+import domain.model.ldrpid.LdrpidCalculator
 import domain.model.optimizer.IterativeConvergence
 import domain.model.optimizer.KfprgSolver
 import domain.model.optimizer.KfurlSolver
@@ -179,7 +180,8 @@ open class StaticVeOptimizerPipeline(
                 toleranceMbar = toleranceMbar,
                 maxEncodableQ0 = request.kfldrq0MaxEncodable,
                 maxEncodableQ1 = request.kfldrq1MaxEncodable,
-                maxEncodableQ2 = request.kfldrq2MaxEncodable
+                maxEncodableQ2 = request.kfldrq2MaxEncodable,
+                dutyStepPct = request.boost?.storedDutyStep ?: LdrpidCalculator.DEFAULT_KFLDIMX_DUTY_STEP
             )
         } else null
         val pidSimulation = if (kfldrq0Map != null || kfldrq1Map != null || kfldrq2Map != null) {

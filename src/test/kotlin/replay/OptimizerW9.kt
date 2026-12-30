@@ -1,6 +1,7 @@
 package replay
 
 import data.model.EcuPlatform
+import java.io.File
 
 /**
  * Inputs and the hand oracle of the Optimizer real-app workflow (W9). Every
@@ -53,10 +54,12 @@ import data.model.EcuPlatform
  *
  * ── The oracle (raw CSV rows) ───────────────────────────────────────────────
  * WOT: wdkba >= 80 and every channel the analysis needs present. Tracking:
- * |requested - actual| <= 50 hPa and actual > barometric. Row = nearest rpm
+ * |requested - actual| <= 50 hPa and actual > barometric: the sessions set Setup's
+ * MAP tolerance to that ([STEADY_TOLERANCE_HPA]). Row = nearest rpm
  * breakpoint, column = nearest x breakpoint of plsolr_w. The steady-state duty of
- * a cell is its largest tracking-row duty (ldtvm / ldtvm_w). Only cells whose
- * maximum, mean and median agree within 1.5 % duty are asserted.
+ * a cell is its largest tracking-row duty (ldtvm / ldtvm_w) less what the ECU adds
+ * in front of KFLDRL (#525, #651): back through the BIN's KFLDRL row, the terms off,
+ * and forward again; past the ends of the row a percent stays a percent.
  * raw word = duty * (1 + overhead) / 0.005 rounded to the nearest count (#452);
  * duty is capped at 100 % (word 20000).
  *
@@ -167,6 +170,9 @@ object OptimizerW9 {
     const val Z_BYTES = ROWS * COLS * 2
     const val Z_FACTOR = 0.005
 
+    /** The MAP tolerance the asserted cells are derived with, which their sessions set in Setup; a new car has 30, which leaves cell E no row. */
+    const val STEADY_TOLERANCE_HPA = 50.0
+
     private const val ME7_XDF = "example/me7/xdf/8D0907551M-20190711.xdf"
     private const val ME7_PROFILE = "/profiles/MBox.mxtprofile.json"
     private val ME7_LOGS = listOf(
@@ -181,19 +187,20 @@ object OptimizerW9 {
     private val ME7_X_5120 = listOf(3200, 3840, 4480, 5120, 7040, 8960, 10880, 12800)
 
     /**
-     * 551M, 250..1000 hPa columns. Logged duties minus the file's I-limit terms (KFLDIOPU + LDIATA at the
-     * row's logged pus_w and tans, #525), stored to the nearest count (#452):
-     * (7,1) 2750 rpm / 300 hPa: 20180722 t 280.770 (pus 839.0 hPa, tans 42.0 C, KFLDIOPU 7.246 + LDIATA 0.071 = 7.317)
-     *   and 280.820 (7.341); duty 21.0938 -> net 13.7767 (word 2755, +8 % -> 2976).
-     * (8,2) 3000 / 350: 20200922 t 576.509 (pus 837.7 hPa, tans 32.25 C, KFLDIOPU 7.467 + LDIATA -0.246 = 7.221);
-     *   duty 10.1563 -> net 2.9353 (word 587, +8 % -> 634).
-     * (9,6) 3500 / 850: 20180722 t 152.442 (pus 842.7 hPa, tans 47.25 C, KFLDIOPU 6.676 + LDIATA 0.237 = 6.913);
-     *   duty 94.9219 -> net 88.0085 (word 17602, +8 % -> 19010).
+     * 551M, 250..1000 hPa columns. T is KFLDIOPU + LDIATA at the row's logged pus_w and tans (#525); KFLDRL's row turns
+     * the logged duty into the controller's and what is left back into duty; words to the nearest count (#452):
+     * (9,6) 3500 rpm / 850 hPa: 20180722 line 3073, duty 94.9219, T 6.676 + 0.237 = 6.913. KFLDRL runs 1:1 from 80 to
+     *   95 %, so 94.9219 - 6.913 = 88.0085.
+     * (12,7) 5000 / 1000: 20190105 line 6216, duty 71.4844, T 7.036 - 0.517 = 6.519. KFLDRL has 66.82, 71.02 and 80 % at
+     *   60, 70 and 80 %: 70 + 10 x 0.4644 / 8.98 = 70.517, less T 63.999, forward 66.82 + 0.3999 x 4.2 = 68.499.
+     * (15,7) 6500 / 1000: 20200922 line 14982, duty 85.9375, T 6.516 - 0.295 = 6.221. KFLDRL has 70.48 and 79.92 % at 70
+     *   and 80 %: 80 + 15 x 6.0175 / 15.08 = 85.986, less T 79.765, forward 70.48 + 0.9765 x 9.44 = 79.698.
+     * At 2750 to 3000 rpm the logs held 250 to 350 hPa at under 7 % controller duty, less than T: 0, as the file has.
      */
     private val ME7_STOCK_CELLS = listOf(
-        Cell(7, 1, 13.7767, 0, 2755, 2976),
-        Cell(8, 2, 2.9353, 0, 587, 634),
         Cell(9, 6, 88.0085, 9300, 17602, 19010),
+        Cell(12, 7, 68.4993, 14600, 13700, 14796),
+        Cell(15, 7, 79.6981, 18600, 15940, 17215),
         unlogged(12, 6, 11200)                    // 5000 rpm / 850 hPa
     )
 
@@ -263,30 +270,28 @@ object OptimizerW9 {
      * limit). On the Stage 1..3 axes it is the only tracking row of 4500 rpm /
      * 1800 hPa; under psrg_w that cell has none and keeps its word 12600.
      */
-    /*
-     * Net duties after subtracting I-limit terms (#525):
-     *   - 404E stock (CWLDIMX = 0): ldimxr_w - stock KFLDIMX(pvds - pu, rpm) (plus ldimxrk_w - ldimxr_w = 0).
-     *   - 404E Stage 1..4 (CWLDIMX > 0, logs lack plsolr_w and plgru_w): map fallback KFLDIOPU + KFLDIWL + LDIATA + KFLDIBS.
-     */
+    /** A cell the private 404E logs reach: [withLoggedDuties] works out what they ask of it while the test runs. */
+    private fun reached(row: Int, col: Int, stockRaw: Int) = Cell(row, col, Double.NaN, stockRaw, -1, -1)
+
     private val STOCK_404E_CELLS = listOf(
-        Cell(7, 7, 69.8746, 17043, 13975, 15093),   // A, 3800 rpm / 1600 hPa
-        Cell(8, 7, 79.1985, 15105, 15840, 17107),   // B, 4000 / 1600
-        Cell(9, 7, 84.9790, 17058, 16996, 18355),   // C, 4300 / 1600
-        unlogged(3, 3, 9304)                        // 2000 / 600
+        reached(7, 7, 17043),     // A, 3800 rpm / 1600 hPa
+        reached(8, 7, 15105),     // B, 4000 / 1600
+        reached(9, 7, 17058),     // C, 4300 / 1600
+        unlogged(3, 3, 9304)      // 2000 / 600
     )
     private val STAGE1_CELLS = listOf(
-        Cell(7, 5, 39.3725, 10800, 7874, 8504),     // A, 3800 / 1500
-        Cell(8, 5, 52.7287, 10000, 10546, 11389),   // B, 4000 / 1500
-        Cell(9, 5, 51.5659, 10400, 10313, 11138),   // C, 4300 / 1500
-        Cell(10, 5, 52.8393, 10400, 10568, 11413),  // D, 4500 / 1500
-        Cell(10, 6, 52.9705, 12600, 10594, 11442),  // E, 4500 / 1800: pvdg1_w only
-        unlogged(3, 3, 9600)                        // 2000 / 900
+        reached(7, 5, 10800),     // A, 3800 / 1500
+        reached(8, 5, 10000),     // B, 4000 / 1500
+        reached(9, 5, 10400),     // C, 4300 / 1500
+        reached(10, 5, 10400),    // D, 4500 / 1500
+        reached(10, 6, 12600),    // E, 4500 / 1800: pvdg1_w only
+        unlogged(3, 3, 9600)      // 2000 / 900
     )
     private val STAGE4_CELLS = listOf(
-        Cell(7, 2, 39.3725, 3000, 7874, 8504),      // A, 3800 / 1600
-        Cell(8, 2, 52.7287, 3000, 10546, 11389),    // B, 4000 / 1600
-        Cell(9, 2, 51.5659, 3000, 10313, 11138),    // C, 4300 / 1600
-        unlogged(3, 3, 4000)                        // 2000 / 1800
+        reached(7, 2, 3000),      // A, 3800 / 1600
+        reached(8, 2, 3000),      // B, 4000 / 1600
+        reached(9, 2, 3000),      // C, 4300 / 1600
+        unlogged(3, 3, 4000)      // 2000 / 1800
     )
 
     private val STOCK_404E_X = listOf(0, 2560, 10240, 15360, 20480, 25600, 33280, 40960)
@@ -308,6 +313,23 @@ object OptimizerW9 {
             }
             add(med17("404E Stage 4", "ots/ots-stage-4-alpha.bin", STAGE4_X, STAGE4_CELLS, isFeedForward = true))
         }
+
+    /** [pair] with the duty and words of its [reached] cells, by [LogOracle] from the CSV text and the BIN's bytes: what the private logs hold is not written here. */
+    fun withLoggedDuties(pair: Pair, file: (String) -> File): Pair {
+        if (pair.cells.none { it.duty.isNaN() }) return pair
+        val definition = file(pair.xdf); val bin = file(pair.bin)
+        val xdf = RawXdf(definition); val image = bin.readBytes()
+        fun table(address: Int) = xdf.tables.first { it.z.address == address }
+        val proof = TuneProof(BinPair(pair.platform.name, pair.label, definition.path, bin.path), Tune.MORE, xdf)
+        val duties = LogOracle(proof, pair.logs.map(file), 1.0, STEADY_TOLERANCE_HPA)
+            .steadyDuties(table(pair.z), table(pair.kfldrl.z), image, image, throughKfldrl = false)
+        fun word(duty: Double) = Math.round(minOf(duty, 100.0) / Z_FACTOR).toInt()
+        return pair.copy(cells = pair.cells.map { cell ->
+            if (!cell.duty.isNaN()) return@map cell
+            val duty = checkNotNull(duties[cell.row to cell.col]) { "${pair.label}: the logs do not reach (${cell.row},${cell.col})" }
+            Cell(cell.row, cell.col, duty, cell.stockRaw, word(duty), word(duty * 1.08))
+        })
+    }
 
     fun u16(bytes: ByteArray, at: Int): Int = (bytes[at].toInt() and 0xff) or ((bytes[at + 1].toInt() and 0xff) shl 8)
 

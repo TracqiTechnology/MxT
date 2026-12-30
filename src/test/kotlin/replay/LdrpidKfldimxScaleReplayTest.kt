@@ -355,10 +355,12 @@ class LdrpidKfldimxScaleReplayTest {
 
     /**
      * KFLDIMX from the steady duty by hand, from the CSV text and the BIN: a full-throttle row (wdkba >= 80) with
-     * boost over ambient and within 50 hPa of its boost request (plsol_w, else plsol) goes to the nearest rpm row
+     * boost over ambient and within 30 hPa (Setup's MAP tolerance on a new car) of its boost request (plsol_w, else plsol) goes to the nearest rpm row
      * and to the load column nearest its relative request (plsolr_w, else the request less ambient); the cell takes
      * the highest of their duties (ldtvm) plus 8 %. With [throughKfldrl] the duty is first taken back
-     * through the straight lines of the BIN's KFLDRL row. A cell without such a row keeps the BIN's.
+     * through the straight lines of the BIN's KFLDRL row. The ECU adds its I-limit terms in front of KFLDRL: without
+     * [throughKfldrl] they come off there too, and what is left goes forward through the row again. Past the ends of the
+     * row a percent stays a percent. A cell without such a row keeps the BIN's.
      */
     private fun steadyKfldimx(
         pair: LdrpidW4.Pair, xdf: RawXdf, bin: ByteArray, loads: List<Double>, throughKfldrl: Boolean
@@ -379,6 +381,16 @@ class LdrpidKfldimxScaleReplayTest {
             return drlDuties[i] + (drlDuties[i + 1] - drlDuties[i]) * (duty - row[i]) / (row[i + 1] - row[i])
         }
 
+        fun dutyLess(rpm: Double, duty: Double, offset: Double): Double {
+            val row = drlRows[nearest(drlSpeeds, rpm)]
+            val past = if (duty < row.first()) duty - row.first() else if (duty > row.last()) duty - row.last() else 0.0
+            val left = controllerDuty(rpm, duty) + past - offset
+            if (left <= drlDuties.first()) return row.first() + left - drlDuties.first()
+            if (left >= drlDuties.last()) return row.last() + left - drlDuties.last()
+            val i = (0 until drlDuties.size - 1).first { drlDuties[it + 1] > drlDuties[it] && left <= drlDuties[it + 1] }
+            return row[i] + (row[i + 1] - row[i]) * (left - drlDuties[i]) / (drlDuties[i + 1] - drlDuties[i])
+        }
+
         val highest = HashMap<kotlin.Pair<Int, Int>, Double>()
         var held = 0
         for (log in pair.platform.logs.map(ReplayFixtures::file)) {
@@ -394,13 +406,12 @@ class LdrpidKfldimxScaleReplayTest {
                 if (values.any { it == null }) continue
                 val (throttle, rpm, duty, pressure, ambient) = values.map { it!! }
                 val request = values[5]!!
-                if (throttle < 80 || request <= 0 || pressure <= ambient || abs(request - pressure) > 50) continue
+                if (throttle < 80 || request <= 0 || pressure <= ambient || abs(request - pressure) > 30) continue
                 val load = cells.getOrNull(relative)?.toDoubleOrNull() ?: (request - ambient)
                 val tans = cells.getOrNull(tansCol)?.toDoubleOrNull() ?: Double.NaN
                 val cell = nearest(speeds, rpm) to nearest(loads, load)
-                val asked = if (throughKfldrl) controllerDuty(rpm, duty) else duty
                 val offset = me7IlimitOffset(xdf, bin, rpm, ambient, tans)
-                val mapDuty = (asked - offset).coerceIn(0.0, 100.0)
+                val mapDuty = (if (throughKfldrl) controllerDuty(rpm, duty) - offset else dutyLess(rpm, duty, offset)).coerceIn(0.0, 100.0)
                 highest[cell] = maxOf(highest[cell] ?: 0.0, mapDuty)
                 held++
             }

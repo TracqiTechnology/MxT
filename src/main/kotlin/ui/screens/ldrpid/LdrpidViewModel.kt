@@ -162,6 +162,7 @@ data class LdrpidUiState(
     val writeKfldrlTicked: Boolean = true,
     val writeKfldimxTicked: Boolean = true,
     val binLoaded: Boolean = false,
+    val binReading: Boolean = false,
     val binFileName: String? = null,
     val kfldrlPair: Pair<TableDefinition, Map3d>? = null,
     val kfldimxPair: Pair<TableDefinition, Map3d>? = null,
@@ -269,8 +270,10 @@ data class LdrpidUiState(
         FixedDutyMap.CUT -> fixedDuty?.forceCut == true
         else -> false
     }
-    fun includes(map: FixedDutyMap): Boolean = forces(map) ||
-        (sweepTicks[map] ?: (map in sweepEdits || 0 in sweep.runs))
+    fun includes(map: FixedDutyMap): Boolean = when {
+        map == FixedDutyMap.BASE_BOOST && 0 !in sweep.runs -> false
+        else -> forces(map) || (sweepTicks[map] ?: (map in sweepEdits || 0 in sweep.runs))
+    }
 
     val nonLinearMap: Map3d? get() = proposal?.measured?.nonLinearOutput
     val linearMap: Map3d? get() = proposal?.measured?.linearOutput
@@ -442,8 +445,8 @@ class LdrpidViewModel(
         uiState = _uiState.asStateFlow()
 
         viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
-            session.calibration.state.collect {
-                onCalibrationChanged()
+            session.calibration.state.collect { cal ->
+                onCalibrationChanged(cal)
             }
         }
         viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
@@ -849,6 +852,7 @@ class LdrpidViewModel(
     }
 
     fun editSweepMap(map: FixedDutyMap, edited: Map3d?) = _uiState.update {
+        if (map == FixedDutyMap.BASE_BOOST && edited != null && 0 !in it.sweep.runs) return@update it
         it.copy(
             sweepEdits = if (edited == null) it.sweepEdits - map else it.sweepEdits + (map to edited),
             writeOutcome = null
@@ -991,7 +995,7 @@ class LdrpidViewModel(
 
     private fun finishingExtras(state: LdrpidUiState): List<Pair<String, Pair<TableDefinition, Map3d>>> {
         val context = state.fixedDuty ?: return emptyList()
-        val products = state.sweepProducts() + state.sweepEdits
+        val products = state.sweepMaps()
         val sweepExtras = FixedDutyMap.entries.mapNotNull { map ->
             val definition = map.table(context.current)?.first ?: return@mapNotNull null
             val proposed = products[map]?.takeIf { state.includes(map) } ?: return@mapNotNull null
@@ -1253,6 +1257,7 @@ class LdrpidViewModel(
 
     private data class CalibrationSnapshot(
         val binLoaded: Boolean,
+        val binReading: Boolean,
         val binFileName: String?,
         val kfldrlPair: Pair<TableDefinition, Map3d>?,
         val kfldimxPair: Pair<TableDefinition, Map3d>?,
@@ -1268,10 +1273,10 @@ class LdrpidViewModel(
         val sourcesChanged: Boolean
     )
 
-    private fun onCalibrationChanged() {
+    private fun onCalibrationChanged(cal: domain.port.CalibrationState = session.calibration.state.value) {
         val contextGone = synchronized(stateLock) {
             val previous = lastIdentity
-            val snap = computeCalibrationSnapshotLocked()
+            val snap = computeCalibrationSnapshotLocked(cal)
             val loading = _uiState.value.showProgress
             // A load still running was started on what is gone: it must not land, and the logs are read again.
             val restart = snap.sourcesChanged || (loading && previous != lastIdentity)
@@ -1351,13 +1356,16 @@ class LdrpidViewModel(
         return true
     }
 
-    private fun computeCalibrationSnapshotLocked(): CalibrationSnapshot {
-        val cal = session.calibration.state.value
-        val kfldrlPair = session.calibration.findMap(CalibrationMapSlot.KFLDRL)
-        val kfldimxPair = session.calibration.findMap(CalibrationMapSlot.KFLDIMX)
-        val kfldrq0Pair = session.calibration.findMap(CalibrationMapSlot.KFLDRQ0)
-        val kfldrq1Pair = session.calibration.findMap(CalibrationMapSlot.KFLDRQ1)
-        val kfldrq2Pair = session.calibration.findMap(CalibrationMapSlot.KFLDRQ2)
+    private fun computeCalibrationSnapshotLocked(
+        cal: domain.port.CalibrationState = session.calibration.state.value
+    ): CalibrationSnapshot {
+        fun findInSnapshot(slot: CalibrationMapSlot) =
+            session.calibration.findMapByStorageKey(slot.storageKey, cal.tables)
+        val kfldrlPair = findInSnapshot(CalibrationMapSlot.KFLDRL)
+        val kfldimxPair = findInSnapshot(CalibrationMapSlot.KFLDIMX)
+        val kfldrq0Pair = findInSnapshot(CalibrationMapSlot.KFLDRQ0)
+        val kfldrq1Pair = findInSnapshot(CalibrationMapSlot.KFLDRQ1)
+        val kfldrq2Pair = findInSnapshot(CalibrationMapSlot.KFLDRQ2)
         val faultMaps = UnderboostFaultMaps.resolve(cal.tables, session.settings.hack5120.value)
         val faultMapsChanged = lastFaultMaps != faultMaps
         lastFaultMaps = faultMaps
@@ -1378,6 +1386,7 @@ class LdrpidViewModel(
         ) ?: BaseBoostRatio.refusal(cal.tables, cal.allTableDefinitions)
         return CalibrationSnapshot(
             binLoaded = cal.binLoaded,
+            binReading = cal.isReading,
             binFileName = if (cal.binLoaded) cal.binFile?.name else null,
             kfldrlPair = kfldrlPair,
             kfldimxPair = kfldimxPair,
@@ -1416,6 +1425,7 @@ class LdrpidViewModel(
     private fun applyCalibrationSnapshot(prev: LdrpidUiState, snap: CalibrationSnapshot): LdrpidUiState {
         var next = prev.copy(
             binLoaded = snap.binLoaded,
+            binReading = snap.binReading,
             binFileName = snap.binFileName,
             kfldrlPair = snap.kfldrlPair,
             kfldimxPair = snap.kfldimxPair,
@@ -1671,7 +1681,8 @@ class LdrpidViewModel(
                 kfldimxFromSteadyDuty = state.kfldimxFromSteadyDuty,
                 correctAt20C = state.correctAt20C,
                 feedForward = state.feedForward,
-                carIs5120 = session.settings.hack5120.value
+                carIs5120 = session.settings.hack5120.value,
+                minThrottleAngle = session.settings.optimizerSettings.value.minThrottleAngle,
             )
         }
 
@@ -1711,7 +1722,8 @@ class LdrpidViewModel(
         val kfldimxFromSteadyDuty: Boolean,
         val correctAt20C: Boolean,
         val feedForward: Boolean,
-        val carIs5120: Boolean
+        val carIs5120: Boolean,
+        val minThrottleAngle: Double,
     )
 
     private fun launchLogLoad(req: LoadRequest) {
@@ -1729,7 +1741,8 @@ class LdrpidViewModel(
                     emptyMessage = null,
                     kfldimxXSlope = slope,
                     carIs5120 = req.carIs5120,
-                    onProgress = onProgress
+                    onProgress = onProgress,
+                    minThrottleAngle = req.minThrottleAngle,
                 )
                 val parsedLogs = read(kfldimxSlope) { value, max ->
                     if (req.runId == loadRun.get()) {
@@ -1893,6 +1906,7 @@ class LdrpidViewModel(
                             runFileKfldimxByRow = runFileKfldimxByRow,
                             pressureUnit = baseInputs.pressureUnit,
                             dutyStepPct = Hack5120Mode.linearSlope(req.kfldimxScaled.first.zAxis) ?: 0.005,
+                            minThrottleAngle = setup.minThrottleAngle,
                         )
                     }
                     val faultAnalysis = if (_uiState.value.faultMaps.hasAny) {
@@ -1907,7 +1921,7 @@ class LdrpidViewModel(
                     listOf(
                         result,
                         pidOpt,
-                        BoostTracking.perRpm(normalizedValues, result.measured.nonLinearOutput.yAxis),
+                        BoostTracking.perRpm(normalizedValues, result.measured.nonLinearOutput.yAxis, setup.minThrottleAngle),
                         faultAnalysis,
                         normalizedValues
                     )

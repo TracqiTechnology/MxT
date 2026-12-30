@@ -410,7 +410,8 @@ class ParserLogSessionRepository(
         emptyMessage: String?,
         kfldimxXSlope: Double?,
         carIs5120: Boolean,
-        onProgress: (Int, Int) -> Unit
+        onProgress: (Int, Int) -> Unit,
+        minThrottleAngle: Double,
     ): EcuLogAdapter.ParsedLdrpidLogs = withContext(dispatchers.io) {
         val adapter = ecuModule.logs
         if (adapter is Me7StyleLogAdapter) {
@@ -427,6 +428,7 @@ class ParserLogSessionRepository(
             carIs5120 = carIs5120,
             onProgress = onProgress,
             headers = headersProvider(),
+            minThrottleAngle = minThrottleAngle,
         )
     }
 

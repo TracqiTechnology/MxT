@@ -98,6 +98,8 @@ data class PidGainsUiState(
     /** What was last suggested for each entry of [edited], also while Boost Control reads its sweep again. */
     val lastSuggested: Map<String, PidDeclinedSuggestion> = emptyMap(),
     val tracking: List<BoostTracking.Row> = emptyList(),
+    val binLoaded: Boolean = true,
+    val binReading: Boolean = false,
     /** A gain optimization needs both of these. */
     val hasKfldrl: Boolean = false,
     val hasKfldimx: Boolean = false,
@@ -290,6 +292,7 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
         val oscillationRevision: Int?,
         val hack5120: Boolean,
         val optimizerBlockReason: String?,
+        val minThrottleAngle: Double,
     )
 
     private val _uiState = MutableStateFlow(PidGainsUiState())
@@ -298,8 +301,8 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
     init {
         synchronized(stateLock) { readCalibrationLocked() }
         viewModelScope.launch {
-            session.calibration.state.collectLatest {
-                val keepEdits = synchronized(stateLock) { readCalibrationLocked() }
+            session.calibration.state.collectLatest { cal ->
+                val keepEdits = synchronized(stateLock) { readCalibrationLocked(cal) }
                 loadIfStale(keepEdits)
             }
         }
@@ -307,6 +310,11 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
             session.settings.hack5120.collectLatest {
                 val keepEdits = synchronized(stateLock) { readCalibrationLocked() }
                 loadIfStale(keepEdits)
+            }
+        }
+        viewModelScope.launch {
+            session.settings.optimizerSettings.collectLatest {
+                loadIfStale(keepEdits = true)
             }
         }
     }
@@ -605,15 +613,19 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
         return BaseBoostRatio.refusal(cal.tables, cal.allTableDefinitions)
     }
 
-    private fun readCalibrationLocked(): Boolean {
-        val cal = session.calibration.state.value
+    private fun readCalibrationLocked(
+        cal: domain.port.CalibrationState = session.calibration.state.value
+    ): Boolean {
         val has5120 = session.ecuModule.workflow.capabilities.has5120Hack
         val hack5120 = has5120 && session.settings.hack5120.value
         val spec = session.ecuModule.workflow.oscillationRun
         val tables = cal.tables
+        val findInSnapshot: (CalibrationMapSlot) -> Pair<TableDefinition, Map3d>? = { slot ->
+            session.calibration.findMapByStorageKey(slot.storageKey, tables)
+        }
 
         val (entries, normalizedPidMaps) = resolvePidGainMaps(
-            tables, session.ecuModule.mapCatalog, hack5120, session.calibration::findMap,
+            tables, session.ecuModule.mapCatalog, hack5120, findInSnapshot,
         )
 
         val steadyMaps = SteadyGainMaps.resolve(tables, hack5120, spec)
@@ -621,19 +633,28 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
         val steadyIToReal = SteadyGainMaps.toRealScale(steadyMaps.steadyI?.first, has5120 && hack5120)
         val dynamicToReal = pidDynamicToReal(entries, normalizedPidMaps, has5120, hack5120)
         val factorState = GainFactors.resolve(spec?.gainFactors, tables)
-        val kfldrl = session.calibration.findMap(CalibrationMapSlot.KFLDRL)
-        val kfldimx = session.calibration.findMap(CalibrationMapSlot.KFLDIMX)
+        val kfldrl = findInSnapshot(CalibrationMapSlot.KFLDRL)
+        val kfldimx = findInSnapshot(CalibrationMapSlot.KFLDIMX)
         val idTables = listOf(kfldrl, kfldimx) + entries.map { it.table } + steadyMaps.steadyP + steadyMaps.steadyI +
             steadyMaps.limiters.map { it.table }
         val next = BoostCalibrationIdentity.of(cal, idTables)
         val previous = identity
         val hackChanged = lastHack5120 != null && lastHack5120 != hack5120
-        if (next == previous && !hackChanged) return false
+        val binChanged = _uiState.value.binLoaded != cal.binLoaded || _uiState.value.binReading != cal.isReading
+        if (next == previous && !hackChanged) {
+            if (binChanged) {
+                _uiState.update { it.copy(binLoaded = cal.binLoaded, binReading = cal.isReading) }
+            }
+            return false
+        }
         identity = next
         lastHack5120 = hack5120
         val continuesEditor = !hackChanged && previous != null && previous.bin != next.bin && previous.maps == next.maps &&
             previous.sameEditorSources(next, cal.firstDraftWrite)
         if (continuesEditor) {
+            if (binChanged) {
+                _uiState.update { it.copy(binLoaded = cal.binLoaded, binReading = cal.isReading) }
+            }
             if (loadJob?.isActive == true) {
                 loadRun.incrementAndGet()
                 loadJob?.cancel()
@@ -666,6 +687,8 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
                     dynamicToReal = dynamicToReal,
                     steadyPToReal = steadyPToReal,
                     steadyIToReal = steadyIToReal,
+                    binLoaded = cal.binLoaded,
+                    binReading = cal.isReading,
                     hasKfldrl = kfldrl != null,
                     hasKfldimx = kfldimx != null,
                     oscillationSpec = spec,
@@ -741,6 +764,7 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
                 scaledKfldimx(own, conflicts.getOrNull(kfldimxAxisChoice - 1))
             }
             val filteredFiles = filterLogFilesLocked()
+            val minThrottleAngle = session.settings.optimizerSettings.value.minThrottleAngle
             val canLoadLogs = logSignature != null && kfldrl != null && kfldimx != null && _uiState.value.writeBlockReason == null
             if (filteredFiles == null && canLoadLogs) {
                 val pendingKey = LoadKey(
@@ -752,6 +776,7 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
                     oscillationRevision = if (holdsOsc) ctx?.revision else null,
                     hack5120 = hack5120,
                     optimizerBlockReason = optimizerBlock,
+                    minThrottleAngle = minThrottleAngle,
                 )
                 val prevBase = waitingKey ?: loadedKey?.copy(filteredFiles = emptyList())
                 val isNewChange = pendingKey != prevBase
@@ -786,6 +811,7 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
                 oscillationRevision = if (holdsOsc) ctx?.revision else null,
                 hack5120 = hack5120,
                 optimizerBlockReason = optimizerBlock,
+                minThrottleAngle = minThrottleAngle,
             )
             val baseKey = key.copy(filteredFiles = emptyList())
             val wasWaiting = waitingKey != null
@@ -822,6 +848,7 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
             loadJob = load(
                 runId, resolvedFiles, logLabel, state.entries, state.normalizedPidMaps, kfldrl!!, kfldimx!!,
                 holdsOsc, state.steadyMaps, state.oscillationSpec, state.factorState, optimizerBlock,
+                minThrottleAngle,
             )
         }
     }
@@ -860,6 +887,7 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
         spec: OscillationSpec?,
         factorState: GainFactors.State,
         optimizerBlockReason: String?,
+        minThrottleAngle: Double,
     ): Job = viewModelScope.launch {
         try {
             fun rowsByRpm(map: Map3d) = if (EcuCalibrationSnapshot.isRpmOnXAxis(map)) Map3d.transpose(map) else map
@@ -871,15 +899,16 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
                 label = label,
                 emptyMessage = null,
                 kfldimxXSlope = BoostControlProposal.loadAxisSlope(kfldimx),
-                carIs5120 = session.settings.hack5120.value
+                carIs5120 = session.settings.hack5120.value,
+                minThrottleAngle = minThrottleAngle,
             )
             ensureActive()
             val pressureScale = 1.0 / BoostControlProposal.pressureUnitOf(logs.me7FormatValues)
-            val operatingPoints = pidOperatingPoints(logs.me7FormatValues, pressureScale)
+            val operatingPoints = pidOperatingPoints(logs.me7FormatValues, pressureScale, minThrottleAngle)
 
             if (holdsOscillationRun) {
                 val (oscResult, steadyResult, tracking) = withContext(session.dispatchers.default) {
-                    val pulls = extractOscillationPulls(logs.me7FormatValues, pressureScale)
+                    val pulls = extractOscillationPulls(logs.me7FormatValues, pressureScale, minThrottleAngle)
                     val stepHpa = estimateSignalStepHpa(pulls.map { it.first }, pressureScale)
                     val (bestIdx, detected) = OscillationDetector.detectBestPullWithIndex(
                         pulls.map { it.first }, signalStepHpa = stepHpa
@@ -890,7 +919,7 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
                         val pts = pulls.getOrNull(bestIdx)?.second.orEmpty()
                         GainFactors.steadyFromOscillation(kkrit, detected.periodSec, t0, factorState, pts)
                     } else null
-                    Triple(detected, steady, BoostTracking.perRpm(logs.me7FormatValues, drl.yAxis))
+                    Triple(detected, steady, BoostTracking.perRpm(logs.me7FormatValues, drl.yAxis, minThrottleAngle))
                 }
                 synchronized(stateLock) {
                     if (runId != loadRun.get()) return@synchronized
@@ -965,9 +994,10 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
                         ilimitChannels = ilimitRead.channels,
                         runFileKfldimxByRow = runFileKfldimxByRow,
                         dutyStepPct = dutyStepPct,
+                        minThrottleAngle = minThrottleAngle,
                     )
                 } else null
-                denormOpt to BoostTracking.perRpm(logs.me7FormatValues, drl.yAxis)
+                denormOpt to BoostTracking.perRpm(logs.me7FormatValues, drl.yAxis, minThrottleAngle)
             }
             synchronized(stateLock) {
                 if (runId != loadRun.get()) return@synchronized
@@ -994,7 +1024,8 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
 
     private fun extractOscillationPulls(
         values: Map<Header, List<Double>>,
-        pressureScale: Double
+        pressureScale: Double,
+        minThrottleAngle: Double = 80.0,
     ): List<Pair<List<OscillationDetector.Sample>, List<GainFactors.OperatingPoint>>> {
         val time = values[Header.TIME_STAMP_COLUMN_HEADER].orEmpty()
         val rpm = values[Header.RPM_COLUMN_HEADER].orEmpty()
@@ -1012,7 +1043,7 @@ class PidGainsViewModel(private val session: CarSession) : Closeable {
         var prevTime: Double? = null
 
         for (i in 0 until n) {
-            if (throttle[i] < 80.0) {
+            if (throttle[i] < minThrottleAngle) {
                 currentSamples = null
                 currentPoints = null
                 prevTime = null

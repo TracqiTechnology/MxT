@@ -387,6 +387,7 @@ internal fun MapNotInDefinition(map: String, onOpenSetup: (() -> Unit)?) {
 
 @Composable
 private fun MissingMaps(state: LdrpidUiState, onOpenSetup: (() -> Unit)?) {
+    if (!state.binLoaded || state.binReading) return
     if (state.kfldrlPair == null) MapNotInDefinition("KFLDRL", onOpenSetup)
     if (state.kfldimxPair == null) MapNotInDefinition("KFLDIMX", onOpenSetup)
 }

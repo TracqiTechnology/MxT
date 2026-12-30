@@ -33,6 +33,7 @@ fun optimizePidGains(
     runFileKfldimxByRow: List<Map3d?> = emptyList(),
     pressureUnit: Double = BoostControlProposal.pressureUnitOf(values),
     dutyStepPct: Double = 0.005,
+    minThrottleAngle: Double = 80.0,
 ): PidGainOptimizer.PidOptimizationResult? {
     if (q0 == null && q1 == null && q2 == null) return null
     return runCatching {
@@ -50,7 +51,7 @@ fun optimizePidGains(
             for (i in 0 until count) {
                 val r = rpms[i]; val t = wdk[i]; val a = act[i]; val q = req[i]; val b = baro[i]; val w = wgdc[i]
                 if (!r.isFinite() || !t.isFinite() || !a.isFinite() || !q.isFinite() || !b.isFinite() || !w.isFinite()) continue
-                if (t < 80.0 || r < 1000.0 || q <= 0.0 || a <= 0.0) continue
+                if (t < minThrottleAngle || r < 1000.0 || q <= 0.0 || a <= 0.0) continue
                 val rawRelReq = IlimitTerms.kfldimxInputRequest(
                     cwldimxAboveZero = ilimitMaps.cwldimxAboveZero,
                     loggedRelativeRequest = relReqs.getOrNull(i) ?: Double.NaN,

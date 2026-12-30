@@ -96,6 +96,29 @@ object OptimizerW9Interactions {
         waitForIdle()
     }
 
+    /** The rows of [logs] at [minThrottle] or more, counted in the CSV text: what Boost Control's logs bar counts (#664). */
+    fun wotRows(logs: List<File>, minThrottle: Double): Int = logs.sumOf { log ->
+        val lines = log.readLines(Charsets.ISO_8859_1).map { it.split(',') }
+        fun throttle(cells: List<String>) = cells.indexOfFirst { it.trim() == "wdkba" || "(wdkba)" in it }
+        val header = lines.indexOfFirst { throttle(it) >= 0 }
+        val column = throttle(lines[header])
+        lines.drop(header + 1).count { cells -> (cells.getOrNull(column)?.trim()?.toDoubleOrNull() ?: 0.0) >= minThrottle }
+    }
+
+    /**
+     * Every KFLDIMX cell the [logs] reach holds the steady duty plus 8 %, by [LogOracle] from the CSV text and the BIN's
+     * bytes. [stock] is the file that ran the logs; [imxAt] and [drlAt] are the maps' addresses.
+     */
+    fun assertSteadyDutyWritten(
+        platform: String, label: String, definition: File, bin: File, logs: List<File>,
+        imxAt: Int, drlAt: Int, before: ByteArray, after: ByteArray, stock: ByteArray
+    ) {
+        val xdf = RawXdf(definition)
+        fun table(address: Int) = xdf.tables.first { it.z.address == address }
+        val proof = TuneProof(BinPair(platform, label, definition.path, bin.path), Tune.MORE, xdf)
+        LogOracle(proof, logs, 1.0).steadyDuty(table(imxAt), table(drlAt), before, after, stock, throughKfldrl = false)
+    }
+
     /** Boost Control's logs bar: "<n> logs from Rev. 0 · <rows> WOT rows", n counted by the test. */
     @OptIn(ExperimentalTestApi::class)
     fun ComposeUiTest.assertLogsBar(files: Int, wotRows: Int) {

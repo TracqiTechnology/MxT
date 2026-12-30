@@ -204,7 +204,8 @@ fun calculateBoostSweepProducts(
         } else null
         calculated ?: cut.table.second.takeIf { forceCut }
     }
-    val baseBoost = if (ambient == null) null else current.baseBoost?.let {
+    val hasBaselineRun = curve != null && 0 in curve.sweep().runs
+    val baseBoost = if (!hasBaselineRun || ambient == null) null else current.baseBoost?.let {
         BaseBoostMap.propose(it.second, current.baseBoostFactor?.second, base, ambient).map
     }
     return BoostSweepProducts(baseBoost, cut)

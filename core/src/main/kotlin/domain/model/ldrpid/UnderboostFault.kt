@@ -408,6 +408,8 @@ object UnderboostFault {
                     worstShort = worstDurationAt(pulls, checkedFrom, edldrpUsed)
                     ndldrapuMoved = !mapsEqual(ndMap, shifted, ndDef.zAxis, gateway)
                 } else {
+                    // NDLDRAPU stays at the file's threshold when no storable shift clears the spare limit,
+                    // so the ECU still begins timing at fileThreshold; size TDLDRA from worstAtFile there.
                     val needed = worstAtFile / spareFactor
                     val rounded = ceilToStoredStep(tdPair.first.zAxis, needed, gateway)
                     proposedTdldra = maxOf(rounded, tdFile)

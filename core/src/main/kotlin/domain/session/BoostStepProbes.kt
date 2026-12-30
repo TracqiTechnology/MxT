@@ -141,11 +141,12 @@ internal fun prepareBoostLinearization(inputs: StepInputs, runWorkflow: Boolean 
 internal data class BoostFlowAnalysis(
     val pooled: Map<Header, List<Double>>,
     val proposal: BoostControlProposal.Proposal,
+    val minThrottleAngle: Double = 80.0,
 ) {
     val pressureScale: Double get() = 1.0 / BoostControlProposal.pressureUnitOf(pooled)
 
     fun pidSweep(): PidSweepInputs? = proposal.sweepCurve?.let { curve ->
-        val tracking = BoostTracking.perRpm(pooled, proposal.measured.nonLinearOutput.yAxis)
+        val tracking = BoostTracking.perRpm(pooled, proposal.measured.nonLinearOutput.yAxis, minThrottleAngle)
         pidSweepInputs(curve, tracking, pressureScale, 0 in curve.sweep().runs)
     }
 }
@@ -178,7 +179,9 @@ internal suspend fun StepInputs.analyzeBoostFlow(
     suspend fun read(picked: List<FlowLog>) = logReader.parseLdrpidLogs(
         session.ecuModule, picked.map { it.file }, "Boost Control", null,
         BoostControlProposal.loadAxisSlope(imx), hack5120,
-    ) { _, _ -> }.me7FormatValues
+        onProgress = { _, _ -> },
+        minThrottleAngle = options.minThrottleAngle,
+    ).me7FormatValues
 
     val pooled = read(logs)
     val values = if (selected == logs) pooled else read(selected)
@@ -235,7 +238,7 @@ internal suspend fun StepInputs.analyzeBoostFlow(
         runFileKfldimxByRow = runFileKfldimxByRow,
         maxFileRequestMbar = maxFileRequestMbar,
     )
-    return BoostFlowAnalysis(pooled, BoostControlProposal.propose(boost.copy(sweepLogs = sweepGroups)))
+    return BoostFlowAnalysis(pooled, BoostControlProposal.propose(boost.copy(sweepLogs = sweepGroups)), options.minThrottleAngle)
 }
 
 fun restoreBoostOrientation(stored: FlowTable, proposal: Map3d): FlowTable =

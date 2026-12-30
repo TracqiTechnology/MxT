@@ -29,6 +29,9 @@ internal object FeedForwardKfldrlSolver {
     /** A row off its request only gives a direction: beside rows that held theirs it counts this much of one. */
     private const val STEPPED_WEIGHT = 0.1
 
+    /** How far, in %, a cell may move from the file's value on less than one row in all, none of them on its request. */
+    private const val THIN_STEP = 15.0
+
     private const val SWEEPS = 20_000
     private const val SETTLED = 1e-8
 
@@ -155,7 +158,17 @@ internal object FeedForwardKfldrlSolver {
             } / free
             // The scatter against what a cell is taken to be off: the number of rows the file's value weighs.
             val hold = variance / (PRIOR * PRIOR)
-            val z = fit(if (hold > 1e-6) hold else 0.0, bounded = true)
+            val z = fit(if (hold > 1e-6) hold else 0.0, bounded = true).toMutableMap()
+            val heldCells = proven.flatMap { it.weights.keys }.toSet()
+            val rowsRead = used.flatMap { it.rows }.flatMap { it.weights.entries }.groupingBy { it.key }.fold(0.0) { sum, share -> sum + share.value }
+            for (r in rows) {
+                val cols = column.distinct()
+                val kept = keepThinCells(
+                    fitted = cols.map { z.getValue(r to it) }, file = cols.map { stock[r][it] },
+                    rowsRead = cols.map { if (r to it in heldCells || anchored(r, it)) Double.MAX_VALUE else rowsRead[r to it] ?: 0.0 }
+                )
+                cols.forEachIndexed { i, c -> z[r to c] = kept[i] }
+            }
 
             for (r in rows) for (c in dutyAxis.indices) z[r to column[c]]?.let { values[r][c] = it }
 
@@ -169,6 +182,25 @@ internal object FeedForwardKfldrlSolver {
             notes += "KFLDRL cells kept where the step towards the request cannot be stored: ${speeds(unreachable)}."
         }
         return Result(values, counts, null, notes.joinToString(" ").ifEmpty { null })
+    }
+
+    /**
+     * One speed's duties, with the cells that less than one row reads within [THIN_STEP] of the [file]'s: rows off their
+     * request only give a direction. Where that takes a cell back, the cells no row reads go back to the file's too.
+     * The order of duties goes before both.
+     */
+    private fun keepThinCells(fitted: List<Double>, file: List<Double>, rowsRead: List<Double>): List<Double> {
+        fun thin(i: Int) = rowsRead[i] > 0.0 && rowsRead[i] < 1.0
+        if (fitted.indices.none { thin(it) && abs(fitted[it] - file[it]) > THIN_STEP }) return fitted
+        var floor = 0.0
+        return fitted.indices.map { i ->
+            if (rowsRead[i] < 1.0) {
+                val ceiling = (i + 1..fitted.lastIndex).firstOrNull { rowsRead[it] >= 1.0 }?.let(fitted::get) ?: MAX_DUTY
+                val near = if (thin(i)) fitted[i].coerceIn(file[i] - THIN_STEP, file[i] + THIN_STEP) else file[i]
+                floor = near.coerceIn(floor, maxOf(floor, ceiling))
+            } else floor = fitted[i]
+            floor
+        }
     }
 
     /**

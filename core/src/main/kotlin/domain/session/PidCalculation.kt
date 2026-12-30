@@ -102,6 +102,7 @@ fun calculateDynamicPidOptimizer(
     ilimitChannels: IlimitChannels = IlimitChannels.EMPTY,
     runFileKfldimxByRow: List<Map3d?> = emptyList(),
     dutyStepPct: Double = 0.005,
+    minThrottleAngle: Double = 80.0,
 ): domain.model.optimizer.PidGainOptimizer.PidOptimizationResult? {
     fun normFor(role: PidGainRole): EcuMapCatalog.NormalizedPidMap? =
         entries.firstOrNull { it.role == role }?.let { normalizedPidMaps[it.symbol] }
@@ -128,6 +129,7 @@ fun calculateDynamicPidOptimizer(
         ilimitChannels = ilimitChannels,
         runFileKfldimxByRow = runFileKfldimxByRow,
         dutyStepPct = dutyStepPct,
+        minThrottleAngle = minThrottleAngle,
     )
     val normP = normFor(PidGainRole.DYNAMIC_P)
     val normI = normFor(PidGainRole.DYNAMIC_I)

@@ -7,6 +7,7 @@ import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
 import domain.model.ldrpid.IlimitMaps
 import domain.model.ldrpid.IlimitTerms
+import domain.model.ldrpid.LdrpidCalculator
 import domain.model.optimizer.OptimizerCalculator
 import domain.model.optimizer.OptimizerCalculator.BoostControlMode
 import domain.model.optimizer.OptimizerCalculator.OptimizerResult
@@ -215,7 +216,8 @@ object Med17OptimizerAdapter : EcuOptimizerAdapter {
                 toleranceMbar = toleranceMbar,
                 maxEncodableQ0 = request.kfldrq0MaxEncodable,
                 maxEncodableQ1 = request.kfldrq1MaxEncodable,
-                maxEncodableQ2 = request.kfldrq2MaxEncodable
+                maxEncodableQ2 = request.kfldrq2MaxEncodable,
+                dutyStepPct = request.boost?.storedDutyStep ?: LdrpidCalculator.DEFAULT_KFLDIMX_DUTY_STEP
             )
         } else null
         val pidSimulation = if (kfldrq0Map != null || kfldrq1Map != null || kfldrq2Map != null) {
