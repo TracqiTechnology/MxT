@@ -164,6 +164,25 @@ class BoostRequestWriteScreenTest {
         }
 
     @Test
+    fun `a file whose KFVPLGU is not 1,0 everywhere takes no boost request`() {
+        // The bytes of KFVPLGU's first cell, from the definition: 1.0 is what Bosch ships.
+        val cell = FileInputStream(xdf551m).use { XdfParser.parseToList(it).second }
+            .single { it.tableName == "KFVPLGU" }.zAxis
+        val bytes = bin551m.readBytes()
+        bytes[cell.address] = (bytes[cell.address] - 1).toByte()
+        val tuned = File.createTempFile("mxt-kfvplgu-", ".bin").apply { deleteOnExit(); writeBytes(bytes) }
+
+        onBoostRequest(EcuPlatform.ME7, tuned, xdf551m) { draft ->
+            val before = draft.readBytes()
+            editCell("plsol-ldrxn-cell-0-7", "150")
+
+            writeButton().assertIsNotEnabled()
+            assertTrue("KFVPLGU is not 1.0 in this file." in bandText(), bandText())
+            assertContentEquals(before, draft.readBytes())
+        }
+    }
+
+    @Test
     fun `entries survive a change of pill and unit`() =
         onBoostRequest(EcuPlatform.ME7, bin551m, xdf551m) { _ ->
             editCell("plsol-ldrxn-cell-0-7", "150")
