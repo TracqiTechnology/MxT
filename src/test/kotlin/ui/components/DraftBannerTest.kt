@@ -417,6 +417,43 @@ class DraftBannerTest {
         assertFalse(onAllNodesWithTagExists("finish-checksum-fix"))
     }
 
+    @Test
+    fun `an unreadable monitoring block is named in the bar and finish dialog, not OK`() {
+        // Stock holds 0x00824000 at 0x14224, the first start of its Multipoint #1 table.
+        val bin = File(root, "monitoring.bin").apply {
+            writeBytes(File("example/me7/bin/8D0907551M-0002.bin").readBytes().also { it[0x14224] = 0x02 })
+        }
+        fixture.openCar(family = EcuPlatform.ME7, bin = bin, carName = "me7-monitoring", openDraft = true)
+        val draftBin = (fixture.drafts.resolveWriteTarget() as WriteTarget.ToDraft).draft.binFile
+        val sentence = "Monitoring block unreadable · checksum skipped"
+
+        for (dark in listOf(true, false)) {
+            draftBin.writeBytes(bin.readBytes())
+            runDesktopComposeUiTest(width = 867, height = 480) {
+                setContent { MxTTheme(darkTheme = dark) { fixture.ProvideKoin { DraftBanner(onViewRevision = {}) } } }
+                val theme = if (dark) "dark" else "light"
+
+                // The changed word also fails one full-ROM block, which Fix can repair.
+                awaitTag("draft-checksum-fix")
+                assertEquals("1 of 71 checksums to fix", collectedText("draft-checksum-status"))
+                onNodeWithTag("draft-checksum-fix").performClick()
+                awaitTag("draft-checksum-fix", present = false)
+                awaitText("draft-checksum-status", sentence)
+                assertTrue(Me7Checksum.verifyFile(draftBin).allValid)
+                assertBarFits("monitoring, $theme", 867, 120f, openBarTags - "draft-context-def")
+                capture("draft-monitoring-bar-867-$theme")
+
+                onNodeWithText("Finish Rev. 1").performClick()
+                awaitTag("finish-checksum-status")
+                onNodeWithTag("finish-checksum-status")
+                    .assertTextContains("monitoring block unreadable, checksum skipped", substring = true, ignoreCase = true)
+                assertFalse(onAllNodesWithTagExists("finish-checksum-fix"))
+                assertDrawnWhole("finish-checksum-status", "monitoring finish, $theme")
+                capture("draft-monitoring-finish-867-$theme")
+            }
+        }
+    }
+
     /** The text of every label under [tag] is drawn in full: nothing clipped or ellipsized. */
     private fun ComposeUiTest.assertDrawnWhole(tag: String, state: String, expectedLineCount: Int? = null) {
         val layouts = mutableListOf<TextLayoutResult>()
