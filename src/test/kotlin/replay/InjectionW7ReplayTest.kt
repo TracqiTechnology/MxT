@@ -30,7 +30,7 @@ import replay.ClosedOpenLoopW8.waitFor
 import replay.ComposeInteractions.editCell
 import replay.InjectionW7.Pair404E
 import replay.InjectionW7.bytes
-import replay.InjectionW7.chartSeries
+import replay.InjectionW7.loadChartSeries
 import replay.InjectionW7.degrees
 import replay.InjectionW7.field
 import replay.InjectionW7.fieldHolding
@@ -368,7 +368,7 @@ class InjectionW7ReplayTest {
         app(chooser) {
             openStep(CalibrationStepId.BOOST_REQUEST)
             for (value in listOf("1013.0", "20.0", "0.1037", "0.0", "2.48", "7000")) fieldHolding(value).assertExists()
-            assertEquals(requested, chartSeries().map { it.name }, "series before any log")
+            assertEquals(requested, loadChartSeries().map { it.name }, "series before any log")
             assertTrue(!exists("plsol-unit-toggle"), "MED17 Boost Request is mbar absolute only")
             // A car's PLSOL reads its revision's logs: the hidden "Load DS1 Logs" is an import link now.
             assertTrue(!exists("plsol-load-logs"), "a car's PLSOL has no log directory button")
@@ -380,14 +380,14 @@ class InjectionW7ReplayTest {
             withDefaultLocale(Locale.GERMANY) {
                 importOnTool(chooser, logs.listFiles()!!.sortedBy { it.name })
                 assertEquals(listOf("Import logs into Rev. 0"), chooser.openTitles)
-                assertTrue(waitFor { chartSeries().size == 2 }, "the logged series never appeared")
+                assertTrue(waitFor { loadChartSeries().size == 2 }, "the logged series never appeared")
                 assertEquals(
                     "${logs.listFiles()!!.size} logs from Rev. 0", toolLogsLabel(), "the logs the tool reads"
                 )
                 for (value in means) assertTrue(waitFor(10_000) { holds(value) }, "no field holds the log mean $value")
             }
 
-            assertEquals(requested + "Logged (WOT)", chartSeries().map { it.name }, "series with logs")
+            assertEquals(requested + "Logged (WOT)", loadChartSeries().map { it.name }, "series with logs")
             assertLogged("mbar", rows.map { it.load to it.manifoldHpa }, 1e-9)
             assertRequested("the log means, mbar absolute", MEANS_HPA)
 
@@ -406,7 +406,7 @@ class InjectionW7ReplayTest {
             app {
                 openStep(CalibrationStepId.BOOST_REQUEST)
                 assertInputs("a new session after the logs", means, filledCurves)
-                assertEquals(requested, chartSeries().map { it.name }, "${pair.label}: logs are not kept")
+                assertEquals(requested, loadChartSeries().map { it.name }, "${pair.label}: logs are not kept")
 
                 // The tuner overrides what the logs filled in; the curves follow and the typed values are saved.
                 fieldHolding(InjectionW7.MEAN_BARO).performTextReplacement("990")
@@ -450,7 +450,7 @@ class InjectionW7ReplayTest {
      * against [hpa] (the FR hand derivations in the test's KDoc, not MxT output).
      */
     private fun SkikoComposeUiTest.assertRequested(what: String, hpa: List<Double>) {
-        val points = chartSeries().single { it.name == "Boost for the load" }.points.toMap()
+        val points = loadChartSeries().single { it.name == "Boost for the load" }.points.toMap()
         for ((load, expected) in listOf(50.0, 100.0, 150.0).zip(hpa)) {
             val shown = points[load] ?: fail("$what: Boost for the load has no point at load $load")
             assertEquals(expected, shown, 0.1, "$what: Boost for the load at load $load")
@@ -459,7 +459,7 @@ class InjectionW7ReplayTest {
 
     /** The requested curve as plotted. Only compared with each other here: [assertRequested] asserts the values. */
     private fun SkikoComposeUiTest.requestedCurves(): List<List<Pair<Double, Double>>> =
-        chartSeries().filter { it.name == "Boost for the load" }.map { it.points }
+        loadChartSeries().filter { it.name == "Boost for the load" }.map { it.points }
 
     private fun SkikoComposeUiTest.holds(value: String): Boolean =
         runCatching { fieldHolding(value).assertExists() }.isSuccess
@@ -467,7 +467,7 @@ class InjectionW7ReplayTest {
     /** The logged overlay is the logs' own (load, manifold pressure) pairs. */
     private fun SkikoComposeUiTest.assertLogged(unit: String, expected: List<Pair<Double, Double>>, tolerance: Double) {
         val order = compareBy<Pair<Double, Double>>({ it.first }, { it.second })
-        val shown = chartSeries().single { it.name == "Logged (WOT)" }.points.sortedWith(order)
+        val shown = loadChartSeries().single { it.name == "Logged (WOT)" }.points.sortedWith(order)
         val wanted = expected.sortedWith(order)
         assertEquals(wanted.size, shown.size, "logged points in $unit")
         val off = wanted.indices.firstOrNull {
