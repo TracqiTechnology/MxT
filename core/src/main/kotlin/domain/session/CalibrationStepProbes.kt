@@ -52,7 +52,6 @@ internal fun calibrationStepProbes(
     add(knockProbe())
     add(ownership(TORQUE_TIMING, "Torque Monitor", emptyList(), "KFMI_UM", "KFMIZUFIL", "KFMIZUOF", "KFZW_UM"))
     add(ownership(TORQUE_TIMING, "Pedal", emptyList(), "KFPED", "KFPEDR", "KFPEDL"))
-    add(signalChainProbe())
     add(StepProbe(FlowStop(BOOST_REQUEST), { inputs ->
         listOf(Me7MapSpec.LDRXN, Me7MapSpec.LDRXNZK, Me7MapSpec.KFLDHBN).mapNotNull {
             Me7ProtectionMaps.resolve(inputs.tables, it, inputs.workspace.openCarHack5120)?.first

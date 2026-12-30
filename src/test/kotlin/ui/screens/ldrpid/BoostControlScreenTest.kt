@@ -194,6 +194,24 @@ class BoostControlScreenTest : Med17ScreenTestBase() {
     }
 
     @Test
+    fun `with logs and only KFLDIMX not in the definition it is named and neither boost map is written`() = runComposeUiTest {
+        val kfldimx = selectedMap(CalibrationMapSlot.KFLDIMX)!!.first
+        clearMap(CalibrationMapSlot.KFLDIMX)
+        setFixtureContent { MxTTheme(true) { LdrpidScreen() } }
+        waitUntil(timeoutMillis = 30_000) { count("KFLDIMX is not in this definition") == 1 }
+        waitForIdle()
+
+        assertEquals(0, count("KFLDRL is not in this definition"))
+        for (tag in listOf("ldrpid-write-kfldrl-tick", "ldrpid-write-kfldimx-tick")) onNodeWithTag(tag).assertDoesNotExist()
+        onAllNodes(hasText("Write", substring = true) and hasClickAction() and isEnabled()).assertCountEquals(0)
+
+        // The logs were there all along: with the map picked, both are offered.
+        selectMap(CalibrationMapSlot.KFLDIMX, kfldimx)
+        waitUntil(timeoutMillis = 30_000) { onAllNodesWithText("Write 2 maps to Rev. 1").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(0, count("KFLDIMX is not in this definition"))
+    }
+
+    @Test
     fun `KFLDIMX from steady duty is written alone, and the inversion disables the choice`() {
         // Twelve rows that hold their request of 1900 mbar at 60 % duty.
         importLog("held.csv", List(12) { "${it / 10.0},$rpm,95,1000,60,1900,1900" })

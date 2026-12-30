@@ -37,9 +37,9 @@ internal object OptimizerDiagnostics {
         val warnings = mutableListOf<String>()
         if (wotEntries.isEmpty()) return warnings
 
-        val capped = wotEntries.filter { e -> e.lowerLimit == null && e.targetLoad(ldrxnTarget)?.let { e.requestedLoad < it * 0.95 } == true }
+        val capped = wotEntries.filter { it.requestedLoad < ldrxnTarget * 0.95 }
         if (capped.isNotEmpty()) {
-            val target = capped.mapNotNull { it.targetLoad(ldrxnTarget) }.average()
+            val target = ldrxnTarget
             val pct = capped.size.toDouble() / wotEntries.size * 100
             val avgRlsol = capped.map { it.requestedLoad }.average()
 
@@ -354,8 +354,7 @@ internal object OptimizerDiagnostics {
             // Load prediction: no VE model, so keep actual load but note improvement
             predictedLoad.add(Pair(entry.rpm, entry.actualLoad))
 
-            val target = entry.targetLoad(ldrxnTarget)
-            val isCapped = entry.rpm >= 3500.0 && entry.lowerLimit == null && target != null && entry.requestedLoad < target * 0.95
+            val isCapped = entry.rpm >= 3500.0 && entry.requestedLoad < ldrxnTarget * 0.95
             predictedSimResults.add(sim.copy(
                 actualPvdks = predictedPvdks,
                 boostError = correctedBoostError,
@@ -364,7 +363,7 @@ internal object OptimizerDiagnostics {
                     correctedBoostError > toleranceMbar -> Me7Simulator.ErrorSource.BOOST_SHORTFALL
                     else -> Me7Simulator.ErrorSource.ON_TARGET
                 },
-                totalLoadDeficit = if (isCapped) target!! - entry.requestedLoad else 0.0
+                totalLoadDeficit = if (isCapped) ldrxnTarget - entry.requestedLoad else 0.0
             ))
         }
 
@@ -523,10 +522,10 @@ internal object OptimizerDiagnostics {
         )
     }
 
-    /** MED17 torque check: rlsol is below 95 % of the target at 3500 rpm or above, and no lower limit explains it. */
+    /** MED17 torque check: rlsol is below 95 % of the target at 3500 rpm or above. */
     fun isMed17TorqueCapped(entry: WotLogEntry, ldrxnTarget: Double): Boolean =
-        entry.rpm >= Me7Simulator.TORQUE_RAMP_RPM_THRESHOLD && entry.lowerLimit == null &&
-            entry.targetLoad(ldrxnTarget)?.let { entry.requestedLoad < it * Me7Simulator.TORQUE_CAP_THRESHOLD } == true
+        entry.rpm >= Me7Simulator.TORQUE_RAMP_RPM_THRESHOLD &&
+            entry.requestedLoad < ldrxnTarget * Me7Simulator.TORQUE_CAP_THRESHOLD
 
     /** MED17 boost check: the measured pressure is further than [toleranceMbar] from pvds_w, either way. */
     fun isMed17BoostOff(entry: WotLogEntry, toleranceMbar: Double): Boolean =
@@ -571,19 +570,18 @@ internal object OptimizerDiagnostics {
             else -> Me7Simulator.ErrorSource.ON_TARGET
         }
 
-        val avgDeficit = wotEntries.mapNotNull { it.targetLoad(ldrxnTarget)?.minus(it.actualLoad) }
-            .ifEmpty { listOf(0.0) }.average()
+        val avgDeficit = wotEntries.map { ldrxnTarget - it.actualLoad }.ifEmpty { listOf(0.0) }.average()
 
         val recs = mutableListOf<String>()
 
         val lowRpmBelowLdrxn = wotEntries.count {
-            it.rpm < 3500.0 && it.targetLoad(ldrxnTarget)?.let { t -> it.requestedLoad < t * 0.95 } == true
+            it.rpm < 3500.0 && it.requestedLoad < ldrxnTarget * 0.95
         }
 
         if (torquePct > 20) {
             val torqueLimitedEntries = wotEntries.filter { isMed17TorqueCapped(it, ldrxnTarget) }
             val avgHeadroom = if (torqueLimitedEntries.isNotEmpty()) {
-                torqueLimitedEntries.mapNotNull { it.targetLoad(ldrxnTarget)?.minus(it.requestedLoad) }.average()
+                torqueLimitedEntries.map { ldrxnTarget - it.requestedLoad }.average()
             } else 0.0
 
             // H1: KFLDHBN vs KFMIOP differentiation

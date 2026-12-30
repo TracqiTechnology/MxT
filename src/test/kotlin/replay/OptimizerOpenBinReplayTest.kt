@@ -5,6 +5,10 @@ import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isEnabled
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasAnyAncestor
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Tag
 import replay.OptimizerW9Interactions.awaitAnalysis
@@ -26,7 +30,7 @@ import kotlin.time.Duration.Companion.minutes
 import support.runReplayUiTest
 
 /**
- * #201: Signal Chain's results belong to the BIN they were made from. File > Open Bin on its screen
+ * #201: Boost Control's results belong to the BIN they were made from. File > Open Bin on its screen
  * (`controller.setWorkingBin`, as Main.kt's menu does) must not leave the previous BIN's results up.
  *
  * Opening another stock BIN keeps the car scope and its steady-duty option. The opened copy has a 50% cell
@@ -81,11 +85,17 @@ class OptimizerOpenBinReplayTest {
                 waitForIdle()
                 Thread.sleep(500)
                 waitForIdle()
-                assertEquals(0, count("sc-headline"), "the previous BIN's analysis is still on screen while ${second.name} is read")
-                assertEquals(0, count("sc-write-band"), "the previous BIN's write is still offered")
-                for (map in listOf("KFLDRL", "KFLDIMX")) {
-                    assertEquals(0, count("sc-missing-$map"), "$map is called missing while the BIN is read (#325)")
-                }
+                assertEquals(
+                    0, count("ldrpid-kfldimx-calculated-cell-12-6"),
+                    "the previous BIN's suggestion is still on screen while ${second.name} is read"
+                )
+                assertTrue(
+                    onAllNodes(
+                        hasClickAction() and isEnabled() and hasText("Write", substring = true) and
+                            hasAnyAncestor(hasTestTag("ldrpid-write-band"))
+                    ).fetchSemanticsNodes().isEmpty(),
+                    "the previous BIN's write is still offered"
+                )
             } finally {
                 if (held) mutex.unlock()
                 held = false
@@ -102,35 +112,31 @@ class OptimizerOpenBinReplayTest {
                 val before = open.fixture.tables
                 open.fixture.controller.setWorkingBin(second)
                 awaitPublished(open, second, before)
-                awaitSteadyDutyAnalysis(newFiveK.wotRows)
+                awaitSteadyDutyAnalysis(newFiveK.boostRows)
                 assertOpenedResult(newFiveK)
             }
         }
 
     // ── helpers ──────────────────────────────────────────────────────────
 
-    /** Signal Chain on the stock BIN, after Boost Control showed the suggested KFLDIMX derived for that BIN. */
+    /** Boost Control on the stock BIN, showing the suggested KFLDIMX derived for that BIN. */
     private fun ComposeUiTest.showStockResult(open: ReplaySession) {
         setContent {
             val navigation = remember { NavigationState(initialEcuPlatform = stock.platform, initialCarOpen = true) }
             MxTAppWithCar(navigation, fixture = open.fixture)
         }
-        openStep(CalibrationStepId.SIGNAL_CHAIN)
-        awaitSteadyDutyAnalysis(stock.wotRows)
-        openStep(CalibrationStepId.BOOST_CONTROL)
+        awaitSteadyDutyAnalysis(stock.boostRows)
         openView("KFLDIMX")
         assertKfldimxCells("Suggested KFLDIMX of the stock BIN", SUGGESTED, stock) { it.raw8 * OptimizerW9.Z_FACTOR }
         val stale = assertFailsWith<AssertionError>("the unchanged stock result fails the opened BIN cell oracle") {
             assertKfldimxCells("stale result", SUGGESTED, newStock) { it.raw8 * OptimizerW9.Z_FACTOR }
         }
         assertTrue("(12,6)" in stale.message.orEmpty(), stale.message)
-        openStep(CalibrationStepId.SIGNAL_CHAIN)
-        awaitAnalysis(stock.wotRows)
     }
 
-    /** The chain judges the opened BIN, and Boost Control proposes from it. */
+    /** Boost Control reads the logs with the opened BIN and proposes from it. */
     private fun ComposeUiTest.assertOpenedResult(opened: OptimizerW9.Pair) {
-        awaitAnalysis(opened.wotRows)
+        awaitAnalysis(opened.boostRows)
         openStep(CalibrationStepId.BOOST_CONTROL)
         openView("KFLDIMX")
         runCatching {

@@ -36,7 +36,6 @@ replay.Med17CalibrationStrategyReplayTest	new car judges the definition chosen d
 replay.Med17CalibrationStrategyReplayTest	detected DS1 keeps its profile and targets after restart despite legacy stock strategy
 replay.Med17CalibrationStrategyReplayTest	switchingBetweenDazaAndDnwaKeepsTargetsWithTheirCar
 replay.Med17CornerAndInvalidCasesReplayTest	MED17 injector pages refuse zero or negative flow, 16-bit KRKTE overflow, boost exceeding PFI rail, invalid manual share, and logs without PFI signal
-replay.Med17CornerAndInvalidCasesReplayTest	MED17 Optimizer handles incomplete DS1 log missing requested load cleanly alone and when mixed with a valid WOT log
 replay.Med17CornerAndInvalidCasesReplayTest	MED17 PLSOL guards against sparse NaN cells, keeps multi-file columns row-aligned, handles missing psrg_w, and loads real log without pbrints_w
 replay.Med17CornerAndInvalidCasesReplayTest	MED17 auto-configures Calibration without visiting Setup and refuses invalid KRKATE and KFLMIOP inputs
 replay.Med17CornerAndInvalidCasesReplayTest	MED17 refuses wrong-platform logs, enforces cold-start and zero-WOT guards across tools, refuses non-monotonic ignition breakpoints, and enforces FR Fuel Trim filters

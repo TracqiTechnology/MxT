@@ -2349,6 +2349,13 @@ class RealWorkflowBugHuntFixesTest {
         val optBad = runOpt(bin5120, badCsv, "opt-bad-csv")
         assertFalse(optBad["ok"]!!.jsonPrimitive.boolean, "Unusable optimizer CSV must surface parseOptimizerLogs fatalError")
 
+        // A real ME7 log without requested pressure: the refusal names the column it lacks.
+        val noPssolLog = File("example/me7/logs/me7/log_typical_20190105_094614.csv")
+        val optNoPssol = runOpt(stockBin, noPssolLog, "opt-no-pssol")
+        assertFalse(optNoPssol["ok"]!!.jsonPrimitive.boolean, "A log without pssol_w is not usable")
+        val refusal = optNoPssol["error"]!!.jsonPrimitive.content
+        assertTrue("No usable log data" in refusal && "pssol_w" in refusal, refusal)
+
         // Real ME7 log: stock and 5120 BIN must agree on non-PSSOL dominant_error
         val optLog = File("example/me7/logs/me7/log_typical_20180722_131032.csv")
         assertTrue(optLog.exists(), "Required public ME7 log not found: ${optLog.path}")

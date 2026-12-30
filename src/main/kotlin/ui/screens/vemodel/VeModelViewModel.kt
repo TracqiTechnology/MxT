@@ -40,7 +40,6 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import ui.components.writeQuestion
 import java.io.Closeable
-import ui.screens.signalchain.StepWrite
 import java.io.File
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
@@ -113,8 +112,6 @@ data class VeModelUiState(
     val writeBatch: List<Pair<String, Pair<TableDefinition, Map3d>>> = emptyList(),
     val writeBandWhat: String = "3 maps",
     val writeBandReason: String? = null,
-    /** [writeBandReason] without what only the KFPRG view says: what Signal Chain goes by, whatever view was last open. */
-    val handoffReason: String? = null,
     /** Why a map was left out of a write that goes ahead without it, each reason once. */
     val leftOut: List<String> = emptyList(),
     val writeOutcome: BinWriteOutcome? = null,
@@ -322,17 +319,6 @@ class VeModelViewModel(
             writes.add(logs, session.calibration.state.value.binFile, names.zip(batch.map { it.second }).toMap())
         }
         _uiState.update { projectStateLocked(it.copy(writeOutcome = outcome)) }
-    }
-
-    /** What [requestWrite] would ask about and [confirmWrite] would write, for Signal Chain. */
-    fun stepWrite(): StepWrite {
-        val state = _uiState.value
-        if (state.writeBatch.isEmpty()) return StepWrite.Nothing(state.handoffReason)
-        state.handoffReason?.let { return StepWrite.Refused(it) }
-        val names = state.writeBatch.map { it.first }
-        val batch = state.writeBatch.map { it.second }
-        val key = synchronized(stateLock) { parsedKey }
-        return StepWrite.Ready(names, batch) { outcome -> recordWrite(outcome, key, names, batch) }
     }
 
     fun clearSuccessOutcome() = synchronized(stateLock) {
@@ -675,12 +661,10 @@ class VeModelViewModel(
             // Too few samples to fit refuses all three with one reason.
             else -> kfurlRefusal ?: kfprgRefusal
         }
-        val handoffReason = cannotWrite ?: nothingFits
         val writeBandReason = cannotWrite
             ?: kfprgRefusal?.takeIf { working.selectedView == VeModelView.KFPRG }
             ?: nothingFits
         val leftOut = if (writeBatch.isEmpty()) emptyList() else listOfNotNull(
-            // A map the definition does not hold is named at the top of Signal Chain.
             kfurlRefusal, kfprgRefusal, kfpbrkRefusal?.takeIf { kfpbrkPair != null }
         ).distinct()
 
@@ -708,7 +692,6 @@ class VeModelViewModel(
             writeBatch = writeBatch,
             writeBandWhat = writeBandWhat,
             writeBandReason = writeBandReason,
-            handoffReason = handoffReason,
             leftOut = leftOut
         )
     }

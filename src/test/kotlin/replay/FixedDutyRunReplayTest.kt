@@ -56,7 +56,6 @@ import ui.screens.ldrpid.FixedDutyMap
 import ui.screens.ldrpid.LdrpidScreen
 import ui.screens.ldrpid.LdrpidViewModel
 import ui.screens.logs.LogTool
-import ui.screens.signalchain.StepWrite
 import ui.theme.MxTTheme
 import java.io.File
 import javax.imageio.ImageIO
@@ -175,7 +174,7 @@ class FixedDutyRunReplayTest : ReplayTestBase() {
             val runParent = fixture.store.revisionBin(car.car.id, 2)
             val runBytes = runParent.readBytes()
             waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) { viewModel.uiState.value.sweep.reach == 10 }
-            assertEquals(StepWrite.Refused("Rev. 2 holds a 10 % run."), runOnIdle { viewModel.stepWrite() })
+            onNodeWithTag("ldrpid-holds-run").assertTextEquals("Rev. 2 holds a 10 % run.")
             assertContentEquals(runBytes, runParent.readBytes())
 
             onNodeWithTag("ldrpid-fixed-duty-run-tick").performClick()

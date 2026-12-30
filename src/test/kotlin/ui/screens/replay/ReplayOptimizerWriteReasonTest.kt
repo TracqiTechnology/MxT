@@ -1,9 +1,6 @@
 package ui.screens.replay
 
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeUiTest
@@ -18,12 +15,8 @@ import replay.OptimizerW9Interactions
 import replay.ComposeInteractions.bandWriteButton
 import replay.LdrpidW4Interactions
 import replay.OptimizerW9
-import replay.RawXdf
 import replay.openView
 import support.runDesktopComposeUiTest
-import ui.navigation.LocalNavigationState
-import ui.navigation.NavigationState
-import ui.screens.signalchain.SignalChainScreen
 import ui.screens.ldrpid.LdrpidScreen
 import ui.screens.vemodel.VeModelScreen
 import org.junit.jupiter.api.Tag
@@ -111,43 +104,6 @@ class ReplayOptimizerWriteReasonTest : Me7RealWiringTestBase() {
             openView("KFLDRL")
             waitForIdle()
             assertEquals(OptimizerW9.NO_KFLDRL_SUGGESTION, textUnder("ldrpid-kfldrl-note"))
-        }
-    }
-
-    @Test
-    fun signalChainWritesBoostControlsKfldrlWithoutTheTick() {
-        val signalChain = mutableStateOf(false)
-        val kfldrl = RawXdf(File(PROJECT_ROOT, ME7_XDF)).tables.single { it.name == "KFLDRL" }
-        onPage({
-            if (signalChain.value) {
-                CompositionLocalProvider(LocalNavigationState provides remember { NavigationState() }) { SignalChainScreen() }
-            } else LdrpidScreen()
-        }) {
-            with(LdrpidW4Interactions) {
-                awaitMapOffered("KFLDRL")
-                openView("KFLDRL")
-                waitForIdle()
-                val size = checkNotNull(selectedMap(CalibrationMapSlot.KFLDRL)).second
-                val shown = cells("ldrpid-kfldrl-calculated", size.yAxis.size, size.xAxis.size)
-                val before = tempBinFile.readBytes()
-
-                signalChain.value = true
-                waitUntil(timeoutMillis = 120_000) { textUnder("sc-maps-BOOST")?.contains("KFLDRL") == true }
-                for (step in listOf("TORQUE", "VE")) {
-                    if (exists("sc-tick-$step")) onNodeWithTag("sc-tick-$step").performClick()
-                    waitForIdle()
-                }
-                onNode(bandWriteButton("sc-write-band")).performClick()
-                waitForIdle()
-                onNodeWithTag("write-confirm-yes").performClick()
-                waitUntil(timeoutMillis = 30_000) { !tempBinFile.readBytes().contentEquals(before) }
-
-                val written = kfldrl.z.values(tempBinFile.readBytes())
-                for (r in shown.indices) for (c in shown[r].indices) {
-                    assertEquals(shown[r][c].toDouble(), written[r][c], kfldrl.z.oneCount(before) + 0.005, "KFLDRL[$r][$c]")
-                }
-                assertTrue(written != kfldrl.z.values(before), "the linearization moves KFLDRL")
-            }
         }
     }
 

@@ -71,7 +71,6 @@ object Med17LogAdapter : EcuLogAdapter {
         headers: LogHeaderConfig,
     ): EcuLogAdapter.ParsedOptimizerLogs {
         var rawMed17Values: Map<Med17LogFileContract.Header, List<Double>>? = null
-        var boostChannel: String? = null
         var problem: String? = null
         var fatal = false
         var diagnostics: Med17LogParser.ParseDiagnostics? = null
@@ -100,7 +99,6 @@ object Med17LogAdapter : EcuLogAdapter {
                 diagnostics = med17Parser.lastDiagnostics
                 rawMed17Values = med17Values
                 rememberOptimizerIlimit(med17Values, med17Parser.ilimitChannels)
-                boostChannel = med17Parser.optimizerBoostChannel
                 if (skipped.isNotEmpty()) {
                     problem = "Skipped ${skipped.size} incomplete log(s): " +
                         skipped.joinToString("; ") { "${it.first} (${it.second})" }
@@ -140,7 +138,6 @@ object Med17LogAdapter : EcuLogAdapter {
             me7FormatValues = mergedValues,
             rawMed17Values = rawMed17Values,
             logSummaries = summaries,
-            boostChannel = boostChannel,
             diagnostics = diagnostics,
             warning = if (!fatal) problem else null,
             fatalError = if (fatal) problem else null,

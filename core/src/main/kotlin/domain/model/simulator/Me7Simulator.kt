@@ -397,10 +397,9 @@ object Me7Simulator {
 
         // ── Link 1: LDRXN → rlsol ───────────────────────────────
         // Was the load request capped by the torque structure?
-        val target = entry.targetLoad(calibration.ldrxn)
-        val torqueLimited = target != null && entry.requestedLoad < target * TORQUE_CAP_THRESHOLD
+        val torqueLimited = entry.requestedLoad < calibration.ldrxn * TORQUE_CAP_THRESHOLD
                 && entry.rpm >= TORQUE_RAMP_RPM_THRESHOLD
-        val torqueHeadroom = target?.minus(entry.requestedLoad) ?: 0.0
+        val torqueHeadroom = calibration.ldrxn - entry.requestedLoad
 
         // ── Link 2: rlsol → pssol ───────────────────────────────
         // What pressure should correspond to this load?
@@ -465,12 +464,12 @@ object Me7Simulator {
             boostError = boostError,
             kfpbrkCorrectionFactor = kfpbrkCorrection
         )
-        val totalLoadDeficit = target?.minus(entry.actualLoad) ?: 0.0
+        val totalLoadDeficit = calibration.ldrxn - entry.actualLoad
 
         return SimulationResult(
             rpm = entry.rpm,
             // Link 1
-            ldrxnTarget = target ?: Double.NaN,
+            ldrxnTarget = calibration.ldrxn,
             rlsol = entry.requestedLoad,
             torqueLimited = torqueLimited,
             torqueHeadroom = torqueHeadroom,

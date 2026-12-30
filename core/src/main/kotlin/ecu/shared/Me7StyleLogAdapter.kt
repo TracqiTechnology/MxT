@@ -73,7 +73,6 @@ open class Me7StyleLogAdapter(
             me7FormatValues = values,
             rawMed17Values = null,
             logSummaries = summaries,
-            boostChannel = null,
             diagnostics = null,
             warning = if (problem == null) Me7LogParser.skippedFilesNote(parser.filesWithoutColumns, headers.me7) else null,
             fatalError = problem,

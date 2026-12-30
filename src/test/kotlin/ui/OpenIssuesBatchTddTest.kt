@@ -233,11 +233,11 @@ class OpenIssuesBatchTddTest {
             onNodeWithTag("rail-sub-Optimizer").assertDoesNotExist()
             onNodeWithTag("rail-sub-Simulate").assertDoesNotExist()
 
-            // Motronic Boost group shows Boost Control without Signal Chain.
+            // Motronic Boost group shows Boost Control without Boost Request.
             onNodeWithTag("rail-sub-Boost").performClick()
             waitForIdle()
             onNodeWithTag("step-BOOST_CONTROL").assertExists()
-            onNodeWithTag("step-SIGNAL_CHAIN").assertDoesNotExist()
+            onNodeWithTag("step-BOOST_REQUEST").assertDoesNotExist()
 
             // Setup screen on Motronic must not offer "Start Optimizing".
             onNodeWithTag("rail-sub-Setup").performClick()
@@ -245,12 +245,12 @@ class OpenIssuesBatchTddTest {
             onNodeWithText("Maps in the definition").assertExists()
             onNodeWithText("Start Optimizing").assertDoesNotExist()
 
-            // Switch to ME7: Signal Chain and Simulate appear and are enabled.
+            // Switch to ME7: Boost Request and Simulate appear and are enabled.
             fixture.controller.openCar(me7Car.id)
             waitForIdle()
-            assertTrue(navState.openStep(CalibrationStepId.SIGNAL_CHAIN))
+            assertTrue(navState.openStep(CalibrationStepId.BOOST_REQUEST))
             waitForIdle()
-            onNodeWithTag("step-SIGNAL_CHAIN").assertExists()
+            onNodeWithTag("step-BOOST_REQUEST").assertExists()
             onNodeWithTag("rail-sub-Simulate").assertExists().assertIsEnabled()
             navState.navigateToSimulate()
             waitForIdle()
@@ -260,7 +260,7 @@ class OpenIssuesBatchTddTest {
             fixture.controller.openCar(motCar.id)
             waitForIdle()
             assertNotEquals(CarSection.Simulate, navState.carSection)
-            assertFalse(navState.openStep(CalibrationStepId.SIGNAL_CHAIN))
+            assertFalse(navState.openStep(CalibrationStepId.BOOST_REQUEST))
             onNodeWithTag("rail-sub-Simulate").assertDoesNotExist()
         }
     }

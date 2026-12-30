@@ -855,11 +855,6 @@ private fun captureMe7Documentation(
     captureScreen("tools/limit_maps.png") {
         MxTApp(NavigationState().also { it.navigateToTools(ToolsTab.LIMIT_MAPS) })
     }
-    // Signal Chain, with R0's logs
-    captureScreenWithLogData("workflow/me7-optimizer.png") {
-        MxTApp(carNavState().also { it.openStep(CalibrationStepId.SIGNAL_CHAIN) })
-    }
-
     // Engine Speed: typed and not written, so that the write band names what would change.
     captureInteractive(
         filename = "me7-settings/rev-limit.png",
@@ -1208,27 +1203,6 @@ private fun captureMe7TestSuite() {
         CalibrationMapSlot.KFPBRKNW to "KFPBRKNW",
     )) autoSelectMap(slot, kw)
 
-    val stockXdf = harnessWorkspace.state.value.xdfFile
-    fun switchDefinition(xdf: File?) {
-        harnessController.switchDefinitionFile(xdf = xdf, clearMapsOnNew = false)
-        runBlocking {
-            withTimeout(15_000) {
-                harnessCalibration.state.first { it.xdfSource?.absoluteFile == xdf?.absoluteFile && it.tables.isNotEmpty() }
-            }
-        }
-    }
-    // This definition has KFURL twice, once for each pressure scale. The BIN decides which one the pages use.
-    switchDefinition(File("example/me7/8D0907551M-20190711/8D0907551M-20190711.xdf"))
-    check(harnessCalibration.state.value.tables.count { it.first.tableName == "KFURL" } == 1) { "KFURL is not shown once" }
-    val optimizerLogs = { useLogs(logFiles("example/me7/logs/me7")) }
-    captureScreenWithLogData("optimizer_me7_kfurl_twice.png", height = 1400, loadData = optimizerLogs) {
-        MxTApp(carNavState().also { it.openStep(CalibrationStepId.SIGNAL_CHAIN) })
-    }
-    captureScreenWithLogData("narrow/optimizer_me7_1100x1400.png", width = 1100, height = 1400, loadData = optimizerLogs) {
-        MxTApp(carNavState().also { it.openStep(CalibrationStepId.SIGNAL_CHAIN) })
-    }
-    switchDefinition(stockXdf)
-
     captureScreen("dialogs/eula.png") { EulaDialog(onAccept = {}, onDecline = {}) }
     captureTestDialogs()
     captureKitGallery()
@@ -1265,13 +1239,6 @@ private fun captureMe7TestSuite() {
     captureLdrpidPid("draft/ldrpid_pid_551m.png", Ldrpid.me7Logs)
     captureScreen("draft/ldrpid_draft.png") {
         MxTApp(carNavState().also { it.openStep(CalibrationStepId.BOOST_CONTROL) })
-    }
-    captureScreenWithLogData(
-        filename = "draft/optimizer_me7_draft.png",
-        height = 1400,
-        loadData = { useLogs(logFiles("example/me7/logs/me7")) }
-    ) {
-        MxTApp(carNavState().also { it.openStep(CalibrationStepId.SIGNAL_CHAIN) })
     }
     captureScreen("draft/finish_dialog.png") {
         AppBehindDialog(CalibrationStepId.BOOST_CONTROL)
@@ -1363,7 +1330,7 @@ private fun captureMed17Documentation(
         MxTApp(navState)
     }
 
-    // WOT DS1 logs: PFI Share + PLSOL (Load, Airflow, Power) + Signal Chain
+    // WOT DS1 logs: PFI Share + PLSOL (Load, Airflow, Power)
     val med17LogDir = File("example/med17/logs/aggressive-tune")
     val med17WotLogs = logFiles(med17LogDir.path)
     useLogs(med17WotLogs)
@@ -1391,12 +1358,6 @@ private fun captureMed17Documentation(
         navState.plsolTab = 2
         navState.openStep(CalibrationStepId.BOOST_REQUEST)
         MxTApp(navState)
-    }
-    captureScreenWithLogData("med17/optimizer_med17.png") {
-        MxTApp(carNavState().also { it.openStep(CalibrationStepId.SIGNAL_CHAIN) })
-    }
-    captureScreenWithLogData("draft/optimizer_med17_draft.png", height = 1400) {
-        MxTApp(carNavState().also { it.openStep(CalibrationStepId.SIGNAL_CHAIN) })
     }
 
     // LDRPID with MED17 WOT logs (Linearization + PID gains)
@@ -2059,13 +2020,10 @@ private fun captureLogsAndLogger() {
                 MxTApp(carNavState().also { it.openStep(step) })
             }
         }
-        captureScreenWithLogData("logs/optimizer_logs_$size.png", w, h, loadData = { Thread.sleep(500) }) {
-            MxTApp(carNavState().also { it.openStep(CalibrationStepId.SIGNAL_CHAIN) })
-        }
         captureScreen("logs/change_logs_dialog_$size.png", w, h) {
-            MxTApp(carNavState().also { it.openStep(CalibrationStepId.SIGNAL_CHAIN) })
+            MxTApp(carNavState().also { it.openStep(CalibrationStepId.BOOST_CONTROL) })
             CompositionLocalProvider(ui.navigation.LocalNavigationState provides null) {
-                ui.screens.logs.ChangeLogsDialog(ui.screens.logs.resolveToolLogs(harnessController.openCar.value!!, ui.screens.logs.LogTool.OPTIMIZER, harnessLogs)) {}
+                ui.screens.logs.ChangeLogsDialog(ui.screens.logs.resolveToolLogs(harnessController.openCar.value!!, ui.screens.logs.LogTool.LDRPID, harnessLogs)) {}
             }
         }
     }
@@ -2433,11 +2391,6 @@ private fun captureScreenWithLogData(
             scene.taggedNodes().keys.containsAll(readyTags)
         }) { "$filename is missing ${readyTags - scene.taggedNodes().keys}" }
     }
-    // Reading many logs can outlast the fixed wait.
-    check(waitFor(timeoutMs = 60_000) {
-        scene.render((frame++) * 16_000_000L)
-        "sc-analysing" !in scene.taggedNodes()
-    }) { "$filename: Signal Chain is still reading the logs" }
     repeat(40) { scene.render((frame++) * 16_000_000L) }
     val image = scene.render(800_000_000L + frame * 16_000_000L)
     val data = image.encodeToData(EncodedImageFormat.PNG)

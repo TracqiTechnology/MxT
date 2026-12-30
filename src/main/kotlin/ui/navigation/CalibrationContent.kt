@@ -43,7 +43,6 @@ import ui.screens.kfvpdksd.KfvpdksdScreen
 import ui.screens.lambdatarget.LambdaTargetScreen
 import ui.screens.ldrpid.LdrpidScreen
 import ui.screens.me7maps.Me7ProtectionScreen
-import ui.screens.signalchain.SignalChainScreen
 import ui.screens.plsol.PlsolScreen
 import ui.screens.pressuresensors.PressureSensorsScreen
 import ui.screens.torquetiming.TorqueTimingScreen
@@ -127,7 +126,6 @@ fun CalibrationContent(navState: NavigationState, group: CalibrationGroupId) {
                         CalibrationStepId.ALPHA_N -> WdkugdnScreen()
                         CalibrationStepId.DISPLACEMENT -> DisplacementScreen()
                         CalibrationStepId.TORQUE_TIMING -> TorqueTimingScreen(navState = navState)
-                        CalibrationStepId.SIGNAL_CHAIN -> SignalChainScreen()
                         CalibrationStepId.BOOST_REQUEST -> PlsolScreen(initialTab = navState.plsolTab)
                         CalibrationStepId.THROTTLE_HANDOFF -> KfvpdksdScreen()
                         CalibrationStepId.BOOST_CONTROL -> LdrpidScreen()

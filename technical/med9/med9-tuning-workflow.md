@@ -25,7 +25,7 @@ MED9 follows ME7's torque-based structure and most of its map names, so MxT reus
 | VE Model | Fits KFURL from logs; only maps the definition has can be written. |
 | LDRPID | Works. |
 
-Dual Injection and Fuel Trim are MED17-only and do not appear. Signal Chain is the first screen of Boost; see [Signal Chain](#optimizer).
+Dual Injection and Fuel Trim are MED17-only and do not appear.
 
 The labels on MED9: the KFVPDKSD tab reads **KFVPDKLD**, KFMIOP and KFMIRL keep their ME7 names, and the primary injector view reads **KRKATE**.
 
@@ -73,9 +73,9 @@ The profile names the columns MxT expects. They are ME7Logger names: RPM is `nmo
 | KFVPDKSD / KFVPDKLD | `TIME`, RPM, `wdkba`, `pus_w`, `pvdks_w` |
 | PLSOL | `TIME`, `rl_w`, `pvdks_w`, `pus_w`, `wdkba` |
 | LDRPID | `TIME`, RPM, `wdkba`, `ldtvm`, `pus_w`, `pvdks_w`, `gangi`; the boost setpoint is `plsol_w`, else `plsol` (never `pssol_w`) |
-| Signal Chain | `TIME`, RPM, `wdkba`, `ldtvm`, `pus_w`, `pvdks_w`, `pssol_w`, `rlsol_w`, `rl_w` |
+| VE Model | `TIME`, RPM, `wdkba`, `ldtvm`, `pus_w`, `pvdks_w`, `pssol_w`, `rlsol_w`, `rl_w` |
 
-`example/med9/logs/` holds three ME7Logger-format samples (closed loop, open loop, LDRPID). The LDRPID sample has no `pssol_w`, so it is not a Signal Chain log.
+`example/med9/logs/` holds three ME7Logger-format samples (closed loop, open loop, LDRPID). The LDRPID sample has no `pssol_w`.
 
 <a id="fueling-krkate-and-injector-scaling"></a>
 
@@ -181,18 +181,11 @@ LDRPID turns WOT logs into a linearized wastegate duty map. In the example XDF t
 
 After a turbo or wastegate change the stock KFLDRL no longer matches the hardware. Repeat the log, write and re-log cycle: each pass gives the next one cleaner data.
 
-## Signal Chain
+## VE Model
 
-### Optimizer
-
-What the Optimizer screen did is now **Signal Chain**, the first screen of **Boost**. It reads the revision's logs and shows
-the four links (torque, PLSOL, boost, VE), also before any log is loaded. Its write band ticks the steps to write (KFMIOP and
-KFMIRL from Torque & Timing, KFLDRL or KFLDIMX from Boost Control) and writes them into the draft in one batch. Each map is
-the step page's own calculation. MED9 offers no KFPBRK. MAP tolerance, KFLDIMX overhead and the throttle threshold are on
-**Setup**; the load target is the file's LDRXN.
-
-Unverified on MED9: no MED9 test covers the KFMIOP and KFMIRL the logs ask for. Review those two against stock before you
-accept them. The boost control (KFLDRL, KFLDIMX) path is the one to rely on.
+**Air Model → VE Model** fits the VE maps the definition has (KFURL, KFPRG and KFPBRK) to the pressures in your logs, and
+one write puts the maps that changed into the draft together. The example XDF lists none of the three, so assign them in
+**Setup** from your own definition. The method is in the [ME7 guide](../../documentation/me7-calibration-guide.md#ve-model).
 
 ## Tools
 
@@ -229,7 +222,7 @@ For a turbo upgrade on MED9, in the order that respects the tools' dependencies:
 5. **KFMIRL:** compute and compare with stock before writing (see the caveat).
 6. **KFZWOP, then KFZW:** rescale onto the new axes.
 7. **LDRPID:** log WOT pulls, generate KFLDRL and KFLDIMX, write, re-log and repeat.
-8. **Signal Chain:** use its Boost Control step; review KFMIOP and KFMIRL as above.
+8. **VE Model:** with boost on target, fit the VE maps to new logs.
 9. Validate AFR, rail pressure and knock in your own logs.
 
 ## Where this is defined

@@ -34,10 +34,6 @@ import replay.LdrpidW4Interactions.refusedWrite
 import replay.LdrpidW4Interactions.write as writeLdrpidMap
 import replay.OptimizerW9Interactions
 import replay.OptimizerW9Interactions.awaitAnalysis
-import replay.OptimizerW9Interactions.exportSelected
-import replay.OptimizerW9Interactions.offeredExports
-import replay.OptimizerW9Interactions.selectLink
-import replay.OptimizerW9Interactions.uncheckExport
 import replay.RevisionLogsInteractions.importOnTool
 import replay.RevisionLogsInteractions.keepOnly
 import replay.RevisionLogsInteractions.reloadTool
@@ -597,25 +593,17 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
                     imx != null && abs(imx.xAxis[0] - expectedImxLowHpa) < 0.5 && abs(imx.xAxis[7] - expectedImxHighHpa) < 0.5
                 }
 
-                // ── STEP 10: Optimizer chained ON TOP OF evolved R1 BIN ───
-                openStep(CalibrationStepId.SIGNAL_CHAIN)
-                keepOnly(wotLog1.name, wotLog2.name)
-                // Step 10 writes the KFLDIMX the logged steady duty asks for.
-                OptimizerW9Interactions.run { awaitSteadyDutyAnalysis(584) }
-                // MED17 has 2 checked links (TORQUE, BOOST) and 2 ECU-adapted dashed steps (no PLSOL/VE cards)
-                assertTrue(!exists("sc-link-PLSOL"), "MED17 has no PLSOL link card")
-                assertTrue(!exists("sc-link-VE"), "MED17 has no VE link card")
-                assertTrue(exists("sc-adapted-1") && exists("sc-adapted-3"), "MED17 dashed adapted steps")
-                selectLink("BOOST")
-                OptimizerW9Interactions.run { assertBoostStepWritesKfldimxAlone() }
-
-                val offered = offeredExports()
-                assertTrue("kfldimx" in offered, "Step 10 Optimizer must offer KFLDIMX, got $offered")
-                for (key in offered) {
-                    if (key != "kfldimx") uncheckExport(key)
+                // ── STEP 10: KFLDIMX from the steady duty, ON TOP OF the evolved R1 BIN ───
+                awaitCleared()
+                reloadTool()
+                // Step 10 writes the KFLDIMX the logged steady duty asks for, and KFLDIMX alone.
+                OptimizerW9Interactions.run {
+                    steadyDutyOnBoostControl()
+                    assertBoostControlWritesKfldimxAlone()
                 }
+                openView("KFLDIMX")
                 val beforeOpt = r1.readBytes()
-                assertEquals(OptimizerW9.written(1), exportSelected(1), "Step 10 Optimizer KFLDIMX export")
+                assertEquals("Written", writeLdrpidMap("KFLDIMX"), "Step 10 KFLDIMX from the steady duty")
                 val afterOpt = r1.readBytes()
                 assertChangedOnly("Step 10 Optimizer KFLDIMX", beforeOpt, afterOpt, KFLDIMX_Z until KFLDIMX_Z + KFLDIMX_BYTES)
                 for ((rc, expectedWord) in expectedChainedOptCells) {

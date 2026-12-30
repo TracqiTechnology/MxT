@@ -36,7 +36,6 @@ internal fun groupOfStep(step: CalibrationStepId): CalibrationGroupId = when (st
     CalibrationStepId.ALPHA_N,
     CalibrationStepId.DISPLACEMENT -> CalibrationGroupId.AIR_MODEL
     CalibrationStepId.TORQUE_TIMING -> CalibrationGroupId.TORQUE_TIMING
-    CalibrationStepId.SIGNAL_CHAIN,
     CalibrationStepId.BOOST_REQUEST,
     CalibrationStepId.THROTTLE_HANDOFF,
     CalibrationStepId.BOOST_CONTROL,
@@ -46,12 +45,12 @@ internal fun groupOfStep(step: CalibrationStepId): CalibrationGroupId = when (st
     CalibrationStepId.SPEED_LIMIT,
     CalibrationStepId.WHEELS_GEARS,
     CalibrationStepId.TRACTION -> CalibrationGroupId.DRIVETRAIN
+    else -> error("No group is written down for $step")
 }
 
 /**
  * Opens calibration [step] through the real rail and step tabs, and optionally selects [view] inside it.
- * Keeps the Signal Chain wait (#365) for [CalibrationStepId.SIGNAL_CHAIN],
- * and returns after the rail click when "Setup Required" is showing.
+ * Returns after the rail click when "Setup Required" is showing.
  */
 @OptIn(ExperimentalTestApi::class)
 internal fun ComposeUiTest.openStep(step: CalibrationStepId, view: String? = null) {
@@ -76,16 +75,6 @@ internal fun ComposeUiTest.openStep(step: CalibrationStepId, view: String? = nul
     waitUntil(timeoutMillis = STEP_WAIT_MS) {
         onAllNodesWithTag(stepTag).fetchSemanticsNodes().any {
             it.config.getOrNull(SemanticsProperties.Selected) == true
-        }
-    }
-
-    if (step == CalibrationStepId.SIGNAL_CHAIN) {
-        waitUntil(timeoutMillis = STEP_WAIT_MS) {
-            (onAllNodesWithTag("signalchain-screen").fetchSemanticsNodes().isNotEmpty() ||
-                onAllNodes(hasText("Setup Required")).fetchSemanticsNodes().isNotEmpty()) &&
-                onAllNodes(SemanticsMatcher("an LDRPID control") {
-                    it.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("ldrpid-") == true
-                }, useUnmergedTree = true).fetchSemanticsNodes().isEmpty()
         }
     }
 

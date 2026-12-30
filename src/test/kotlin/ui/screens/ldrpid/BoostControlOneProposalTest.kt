@@ -40,20 +40,18 @@ import org.junit.jupiter.api.io.TempDir
 import org.koin.core.parameter.parametersOf
 import org.koin.dsl.module
 import support.PrivateTestData
-import ui.screens.signalchain.StepWrite
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.PrintStream
 import java.util.Locale
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * Boost Control (whose proposal Signal Chain writes) and `optimize` / `mxt_optimize` must give one KFLDRL and one KFLDIMX for the same file
+ * Boost Control and `optimize` / `mxt_optimize` must give one KFLDRL and one KFLDIMX for the same file
  * and log, under Bosch PID when nobody chose otherwise, and the headless route says where its strategy came from.
  */
 class BoostControlOneProposalTest {
@@ -160,7 +158,8 @@ class BoostControlOneProposalTest {
             page.onToolLogsChanged("rev0:pull", logFiles, label, hasLogs = true)
             assertNull(page.uiState.value.kfldrlMap, "KFLDRL offered from rows Boost Control never read")
             assertNull(page.uiState.value.kfldimxMap, "KFLDIMX offered from rows Boost Control never read")
-            assertIs<StepWrite.Nothing>(page.stepWrite(), "Signal Chain writes a boost step from unreadable logs")
+            page.requestWrite()
+            assertNull(page.uiState.value.pendingWrite, "Boost Control asks to write from unreadable logs")
             scope.close()
         } finally {
             app.close()

@@ -1,5 +1,6 @@
 package replay
 
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.runtime.remember
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
@@ -7,14 +8,12 @@ import ui.navigation.NavigationState
 import androidx.compose.ui.test.ExperimentalTestApi
 import org.junit.jupiter.api.Tag
 import replay.OptimizerW9Interactions.openView
+import replay.OptimizerW9Interactions.writeKfldimx
 import replay.OptimizerW9Interactions.applyProfile
 import replay.OptimizerW9Interactions.assertKfldimxCells
 import replay.OptimizerW9Interactions.assertNoKfldrlSuggestion
 import replay.OptimizerW9Interactions.awaitSteadyDutyAnalysis
-import replay.OptimizerW9Interactions.exportSelected
-import replay.OptimizerW9Interactions.offeredExports
 import replay.OptimizerW9Interactions.suggestedDuty
-import replay.OptimizerW9Interactions.uncheckExport
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -50,7 +49,7 @@ class OptimizerUnitStringAndInverseReplayTest {
             .toByteArray(Charsets.ISO_8859_1)
     }
 
-    /** Opens the 551M stock BIN with the (edited) XDF and the W9 logs, runs the Optimizer at 0 % overhead. */
+    /** Opens the 551M stock BIN with the (edited) XDF and the W9 logs, opens Boost Control at 0 % overhead. */
     private fun session(xdfTransform: ((ByteArray) -> ByteArray)?, block: ComposeUiTest.(ReplaySession) -> Unit) {
         var logs: File? = null
         var open: ReplaySession? = null
@@ -70,9 +69,9 @@ class OptimizerUnitStringAndInverseReplayTest {
                         val navigation = remember { NavigationState(initialEcuPlatform = pair.platform, initialCarOpen = true) }
                         MxTAppWithCar(navigation, fixture = session.fixture)
                     }
-                    openStep(CalibrationStepId.SIGNAL_CHAIN)
+                    openStep(CalibrationStepId.BOOST_CONTROL)
                     setInSetup("setup-kfldimx-overhead" to "0")
-                    awaitSteadyDutyAnalysis(pair.wotRows)
+                    awaitSteadyDutyAnalysis(pair.boostRows)
                     block(session)
                 }
             }
@@ -97,13 +96,10 @@ class OptimizerUnitStringAndInverseReplayTest {
             openBoost("KFLDRL")
             assertNoKfldrlSuggestion()
 
-            // Only KFLDIMX is written: the chain offers KFMIOP/KFMIRL/KFPBRK too, which this test leaves out.
             val before = open.bytes()
-            openStep(CalibrationStepId.SIGNAL_CHAIN)
-            val offered = offeredExports()
-            assertTrue("kfldrl" !in offered, "maps the band offers: $offered")
-            for (map in offered - "kfldimx") uncheckExport(map)
-            assertEquals(OptimizerW9.written(1), exportSelected(1), "write status")
+            openBoost("KFLDIMX")
+            assertEquals(0, onAllNodes(hasTestTag("ldrpid-write-kfldrl-tick")).fetchSemanticsNodes().size, "no KFLDRL offered")
+            writeKfldimx()
             val outside = SweepOracles.nonChecksumChangedOffsets(before, open.bytes())
                 .filter { it !in pair.z until pair.z + OptimizerW9.Z_BYTES }
             assertTrue(outside.isEmpty(), "bytes changed outside KFLDIMX z, first at ${outside.take(5)}")

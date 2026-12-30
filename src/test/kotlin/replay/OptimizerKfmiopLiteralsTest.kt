@@ -70,7 +70,7 @@ class OptimizerKfmiopLiteralsTest {
     fun `a flat 191 percent target writes the derived KFMIOP and KFMIRL words`(@TempDir dir: File) {
         val (result, kfmiop, kfmirl) = analyze()
 
-        // The mass-air-flow peak of these logs, as [OptimizerChain] derives it; the screen only lists limits reached.
+        // The mass-air-flow peak of these logs, which the calculator reports as a limit measure.
         assertEquals(509.223, result.mechanicalLimits.mafMaxValue, 0.0005)
 
         // The rows that would not fit are named, with the maximum the word holds.

@@ -340,6 +340,26 @@ class Med17LogParserTest {
         }
     }
 
+    @Test
+    fun `an OPTIMIZER log without pvdg1_w takes psrg_w as the actual boost`() {
+        val file = File.createTempFile("mxt-psrg-", ".csv")
+        try {
+            file.writeText(
+                """
+                DS1 firmware:test,MED17_1_62
+                Time(s),Eng spd(nmot_w) (1/min),Throttle(wdkba) (%),WGDC(tvldste_w) (%),Baro(pu_w) (hPa),Pres intake manifold abs(psrg_w) (hPa),Tgt pres(pvds_w) (hPa),Tgt load(rlsol_w) (%),Load rel(rl_w) (%)
+                1003.944,4649.5,98.8,56.279,1007.30,2598.44,2666.17,230.86,229.22
+                """.trimIndent()
+            )
+
+            val result = parser.parseLogFile(Med17LogParser.LogType.OPTIMIZER, file)
+
+            assertEquals(listOf(2598.44), result[H.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER]!!.toList())
+        } finally {
+            file.delete()
+        }
+    }
+
     // #440: tvldste_w is ldtvm_w one sample later, so a log with both must be read by both pages from ldtvm_w.
     @Test
     fun `OPTIMIZER takes ldtvm_w as the duty of a log with both channels`() {
