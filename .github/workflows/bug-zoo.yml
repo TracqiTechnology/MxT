@@ -128,8 +128,8 @@ jobs:
 
   head:
     name: Zoo and replay invariants on this branch
-    # A pull request runs these with its other replay tests, in pull-request.yml.
-    if: github.event_name != 'pull_request'
+    # Pull requests and pushes to develop run these with the other replay tests, in pull-request.yml.
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
