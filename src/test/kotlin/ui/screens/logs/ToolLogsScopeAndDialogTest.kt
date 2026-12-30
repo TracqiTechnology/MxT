@@ -217,6 +217,48 @@ class ToolLogsScopeAndDialogTest {
     }
 
     @Test
+    fun `a pick made by hand is left behind only where the page's correction maps differ`() {
+        for ((tool, group, reason) in listOf(
+            Triple(LogTool.KFZW, CorrectionMapGroup.IGNITION, ExclusionReason.IGNITION_DIFFERS),
+            Triple(LogTool.VE_MODEL, CorrectionMapGroup.VE, ExclusionReason.VE_DIFFERS),
+        )) {
+            // Rev. 0 is on the car. Rev. 1 has its maps; Rev. 2 has others.
+            val car = twoRevisionCar("pick-${tool.key}").copy(
+                revisions = listOf(rev(0, "stock", onTheCar = true), rev(1, "same maps"), rev(2, "corrected")),
+            )
+            val used = me7Log(car.id, 0, "used.csv")
+            val dropped = me7Log(car.id, 0, "dropped.csv")
+            var compared = true
+            val lib = FakeCarLogLibraryRepository().apply {
+                putLogs(car.id, 0, listOf(used, dropped))
+                snapshotProvider = {
+                    CarLogAnalysisSnapshot(
+                        ready = compared,
+                        correctionFingerprints = mapOf(group to mapOf(0 to "stock", 1 to "stock", 2 to "corrected")),
+                    )
+                }
+            }
+            fun on(revision: Int) = resolveToolLogs(car.copy(activeRevision = revision), tool, lib)
+            lib.setChoice(car.id, tool.key, CarLogLibraryRepository.ToolLogChoice(0, setOf(used.id), openRevision = 0))
+
+            assertEquals(listOf(used), on(1).logs, "$tool: equal maps keep the pick")
+            val corrected = on(2)
+            assertEquals(emptyList(), corrected.logs, "$tool")
+            assertEquals(listOf(ExcludedRevision(0, reason)), corrected.excludedRevisions, "$tool")
+            assertEquals(listOf(used), on(0).logs, "$tool: the pick is still there where it was made")
+
+            compared = false
+            assertEquals(emptyList(), on(1).logs, "$tool: not before the maps are compared")
+            assertEquals(listOf(used), on(0).logs, "$tool: nothing to compare where it was made")
+            compared = true
+
+            // Picked again with Rev. 2 open, the logs of Rev. 0 stay: that is the tuner's decision.
+            lib.setChoice(car.id, tool.key, CarLogLibraryRepository.ToolLogChoice(0, setOf(used.id), openRevision = 2))
+            assertEquals(listOf(used), on(2).logs, "$tool")
+        }
+    }
+
+    @Test
     fun `Import logs files into a newer finished revision while it waits for its first log`() {
         val car = twoRevisionCar("waiting").copy(revisions = listOf(rev(1, "stock", onTheCar = true), rev(2, "next")))
         val lib = FakeCarLogLibraryRepository().apply {

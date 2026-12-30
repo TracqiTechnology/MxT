@@ -68,6 +68,11 @@ interface CarLogLibraryRepository {
         val ids: Set<String>,
         /** IDs in [ids] added by import that still follow the page's per-log automatic exclusions. */
         val autoImportedIds: Set<String> = emptySet(),
+        /**
+         * The revision that was open when the pick was made. Once another one is open, a page that corrects maps
+         * drops the pick where its maps differ between the two. Held in memory only.
+         */
+        val openRevision: Int? = null,
     )
 
     fun getChoice(carId: String, toolKey: String): ToolLogChoice?

@@ -205,6 +205,7 @@ class ToolLogs internal constructor(
     internal val definitionPlatforms: Map<String, CalibrationPlatform> = emptyMap(),
     internal val choiceKey: String = tool,
     internal val choiceRevision: Int = defaultRevision ?: RevisionLogStore.UNASSIGNED_REVISION,
+    internal val openRevision: Int? = defaultRevision,
     internal val autoImportedIds: Set<String> = emptySet(),
     internal val correctionExcluded: Set<String> = emptySet(),
     /** The open revision whose maps match the automatically selected correction source. */
@@ -438,8 +439,26 @@ fun resolveToolLogs(
     // Not the fallback: it is known only once the revisions are compared, and a pick made before that must stay.
     val choiceRevision = (if (scope == LogScope.ON_THE_CAR && tool != LogTool.PID_GAINS) reference else openRevision)
         ?: RevisionLogStore.UNASSIGNED_REVISION
+    val correctionGroup = when (tool) {
+        LogTool.MAF, LogTool.FKKVS -> CorrectionMapGroup.FUELING
+        LogTool.KFZW -> CorrectionMapGroup.IGNITION
+        LogTool.VE_MODEL -> CorrectionMapGroup.VE
+        LogTool.PID_GAINS -> CorrectionMapGroup.PID_GAINS
+        else -> null
+    }
+    // A pick made with another revision open would correct this one's maps with what that one's already hold.
+    fun outlived(pick: CarLogLibraryRepository.ToolLogChoice): Boolean {
+        val made = pick.openRevision ?: return false
+        val group = correctionGroup?.takeIf { it != CorrectionMapGroup.PID_GAINS } ?: return false
+        if (made == openRevision) return false
+        if (!snapshot.ready || snapshot.definitionsPending) return true
+        val maps = snapshot.correctionFingerprints[group].orEmpty()
+        val then = maps[made] ?: return false
+        val now = maps[openRevision] ?: return false
+        return then != now
+    }
     val choices = (listOf(tool.choiceKey) + tool.mirrorKeys).map { key ->
-        logLibrary.getChoice(car.id, key)?.takeIf { it.defaultRevision == choiceRevision }
+        logLibrary.getChoice(car.id, key)?.takeIf { it.defaultRevision == choiceRevision && !outlived(it) }
     }
     val choice = choices.filterNotNull().firstOrNull()
 
@@ -455,13 +474,6 @@ fun resolveToolLogs(
     }
     val outsideDateRange = toolLogs.filterNot { LogRange.inRange(it, range, zone) }.mapTo(HashSet()) { it.id }
 
-    val correctionGroup = when (tool) {
-        LogTool.MAF, LogTool.FKKVS -> CorrectionMapGroup.FUELING
-        LogTool.KFZW -> CorrectionMapGroup.IGNITION
-        LogTool.VE_MODEL -> CorrectionMapGroup.VE
-        LogTool.PID_GAINS -> CorrectionMapGroup.PID_GAINS
-        else -> null
-    }
     val comparesCorrection = correctionGroup != null && default != null && openRevision != null &&
         default != openRevision && !sameEcuByRev[default].isNullOrEmpty()
     val checkingCorrection = comparesCorrection && (!snapshot.ready || snapshot.definitionsPending)
@@ -678,6 +690,7 @@ fun resolveToolLogs(
         definitionPlatforms = definitionPlatforms,
         choiceKey = tool.choiceKey,
         choiceRevision = choiceRevision,
+        openRevision = openRevision,
         // Automatic only where no name's pick ticked it by hand.
         autoImportedIds = choices.filterNotNull().flatMapTo(HashSet()) { it.autoImportedIds } -
             choices.filterNotNull().flatMapTo(HashSet()) { it.ids - it.autoImportedIds },
@@ -1384,7 +1397,7 @@ internal fun ChangeLogsDialog(logs: ToolLogs, onDismiss: () -> Unit) {
                                 (listOf(logs.choiceKey) + logs.mirrorKeys).forEach { logLibrary.resetChoice(car.id, it) }
                             } else {
                                 val chosen = CarLogLibraryRepository.ToolLogChoice(
-                                    logs.choiceRevision, picked + stillAutomatic, stillAutomatic,
+                                    logs.choiceRevision, picked + stillAutomatic, stillAutomatic, logs.openRevision,
                                 )
                                 (listOf(logs.choiceKey) + logs.mirrorKeys).forEach { logLibrary.setChoice(car.id, it, chosen) }
                             }
