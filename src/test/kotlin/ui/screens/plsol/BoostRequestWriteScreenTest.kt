@@ -858,6 +858,17 @@ class BoostRequestWriteScreenTest {
 
     @Test
     @RequiresPrivateTestData
+    fun `a log that cannot be opened before a readable log still leaves the later log's full-pedal points and skipped note`(
+        @TempDir dir: File
+    ) = onDs1({ emptyList() }) { _, vm, _ ->
+        val complete = wotLog(dir, "later-complete.csv", switched = false, listOf(4200, 100, 2350))
+        vm.loadLogFiles(listOf(UnreadableLog(dir), complete), "ordered")
+        awaitLogged(listOf(4200.0 to 2350.0))
+        onNodeWithText("Skipped 1 incomplete log(s): unreadable.csv", substring = true).assertExists()
+    }
+
+    @Test
+    @RequiresPrivateTestData
     fun `a logged row on the requested boost lies on the request line in airflow and power too`(@TempDir dir: File) =
         onDs1({ emptyList() }) { _, vm, _ ->
             // The limit's highest engine speed row is 5000 rpm, so a boost of 2600 is what it asks for there.
