@@ -10,6 +10,7 @@ import data.model.EcuPlatform
 import data.parser.xdf.AxisDefinition
 import data.parser.xdf.TableDefinition
 import data.project.CarContext
+import data.project.draft.WriteTarget
 import di.FakeCalibrationRepository
 import di.FakeLogSessionRepository
 import di.MxTKoin
@@ -235,6 +236,33 @@ class FixedDutyProductsTest {
                 "KFDPVDPU" in vm.finishingNames(ticked),
                 "finishingNames must exclude KFDPVDPU without a 0 % run: ${vm.finishingNames(ticked)}"
             )
+        }
+    }
+
+    @Test
+    fun `a KFDPVDPU edit offers no tick in the write band once its 0 percent run no longer counts`(@TempDir tmp: File) {
+        // Raising Min Throttle Angle can take the rows of a 0 % run away while the map typed with it stays.
+        val typed = Map3d(arrayOf(900.0, 1000.0), arrayOf(2000.0, 3000.0, 4000.0), Array(3) { arrayOf(1500.0, 1600.0) })
+        withVm(tmp) { vm ->
+            for ((heldZeroRun, ticks) in listOf(true to 1, false to 0)) {
+                val state = sweepWithBaseBoost(heldZeroRun).copy(sweepEdits = mapOf(FixedDutyMap.BASE_BOOST to typed))
+                runDesktopComposeUiTest(width = 1100, height = 800) {
+                    setContent {
+                        MxTTheme(darkTheme = false) {
+                            Surface(Modifier.fillMaxSize()) {
+                                FixedDutyBand(state, WriteTarget.ToNewDraft("car", number = 2, parent = 1), vm, null)
+                            }
+                        }
+                    }
+                    waitForIdle()
+                    onNodeWithTag("ldrpid-write-kfdluls-tick").assertExists()
+                    assertEquals(
+                        ticks,
+                        onAllNodesWithTag("ldrpid-write-kfdpvdpu-tick").fetchSemanticsNodes().size,
+                        "KFDPVDPU ticks in the band with a 0 % run = $heldZeroRun"
+                    )
+                }
+            }
         }
     }
 

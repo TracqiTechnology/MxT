@@ -995,7 +995,7 @@ class LdrpidViewModel(
 
     private fun finishingExtras(state: LdrpidUiState): List<Pair<String, Pair<TableDefinition, Map3d>>> {
         val context = state.fixedDuty ?: return emptyList()
-        val products = state.sweepProducts() + state.sweepEdits
+        val products = state.sweepMaps()
         val sweepExtras = FixedDutyMap.entries.mapNotNull { map ->
             val definition = map.table(context.current)?.first ?: return@mapNotNull null
             val proposed = products[map]?.takeIf { state.includes(map) } ?: return@mapNotNull null

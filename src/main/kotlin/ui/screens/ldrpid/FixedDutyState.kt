@@ -77,5 +77,9 @@ internal fun LdrpidUiState.sweepProducts(): Map<FixedDutyMap, Map3d> {
     }
 }
 
+/** What the finishing write can hold: calculated or typed. Base boost needs its 0 % run, also for a map typed earlier. */
+internal fun LdrpidUiState.sweepMaps(): Map<FixedDutyMap, Map3d> =
+    (sweepProducts() + sweepEdits).filterKeys { it != FixedDutyMap.BASE_BOOST || 0 in sweep.runs }
+
 internal fun heldRunLabel(duty: Int) = "$duty % run"
 internal fun heldRunRevision(revision: Int) = "In ${revLabel(revision)}"

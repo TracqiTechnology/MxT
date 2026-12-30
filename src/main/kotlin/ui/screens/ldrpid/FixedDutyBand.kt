@@ -113,7 +113,7 @@ internal fun FixedDutyBand(state: LdrpidUiState, target: WriteTarget, vm: Ldrpid
         FixedDutyBandMode.Finish -> {
             val actualNames = vm.finishingNames(state)
             val names = actualNames.ifEmpty { listOf("KFLDRL", "KFLDIMX") }
-            val products = remember(state) { state.sweepProducts() + state.sweepEdits }
+            val products = remember(state) { state.sweepMaps() }
             val pending = state.showProgress || state.fixedDutyLoading
             val notice = if (status == BinWriteStatus.Idle && !pending && state.nothingToWrite) {
                 BinWriteStatus.Blocked(state.nothingToWriteReason)
