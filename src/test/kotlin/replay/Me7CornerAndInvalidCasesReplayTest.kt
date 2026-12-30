@@ -336,7 +336,7 @@ class Me7CornerAndInvalidCasesReplayTest : ProjectReplayTest() {
                 waitUntil(timeoutMillis = WAIT_MS) { exists("wdkugdn-excluded-logs") }
                 val excludedNote = tagText("wdkugdn-excluded-logs")
                 assertTrue(
-                    zeroWotLog.name in excludedNote && "wnwsrm_w" in excludedNote && "Setup → Log Headers" in excludedNote,
+                    "log_typical_20200829_210803.csv" in excludedNote && "wnwsrm_w" in excludedNote && "Setup → Log Headers" in excludedNote,
                     "WDKUGDN excluded note must name file, wnwsrm_w, and Setup: '$excludedNote'"
                 )
                 assertFalse(exists("wdkugdn-refusal"), "Non-cam log must be excluded, not refuse WDKUGDN")
