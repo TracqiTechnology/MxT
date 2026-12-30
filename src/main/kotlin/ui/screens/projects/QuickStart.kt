@@ -241,9 +241,9 @@ class QuickStart(
     private fun calibrationLanding(family: EcuPlatform, @Suppress("UNUSED_PARAMETER") car: Car) {
         // MAF is where the log bar and the first correction live; a family without it opens on its first step.
         if (!navState.openStep(CalibrationStepId.MAF)) {
-            val first = EcuModules.forPlatform(family).workflow.calibrationGroups
-                .firstOrNull()?.steps?.firstOrNull()
-            if (first != null) navState.openStep(first)
+            val opened = EcuModules.forPlatform(family).workflow.calibrationGroups
+                .any { group -> group.steps.any { navState.openStep(it) } }
+            if (!opened) navState.navigateToCar()
         }
     }
 

@@ -69,6 +69,7 @@ fun ProjectRail(
 ) {
     val c = projectColors()
     val flow = LocalCarFlow.current
+    val check = LocalCarCheck.current
     val projectRepo = rememberAppProjectRepository()
     val calRepo = rememberCalibrationRepository()
     val recordingCoordinator = rememberRecordingCoordinator()
@@ -82,10 +83,16 @@ fun ProjectRail(
     val chooser = LocalFileChooser.current
     var filing by remember { mutableStateOf<Car?>(null) }
 
+    val workflow = LocalCarContext.current?.takeIf { it.carId == openCar?.id }?.module?.workflow
+        ?: EcuModules.forPlatform(openCar?.family ?: navState.ecuPlatform).workflow
+    val offered = remember(workflow, calState.tables, check.missingSteps, check.failedSteps) {
+        val hidden = check.missingSteps + check.failedSteps
+        workflow.calibrationGroups.associate { it.id to workflow.offeredSteps(it.id, calState.tables, hidden) }
+    }
+
     val footerTarget: Pair<String, String>? = when (val sec = (screen as? AppScreen.Car)?.section) {
         is CarSection.Calibration -> if (isConfigured) {
-            val workflow = EcuModules.forPlatform(openCar?.family ?: navState.ecuPlatform).workflow
-            val step = navState.stepOf(sec.group, calState.tables)
+            val step = navState.displayedStepOf(sec.group, offered[sec.group].orEmpty())
             val guide = workflow.stepGuide(step, navState.shownView(step))
             if (guide.isNotEmpty()) step.label to guide else null
         } else null
@@ -155,10 +162,9 @@ fun ProjectRail(
                                 modifier = Modifier.padding(horizontal = 18.dp).testTag("rail-file-under"),
                             )
                         }
-                        val workflow = EcuModules.forPlatform(car.family).workflow
                         val visibleItems = CarRailItem.entries.filter { item ->
                             when {
-                                item.calibrationGroup != null -> workflow.offersGroup(item.calibrationGroup, calState.tables)
+                                item.calibrationGroup != null -> !offered[item.calibrationGroup].isNullOrEmpty()
                                 item == CarRailItem.SIMULATE -> workflow.capabilities.supportsSimulator
                                 else -> true
                             }
@@ -168,7 +174,7 @@ fun ProjectRail(
                                 item.calibrationGroup != null || item == CarRailItem.SIMULATE -> isConfigured
                                 else -> true
                             }
-                            val dot = item.calibrationGroup?.let { flow.status(workflow.offeredSteps(it, calState.tables)).toDot() }
+                            val dot = item.calibrationGroup?.let { flow.status(offered[it].orEmpty()).toDot() }
                                 ?: TqStepStatus.NONE
                             NavRailSubItem(
                                 item.label,

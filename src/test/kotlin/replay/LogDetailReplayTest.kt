@@ -1,20 +1,23 @@
 package replay
 
-import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
-
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.toAwtImage
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import data.model.EcuPlatform
 import domain.port.CarLogLibraryRepository
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 import replay.RevisionLogsInteractions.importOnTool
 import replay.RevisionLogsInteractions.keepOnly
 import replay.RevisionLogsInteractions.markUnderTag
@@ -54,11 +57,15 @@ class LogDetailReplayTest : ReplayTestBase() {
 
     private fun SkikoComposeUiTest.awaitTag(tag: String) = waitUntil(timeoutMillis = 30_000) { tagExists(tag) }
 
-    private fun run(chooser: FakeFileChooser, nav: NavigationState, test: SkikoComposeUiTest.() -> Unit) =
-        runReplayUiTest(size = Size(1700f, 1300f), testTimeout = 5.minutes) {
-            showCarApp(chooser, nav)
-            test()
-        }
+    private fun run(
+        chooser: FakeFileChooser,
+        nav: NavigationState,
+        paint: Boolean = false,
+        test: SkikoComposeUiTest.() -> Unit,
+    ) = runReplayUiTest(size = Size(1700f, 1300f), testTimeout = 5.minutes, paint = paint) {
+        showCarApp(chooser, nav)
+        test()
+    }
 
     private fun SkikoComposeUiTest.assertDetailOfFirstLog(car: LogsCar) {
         val log = car.fixture.logLibrary.list(car.id, 0).first { it.name == logs[0].name }
@@ -172,17 +179,46 @@ class LogDetailReplayTest : ReplayTestBase() {
     }
 
     @Test
-    fun `a MED9 car's log links to VE Model`() {
+    fun `a MED9 car's log links to VE Model only when its definition holds a VE map`() {
+        val screenshots = System.getenv("MXT_LOG_DETAIL_SCREENSHOTS") == "1"
         LogsCar.install(EcuPlatform.MED9, ReplayFixtures.MED9_BIN, ReplayFixtures.MED9_XDF).use { car ->
             val chooser = FakeFileChooser()
             val nav = NavigationState()
-            run(chooser, nav) {
+            run(chooser, nav, paint = screenshots) {
+                fun capture(state: String) {
+                    if (!screenshots) return
+                    onNodeWithText("Used by").performScrollTo()
+                    val folder = File("build/reports/log-detail").apply { mkdirs() }
+                    javax.imageio.ImageIO.write(onRoot().captureToImage().toAwtImage(), "png", File(folder, "med9-$state.png"))
+                }
                 importIntoR0(chooser, nav, listOf(med9Log))
                 val log = car.fixture.logLibrary.list(car.id, 0).single()
                 onUi { nav.openCarSection(CarSection.LogDetail(log.id)) }
-                awaitTag("log-used-by-ve-model")
-                onNodeWithTag("log-used-by-ve-model").performClick()
-                awaitStep("VE_MODEL", "1 log from Rev. 0")
+                awaitTag("log-detail-title")
+                onNodeWithTag("log-used-by-ve-model").assertDoesNotExist()
+                onUi { assertTrue(!nav.openStep(CalibrationStepId.VE_MODEL), "The loaded definition has no VE map") }
+                capture("without-ve")
+                val withVe = java.nio.file.Files.createTempFile("mxt-med9-with-ve", ".xdf").toFile()
+                try {
+                    val extra = """
+                        <XDFCONSTANT>
+                          <title>KFURL</title>
+                          <EMBEDDEDDATA mmedaddress="0x100" mmedelementsizebits="16"/>
+                          <MATH equation="X"><VAR id="X"/></MATH>
+                        </XDFCONSTANT>
+                    """.trimIndent()
+                    withVe.writeText(ReplayFixtures.MED9_XDF.readText().replace("</XDFFORMAT>", "$extra\n</XDFFORMAT>"))
+                    onUi {
+                        val entry = car.fixture.controller.addDefinition(car.id, data.project.CarDefinitions(xdf = withVe.path))
+                        car.fixture.controller.useDefinition(entry.id)
+                    }
+                    awaitTag("log-used-by-ve-model")
+                    capture("with-ve")
+                    onNodeWithTag("log-used-by-ve-model").performClick()
+                    awaitStep("VE_MODEL", "1 log from Rev. 0")
+                } finally {
+                    withVe.delete()
+                }
             }
         }
     }

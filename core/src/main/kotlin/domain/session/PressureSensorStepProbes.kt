@@ -9,6 +9,7 @@ import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.PRESSURE_SENSORS
 
 internal fun mapSensorProbe() = StepProbe(
     FlowStop(MAP_SENSOR),
+    missingMapNames = listOf(StepMapName("DSLGRAD"), StepMapName("DSLOFS")),
     maps = { inputs ->
         val (gradient, offset) = MapSensorWizard.resolveDslDefinitions(inputs.tables)
         listOfNotNull(gradient?.first, offset?.first)
@@ -40,7 +41,20 @@ internal fun mapSensorProbe() = StepProbe(
 // Nothing on the car proposes a sensor's constants: they are typed on the page, so the stop has its maps and no proposal.
 internal fun pressureSensorsProbe() = StepProbe(
     FlowStop(PRESSURE_SENSORS),
-    maps = { inputs -> resolvePressureSensors(inputs.tables, inputs.calibration.allTableDefinitions).definitions },
+    missingMapNames = listOf(StepMapName("Pressure Sensors")),
+    maps = { inputs -> pressureSensorMaps(inputs).maps },
+    inspectMaps = ::pressureSensorMaps,
 )
+
+private fun pressureSensorMaps(inputs: StepInputs): StepMapAvailability {
+    val definition = resolvePressureSensors(
+        inputs.tables, inputs.calibration.allTableDefinitions, inputs.calibration.withheldDefinitions,
+    )
+    return StepMapAvailability(
+        definition.definitions,
+        holdsUnusable = definition.definitions.isEmpty() &&
+            (definition.interfaceType != null || definition.issue == "This definition names both analog and SENT pressure sensor constants"),
+    )
+}
 
 internal fun scalarProposal(value: Double) = Map3d().apply { zAxis = arrayOf(arrayOf(value)) }

@@ -32,8 +32,6 @@ interface EcuWorkflowDescriptor {
         PFI_SHARE,
         FUEL_TRIM,
         MAF,
-        CLOSED_LOOP,
-        OPEN_LOOP,
         MAP_SENSOR,
         PRESSURE_SENSORS,
         VE_MODEL,
@@ -164,6 +162,9 @@ interface EcuWorkflowDescriptor {
     /** Ordered list of Calibration groups visible in the rail for this ECU family. */
     val calibrationGroups: List<CalibrationGroup>
 
+    /** Steps named in Setup as unavailable in this family. */
+    val notOnFamilyYet: List<CalibrationStepId> get() = emptyList()
+
     /** Steps or individual views that show completed writes, but never request one. Empty views means the whole step. */
     val quietStops: Map<CalibrationStepId, Set<String>> get() = emptyMap()
 
@@ -176,7 +177,7 @@ interface EcuWorkflowDescriptor {
     /** The ways this family's `.ecu` can be made from the Logger's Variables, in menu order. */
     val ecuFileSources: List<EcuFileSource>
 
-    /** The axes the Range step stretches, or null for a family without it. */
+    /** Shared calibration axes, or null for a family without it. */
     val range: RangeSpec? get() = null
 
     /**

@@ -24,6 +24,7 @@ import support.RequiresPrivateTestData
 import support.runReplayUiTest
 import ui.navigation.CarSection
 import ui.navigation.NavigationState
+import ui.navigation.label
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -73,8 +74,6 @@ class CalibrationStepsReplayTest : ReplayTestBase() {
                 CalibrationStepId.PFI_SHARE -> inStepContent(hasTestTag("med17-pfi-share-page"))
                 CalibrationStepId.FUEL_TRIM -> inStepContent(hasTestTag("fuel-trim-page"))
                 CalibrationStepId.MAF -> inStepContent(hasTestTag("maf-tab-0"))
-                // No workflow lists them since they became the MAF page.
-                CalibrationStepId.CLOSED_LOOP, CalibrationStepId.OPEN_LOOP -> false
                 CalibrationStepId.LAMBDA_TARGET -> inStepContent(hasTestTag("lambda-target-page"))
                 CalibrationStepId.MAP_SENSOR -> inStepContent(hasTestTag("map-wizard-v1"))
                 CalibrationStepId.VE_MODEL -> inStepContent(hasTestTag("vemodel-write-band"))
@@ -126,17 +125,30 @@ class CalibrationStepsReplayTest : ReplayTestBase() {
         }
     }
 
-    private fun verifyAllStepsForFamily(family: EcuPlatform, bin: File, xdf: File) {
+    private fun verifyAllStepsForFamily(
+        family: EcuPlatform,
+        bin: File,
+        xdf: File,
+        absent: Set<CalibrationStepId> = emptySet(),
+    ) {
         LogsCar.install(family, bin, xdf).use {
             val nav = NavigationState()
             runReplayUiTest(size = Size(1600f, 1100f), testTimeout = 5.minutes) {
                 showCarApp(FakeFileChooser(), nav)
                 val workflow = EcuModules.forPlatform(family).workflow
                 for (group in workflow.calibrationGroups) {
-                    for (step in group.steps) {
+                    val offered = group.steps - absent
+                    if (offered.isEmpty()) {
+                        onNodeWithTag("rail-sub-${group.id.label}").assertDoesNotExist()
+                        continue
+                    }
+                    for (step in offered) {
                         openStep(step)
                         assertStepSelected(step)
                         assertScreenMarkerFor(step, family)
+                    }
+                    for (step in group.steps.filter { it in absent }) {
+                        onNodeWithTag("step-${step.name}").assertDoesNotExist()
                     }
                 }
             }
@@ -149,11 +161,14 @@ class CalibrationStepsReplayTest : ReplayTestBase() {
 
     @Test
     fun `every MED9 calibration step opens its screen`() =
-        verifyAllStepsForFamily(EcuPlatform.MED9, med9Bin, med9Xdf)
+        verifyAllStepsForFamily(EcuPlatform.MED9, med9Bin, med9Xdf, absent = setOf(CalibrationStepId.VE_MODEL))
 
     @Test
     fun `every Motronic calibration step opens its screen`() =
-        verifyAllStepsForFamily(EcuPlatform.MOTRONIC, motronicBin, motronicXdf)
+        verifyAllStepsForFamily(
+            EcuPlatform.MOTRONIC, motronicBin, motronicXdf,
+            absent = setOf(CalibrationStepId.INJECTORS, CalibrationStepId.ALPHA_N), // This XDF lists MLHFM alone.
+        )
 
     @Test
     @RequiresPrivateTestData

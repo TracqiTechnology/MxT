@@ -9,6 +9,12 @@ replay.AxisRescalerIntoKfzwSessionTest	a pasted map with another breakpoint coun
 replay.AxisRescalerIntoKfzwSessionTest	rescaled KFZW goes through paste, write, edit, write and reopen
 replay.CustomerCarSwitchReplayTest	clicking the open car in the rail keeps the numeric settings edited since it was opened
 replay.CustomerCarSwitchReplayTest	switching customer and car moves the files and the assignments with the car, nothing leaks
+replay.DefinitionDrivenStepsReplayTest	a car without a BIN opens with the family groups still on the rail
+replay.DefinitionDrivenStepsReplayTest	a definition for a different BIN warns once and keeps the family groups
+replay.DefinitionDrivenStepsReplayTest	a failed check leaves the open page in place until the tuner leaves it
+replay.DefinitionDrivenStepsReplayTest	a manually chosen map brings its step back without a profile
+replay.DefinitionDrivenStepsReplayTest	a partial definition keeps Boost Request and the page names its missing map
+replay.DefinitionDrivenStepsReplayTest	with none of a step's maps it leaves its tabs and an empty group leaves the rail
 replay.DefinitionLibraryAndRevisionSwitchReplayTest	car holds shared definition set, revisions pick from it, and Calibration shows active binary and definition
 replay.FuelTrimBinSwitchReplayTest	Write rk_w waits, with its reason, until a newly selected BIN's maps are read
 replay.FuelTrimW3ReplayTest	fuel trim session - load, write all switches, apply again during the re-read, write, reopen

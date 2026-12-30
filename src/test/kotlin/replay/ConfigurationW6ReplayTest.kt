@@ -16,6 +16,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
@@ -74,6 +75,7 @@ import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
 import support.runReplayUiTest
@@ -234,15 +236,20 @@ class ConfigurationW6ReplayTest : ReplayTestBase() {
             app(chooser) {
                 openFiles(plan.platform, opened)
                 assertEquals(2, chooser.openTitles.size)
-                assertKfzwRow(plan.row, plan.unit)
-                assertConfiguredCount()
-                assertUnresolvedReasons(plan.reason, plan.missingSwitchMaps)
+                if (plan.platform == EcuPlatform.MOTRONIC) {
+                    onNodeWithTag("config-map-row-KFZW").assertDoesNotExist()
+                    onNodeWithTag("${ROW_NAME}MLHFM").assertExists()
+                } else {
+                    assertKfzwRow(plan.row, plan.unit)
+                    assertUnresolvedReasons(plan.reason, plan.missingSwitchMaps)
+                }
+                assertCheckedCount(pair.publicSetupCount())
                 assertMapList(pair, plan)
                 plan.pick?.let {
                     pickKfzw(it, unitOf(plan))
                     // The switch maps are still not set.
                     assertUnresolvedReasons(null, plan.missingSwitchMaps)
-                    assertConfiguredCount()
+                    assertCheckedCount(pair.publicSetupCount())
                 }
                 configured = textsByTag(ROW_NAME)
                 assertReadings(pair, plan, opened, kfzw)
@@ -292,7 +299,7 @@ class ConfigurationW6ReplayTest : ReplayTestBase() {
                     // "KVNPZ" is a table of the XDF just closed.
                     assertTrue("KVNPZ" !in listed, "the closed XDF's tables are still offered")
                     assertKfzwRow("KFZW 16", "grad KW")
-                    assertConfiguredCount()
+                    assertCheckedCount()
                     openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
                     assertEquals("191.23", tagText("kfzw-calculated-x-11"), "KFZW 16's last load breakpoint")
                     assertEquals("-10.5", tagText("kfzw-calculated-cell-0-8"), "KFZW z[0][8]")
@@ -316,7 +323,7 @@ class ConfigurationW6ReplayTest : ReplayTestBase() {
                     waitForIdle()
                     openFiles(EcuPlatform.ME7, files)
                     assertKfzwRow("KFZW", "grad KW")
-                    assertConfiguredCount()
+                    assertCheckedCount()
                 }
             }
         }
@@ -430,7 +437,7 @@ class ConfigurationW6ReplayTest : ReplayTestBase() {
             s.awaitShownMatchesDisk()
             waitFor(10_000) { textsByTag(ROW_NAME) == configured }
             assertEquals(configured, textsByTag(ROW_NAME), "the map definitions as the user left them")
-            assertConfiguredCount()
+            assertCheckedCount()
             assertContentEquals(onDisk, s.bytes(), "opening the BIN again must not change it")
             test()
         }
@@ -481,12 +488,13 @@ class ConfigurationW6ReplayTest : ReplayTestBase() {
             if (platform == EcuPlatform.MOTRONIC) opened.session.fixture.findMap(CalibrationMapSlot.MLHFM) != null
             else rowNames().any { it != "Not found" }
         }
-        assertTrue(
-            applied,
-            "the default profile never showed on Configuration: ${tagText("config-map-count")}; " +
-                "KFZW row ${tagText("${ROW_NAME}KFZW")}, KFZW slot ${opened.session.fixture.findMap(CalibrationMapSlot.KFZW)?.first?.tableName}, " +
-                "${opened.session.shown.size} maps in the BIN list"
-        )
+        if (!applied) {
+            val row = if (platform == EcuPlatform.MOTRONIC) "MLHFM" else "KFZW"
+            throw AssertionError(
+                "The default profile did not appear in Setup: ${tagText("config-map-count")}; " +
+                    "$row row ${tagText("$ROW_NAME$row")}; ${opened.session.shown.size} maps in the BIN list",
+            )
+        }
     }
 
     private fun ComposeUiTest.openCard(kind: String, file: File) {
@@ -497,8 +505,6 @@ class ConfigurationW6ReplayTest : ReplayTestBase() {
 
     // ── the map definitions and the picker ────────────────────────────────
 
-    /** The map definition rows. #253's KFURL row (shown only when a definition file holds KFURL twice) is a choice
-     *  of its own, not one of the "N of M configured" definitions, so it is left out. */
     private fun ComposeUiTest.rowNames(): List<String> =
         textsByTag(ROW_NAME).filterKeys { it != "${ROW_NAME}KFURL" }.values.toList()
 
@@ -508,12 +514,20 @@ class ConfigurationW6ReplayTest : ReplayTestBase() {
         assertEquals(unit, tagText("config-map-row-unit-KFZW"), "the KFZW row's unit")
     }
 
-    private fun ComposeUiTest.assertConfiguredCount() {
-        val rows = rowNames()
-        assertEquals(
-            "${rows.count { it != "Not found" }} of ${rows.size} configured",
-            tagText("config-map-count")
-        )
+    private fun BinPair.publicSetupCount(): String? = when (xdfPath) {
+        "example/motronic/06A906018CG.xdf" -> "1 of 6 read and written back"
+        "example/med9/1K090711S.xdf" -> "11 of 20 read and written back"
+        else -> null
+    }
+
+    private fun ComposeUiTest.assertCheckedCount(expected: String? = null) {
+        fun unavailable() = onAllNodes(hasTestTag("config-map-check-unavailable")).fetchSemanticsNodes().isNotEmpty()
+        assertTrue(waitFor(30_000) {
+            tagText("config-map-count").endsWith(" read and written back") || unavailable()
+        }, "Setup did not show the write-back result")
+        val text = tagText("config-map-count")
+        if (expected != null) assertEquals(expected, text)
+        if (!unavailable()) assertSetupCountMatchesRows()
     }
 
     /**
@@ -608,7 +622,7 @@ class ConfigurationW6ReplayTest : ReplayTestBase() {
     }
 
     private fun ComposeUiTest.assertMapList(pair: BinPair, plan: ConfigurationW6.Plan) {
-        openPicker("KFZW")
+        openPicker(if (plan.platform == EcuPlatform.MOTRONIC) "MLHFM" else "KFZW")
         if (plan.nyet) onNodeWithText("No matching definitions.").assertExists()
         val listed = pickerNames()
         closePicker()
@@ -634,6 +648,11 @@ class ConfigurationW6ReplayTest : ReplayTestBase() {
     // ── reading ───────────────────────────────────────────────────────────
 
     private fun ComposeUiTest.assertReadings(pair: BinPair, plan: ConfigurationW6.Plan, opened: Opened, kfzw: ConfigurationW6.Kfzw?) {
+        if (plan.platform == EcuPlatform.MOTRONIC) {
+            assertMotronicMlhfm(opened.session)
+            onNodeWithTag("rail-sub-Torque & Timing").assertDoesNotExist()
+            return
+        }
         openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
         if (kfzw != null) {
             assertEquals(kfzw.x0, tagText("kfzw-calculated-x-0"), "KFZW first load breakpoint")
@@ -649,7 +668,6 @@ class ConfigurationW6ReplayTest : ReplayTestBase() {
             onNode(pageWriteMatcher and isEnabled()).assertDoesNotExist()
         }
         if (plan.nyet) assertNyetKfmirl(plan)
-        if (plan.platform == EcuPlatform.MOTRONIC) assertMotronicMlhfm(opened.session)
     }
 
     /** On the 0002 BIN the screen's KFZW is also read with Bosch's own addresses and scales. */
@@ -748,4 +766,17 @@ class ConfigurationW6ReplayTest : ReplayTestBase() {
     private fun ComposeUiTest.await(what: String, condition: ComposeUiTest.() -> Boolean) {
         assertTrue(waitFor(120_000, condition), "timed out waiting for $what")
     }
+}
+
+@OptIn(ExperimentalTestApi::class)
+internal fun ComposeUiTest.assertSetupCountMatchesRows() {
+    val count = tagText("config-map-count")
+    val values = assertNotNull(Regex("""(\d+) of (\d+) read and written back""").matchEntire(count),
+        "Setup must show a completed write-back count")
+    val (written, total) = values.destructured
+    val inPlate = hasAnyAncestor(hasTestTag("config-maps-in-definition"))
+    val missing = onAllNodes(hasText("Not found") and inPlate, useUnmergedTree = true).fetchSemanticsNodes().size
+    val failed = onAllNodes(hasTestTag("config-map-check-failed") and inPlate, useUnmergedTree = true)
+        .fetchSemanticsNodes().size
+    assertTrue(total.toInt() - written.toInt() == missing + failed, "Setup's count must agree with its missing and failed rows")
 }

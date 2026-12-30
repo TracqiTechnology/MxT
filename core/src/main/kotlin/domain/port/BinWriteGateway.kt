@@ -63,6 +63,14 @@ interface BinWriteGateway {
     /** Atomically write [writes] directly to [file] (throws on validation/IO failure). */
     fun writeBatchToFile(file: File, writes: List<Pair<TableDefinition, Map3d>>)
 
+    /**
+     * Verify a write on an isolated temporary BIN copy. The gateway publishes no commit,
+     * checksum status or listener events. The lower-level writer's own counters still move.
+     */
+    fun writeBatchToCheckCopy(file: File, writes: List<Pair<TableDefinition, Map3d>>) {
+        throw BinCopyRefused("This gateway cannot write a BIN check copy.")
+    }
+
     /** Validate [writes] against [file] in memory without modifying disk (throws on failure). */
     fun checkBatch(file: File, writes: List<Pair<TableDefinition, Map3d>>)
 
@@ -88,3 +96,6 @@ interface BinWriteGateway {
         referenceFile: File? = null,
     ): Med17Checksum.Med17ChecksumFixResult
 }
+
+/** The BIN or its definition set cannot be used for this check. */
+class BinCopyRefused(message: String) : IllegalStateException(message)

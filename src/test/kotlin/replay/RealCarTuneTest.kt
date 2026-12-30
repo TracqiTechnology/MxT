@@ -1,6 +1,7 @@
 package replay
 
 import replay.AxisRescalerKfzwSession.tagText
+import replay.openStep as pressCalibrationStep
 import replay.ClosedOpenLoopW8.hasMafCorrection
 import domain.model.optimizer.OptimizerCalculator
 import androidx.compose.ui.geometry.Size
@@ -55,6 +56,7 @@ import replay.TunerSession404e.analyzedPressures
 import replay.TunerSession404e.listedSharers
 import replay.TunerSession404e.textUnder
 import ui.components.ChartSeriesKey
+import ui.navigation.label
 import java.io.File
 import java.util.Locale
 import kotlin.math.abs
@@ -63,6 +65,7 @@ import kotlin.math.sign
 import kotlin.math.sqrt
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.test.fail
@@ -176,13 +179,18 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
                     openSection("Setup")
                     waitUntil(timeoutMillis = WAIT_MS) { projectFixture!!.tables.isNotEmpty() }
                     pickMaps()
+                    waitUntil("$name: Setup shows the write-back result", timeoutMillis = WAIT_MS) {
+                        exists("config-map-check-unavailable") ||
+                            exists("config-map-count") && text("config-map-count").endsWith(" read and written back")
+                    }
+                    if (!exists("config-map-check-unavailable")) assertSetupCountMatchesRows()
                     val fixture = projectFixture!!
                     if (halved && fixture.calibration.state.value.platformPair.binary == domain.model.platform.CalibrationPlatform.CANNOT_TELL) {
                         // A timing-only definition has no pressure-map evidence. Exercise legacy revision fallback.
                         store.setHack5120(carId, true)
                     }
                     assertEquals(halved, fixture.settings.hack5120.value, "$name: resolved BIN pressure scale")
-                    openStep(CalibrationStepId.INJECTORS)
+                    openFueling()
                     waitForTag("draft-bar")
                     click("draft-create")
                     waitForTag("draft-banner")
@@ -199,9 +207,14 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
                     step("air mass meter") { airMassMeter() }
                     step("fuel supply correction") { fuelSupply() }
                     step("throttle pressure ratio") { throttleRatio() }
-                    step("boost ceiling") { boostTorque() }
-                    step("load request") { loadRequest() }
-                    step("the monitor follows the torque model") { torqueMonitor() }
+                    if (pair.platform == "Motronic") {
+                        assertFalse(exists("rail-sub-Torque & Timing"), "$name: Motronic offers Torque & Timing")
+                        assertFalse(exists("rail-sub-Boost"), "$name: Motronic offers Boost")
+                    } else {
+                        step("boost ceiling") { boostTorque() }
+                        step("load request") { loadRequest() }
+                        step("the monitor follows the torque model") { torqueMonitor() }
+                    }
                     step("requested load limit") { requestLimit(Me7MapSpec.LDRXN, "plsol-ldrxn", 1 + tune.by(0.15), tune.sign) }
                     step("pressure ratio limit") { requestLimit(Me7MapSpec.KFLDHBN, "plsol-ceiling", 1 + tune.by(0.10), tune.sign) }
                     step("load limit under knock") { requestLimit(Me7MapSpec.LDRXNZK, "plsol-ldrxnzk", 1 + tune.by(0.15), tune.sign) }
@@ -211,13 +224,17 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
                     step("protection fuel") { limit("KFLBTS", "fueling", "me7-fuelmap", 1 - tune.by(0.05), -tune.sign) }
                     step("protection temperature") { limit("TABGBTS", "fueling", "me7-fuelmap", 1 + tune.by(0.05), tune.sign) }
                     step("boost sensor") { boostSensor() }
-                    step("map-switch ignition") { switchIgnition() }
-                    if (pair.platform != "MED17") step("optimal ignition") { ignition(CalibrationMapSlot.KFZWOP) }
-                    step("the monitor follows optimal timing") { timingMonitor() }
-                    step("ignition") { ignition(CalibrationMapSlot.KFZW) }
+                    if (pair.platform != "Motronic") {
+                        step("map-switch ignition") { switchIgnition() }
+                        if (!med17) step("optimal ignition") { ignition(CalibrationMapSlot.KFZWOP) }
+                        step("the monitor follows optimal timing") { timingMonitor() }
+                        step("ignition") { ignition(CalibrationMapSlot.KFZW) }
+                    }
                     step("Simulate the tune") { simulate() }
-                    step("boost control") { boostControl() }
-                    step("boost control gains") { boostGains() }
+                    if (pair.platform != "Motronic") {
+                        step("boost control") { boostControl() }
+                        step("boost control gains") { boostGains() }
+                    }
                     step("volumetric efficiency") { veModel() }
                     step("boost duty from the logs") { boostDuty() }
                     val fitted = "KFLDRL" in proof.maps // MED9's logs hold too little boost data for LDRPID
@@ -341,7 +358,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
         /** Another injector and a few percent of fuel: bigger injectors open for less time, more fuel for more. */
         private fun SkikoComposeUiTest.injectors() {
             val slot = listOf(CalibrationMapSlot.KRKTE_PFI, CalibrationMapSlot.KRKTE).firstOrNull { projectFixture!!.findMap(it) != null } ?: return
-            tab("FUELING")
+            if (!tab("FUELING")) return
             if (pair.platform == "Motronic") return motronicInjector()
             if (med17) return med17Injectors()
             val table = table(slot)
@@ -444,7 +461,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
 
         /** MED17's port dead times: every voltage of the BIN's table is typed in longer or shorter by [share]. */
         private fun SkikoComposeUiTest.med17DeadTimes(share: Double) {
-            tab("FUELING")
+            if (!tab("FUELING")) return
             showInjectorsView("dead-time")
             val table = table(CalibrationMapSlot.TVUB_PFI)
             val before = bin()
@@ -490,7 +507,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
         /** KFMIOP / KFLMIOP for a higher or lower boost ceiling: its load axis must follow. KFMIRL / KFLMIRL goes into the file with it. */
         private fun SkikoComposeUiTest.boostTorque() {
             if (projectFixture!!.findMap(CalibrationMapSlot.KFMIOP) == null) return
-            tab("KFMIOP")
+            if (!tab("KFMIOP")) return
             val table = table(CalibrationMapSlot.KFMIOP)
             val before = bin()
             proof.assertShows("KFMIOP on opening", table.z, before, cells("kfmiop-output"))
@@ -520,10 +537,10 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             val shown = cells("kfmiop-output")
             val requests = projectFixture!!.findMap(CalibrationMapSlot.KFMIRL)?.let { table(CalibrationMapSlot.KFMIRL) }
             if (requests != null) {
-                tab("KFMIRL")
+                if (!tab("KFMIRL")) return
                 awaitApp(CalibrationMapSlot.KFMIRL)
                 requestsShown = cells("kfmirl-calculated")
-                tab("KFMIOP")
+                if (!tab("KFMIOP")) return
             }
             val listed = writeTorquePage()
             val after = bin()
@@ -573,9 +590,9 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             val shown = cells("kfmiop-output")
             val requests = projectFixture!!.findMap(CalibrationMapSlot.KFMIRL)?.let { table(CalibrationMapSlot.KFMIRL) }
             if (requests != null) {
-                tab("KFMIRL")
+                if (!tab("KFMIRL")) return
                 requestsShown = cells("kfmirl-calculated")
-                tab("KFMIOP")
+                if (!tab("KFMIOP")) return
             }
             writeTorquePage()
             val after = bin()
@@ -596,7 +613,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
         /** KFMIOP is on another torque scale now: ME7's monitor has its own copy, KFMI_UM, and the same write took it along. */
         private fun SkikoComposeUiTest.torqueMonitor() {
             if (pair.platform != "ME7" || projectFixture!!.findMap(CalibrationMapSlot.KFMIOP) == null) return
-            tab("KFMIOP")
+            if (!tab("KFMIOP")) return
             if (projectFixture!!.tables.none { it.first.tableName.trim() == "KFMI_UM" }) {
                 assertTrue(!exists("kfmiop-monitor-warning"), "$name: ${textUnder("kfmiop-monitor-warning-text")}")
                 return
@@ -629,14 +646,14 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
                 proof.wrote("Torque monitor", map, table, before, bin(), shown, direction = 0)
                 waitUntil("$name: the page has read the $map it wrote", timeoutMillis = WAIT_MS) { !offered() }
             }
-            tab("KFMIOP")
+            if (!tab("KFMIOP")) return
             assertTrue(!exists("kfmiop-monitor-warning"), "$name: ${textUnder("kfmiop-monitor-warning-text")}")
         }
 
         /** KFZWOP and KFZWOP2 have other values now: the monitor's own optimal timing, KFZW_UM, went with them. */
         private fun SkikoComposeUiTest.timingMonitor() {
             if (pair.platform != "ME7" || projectFixture!!.findMap(CalibrationMapSlot.KFZWOP) == null) return
-            tab("KFZWOP")
+            if (!tab("KFZWOP")) return
             assertTrue(!exists("kfzwop-monitor-warning"), "$name: ${textUnder("kfzwop-monitor-warning-text")}")
             val table = proof.xdf.tables.firstOrNull { it.name == "KFZW_UM" && it.x?.address != null && it.y?.address != null && proof.defines("KFZW_UM") } ?: return
             val optimal = listOfNotNull(table(CalibrationMapSlot.KFZWOP), secondOptimal())
@@ -681,7 +698,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             proof.inverse("Load request", table, table(CalibrationMapSlot.KFMIOP), after, before)
             awaitApp(CalibrationMapSlot.KFMIRL)
 
-            tab("KFMIRL")
+            if (!tab("KFMIRL")) return
             val offered = cells("kfmirl-calculated")
             val row = offered.size / 2; val column = offered[row].lastIndex
             val typed = "%.1f".format(Locale.ROOT, number(offered[row][column]) * (1 + tune.by(0.01)))
@@ -692,7 +709,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             for (r in offered.indices) for (c in offered[r].indices) {
                 if (r != row || c != column) assertEquals(offered[r][c], shown[r][c], "$name: other load requests stay unchanged")
             }
-            tab("KFMIOP")
+            if (!tab("KFMIOP")) return
             val iop = table(CalibrationMapSlot.KFMIOP)
             val shownTorque = cells("kfmiop-output")
             val listed = writeTorquePage()
@@ -725,7 +742,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             if (pair.platform != "ME7") return
             val table = limitTable(spec) ?: return
             val knock = if (spec == Me7MapSpec.LDRXN) limitTable(Me7MapSpec.LDRXNZK) else null
-            openStep(CalibrationStepId.BOOST_REQUEST)
+            if (!openStep(CalibrationStepId.BOOST_REQUEST)) return
             waitUntil("$name: $spec is on Boost Request", timeoutMillis = WAIT_MS) { exists("$prefix-cell-0-0") }
             // The curves sit in one sideways scroll of their own; the ceiling is a table by itself.
             onNodeWithTag(if (spec == Me7MapSpec.KFLDHBN) "$prefix-root" else "$prefix-scroll").performScrollTo()
@@ -801,7 +818,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
         /** Fueling -> Lambda Target: sets ME7 LAMFA full-load lambda target and writes it into the draft. */
         private fun SkikoComposeUiTest.lambdaTarget() {
             if (pair.platform != "ME7" || !proof.defines("LAMFA")) return
-            tab("LAMBDA_TARGET")
+            if (!tab("LAMBDA_TARGET")) return
             waitForTag("lambda-target-lamfa-cell-0-0")
             val before = bin()
             val opened = cells("lambda-target-lamfa")
@@ -821,7 +838,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
         /** Tools -> Limit Maps: the table behind [spec] is scaled by [factor], or typed in where it is one value. */
         private fun SkikoComposeUiTest.limit(spec: String, group: String, prefix: String, factor: Double, direction: Int) {
             if (pair.platform != "ME7") return
-            tab("LIMIT_MAPS")
+            openLimitMaps()
             click("me7-maps-tab-$group")
             click("me7-spec-${spec.lowercase()}")
             if ("(N/A)" in textUnder("me7-spec-${spec.lowercase()}")) return
@@ -853,7 +870,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
         private fun SkikoComposeUiTest.ignition(slot: CalibrationMapSlot) {
             if (projectFixture!!.findMap(slot) == null) return
             val map = slot.name; val prefix = map.lowercase()
-            tab(map)
+            if (!tab(map)) return
             // A definition with several ignition maps opens on the page that rescales them all.
             val refusal = if (map == "KFZW" && pair.platform == "ME7") ConfigurationW6.plan(pair).refusal else null
             if (refusal != null) { // the small KPs hold no KFMIOP, which this screen needs: it must say so and not write
@@ -904,7 +921,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             if (med17) return med17DeadTimes(0.10)
             // The screen finds TVUB by its name in the definition.
             val table = proof.xdf.tables.firstOrNull { it.name == "TVUB" && proof.defines("TVUB") } ?: return
-            tab("FUELING")
+            if (!tab("FUELING")) return
             click("fueling-tab-tvub")
             val before = bin()
             val volts = (listOfNotNull(table.x, table.y).firstOrNull { it.values(before).flatten().size > 1 }
@@ -926,7 +943,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
         /** TEMIN, the shortest time an injector opens: a bigger one at idle opens for less. TEMINVA goes with it. */
         private fun SkikoComposeUiTest.shortestInjection() {
             if (pair.platform != "ME7" || !proof.defines("TEMIN")) return
-            tab("FUELING")
+            if (!tab("FUELING")) return
             click("fueling-tab-temin")
             val names = listOf("TEMIN", "TEMINVA").filter { proof.defines(it) }
             val tables = names.map { n -> proof.xdf.tables.single { it.name == n } }
@@ -958,7 +975,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             for (port in listOf(true, false)) {
                 val slot = if (port) CalibrationMapSlot.KRKTE_PFI else CalibrationMapSlot.KRKTE_GDI
                 if (projectFixture!!.findMap(slot) == null) continue
-                tab("FUELING")
+                if (!tab("FUELING")) return
                 showInjectorsView(if (port) "port" else "direct")
                 val band = if (port) "med17-port-write-band" else "med17-direct-write-band"
                 val native = if (port) "KRKATEPFI" else "KRKATE"
@@ -991,7 +1008,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
         /** Fuel Trim on real logs: what the engine asks for is applied to every rk_w table at once. */
         private fun SkikoComposeUiTest.fuelTrims() {
             if (!med17 || projectFixture!!.findMap(CalibrationMapSlot.RKW) == null) return
-            tab("FUEL_TRIM")
+            if (!tab("FUEL_TRIM")) return
             useLogs()
             waitUntil("$name: Fuel Trim reads ${logs.size} logs", timeoutMillis = LOGS_MS) { "Loaded ${logs.size} file(s)" in textUnder("fuel-trim-status") && idle() }
             val before = bin()
@@ -1007,7 +1024,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
         /** WDKUGDN from the engine's filling maps. A definition that lists one twice, for two MAP sensors, makes the tuner choose. */
         private fun SkikoComposeUiTest.throttleAngle() {
             if (pair.platform != "ME7" || !proof.defines("WDKUGDN") || !proof.defines("KFURL")) return
-            tab("WDKUGDN")
+            if (!tab("WDKUGDN")) return
             val doubled = "5120" in pair.toString() // the BIN stores pressures for a sensor of twice the range
             // Where both views are listed, the one for the doubled sensor has KFURL's smaller scale and KFPRG's larger one.
             val chosen = listOf("KFURL" to !doubled, "KFPRG" to doubled).map { (map, larger) ->
@@ -1033,7 +1050,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
         /** KFVPDKSD from the pressure ratios the turbo reached in the logs; KFVPDKSE reads the same ratio axis and must follow. */
         private fun SkikoComposeUiTest.throttleRatio() {
             if (pair.platform != "ME7" || !proof.defines("KFVPDKSD")) return
-            tab("KFVPDKSD")
+            if (!tab("KFVPDKSD")) return
             click("kfvpdksd-pill-primary")
             useLogs()
             waitUntil("$name: a suggested KFVPDKSD", timeoutMillis = LOGS_MS) { exists("kfvpdksd-calculated-cell-11-11") && idle() }
@@ -1056,7 +1073,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
         private fun SkikoComposeUiTest.airMassMeter() {
             val slot = CalibrationMapSlot.MLHFM
             if (med17 || pair.platform == "MED9" || projectFixture!!.findMap(slot) == null) return
-            tab("CLOSED_LOOP")
+            if (!tab("CLOSED_LOOP")) return
             useLogs()
             with(RevisionLogsInteractions) { awaitSettledControl("cl-configure-filter", noProgress = true) } // the logs may still be arriving
             click("cl-configure-filter")
@@ -1082,7 +1099,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
         /** FKKVS, the fuel supply correction, from the same trims: an engine asking for more fuel gets longer injections where it was measured. */
         private fun SkikoComposeUiTest.fuelSupply() {
             if (pair.platform != "ME7" || !proof.defines("FKKVS")) return
-            tab("FUELING")
+            if (!tab("FUELING")) return
             click("fueling-tab-fkkvs")
             if (!imported) importOnTool(chooser, logs)
             imported = true
@@ -1108,7 +1125,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
          */
         private fun SkikoComposeUiTest.coldAir() {
             if (pair.platform != "ME7" || !proof.defines("KFTARX")) return
-            tab("INTAKE_TEMP")
+            if (!tab("INTAKE_TEMP")) return
             useLogs()
             waitUntil("$name: the load in cold air is worked out", timeoutMillis = LOGS_MS) {
                 exists("iat-KFTARX-cell-0-0") && !exists("iat-progress") && idle()
@@ -1162,7 +1179,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             val before = bin()
             val edits = sensorEdits(proof.xdf, before, analog)
             val words = edits.flatMap { it.words }
-            openStep(CalibrationStepId.PRESSURE_SENSORS)
+            if (!openStep(CalibrationStepId.PRESSURE_SENSORS)) return
             waitForTag("pressure-sensors-card-manifold")
             typeSensors(edits)
             writeBand("pressure-sensors-write-band", "pressure-sensors-write-band")
@@ -1188,7 +1205,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
         /** The boost sensor (DSLGRAD, DSLOFS): two points of the data sheet of one with 5 % more or less range. A 5120 BIN stores half. */
         private fun SkikoComposeUiTest.boostSensor() {
             val tables = sensorConstants() ?: return
-            tab("MAP_SENSOR")
+            if (!tab("MAP_SENSOR")) return
             val unit = if (halved) 0.5 else 1.0
             fun ecu(b: ByteArray) = tables.map { it.ecu(b) }
             val before = bin()
@@ -1222,7 +1239,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
         /** Every ignition map of the map switch at once, for a higher or lower load: each keeps its angles, on the new load axis. */
         private fun SkikoComposeUiTest.switchIgnition() {
             if (!med17 || projectFixture!!.findMap(CalibrationMapSlot.KFZW) == null) return
-            tab("KFZW")
+            if (!tab("KFZW")) return
             if (!exists("kfzw-switch-active-map")) { if (exists("kfzw-mode-multi-switch")) press("kfzw-mode-multi-switch") else return }
             if (exists("kfzw-switch-discover-all")) press("kfzw-switch-discover-all")
             val maps = number(textUnder("kfzw-switch-coverage-note")).toInt()
@@ -1244,7 +1261,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
         /** The boost controller's gains, from how the logged boost overshot or lagged. */
         private fun SkikoComposeUiTest.boostGains() {
             if (logs.isEmpty() || projectFixture!!.findMap(CalibrationMapSlot.KFLDRL) == null) return
-            openView("PID gains")
+            if (!openStep(CalibrationStepId.BOOST_CONTROL, "PID gains")) return
             val before = bin()
             // Every gain the definition has is on the page at once: the maps side by side, ME7's curves over engine speed above them.
             val gains = tagsOf(Regex("ldrpid-pid-([a-z0-9_]+)-calculated-cell-0-0")).map { symbol ->
@@ -1289,8 +1306,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
         private fun SkikoComposeUiTest.openLoop(): Boolean {
             val slot = CalibrationMapSlot.MLHFM
             if (pair.platform != "ME7" || projectFixture!!.findMap(slot) == null || pair.isKp) return false
-            openStep(CalibrationStepId.INJECTORS)
-            tab("OPEN_LOOP")
+            if (!tab("OPEN_LOOP")) return false
             val pull = ReplayFixtures.file("example/me7/logs/me7/log_typical_20181230_101420.csv") // recorded with zeitronix.csv
             val lambda = 1 + tune.by(0.10)
             val dir = java.nio.file.Files.createTempDirectory("mxt-tune-wideband").toFile().also { it.deleteOnExit() }
@@ -1324,8 +1340,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
         /** LDRPID on real logs: the boost table is the logs' mean, and the duty tables follow from it by Bosch's own procedure. */
         private fun SkikoComposeUiTest.boostControl() {
             if (logs.isEmpty()) return
-            openStep(CalibrationStepId.INJECTORS)
-            tab("LDRPID")
+            if (!tab("LDRPID")) return
             useLogs()
             openView("Measured")
             // The oracle means the logged rows, so the boost is read as recorded.
@@ -1392,7 +1407,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
         /** VE Model reads the same logs, and what its one write offers for the draft is written and checked in the file. */
         private fun SkikoComposeUiTest.veModel() {
             if (med17 || pair.platform == "Motronic" || logs.isEmpty()) return // neither family offers the page
-            openStep(CalibrationStepId.VE_MODEL)
+            if (!openStep(CalibrationStepId.VE_MODEL)) return
             useLogs()
             val write = bandWriteButton("vemodel-write-band") and isEnabled()
             waitUntil("$name: VE Model judges the logs", timeoutMillis = LOGS_MS) { idle() && exists("vemodel-write-band") }
@@ -1419,7 +1434,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
         private fun SkikoComposeUiTest.boostDuty() {
             if (pair.platform == "Motronic" || logs.isEmpty()) return
             if (projectFixture!!.findMap(CalibrationMapSlot.KFLDRL) == null || projectFixture!!.findMap(CalibrationMapSlot.KFLDIMX) == null) return
-            openStep(CalibrationStepId.BOOST_CONTROL)
+            if (!openStep(CalibrationStepId.BOOST_CONTROL)) return
             openView("KFLDIMX") // the gains, left open by an earlier step, have no such option
             useLogs()
             with(OptimizerW9Interactions) { steadyDutyOnBoostControl() }
@@ -1448,7 +1463,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
          */
         private fun SkikoComposeUiTest.feedForward() {
             if (pair.platform != "ME7" && !med17 || projectFixture!!.findMap(CalibrationMapSlot.KFLDRL) == null) return
-            openStep(CalibrationStepId.BOOST_CONTROL)
+            if (!openStep(CalibrationStepId.BOOST_CONTROL)) return
             openView("KFLDRL") // the gains, left open by an earlier step, have no strategy to choose
             useLogs()
             val before = bin()
@@ -1524,21 +1539,23 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             assertContentEquals(finished, store.revisionBin(carId, 1).readBytes(), "$name: R1 after a restart")
             app(FakeFileChooser(), window = WINDOW) {
                 waitUntil(timeoutMillis = WAIT_MS) { projectFixture!!.tables.isNotEmpty() }
-                openStep(CalibrationStepId.INJECTORS)
-                if (projectFixture!!.findMap(CalibrationMapSlot.KFZW) != null) {
-                    tab("KFZW")
-                    proof.assertShows("KFZW after a restart", table(CalibrationMapSlot.KFZW).z, finished, cells("kfzw-calculated"))
-                }
-                if (projectFixture!!.findMap(CalibrationMapSlot.KFMIOP) != null) {
-                    tab("KFMIOP")
-                    proof.assertShows("KFMIOP after a restart", table(CalibrationMapSlot.KFMIOP).z, finished, cells("kfmiop-output"))
-                }
-                if (projectFixture!!.findMap(CalibrationMapSlot.KFMIRL) != null && projectFixture!!.findMap(CalibrationMapSlot.KFMIOP) != null) {
-                    tab("KFMIRL")
-                    awaitApp(table(CalibrationMapSlot.KFMIRL), finished) { projectFixture!!.findMap(CalibrationMapSlot.KFMIRL)?.second }
+                openFueling()
+                if (pair.platform != "Motronic") {
+                    if (projectFixture!!.findMap(CalibrationMapSlot.KFZW) != null) {
+                        check(tab("KFZW"))
+                        proof.assertShows("KFZW after a restart", table(CalibrationMapSlot.KFZW).z, finished, cells("kfzw-calculated"))
+                    }
+                    if (projectFixture!!.findMap(CalibrationMapSlot.KFMIOP) != null) {
+                        check(tab("KFMIOP"))
+                        proof.assertShows("KFMIOP after a restart", table(CalibrationMapSlot.KFMIOP).z, finished, cells("kfmiop-output"))
+                    }
+                    if (projectFixture!!.findMap(CalibrationMapSlot.KFMIRL) != null && projectFixture!!.findMap(CalibrationMapSlot.KFMIOP) != null) {
+                        check(tab("KFMIRL"))
+                        awaitApp(table(CalibrationMapSlot.KFMIRL), finished) { projectFixture!!.findMap(CalibrationMapSlot.KFMIRL)?.second }
+                    }
                 }
                 listOf(CalibrationMapSlot.KRKTE_PFI, CalibrationMapSlot.KRKTE).firstOrNull { projectFixture!!.findMap(it) != null }?.let { slot ->
-                    tab("FUELING")
+                    check(tab("FUELING"))
                     if (med17) {
                         showInjectorsView("port")
                         assertBandBefore("med17-port-write-band", proof.slots("KRKATEPFI", "Gasoline").firstOrNull() ?: table(slot), finished)
@@ -1588,11 +1605,52 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             return (listed.firstOrNull { it.z.equation == def.zAxis.equation } ?: proof.table(def.tableName, def.zAxis.address)).also { proof.assertIs(slot.name, it) }
         }
 
-        private fun SkikoComposeUiTest.tab(id: String) {
+        /**
+         * A sparse raw definition can remove a step. Prove that state on the real rail and Setup
+         * before skipping the page. Any step backed by a raw map must open normally.
+         */
+        private fun SkikoComposeUiTest.openStep(step: CalibrationStepId, view: String? = null): Boolean {
+            val workflow = ecu.registry.EcuModules.forPlatform(projectFixture!!.openCar!!.family).workflow
+            val group = groupOfStep(step)
+            val rail = "rail-sub-${group.label}"
+            val offeredByFamily = workflow.calibrationGroups.any { step in it.steps }
+            if (offeredByFamily && TuningStepMaps.hasMap(step, workflow.platform, proof)) {
+                assertTrue(exists(rail), "$name: the rail omitted ${step.label} with a map in the raw definition")
+                pressCalibrationStep(step, view)
+                return true
+            }
+            if (exists(rail)) {
+                onNodeWithTag(rail).performClick()
+                waitForIdle()
+                onNodeWithTag("step-${step.name}").assertDoesNotExist()
+            } else {
+                onNodeWithTag(rail).assertDoesNotExist()
+            }
+            if (offeredByFamily) {
+                openSection("Setup")
+                for (row in TuningStepMaps.setupRows(step, workflow.platform)) {
+                    val rowTag = "config-map-row-name-$row"
+                    if (exists(rowTag)) {
+                        assertEquals("Not found", textUnder(rowTag), "$name: Setup missing map $row")
+                    } else {
+                        onNode(hasTestTag("config-not-found-row-$row") and
+                            hasAnyAncestor(hasTestTag("config-settings-not-found"))).assertExists()
+                    }
+                }
+            }
+            return false
+        }
+
+        private fun SkikoComposeUiTest.openFueling() {
+            val step = if (pair.platform == "Motronic" && !pair.isKp) CalibrationStepId.MAF else CalibrationStepId.INJECTORS
+            openStep(step)
+        }
+
+        private fun SkikoComposeUiTest.tab(id: String): Boolean {
             val family = projectFixture!!.openCar!!.family
             val workflow = ecu.registry.EcuModules.forPlatform(family).workflow
             val names = workflow.nomenclature
-            when (id) {
+            return when (id) {
                 "FUELING" -> openStep(CalibrationStepId.INJECTORS)
                 "FUEL_TRIM" -> openStep(CalibrationStepId.FUEL_TRIM)
                 "CLOSED_LOOP" -> openStep(CalibrationStepId.MAF)
@@ -1608,7 +1666,6 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
                 "LDRPID" -> openStep(CalibrationStepId.BOOST_CONTROL)
                 "INTAKE_TEMP" -> openStep(CalibrationStepId.INTAKE_TEMP)
                 "MAP_SENSOR" -> openStep(CalibrationStepId.MAP_SENSOR)
-                "LIMIT_MAPS" -> openLimitMaps()
                 else -> fail("Unknown tab id: $id")
             }
         }

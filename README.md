@@ -126,7 +126,7 @@ On **Revisions**, click the log count in the Rev. 0 row, then **Import logs into
 
 Open a calibration group (**Fueling**, **Air Model**, **Torque & Timing** or **Boost**). Your first write creates the next draft from the revision you have open. The bar shows **Rev. 1 DRAFT from Rev. 0** for the first write from stock. Open **1 change** or **n changes** to see the changed maps or discard the draft.
 
-Each group holds the steps for this car's ECU, in the order to work through them. *Calibrate primary fueling first.* Everything downstream depends on it. Each step is explained in the guide for your ECU: [ME7](documentation/me7-calibration-guide.md), [MED17](documentation/med17-calibration-guide.md), [MED9](technical/med9/med9-tuning-workflow.md) or [Motronic](technical/motronic/motronic-tuning-workflow.md).
+Each group holds the steps for this car's ECU, in the order to work through them. A step with no usable definition map is left out. Setup shows how many maps MxT could read and write back unchanged in a temporary copy, and names any write refusals. *Calibrate primary fueling first.* Everything downstream depends on it. Each step is explained in the guide for your ECU: [ME7](documentation/me7-calibration-guide.md), [MED17](documentation/med17-calibration-guide.md), [MED9](technical/med9/med9-tuning-workflow.md) or [Motronic](technical/motronic/motronic-tuning-workflow.md).
 
 <img src="/documentation/images/workflow/me7-calibration.png" alt="Torque and Timing on a draft, with the proposed KFMIOP and one write band">
 
@@ -208,10 +208,10 @@ Each ECU family has its own Calibration and Tools tabs. The table lists supporte
 
 | | ME7 | MED17 | MED9 | Motronic 3.8x–5.9x |
 |---|---|---|---|---|
-| **Fueling** | Injectors · MAF | Injectors · PFI Share · Fuel Trim | Injectors | Injectors · MAF |
-| **Air Model** | MAP Sensor · VE Model · Alpha-N | — | VE Model · Alpha-N | Alpha-N |
-| **Torque & Timing** | Torque & Timing (`KFMIOP`, `KFMIRL`, `KFZWOP`, `KFZW`) | Torque & Timing (`KFMIOP`, `KFMIRL`, `KFZW`, `Knock`) | Torque & Timing (`KFMIOP`, `KFMIRL`, `KFZWOP`, `KFZW`) | Torque & Timing (`KFMDOPT`, `KFZWOPT`, `KFZW`) |
-| **Boost** | Boost Request · Throttle Handoff · Boost Control · Intake Temp | Boost Request · Boost Control | Boost Request · Throttle Handoff · Boost Control | Boost Control |
+| **Fueling** | Injectors · MAF · Lambda Target | Injectors · PFI Share · Fuel Trim · Lambda Target | Injectors | Injectors · MAF |
+| **Air Model** | MAP Sensor · VE Model · Alpha-N · Displacement | Pressure Sensors | VE Model · Alpha-N | Alpha-N |
+| **Torque & Timing** | Torque & Timing (`KFMIOP`, `KFMIRL`, `KFZWOP`, `KFZW`) | Torque & Timing (`KFMIOP`, `KFMIRL`, `KFZW`, `Knock`) | Torque & Timing (`KFMIOP`, `KFMIRL`, `KFZWOP`, `KFZW`) | — |
+| **Boost** | Boost Request · Throttle Handoff · Boost Control · Intake Temp | Boost Request · Boost Control · Intake Temp | Boost Request · Throttle Handoff · Boost Control | — |
 | **Engine Speed** | Rev Limit (with launch control) · Idle | — | — | — |
 | **Drivetrain** | Speed Limit · Wheels & Gears · Traction | — | — | — |
 | **Simulate** | Yes | Yes | Yes | Not yet |
@@ -225,7 +225,7 @@ Variant coverage depends on the available definitions. On MED17, the detected BI
 
 Bundled profiles are included for the Audi B5 S4/RS4 2.7T, B5/B6 A4 1.8T, Audi TT 1.8T, VW Golf/Jetta 1.8T (ME7), Audi RS3/TTRS 2.5T TFSI (MED17), VW/Audi 1.8T AGU (Motronic), and VW Golf GTI 2.0 TFSI (MED9).
 
-MED9 has no **MAF** step: it corrects a voltage-based MLHFM, and the MED9 MAF is period-based.
+Setup lists **MAF** under **Not on MED9 yet**. MxT corrects voltage-based MLHFM curves and MED9 uses a period-based MAF.
 
 [Platform Differences](#platform-differences) compares the four ECU families map by map, and the [tool catalog](#tool-catalog) describes each tab.
 
@@ -344,6 +344,8 @@ Boost control uses load-based maps (KFLDP/KFLDS/KFLDTV in ms/rev) instead of pre
 
 Motronic runs on a C166 16-bit processor and logs via K-line serial using ME7Logger `.ecu` files. The RAM Sniffer and the Logger support Motronic binaries natively.
 
+Motronic's calibration rail offers Fueling and Air Model. Setup lists Torque & Timing and Boost Control under **Not on Motronic yet**. The agent can still write individual KFZWOPT and KFZW cells.
+
 </details>
 
 ### How MED9 Works (Direct Injection ME7)
@@ -429,10 +431,10 @@ For step-by-step instructions, screenshots, and algorithm descriptions, see the 
 
 | Tab | ECU families | Description |
 |------|:--------:|-------------|
-| **[KFMIOP / KFLMIOP](documentation/me7-calibration-guide.md#kfmiop-loadfill-to-torque)** | All | Rescale the optimum torque table for a new MAP sensor limit. On MED17 with DS1, auto-detects scalar mode and switches to single-value rescaling. Named KFMDOPT on Motronic. |
+| **[KFMIOP / KFLMIOP](documentation/me7-calibration-guide.md#kfmiop-loadfill-to-torque)** | ME7, MED17, MED9 | Rescale the optimum torque table for a new MAP sensor limit. On MED17 with DS1, auto-detects scalar mode and switches to single-value rescaling. |
 | **[KFMIRL / KFLMIRL](documentation/me7-calibration-guide.md#kfmirl-torque-request-to-loadfill-request)** | ME7, MED17, MED9 | Invert KFMIOP to produce the torque-to-load lookup table. DS1 scalar mode rescales KFMIRL along its own load axis to the target max load. Motronic has no inverse map. |
-| **[KFZWOP](documentation/me7-calibration-guide.md#kfzwop-optimal-ignition-timing)** | All | Extrapolate optimal ignition timing to the new load range. Check the output: extrapolation doesn't know about detonation. You do. Named KFZWOPT on Motronic. |
-| **[KFZW/2](documentation/me7-calibration-guide.md#kfzw2-ignition-timing)** | All | Extrapolate ignition timing to the new load range. On MED17 with DS1, supports multi-switch mode across all 20 fuel-blend slots (`Gasoline 0..9`, `Ethanol 0..9`) and rescales them simultaneously. |
+| **[KFZWOP](documentation/me7-calibration-guide.md#kfzwop-optimal-ignition-timing)** | ME7, MED17, MED9 | Extrapolate optimal ignition timing to the new load range. Check the output: extrapolation doesn't know about detonation. You do. |
+| **[KFZW/2](documentation/me7-calibration-guide.md#kfzw2-ignition-timing)** | ME7, MED17, MED9 | Extrapolate ignition timing to the new load range. On MED17 with DS1, supports multi-switch mode across all 20 fuel-blend slots (`Gasoline 0..9`, `Ethanol 0..9`) and rescales them simultaneously. |
 
 #### Boost
 
@@ -440,7 +442,7 @@ For step-by-step instructions, screenshots, and algorithm descriptions, see the 
 |------|:--------:|-------------|
 | **[PLSOL](documentation/me7-calibration-guide.md#plsol---pressure-to-load-conversion)** | ME7, MED17, MED9 | Ask for boost or load and write it: LDRXN, LDRXNZK and KFLDHBN (ME7, MED9), or the boost and load limits of each DS1 map switch (MED17). Pressure ↔ load ↔ airflow ↔ horsepower charts with a WOT log overlay, and automatic KFURL auto-fill (ME7) or `fupsrls_w` extraction (MED17). |
 | **[KFVPDKSD](documentation/me7-calibration-guide.md#kfvpdksd-throttle-transition)** | ME7, MED9 | Calculate throttle-to-boost handoff pressure ratios from logged data. Named KFVPDKLD on MED9. |
-| **[LDRPID](documentation/me7-calibration-guide.md#ldrpid-feed-forward-pid)** | All | Generate feed-forward PID linearization (KFLDRL/KFLDIMX) from WOT logs. One of the highest-value calibrations you can do, stock or modified. |
+| **[LDRPID](documentation/me7-calibration-guide.md#ldrpid-feed-forward-pid)** | ME7, MED17, MED9 | Generate feed-forward PID linearization (KFLDRL/KFLDIMX) from WOT logs. One of the highest-value calibrations you can do, stock or modified. |
 | **[Intake Temp](documentation/me7-calibration-guide.md#intake-temp)** | ME7 | Load and boost by intake air temperature (KFTARX, LDIATA, KFLDRL, FWFTBRTA) from the ECU's own model and full-pedal logs. Cold air adds the load that the same boost fills, up to the peak load, knock, injector and compressor limits. |
 
 </details>
@@ -515,7 +517,7 @@ MED17 cars typically use Dyno Spectrum (DS1) for logging. The signal names diffe
 
 MxT detects DS1 logs and matches these names from the CSV headers by itself. No log header setup is needed for them.
 
-<img src="/documentation/images/med17/configuration_med17.png" alt="Setup on a MED17 car" width="800">
+<img src="/documentation/images/med17/configuration_med17.png" alt="Setup on the synthetic MED17 example with two maps read and written back" width="800">
 
 </details>
 

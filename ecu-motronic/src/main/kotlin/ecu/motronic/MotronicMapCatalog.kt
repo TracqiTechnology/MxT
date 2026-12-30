@@ -13,16 +13,6 @@ object MotronicMapCatalog : EcuMapCatalog {
 
     override val setupSlots: List<MapSlot> = listOf(
         MapSlot("MLHFM", CalibrationMapSlot.MLHFM),
-        MapSlot("KFMIOP", CalibrationMapSlot.KFMIOP),
-        MapSlot("KFMIRL", CalibrationMapSlot.KFMIRL),
-        MapSlot("KFZWOP", CalibrationMapSlot.KFZWOP),
-        MapSlot("KFZW", CalibrationMapSlot.KFZW),
-        MapSlot("KFLDRL", CalibrationMapSlot.KFLDRL),
-        MapSlot("KFLDIMX", CalibrationMapSlot.KFLDIMX),
-        MapSlot("KFLDIOPU", CalibrationMapSlot.KFLDIOPU),
-        MapSlot("KFLDRQ0", CalibrationMapSlot.KFLDRQ0),
-        MapSlot("KFLDRQ1", CalibrationMapSlot.KFLDRQ1),
-        MapSlot("KFLDRQ2", CalibrationMapSlot.KFLDRQ2)
     )
 
     override val agentKeyMapNames: List<String> = listOf(

@@ -12,6 +12,7 @@ import kotlinx.coroutines.withContext
 
 internal fun fuelTrimProbe() = StepProbe(
     stop = FlowStop(FUEL_TRIM),
+    missingMapNames = listOf(StepMapName("rk_w", RKW)),
     maps = { inputs ->
         val families = inputs.calibration.axisFamilies
         val trimTablesAndFollowers = FuelTrimBulkApply.enumerateRkwTables(inputs.tables).flatMap { table ->
@@ -27,7 +28,7 @@ internal fun fuelTrimProbe() = StepProbe(
                 .takeIf { factors.activeFactor(bank, inputs.tables) != 1.0 }.orEmpty()
         }.toSet()
         val adjustedConstants = inputs.tables.map { it.first }.filter { it.zAxis.address in activeSlots }
-        (trimTablesAndFollowers + adjustedConstants).distinct()
+        (trimTablesAndFollowers + adjustedConstants + listOfNotNull(inputs.map(RKW)?.first)).distinct()
     },
     prepare = ::prepareFuelTrimProbe,
 )

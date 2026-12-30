@@ -201,12 +201,36 @@ class NavigationState(
      * The active step for [group] filtered to what the open file offers; a remembered step no longer
      * offered for this file (e.g., PFI Share without port injection) falls back to the first offered step.
      */
-    fun stepOf(group: CalibrationGroupId, tables: List<Pair<TableDefinition, Map3d>>): CalibrationStepId {
-        val offered = currentWorkflow().offeredSteps(group, tables)
+    fun stepOf(group: CalibrationGroupId, tables: List<Pair<TableDefinition, Map3d>>): CalibrationStepId =
+        stepOfOffered(group, currentWorkflow().offeredSteps(group, tables))
+
+    internal fun stepOfOffered(group: CalibrationGroupId, offered: List<CalibrationStepId>): CalibrationStepId {
         val remembered = rememberedSteps[openCarId to group]
         return if (remembered != null && remembered in offered) remembered
         else offered.firstOrNull() ?: stepOf(group)
     }
+
+    private var displayedStep by mutableStateOf<Pair<CalibrationGroupId, CalibrationStepId>?>(null)
+    private var stepAvailability by mutableStateOf<Pair<String, Set<CalibrationStepId>>?>(null)
+
+    internal fun syncStepAvailability(carId: String?, offered: Set<CalibrationStepId>) {
+        stepAvailability = carId?.let { it to offered }
+    }
+
+    fun isStepOffered(step: CalibrationStepId): Boolean =
+        currentWorkflow().groupOf(step) != null &&
+            stepAvailability?.takeIf { it.first == openCarId }?.let { step in it.second } != false
+
+    internal fun recordDisplayedStep(group: CalibrationGroupId, step: CalibrationStepId) {
+        displayedStep = group to step
+    }
+
+    internal fun clearDisplayedStep(group: CalibrationGroupId) {
+        if (displayedStep?.first == group) displayedStep = null
+    }
+
+    internal fun displayedStepOf(group: CalibrationGroupId, offered: List<CalibrationStepId>): CalibrationStepId =
+        displayedStep?.takeIf { it.first == group }?.second ?: stepOfOffered(group, offered)
 
     /** The remembered view (pill) for [step] on the open car, or null when the default applies. */
     fun viewOf(step: CalibrationStepId): String? = rememberedViews[openCarId to step]
@@ -245,10 +269,10 @@ class NavigationState(
 
     /**
      * Opens [step]'s calibration group on [step], remembering it for the open car, and optionally
-     * selecting [view] inside the step. Returns false and changes nothing when the open family does
-     * not list [step].
+     * selecting [view] inside the step. Returns false when the open car cannot offer [step].
      */
     fun openStep(step: CalibrationStepId, view: String? = null): Boolean {
+        if (!isStepOffered(step)) return false
         val workflow = currentWorkflow()
         val group = workflow.groupOf(step) ?: return false
         rememberedSteps[openCarId to group] = step

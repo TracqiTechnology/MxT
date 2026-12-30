@@ -1,7 +1,9 @@
 package ui.navigation
 
+import androidx.compose.runtime.compositionLocalOf
 import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
+import domain.session.CarCheckState
 import ecu.api.EcuWorkflowDescriptor
 import ecu.api.EcuWorkflowDescriptor.CalibrationGroupId
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
@@ -35,8 +37,6 @@ val CalibrationStepId.label: String
         CalibrationStepId.PFI_SHARE -> "PFI Share"
         CalibrationStepId.FUEL_TRIM -> "Fuel Trim"
         CalibrationStepId.MAF -> "MAF"
-        CalibrationStepId.CLOSED_LOOP -> "Closed Loop"
-        CalibrationStepId.OPEN_LOOP -> "Open Loop"
         CalibrationStepId.LAMBDA_TARGET -> "Lambda Target"
         CalibrationStepId.MAP_SENSOR -> "MAP Sensor"
         CalibrationStepId.PRESSURE_SENSORS -> "Pressure Sensors"
@@ -63,10 +63,11 @@ fun EcuWorkflowDescriptor.groupOf(step: CalibrationStepId): CalibrationGroupId? 
 fun EcuWorkflowDescriptor.offeredSteps(
     group: CalibrationGroupId,
     tables: List<Pair<TableDefinition, Map3d>>,
+    hidden: Set<CalibrationStepId> = emptySet(),
 ): List<CalibrationStepId> =
     calibrationGroups.firstOrNull { it.id == group }
         ?.steps
-        ?.filter { offersStep(it, tables) }
+        ?.filter { it !in hidden && offersStep(it, tables) }
         .orEmpty()
 
 /** True when this workflow lists [group] with at least one step offered for [tables]. */
@@ -74,6 +75,8 @@ fun EcuWorkflowDescriptor.offersGroup(
     group: CalibrationGroupId,
     tables: List<Pair<TableDefinition, Map3d>>,
 ): Boolean = offeredSteps(group, tables).isNotEmpty()
+
+internal val LocalCarCheck = compositionLocalOf { CarCheckState() }
 
 /** The two interim pills on [CalibrationStepId.INJECTORS] where the family has dual injection. */
 internal const val FUELING_VIEW = "Fueling"

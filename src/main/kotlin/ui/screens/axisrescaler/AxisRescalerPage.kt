@@ -17,6 +17,7 @@ fun AxisRescalerPage(navState: NavigationState) {
     AutoApplyProfile(navState = navState, onlyWhenRecorded = true)
     val viewModel = rememberAxisRescalerViewModel()
     val state by viewModel.uiState.collectAsState()
+    val timingOffered = navState.isStepOffered(CalibrationStepId.TORQUE_TIMING)
     val loadAxis = if (state.hasTorqueTiming) {
         val torque by rememberTorqueTimingViewModel().uiState.collectAsState()
         torqueLoadAxis(torque)
@@ -26,7 +27,7 @@ fun AxisRescalerPage(navState: NavigationState) {
     AxisRescalerScreen(
         viewModel = viewModel,
         loadAxis = loadAxis,
-        onOpenTorqueTiming = { navState.openStep(CalibrationStepId.TORQUE_TIMING) },
+        onOpenTorqueTiming = if (timingOffered) ({ navState.openStep(CalibrationStepId.TORQUE_TIMING) }) else null,
     )
 }
 

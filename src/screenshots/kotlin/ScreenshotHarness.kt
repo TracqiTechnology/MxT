@@ -41,6 +41,7 @@ import data.project.Car
 import data.project.CarDefinitions
 import data.project.CarHardware
 import data.project.CarSetup
+import data.project.MapAssignment
 import data.project.ProjectMigration
 import data.project.ProjectStore
 import data.project.draft.DraftCar
@@ -213,6 +214,10 @@ fun main() {
     Locale.setDefault(Locale.ENGLISH)
     outputRoot.mkdirs()
     startHangWatch()
+    if (System.getenv("MXT_SETUP_CHECK_DOCS_ONLY") == "1") {
+        captureSetupCheckDocumentation()
+        return
+    }
     if (System.getenv("MXT_PLATFORM_DOCS_ONLY") == "1") {
         capturePlatformDocumentation()
         return
@@ -428,9 +433,7 @@ fun main() {
         calibrationSteps = listOf(
             Triple("fueling", CalibrationStepId.INJECTORS, null),
             Triple("maf", CalibrationStepId.MAF, null),
-            Triple("kfmiop", CalibrationStepId.TORQUE_TIMING, "KFMDOPT"),
             Triple("wdkugdn", CalibrationStepId.ALPHA_N, null),
-            Triple("ldrpid", CalibrationStepId.BOOST_CONTROL, null),
         ),
         toolsTabs = emptyList(),
     )
@@ -544,6 +547,90 @@ private fun captureQuickCar() {
     writeImage("workflow/quick-car.png", data.bytes)
     scene.close()
     println(" done")
+}
+
+private fun captureSetupCheckDocumentation() {
+    data class SetupCar(val family: EcuPlatform, val bin: File, val xdf: File, val image: String)
+
+    // Keep private MED17 definition metadata out of the public guide image.
+    val exampleDirectory = File(ProjectStore.appDataDir(), "docs-setup-med17-fixture").also { it.mkdirs() }
+    val med17Bin = File(exampleDirectory, "med17-example.bin").apply { writeBytes(ByteArray(4096)) }
+    val med17Xdf = File(exampleDirectory, "med17-example.xdf").apply {
+        val maps = listOf("KRKATEPFI", "KRKATE").mapIndexed { index, name ->
+            """
+            <XDFTABLE>
+                <title>$name</title>
+                <XDFAXIS id="z">
+                    <EMBEDDEDDATA mmedaddress="0x10${index * 2}" mmedelementsizebits="16" mmedrowcount="1" mmedcolcount="1"/>
+                    <MATH equation="X"><VAR id="X"/></MATH>
+                </XDFAXIS>
+            </XDFTABLE>
+            """.trimIndent()
+        }
+        writeText("<XDFFORMAT version=\"1.60\">\n${maps.joinToString("\n")}\n</XDFFORMAT>")
+    }
+    val cars = listOf(
+        SetupCar(EcuPlatform.ME7, File("binaries/me7/8D0907551M-0002.bin"), File("binaries/me7/8D0907551M-0002.xdf"), "configuration.png"),
+        SetupCar(EcuPlatform.MED17, med17Bin, med17Xdf, "med17/configuration_med17.png"),
+        SetupCar(EcuPlatform.MED9, File("example/med9/MED9_STOCK.bin"), File("example/med9/1K090711S.xdf"), "med9/configuration_med9.png"),
+        SetupCar(EcuPlatform.MOTRONIC, File("example/motronic/06A906018CG.bin"), File("example/motronic/06A906018CG.xdf"), "motronic/configuration_motronic.png"),
+    )
+    for ((family, bin, xdf, image) in cars) {
+        initProjectStore(File(ProjectStore.appDataDir(), "docs-setup-check-${family.name.lowercase()}"))
+        try {
+            val syntheticMed17 = family == EcuPlatform.MED17
+            val setup = if (syntheticMed17) {
+                CarSetup(maps = mapOf(
+                    CalibrationMapSlot.KRKTE_PFI.storageKey to MapAssignment("KRKATEPFI", null, "-"),
+                    CalibrationMapSlot.KRKTE_GDI.storageKey to MapAssignment("KRKATE", null, "-"),
+                ))
+            } else CarSetup()
+            openCarWithFiles(
+                ProjectMigration.CUSTOMER_NAME, "${family.displayName.substringBefore(' ')} example", family,
+                bin, xdf,
+                setup = setup,
+                profileName = Car.NO_PROFILE.takeIf { syntheticMed17 },
+            )
+            awaitParsed()
+            fun capture(name: String, width: Int, height: Int, focused: Boolean, scrollToMaps: Boolean = false) {
+                captureInteractive(
+                    filename = name,
+                    width = width,
+                    height = height,
+                    readyTags = setOf("setup-car-name", "config-map-count"),
+                    interact = { scene, frame ->
+                        check(waitFor(timeoutMs = 30_000) {
+                            scene.render((frame[0]++) * 16_000_000L)
+                            val nodes = scene.taggedNodes()
+                            val count = nodes["config-map-count"]?.nodeTexts().orEmpty()
+                            if (syntheticMed17) {
+                                count.any { it.startsWith("2 of ") && it.endsWith("read and written back") } &&
+                                    "KRKATEPFI" in nodes["config-map-row-name-KRKATE (Port)"]?.nodeTexts().orEmpty() &&
+                                    "KRKATE" in nodes["config-map-row-name-KRKATE (Direct)"]?.nodeTexts().orEmpty()
+                            } else {
+                                count.any { it.endsWith("read and written back") } || "config-map-check-unavailable" in nodes
+                            }
+                        }) { "Setup did not show the BIN check result for $family" }
+                        if (focused) scene.requestFocus("setup-car-name", frame)
+                        if (scrollToMaps) {
+                            val plate = scene.taggedNodes().getValue("config-maps-in-definition")
+                            val scroll = generateSequence(plate.parent) { it.parent }
+                                .firstNotNullOf { it.config.getOrNull(SemanticsActions.ScrollBy)?.action }
+                            check(scroll(0f, (plate.positionInRoot.y - 48f).coerceAtLeast(0f)))
+                            renderFor(scene, 600) { frame[0]++ }
+                        }
+                    },
+                ) { MxTApp(NavigationState().also { it.navigateToCar(CarSection.Setup) }) }
+            }
+            capture(image, width = 1440, height = 1100, focused = false, scrollToMaps = family == EcuPlatform.MED9)
+            for ((width, height) in listOf(1100 to 800, 1440 to 960, 2000 to 1100)) {
+                capture("setup-layout/${family.name.lowercase()}-${width}x${height}-focus.png", width, height, focused = true)
+            }
+        } finally {
+            harnessController.closeCar()
+            harnessKoinApp.close()
+        }
+    }
 }
 
 /** Regenerate the guide images affected by file-driven platform selection. */
@@ -1991,22 +2078,7 @@ private fun captureBoostControlOnly() {
             harnessController.closeCar()
             harnessKoinApp.close()
         }
-        initProjectStore(File(ProjectStore.appDataDir(), "boost-motronic"))
-        try {
-            captureOtherPlatform(
-                platform = EcuPlatform.MOTRONIC,
-                dir = "motronic",
-                carName = "1.8T AGU",
-                xdf = File("example/motronic/06A906018CG.xdf"),
-                bin = File("example/motronic/06A906018CG.bin"),
-                profileName = "VW/Audi 1.8T AGU — Motronic 3.8.3",
-                calibrationSteps = listOf(Triple("ldrpid", CalibrationStepId.BOOST_CONTROL, null)),
-                toolsTabs = emptyList(),
-            )
-        } finally {
-            harnessController.closeCar()
-            harnessKoinApp.close()
-        }
+
     }
     val med17Xdf = File("example/med17/404E/404E_normal.xdf")
     val med17Bin = File("example/med17/404E/MED17_1_62_STOCK.bin")
@@ -2304,6 +2376,7 @@ private fun openCarWithFiles(
     importTune: Boolean = false,
     partNumber: String? = null,
     setup: CarSetup = CarSetup(),
+    profileName: String? = null,
 ) {
     val customer = projectStore.customers.value.first { it.name == customerName }
     val defs = CarDefinitions(xdf = xdf?.absolutePath)
@@ -2314,7 +2387,7 @@ private fun openCarWithFiles(
             family = family,
             stockBin = bin,
             definitions = defs,
-            profileName = null,
+            profileName = profileName,
             partNumber = partNumber,
             workingBin = bin,
             setup = setup,
@@ -2326,7 +2399,7 @@ private fun openCarWithFiles(
             family = family,
             workingBin = null,
             definitions = defs,
-            profileName = null,
+            profileName = profileName,
             partNumber = null,
             setup = setup,
         )

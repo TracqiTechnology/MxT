@@ -61,7 +61,7 @@ class HowToUseTest {
                 }
             }
         }
-        assertEquals(38, listedSteps, "17 steps on ME7, 9 on MED17, 7 on MED9 and 5 on Motronic")
+        assertEquals(36, listedSteps, "17 steps on ME7, 9 on MED17, 7 on MED9 and 3 on Motronic")
 
         val expectedAnchors = setOf(
             // ME7 (11 baseline tab anchors + VE Model + Displacement)
@@ -103,13 +103,10 @@ class HowToUseTest {
             "technical/med9/med9-tuning-workflow.md#wdkugdn-throttle-angle-without-restriction",
             "technical/med9/med9-tuning-workflow.md#ldrpid-boost-control-linearization",
             "technical/med9/med9-tuning-workflow.md#ve-model",
-            // Motronic (6 unique baseline tab anchors covering 7 tabs)
+            // Motronic Fueling and Air Model
             "technical/motronic/motronic-tuning-workflow.md#fueling",
             "technical/motronic/motronic-tuning-workflow.md#maf-mlhfm-correction",
-            "technical/motronic/motronic-tuning-workflow.md#kfmdopt-kfmiop",
-            "technical/motronic/motronic-tuning-workflow.md#kfzwopt-and-kfzw-ignition",
             "technical/motronic/motronic-tuning-workflow.md#kftlws-wdkugdn",
-            "technical/motronic/motronic-tuning-workflow.md#ldrpid",
         )
         assertEquals(expectedAnchors, resolvedAnchors)
     }
@@ -214,10 +211,13 @@ class HowToUseTest {
                 "documentation/med17-calibration-guide.md#torque--timing"),
             EcuPlatform.MED9 to ("technical/med9/med9-tuning-workflow.md#kfzwop-and-kfzw-ignition" to
                 "technical/med9/med9-tuning-workflow.md#kfmiop-optimal-torque"),
-            EcuPlatform.MOTRONIC to ("technical/motronic/motronic-tuning-workflow.md#kfzwopt-and-kfzw-ignition" to
-                "technical/motronic/motronic-tuning-workflow.md#kfmdopt-kfmiop"),
         )
-        assertEquals(EcuModules.all.map { it.platform }.toSet(), timingAndTorque.keys)
+        assertEquals(
+            EcuModules.all.filter { it.workflow.calibrationGroups.any { group ->
+                CalibrationStepId.TORQUE_TIMING in group.steps
+            } }.map { it.platform }.toSet(),
+            timingAndTorque.keys,
+        )
         for ((family, guides) in timingAndTorque) {
             val fixture = TestCarFixture(File(dir, family.name).apply { mkdirs() })
             try {

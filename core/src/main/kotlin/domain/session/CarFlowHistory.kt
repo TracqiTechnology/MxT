@@ -11,6 +11,18 @@ class CarFlowHistory {
     private val _scans = MutableStateFlow<Map<String, CarFlow>>(emptyMap())
     val scans = _scans.asStateFlow()
 
+    // The shell sits outside the car scope. Retain only the active service, which owns its result.
+    private val _activeCheck = MutableStateFlow<CarCheckService?>(null)
+    val activeCheck = _activeCheck.asStateFlow()
+
+    internal fun attachCheck(service: CarCheckService) {
+        _activeCheck.value = service
+    }
+
+    internal fun detachCheck(service: CarCheckService) {
+        _activeCheck.compareAndSet(service, null)
+    }
+
     fun record(carId: String, flow: CarFlow) {
         _scans.update { current ->
             if (flow.settled) current + (carId to flow) else current - carId

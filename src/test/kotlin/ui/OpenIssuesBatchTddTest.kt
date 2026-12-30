@@ -228,22 +228,20 @@ class OpenIssuesBatchTddTest {
 
             // Motronic: calibration groups are enabled, Simulate and retired Calibration/Optimizer items are absent.
             onNodeWithTag("rail-sub-Fueling").assertExists().assertIsEnabled()
-            onNodeWithTag("rail-sub-Boost").assertExists().assertIsEnabled()
+            onNodeWithTag("rail-sub-Boost").assertDoesNotExist()
+            onNodeWithTag("rail-sub-Torque & Timing").assertDoesNotExist()
             onNodeWithTag("rail-sub-Calibration").assertDoesNotExist()
             onNodeWithTag("rail-sub-Optimizer").assertDoesNotExist()
             onNodeWithTag("rail-sub-Simulate").assertDoesNotExist()
-
-            // Motronic Boost group shows Boost Control without Boost Request.
-            onNodeWithTag("rail-sub-Boost").performClick()
-            waitForIdle()
-            onNodeWithTag("step-BOOST_CONTROL").assertExists()
-            onNodeWithTag("step-BOOST_REQUEST").assertDoesNotExist()
 
             // Setup screen on Motronic must not offer "Start Optimizing".
             onNodeWithTag("rail-sub-Setup").performClick()
             waitForIdle()
             onNodeWithText("Maps in the definition").assertExists()
             onNodeWithText("Start Optimizing").assertDoesNotExist()
+            onNodeWithText("Not on Motronic yet").assertExists()
+            onNodeWithText("Torque & Timing").assertExists()
+            onNodeWithText("Boost Control").assertExists()
 
             // Switch to ME7: Boost Request and Simulate appear and are enabled.
             fixture.controller.openCar(me7Car.id)

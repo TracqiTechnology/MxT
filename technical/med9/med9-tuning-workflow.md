@@ -31,7 +31,7 @@ The labels on MED9: the KFVPDKSD tab reads **KFVPDKLD**, KFMIOP and KFMIRL keep 
 
 ## Setting up a MED9 car
 
-<img src="/documentation/images/med9/configuration_med9.png" alt="Setup on a MED9 car with the Golf V GTI profile applied" width="800">
+<img src="/documentation/images/med9/configuration_med9.png" alt="MED9 Setup shows 11 of 20 maps read and written back, with the three VE maps marked Not found" width="800">
 
 MxT works per car. You start a car from its **stock BIN**; MxT keeps that file untouched, and every write goes to the car's draft revision (the write buttons read *Write … to R<n>*).
 
@@ -46,6 +46,8 @@ MxT works per car. You start a car from its **stock BIN**; MxT keeps that file u
 4. **Setup.** MED9 offers 15 map slots: KRKTE (the profile key is `KRKATE`), KFMIOP, KFMIRL, KFZWOP, KFZW, KFVPDKSD, WDKUGDN, KFWDKMSN, KFLDRL, KFLDIMX, KFLDIOPU, KFWTBR and KFLDRQ0 to KFLDRQ2. There is no MLHFM, KFPBRK, KFPRG or KFFWTBR slot, because MED9.1 does not use those maps. With the example XDF, KFWDKMSN, KFLDIOPU, KFWTBR and KFLDRQ0 to KFLDRQ2 have no table to select.
 
    The profile also carries a `KFLDHBN` entry. MxT has no slot for it and ignores it.
+
+**Maps in the definition** counts missing maps and writer refusals in the total. Missing maps from a hidden step appear by name. When every checked map fails, Setup shows the refusals and the rail keeps the steps available.
 
 Pick the definition for **every** slot yourself when the XDF holds several tables with different units for one map. Setup is also where the log column names are edited (see [Logs](#logs)).
 
@@ -102,7 +104,7 @@ The HPFP is the limit for power on larger-turbo builds, because direct-injector 
 
 ## MAF correction (not available)
 
-MED9 has no **MAF** step. The ECU linearises its air mass meter with `MSHFMTPH`, a mass flow curve over the sensor's signal period, not an `MLHFM` curve over voltage, so MxT cannot calculate or write a correction. A profile that points the MLHFM slot at `MSHFMTPH` does not change this.
+Setup lists **MAF** under **Not on MED9 yet**. The ECU linearises its air mass meter with `MSHFMTPH`, a mass flow curve over the sensor's signal period, not an `MLHFM` curve over voltage, so MxT cannot calculate or write a correction. A profile that points the MLHFM slot at `MSHFMTPH` does not change this.
 
 To correct `MSHFMTPH` (*MAF Mass Flow vs Period*, 256 points in the example XDF) use another tool. Log fuel trims and wideband AFR with the Data Logger and review them yourself.
 

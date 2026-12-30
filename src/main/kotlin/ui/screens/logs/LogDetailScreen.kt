@@ -62,6 +62,9 @@ import domain.model.ldrpid.LdrpidCalculator
 import domain.port.CarLogLibraryRepository
 import domain.port.DispatcherProvider
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
+import ui.navigation.LocalCarCheck
+import ui.navigation.groupOf
+import ui.navigation.offeredSteps
 import ecu.registry.EcuModules
 import kotlinx.coroutines.withContext
 import ui.components.LocalFileChooser
@@ -287,9 +290,16 @@ internal fun usedByEntries(
     logLibrary: CarLogLibraryRepository,
     tables: List<Pair<TableDefinition, Map3d>>,
     wotRows: Map<LogTool, Int> = emptyMap(),
+    hiddenSteps: Set<CalibrationStepId> = emptySet(),
     /** Each tool's page has its own answer on which draft leaves its automatic logs out. */
     draftFuelDiffers: (LogTool) -> Boolean = { false },
 ): List<UsedByEntry> = LogTool.entries.filter { it.appliesTo(car.family) }.mapNotNull { tool ->
+    val workflow = EcuModules.forPlatform(car.family).workflow
+    val step = tool.destinationStep(car.family, tables)
+    if (step != null) {
+        val group = workflow.groupOf(step) ?: return@mapNotNull null
+        if (step !in workflow.offeredSteps(group, tables, hiddenSteps)) return@mapNotNull null
+    }
     val resolved = resolveToolLogs(car, tool, logLibrary, draftFuelDiffers = draftFuelDiffers(tool))
     if (resolved.logs.none { it.id == log.id }) return@mapNotNull null
     val missing = resolved.missingChannelsByLogId[log.id].orEmpty()
@@ -310,6 +320,8 @@ fun LogDetailScreen(car: Car, logId: String, nav: NavigationState) {
     val logLibrary = rememberCarLogLibrary()
     val chooser = LocalFileChooser.current
     val calibration by rememberCalibrationRepository().state.collectAsState()
+    val check = LocalCarCheck.current
+    val hiddenSteps = check.missingSteps + check.failedSteps
     val customer by projectRepo.openCustomer.collectAsState()
     val changes by logLibrary.changes.collectAsState()
     val listing = remember(car, logId, changes) { logLibrary.listCarCached(car) }
@@ -497,8 +509,8 @@ fun LogDetailScreen(car: Car, logId: String, nav: NavigationState) {
             }
             val mafDraftDiffers = rememberMafDraftFuelDiffers(car.id)
             val fkkvsDraftDiffers = rememberFkkvsDraftFuelDiffers()
-            val used = remember(car, log, changes, counts, calibration.tables, mafDraftDiffers, fkkvsDraftDiffers) {
-                usedByEntries(car, log, logLibrary, calibration.tables, counts) {
+            val used = remember(car, log, changes, counts, calibration.tables, mafDraftDiffers, fkkvsDraftDiffers, hiddenSteps) {
+                usedByEntries(car, log, logLibrary, calibration.tables, counts, hiddenSteps) {
                     when (it) {
                         LogTool.MAF -> mafDraftDiffers
                         LogTool.FKKVS -> fkkvsDraftDiffers
