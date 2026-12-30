@@ -5,6 +5,7 @@ import data.parser.xdf.AxisDefinition
 import data.parser.xdf.TableDefinition
 import domain.math.RescaleAxis
 import domain.math.map.Map3d
+import domain.model.med17.torque.Med17TorqueMaps
 import domain.model.plsol.Plsol
 import kotlin.math.ceil
 
@@ -99,36 +100,13 @@ data class Kfmiop(
         fun loadToPressure(load: Double): Double =
             Plsol.plsol(AMBIENT_PRESSURE_MBAR, AMBIENT_PRESSURE_MBAR, TANS, TMOT, KFURL, load)
 
-        /**
-         * Locate all synchronized 1×1 torque-normalization scalars (`MDNORM`, Level-2 `MoF_trqNorm_C`,
-         * and cross-monitoring `MoX_trqNorm_C` — all titled `"Max indexed eng tq for tq normalization"` in
-         * MED17 XDFs), ordered with authoritative `MDNORM` first and deduplicated by binary address.
-         *
-         * Updating all three together keeps Level-1 and Level-2 Bosch torque monitoring consistent (matching
-         * real DS1 OTS calibrations) and prevents EPC torque-monitoring faults.
-         */
+        /** The normalization scalar and the monitor copies the definition holds, primary first. */
         fun findAllMdnormMaps(mapList: List<Pair<TableDefinition, Map3d>>): List<Pair<TableDefinition, Map3d>> =
-            mapList.filter { (def, map) ->
-                val isScalar = def.zAxis.rowCount <= 1 && def.zAxis.columnCount <= 1 &&
-                    map.zAxis.firstOrNull()?.firstOrNull()?.let { it.isFinite() && it > 0.0 } == true
-                isScalar && (
-                    def.tableDescription.contains("MDNORM", ignoreCase = true) ||
-                        def.tableName.equals("MDNORM", ignoreCase = true) ||
-                        def.tableName.contains("Max indexed eng tq for tq normalization", ignoreCase = true)
-                    )
-            }
-                .distinctBy { it.first.zAxis.address }
-                .sortedBy { (def, _) ->
-                    when {
-                        def.tableName.equals("MDNORM", ignoreCase = true) -> 0
-                        def.tableDescription.contains("MDNORM", ignoreCase = true) -> 1
-                        else -> 2
-                    }
-                }
+            Med17TorqueMaps.normalization(mapList)
 
         /** Locate the primary 1×1 `MDNORM` torque normalization scalar in a parsed MED17 map list. */
         fun findMdnormMap(mapList: List<Pair<TableDefinition, Map3d>>): Pair<TableDefinition, Map3d>? =
-            findAllMdnormMaps(mapList).firstOrNull()
+            Med17TorqueMaps.primaryNormalization(findAllMdnormMaps(mapList))
 
         /**
          * Extract WOT peak load, peak boost (mbar abs), peak RPM, and mean `fupsrls_w` / `pbrints_w`

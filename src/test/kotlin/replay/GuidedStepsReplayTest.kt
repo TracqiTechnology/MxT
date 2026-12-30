@@ -42,7 +42,6 @@ import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.FUEL_TRIM
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.INJECTORS
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.MAP_SENSOR
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.PFI_SHARE
-import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.RANGE
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.TORQUE_TIMING
 import ecu.registry.EcuModules
 import org.junit.jupiter.api.Nested
@@ -261,10 +260,9 @@ class GuidedStepsReplayTest {
             val second = PrivateTestData.file(FuelTrimW3.REGRESSION_LOG)
             val finalLog = PrivateTestData.file(FuelTrimW3.COLD_LOG)
             val firstId = addLog(first)
-            selectTools(mapOf(LogTool.FUEL_TRIM to setOf(firstId), LogTool.RANGE to setOf(firstId)))
+            selectTools(mapOf(LogTool.FUEL_TRIM to setOf(firstId)))
             guided(dark = false, logToImport = finalLog) {
                 val band = "fuel-trim-write-band"
-                val firstRange = writeRangeIfReady()
                 follow(FUEL_TRIM)
                 capture("med17-ready-light")
                 val firstBin = write(band) { assertFuelTrimBytesChanged(it) }
@@ -273,29 +271,18 @@ class GuidedStepsReplayTest {
                 assertContentEquals(firstBin, tempBinFile.readBytes())
 
                 val latestId = addLog(second)
-                selectTools(mapOf(LogTool.FUEL_TRIM to setOf(latestId), LogTool.RANGE to setOf(firstId, latestId)))
-                val secondRange = writeRangeIfReady()
+                selectTools(mapOf(LogTool.FUEL_TRIM to setOf(latestId)))
                 follow(FUEL_TRIM)
                 val secondBin = write(band) { assertFuelTrimBytesChanged(it) }
                 assertTrue(!firstBin.contentEquals(secondBin))
                 dot("step-FUEL_TRIM", written)
-                val completed = completeReadyStops()
-                assertTrue(firstRange || secondRange || RANGE in completed, "The drive must lead to a Range write")
+                completeReadyStops()
+                assertTrue(awaitScan().stops.keys.none { it.step.name == "RANGE" })
                 onNodeWithTag("rail-sub-Fueling").performClick()
                 onNodeWithTag("step-FUEL_TRIM").performClick()
                 finishAndImport(band, "Guided Fuel Trim", finalLog)
                 capture("med17-card-light")
             }
-        }
-
-        private fun SkikoComposeUiTest.writeRangeIfReady(): Boolean {
-            if (awaitScan().status(RANGE) != StepStatus.READY) return false
-            follow(RANGE)
-            write("range-write-band", hasTestTag("write-confirm-yes")) {
-                assertContentEquals(stockBinCopy.readBytes(), fixture.store.revisionBin(carId, 0).readBytes())
-            }
-            dot("step-RANGE", written)
-            return true
         }
 
         private fun assertFuelTrimBytesChanged(bytes: ByteArray) {
@@ -316,14 +303,12 @@ class GuidedStepsReplayTest {
                 FlowStop(INJECTORS, "Dead Time") to "med17-tvub-write-band",
                 FlowStop(PFI_SHARE) to "med17-pfi-share-write-band",
                 FlowStop(FUEL_TRIM) to "fuel-trim-write-band",
-                FlowStop(RANGE) to "range-write-band",
             )
             repeat(8) {
                 val stop = awaitScan().stops.entries.firstOrNull { it.value == StepStatus.READY }?.key ?: return completed
                 follow(stop.step, stop.view)
                 val band = checkNotNull(bands[stop]) { "No write interaction for $stop" }
-                val confirm = hasTestTag("write-confirm-yes").takeIf { stop.step == RANGE }
-                write(band, confirm) { bytes ->
+                write(band) { bytes ->
                     if (stop.step == FUEL_TRIM) assertFuelTrimBytesChanged(bytes)
                     assertContentEquals(stockBinCopy.readBytes(), fixture.store.revisionBin(carId, 0).readBytes())
                 }

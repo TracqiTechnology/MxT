@@ -6,30 +6,23 @@ import data.project.CarDefinitions
 import data.project.CarSetup
 import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
-import domain.model.kfmiop.Kfmiop
 import ecu.api.CalibrationStrategy
 import domain.model.range.RangeAxes
-import domain.model.range.RangeWritePlanner
+import domain.model.range.planSharedAxisRows
 import domain.model.sharedaxis.AxisFamilies
 import domain.model.sharedaxis.AxisFamily
 import domain.model.sharedaxis.AxisMapSource
-import domain.port.BinWriteGateway
 import domain.port.BinWriteOutcome
-import domain.session.CarFlowService
-import domain.session.CarSession
+import domain.port.CalibrationMapSlot
 import domain.session.FlowLog
-import domain.session.FlowLogSelection
-import domain.session.FlowLogs
-import domain.session.StepStatus
-import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.RANGE
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import org.koin.core.parameter.parametersOf
 import support.TestCarFixture
 import java.io.File
-import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -39,10 +32,9 @@ import kotlin.test.assertTrue
 import domain.model.axisrescaler.RescalerAxis
 import domain.model.axisrescaler.RescalerWrite
 import domain.port.CalibrationState
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
 import ui.screens.axisrescaler.AxisRescalerViewModel
+import ui.screens.torquetiming.TorqueTimingPill
+import ui.screens.torquetiming.TorqueTimingViewModel
 
 /**
  * The families of a MED17 car on the app's own wiring: the stock definition in use, a DS1 definition in the library.
@@ -120,15 +112,16 @@ class AxisFamilyWiringTest {
     )
 
     /** A BIN whose DS1 tables tell its platform, on a car whose stored setting is the other one. */
-    private fun stretch(ds1: Boolean): Written = stretch(
+    private fun stretch(ds1: Boolean, write: (TestCarFixture, CalibrationState) -> Unit = ::writeSharedLoadAxis): Written = stretch(
         bin(copies = true, switchTables.size, ds1), ds1Definition(switchTables.size),
         CarSetup(calibrationStrategy = if (ds1) CalibrationStrategy.OEM else CalibrationStrategy.DS1), maps = 14,
+        write = write,
     )
 
     /** Stretches the load axis of an ignition row and writes it to the draft, once [maps] of its family are known. */
     private fun stretch(
         bytes: ByteArray, ds1: File, setup: CarSetup, maps: Int, first: File? = null, ds1InUse: Boolean = false,
-        write: (TestCarFixture, CalibrationState) -> Unit = ::rangeWrite,
+        write: (TestCarFixture, CalibrationState) -> Unit = ::writeSharedLoadAxis,
     ): Written {
         val bin = File(tmp, "stock.bin").apply { writeBytes(bytes) }
         val stock = xdf("stock.xdf", table(stockName, 0x200))
@@ -152,19 +145,19 @@ class AxisFamilyWiringTest {
         }
     }
 
-    private fun rangeWrite(fixture: TestCarFixture, state: CalibrationState) {
+    private fun writeSharedLoadAxis(fixture: TestCarFixture, state: CalibrationState) {
         val car = requireNotNull(fixture.openCar)
         val spec = requireNotNull(CarContext.forCar(car).module.workflow.range)
         val axis = RangeAxes.find(spec, state.tableDefinitions, state.tables, state.axisFamilies)
             .single { it.id == "ignition-load" }
-        val plan = RangeWritePlanner.plan(
+        val plan = planSharedAxisRows(
             listOf(axis),
             mapOf(axis.id to mapOf(axis.storages.single().key to stretched.map { it.toDouble() })),
             state,
             fixture.binWriter,
         )
-        assertNull(plan.refusal)
-        assertIs<BinWriteOutcome.Success>(fixture.binWriter.writeBatchToDraft(plan.batch))
+        fixture.binWriter.checkBatch(requireNotNull(state.binFile), plan.buildBatch())
+        assertIs<BinWriteOutcome.Success>(fixture.binWriter.writeBatchToDraft(plan.buildBatch()))
     }
 
     /** The same load axis put on KFZW by the Axis Rescaler and written from there; [notes] takes what its band says. */
@@ -220,7 +213,7 @@ class AxisFamilyWiringTest {
     }
 
     @Test
-    fun `Range flow revisits an axis family change and proposes the ignition floor for its other definition`() {
+    fun `a new axis family takes the library ignition map and preserves its floor`() {
         val familyAddress = switchTables.first()
         val stock = File(tmp, "range-stock.bin").apply {
             writeBytes(bin(copies = false).apply {
@@ -241,67 +234,60 @@ class AxisFamilyWiringTest {
                 family = EcuPlatform.MED17, bin = stock, xdf = native, openDraft = true,
                 setup = CarSetup(calibrationStrategy = CalibrationStrategy.OEM),
             )
+            val draftBin = requireNotNull(opened.draft).binFile
+            val before = draftBin.readBytes()
+            val active = fixture.awaitCalibrationState { it.tables.any { (def, _) -> def.tableName == stockName } }
+            val spec = requireNotNull(CarContext.forCar(requireNotNull(fixture.openCar)).module.workflow.range)
+            fun plan(state: CalibrationState) = run {
+                val axis = RangeAxes.find(spec, state.definitionsInBin, state.tables, state.axisFamilies)
+                    .single { it.id == "ignition-load" }
+                val storage = axis.storages.single()
+                val values = listOf(10.0, 20.0, 30.0, 40.0, 50.0, 60.0, 80.0, 100.0)
+                planSharedAxisRows(listOf(axis), mapOf(axis.id to mapOf(storage.key to values)), state, fixture.binWriter)
+            }
+            assertTrue(plan(active).buildBatch().none { it.first.zAxis.address == familyAddress })
+
             fixture.controller.addDefinition(opened.car.id, CarDefinitions(xdf = library.absolutePath))
             val snapshot = fixture.awaitCalibrationState { state ->
                 state.tables.firstOrNull { it.first.tableName == stockName }?.first?.xAxis?.let { axis ->
                     state.axisFamilies.on(axis).maps.any { it.definition.zAxis.address == familyAddress }
                 } == true
             }
-            val calibration = FakeCalibrationRepository(snapshot.copy(axisFamilies = AxisFamilies.NONE))
-            val car = requireNotNull(fixture.openCar)
-            val (scope, live) = MxTKoin.openCarScope(fixture.koin, CarContext.forCar(car))
-            try {
-                val draftBin = requireNotNull(opened.draft).binFile
-                val before = draftBin.readBytes()
-                val prepared = AtomicReference<Map3d?>()
-                val writer = object : BinWriteGateway by live.binWriter {
-                    override fun checkBatch(file: File, writes: List<Pair<TableDefinition, Map3d>>) {
-                        live.binWriter.checkBatch(file, writes)
-                        writes.firstOrNull { it.first.zAxis.address == familyAddress }?.second?.let(prepared::set)
-                    }
-                }
-                val logs = FakeLogSessionRepository().apply {
-                    nextKfmiopEnvelope = Kfmiop.LoggedEnvelopeSummary(
-                        1, 100.0, 100.0, 2000.0, 0.0, null, null, null, null, false, false,
-                    )
-                }
-                CarSession(
-                    live.context, calibration, writer, live.settings, logs, live.sharedAxes, live.workspace,
-                    live.simulator, live.plotter, live.loggerGateway, live.exporter, live.dispatchers,
-                ).use { session ->
-                    val service = CarFlowService(
-                        session, fixture.controller, fixture.drafts, fixture.logLibrary,
-                        FlowLogSelection { _, tool ->
-                            FlowLogs(listOf(FlowLog("range-drive", 0, stock)).filter { tool == "range" })
-                        }, logs,
-                    )
-                    runBlocking {
-                        withTimeout(30_000) {
-                            service.start()
-                            val original = service.state.first { it.settled }
-                            val reads = logs.envelopeCalls
-                            calibration.updateState { it.copy(axisFamilies = snapshot.axisFamilies) }
-                            val rescanned = service.state.first { it.settled && it !== original }
-                            assertEquals(StepStatus.READY, rescanned.status(RANGE))
-                            assertTrue(logs.envelopeCalls > reads, "The family change must recompute the cached Range result")
-                        }
-                    }
-                    val proposed = assertNotNull(prepared.get(), "The batch must include the map in the library definition")
-                    assertEquals(100.0, proposed.xAxis.last())
-                    // Continuing -10° at 70% and -12° at 80% would give -16° at 100%; ignition stops at -13.5°.
-                    assertEquals(-13.5, proposed.zAxis.first().last())
-                    assertContentEquals(before, draftBin.readBytes())
-                }
-            } finally {
-                scope.close()
-            }
+            val batch = plan(snapshot).buildBatch()
+            fixture.binWriter.checkBatch(draftBin, batch)
+            val proposed = assertNotNull(batch.firstOrNull { it.first.zAxis.address == familyAddress }?.second)
+            assertEquals(100.0, proposed.xAxis.last())
+            // Continuing -10° at 70% and -12° at 80% gives -16° at 100%; ignition stops at -13.5°.
+            assertEquals(-13.5, proposed.zAxis.first().last())
+            assertContentEquals(before, draftBin.readBytes())
         }
     }
 
     /** The DS1 tables come from the car's DS1 definition, whether the pages show them or not, and count once. */
     @Test
     fun `a DS1 BIN with the stock definition in use moves the DS1 tables, each once`() {
-        val written = stretch(ds1 = true)
+        val written = stretch(ds1 = true) { fixture, state ->
+            assertEquals("stock.xdf", state.xdfSource?.name)
+            assertTrue(state.xdfDefinitions.none { it.zAxis.address in switchTables }, "the active XDF omits the DS1 tables")
+            val anchor = state.tables.single { it.first.tableName == stockName }.first
+            fixture.calibration.selectMap(CalibrationMapSlot.KFZW, anchor)
+            val context = CarContext.forCar(requireNotNull(fixture.openCar))
+            val (scope, _) = MxTKoin.openCarScope(fixture.koin, context, keyPrefix = "test-torque-page")
+            try {
+                val page = scope.get<TorqueTimingViewModel> { parametersOf(context) }
+                page.selectPill(TorqueTimingPill.KFZW)
+                page.updateActiveLoadAxis(arrayOf(stretched.map(Int::toDouble).toTypedArray()))
+                assertEquals(true, page.uiState.value.med17?.ignition)
+                assertEquals(14, page.uiState.value.med17?.axes?.rows?.ignitionCount)
+                page.requestWrite()
+                val batch = assertNotNull(page.uiState.value.pendingWrite).plan.buildBatch()
+                assertEquals(14, batch.size)
+                assertEquals(14, batch.map { it.first.zAxis.address }.distinct().size)
+                assertEquals(BinWriteOutcome.Success, page.confirmWrite())
+            } finally {
+                scope.close()
+            }
+        }
 
         assertEquals((listOf(0x200, 0x220, 0x240, 0x700) + switchTables).sorted(), written.addresses())
         assertEquals(14, written.family.mapCount)
@@ -543,14 +529,14 @@ class AxisFamilyWiringTest {
             val spec = requireNotNull(CarContext.forCar(car).module.workflow.range)
             val axis = RangeAxes.find(spec, switched.tableDefinitions, switched.tables, switched.axisFamilies)
                 .single { it.id == "ignition-load" }
-            val plan = RangeWritePlanner.plan(
+            val plan = planSharedAxisRows(
                 listOf(axis),
                 mapOf(axis.id to mapOf(axis.storages.single().key to stretched.map { it.toDouble() })),
                 switched,
                 fixture.binWriter,
             )
-            assertNull(plan.refusal)
-            assertIs<BinWriteOutcome.Success>(fixture.binWriter.writeBatchToDraft(plan.batch))
+            fixture.binWriter.checkBatch(requireNotNull(switched.binFile), plan.buildBatch())
+            assertIs<BinWriteOutcome.Success>(fixture.binWriter.writeBatchToDraft(plan.buildBatch()))
             val after = requireNotNull(opened.draft).binFile.readBytes()
             assertEquals(ignitionAfter + ignitionAfter, after.values(0x200, 16))
             assertEquals(betweenAfter + betweenAfter, after.values(0x220, 16))

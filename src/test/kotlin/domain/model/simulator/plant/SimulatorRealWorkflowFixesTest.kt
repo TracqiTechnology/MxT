@@ -1120,12 +1120,12 @@ class SimulatorRealWorkflowFixesTest {
         val mdnormCmp = ClosedLoopEngineSimulator.compareBins(plant, base, mdnormOnly)
         assertTrue(
             mdnormCmp.highlights.any { it.contains("MDNORM", ignoreCase = true) && it.contains("mismatch", ignoreCase = true) },
-            "Uncoordinated MDNORM +40% edit must warn about MDNORM/KFLMIOP mismatch, got: ${mdnormCmp.highlights}"
+            "Uncoordinated MDNORM +40% edit must warn about MDNORM/KFMIOP mismatch, got: ${mdnormCmp.highlights}"
         )
         val mdnormNegCmp = ClosedLoopEngineSimulator.compareBins(plant, base, base.copy(label = "MDNORM-29%", mdnorm = 500.0))
         assertTrue(
             mdnormNegCmp.highlights.any { it.contains("MDNORM", ignoreCase = true) && it.contains("mismatch", ignoreCase = true) },
-            "Uncoordinated negative MDNORM -29% edit must also warn about MDNORM/KFLMIOP mismatch, got: ${mdnormNegCmp.highlights}"
+            "Uncoordinated negative MDNORM -29% edit must also warn about MDNORM/KFMIOP mismatch, got: ${mdnormNegCmp.highlights}"
         )
         val mdnormSmallCmp = ClosedLoopEngineSimulator.compareBins(plant, base, base.copy(label = "MDNORM+8%", mdnorm = 756.0))
         assertTrue(
@@ -1140,20 +1140,20 @@ class SimulatorRealWorkflowFixesTest {
         val coordCmp = ClosedLoopEngineSimulator.compareBins(plant, base, coordinated)
         assertTrue(
             coordCmp.highlights.none { it.contains("MDNORM", ignoreCase = true) && it.contains("mismatch", ignoreCase = true) },
-            "Coordinated MDNORM + KFLMIOP + KFLMIRL rescale must not emit mismatch warning, got: ${coordCmp.highlights}"
+            "Coordinated MDNORM + KFMIOP + KFMIRL rescale must not emit mismatch warning, got: ${coordCmp.highlights}"
         )
 
         // 3) Rescaling KFMIOP down for MDNORM=980 WITHOUT updating KFMIRL must cap rlsol via KFMIOP <-> KFMIRL round-trip
-        //    and format the torque-cap highlight with MED17 map names (KLMDMXNMOT/KFLMIOP/KFLMIRL)
+        //    and format the torque-cap highlight with MED17 map names (KLMDMXNMOT/KFMIOP/KFMIRL)
         val uncoordIop = base.copy(label = "Uncoord-IOP", mdnorm = 980.0, kfmiop = coordIop)
         val uncoordCmp = ClosedLoopEngineSimulator.compareBins(plant, base, uncoordIop)
         assertTrue(
             uncoordCmp.candidateResult.metrics.torqueCappedSteps > 10,
-            "Uncoordinated KFLMIOP rescale without KFLMIRL update must cap requested load, got cappedSteps=${uncoordCmp.candidateResult.metrics.torqueCappedSteps}"
+            "Uncoordinated KFMIOP rescale without KFMIRL update must cap requested load, got cappedSteps=${uncoordCmp.candidateResult.metrics.torqueCappedSteps}"
         )
         assertTrue(
             uncoordCmp.candidateResult.metrics.peakLoadPct < uncoordCmp.baseResult.metrics.peakLoadPct - 15.0,
-            "Uncoordinated KFLMIOP cap must reduce peak load: base=${uncoordCmp.baseResult.metrics.peakLoadPct}, cand=${uncoordCmp.candidateResult.metrics.peakLoadPct}"
+            "Uncoordinated KFMIOP cap must reduce peak load: base=${uncoordCmp.baseResult.metrics.peakLoadPct}, cand=${uncoordCmp.candidateResult.metrics.peakLoadPct}"
         )
         assertTrue(
             uncoordCmp.candidateResult.steps.any { it.targetLoadUncappedPct > it.rlsolPct + 10.0 },
@@ -1161,18 +1161,18 @@ class SimulatorRealWorkflowFixesTest {
         )
         assertTrue(
             uncoordCmp.candidateResult.steps.filter { it.rpm < 3200.0 }.all { abs(it.targetLoadUncappedPct - it.rlsolPct) < 1e-3 },
-            "Low-RPM (<3200 RPM) steps must remain exempt from KFLMIOP round-trip cap"
+            "Low-RPM (<3200 RPM) steps must remain exempt from KFMIOP round-trip cap"
         )
         val overrideCond = ClosedLoopEngineSimulator.defaultConditionsFor(plant).copy(targetLoadOverridePct = 240.0)
         val overrideRes = ClosedLoopEngineSimulator.simulatePull(plant, uncoordIop, overrideCond)
-        assertEquals(0, overrideRes.metrics.torqueCappedSteps, "Explicit targetLoadOverridePct must bypass KFLMIOP cap")
+        assertEquals(0, overrideRes.metrics.torqueCappedSteps, "Explicit targetLoadOverridePct must bypass KFMIOP cap")
         assertTrue(
             uncoordCmp.highlights.any {
                 it.contains("KLMDMXNMOT", ignoreCase = true) &&
-                    it.contains("KFLMIOP", ignoreCase = true) &&
-                    it.contains("KFLMIRL", ignoreCase = true)
+                    it.contains("KFMIOP", ignoreCase = true) &&
+                    it.contains("KFMIRL", ignoreCase = true)
             },
-            "MED17 torque-cap highlight must name KLMDMXNMOT/KFLMIOP/KFLMIRL, got: ${uncoordCmp.highlights}"
+            "MED17 torque-cap highlight must name KLMDMXNMOT/KFMIOP/KFMIRL, got: ${uncoordCmp.highlights}"
         )
         val me7TorqueHighlight = EcuModules.forPlatform(EcuPlatform.ME7).simulator.formatTorqueCapHighlight(12)
         assertTrue(

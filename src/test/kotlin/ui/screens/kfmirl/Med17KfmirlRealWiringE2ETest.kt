@@ -50,7 +50,7 @@ class Med17KfmirlRealWiringE2ETest : KfmirlRealWiringTestBase(
 
     @Test
     fun `calculated table shows stock past-top values and a load request typed on it is written`() = runSkikoComposeUiTest(size = Size(1800f, 1400f)) {
-        openKfmirl("KFLMIRL")
+        openKfmirl("KFMIRL")
 
         // The calculated inverse must preserve the stock past-top cells, not clamp them to KFMIOP's 259.99 load top.
         onNodeWithTag("kfmirl-calculated-cell-0-13").assertTextEquals("409.41") // raw 17468 * 0.0234375; old code: 259.99
@@ -77,12 +77,12 @@ class Med17KfmirlRealWiringE2ETest : KfmirlRealWiringTestBase(
 
     @Test
     fun `write persists the ECU-style inverse to disk and the re-parse shows it`() = runSkikoComposeUiTest(size = Size(1800f, 1400f)) {
-        openKfmirl("KFLMIRL")
+        openKfmirl("KFMIRL")
         moveARequestRpmBreakpoint()
 
         // The RPM edit makes the inverse ready to write.
-        onNodeWithText("Write KFLMIRL to Rev. 1").performClick()
-        onNodeWithText("Are you sure you want to write KFLMIRL to the binary?").assertExists()
+        onNodeWithText("Write KFMIRL to Rev. 1").performClick()
+        onNodeWithText("Are you sure you want to write KFMIRL to the binary?").assertExists()
         onNodeWithText("Yes").performClick()
         waitForIdle()
 

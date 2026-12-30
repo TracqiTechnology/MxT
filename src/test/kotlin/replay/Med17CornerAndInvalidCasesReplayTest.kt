@@ -333,24 +333,14 @@ class Med17CornerAndInvalidCasesReplayTest : ProjectReplayTest() {
             typeInjectorField("med17-displacement", "0")
             onNode(krkWriteBtn).assertIsNotEnabled()
 
-            // Bug 4 on MED17: KFLMIOP invalid / sub-pirg target pressures (0, -100, 50 mbar) must disable Write!
-            openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIOP")
-            waitForTag("kfmiop-output-y_cell_0_15")
-            val iopWriteBtn = pageWriteMatcher
-
-            for ((mapP, boostP) in listOf("0" to "5200", "-100" to "5200", "50" to "5200", "5200" to "0", "5200" to "-50", "5200" to "50")) {
-                onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement(mapP)
-                onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement(boostP)
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
+            waitForTag("med17-max-load")
+            for (invalid in listOf("", "0", "-100", "1000000")) {
+                onNodeWithTag("med17-max-load").performTextReplacement(invalid)
                 waitForIdle()
-                onNode(iopWriteBtn).assertIsNotEnabled()
+                assertTrue(onAllNodes(pageWriteMatcher and isEnabled()).fetchSemanticsNodes().isEmpty())
+                assertTrue(allTexts().any { "Refusing to write" in it }, "Max Load refusal")
             }
-
-            // Torque overflow: 5200 MAP / 5201 boost (> 1 count over 99.998% 16-bit max) refused!
-            onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("5200")
-            onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("5201")
-            waitForIdle()
-            onNode(iopWriteBtn).assertIsNotEnabled()
-            assertTrue("exceeds the maximum encodable" in pageStatus())
 
             assertContentEquals(stockBytes, r1.readBytes(), "Invalid KRKATE / KFLMIOP inputs must never touch R1.bin")
         }
@@ -484,7 +474,7 @@ class Med17CornerAndInvalidCasesReplayTest : ProjectReplayTest() {
     // ── 5. Wrong-platform logs, cold/zero-WOT DS1 log, KFZWOP non-monotonic refusal, Fuel Trim FR contamination & BinWriter guards ──
 
     @Test
-    fun `MED17 refuses wrong-platform logs, enforces cold-start and zero-WOT guards across tools, refuses non-monotonic KFZWOP, and enforces FR Fuel Trim filters`() {
+    fun `MED17 refuses wrong-platform logs, enforces cold-start and zero-WOT guards across tools, refuses non-monotonic ignition breakpoints, and enforces FR Fuel Trim filters`() {
         val stockBin = prepare404eCarFiles()
         val stockBytes = stockBin.readBytes()
         val logsDir = tempDir("mxt-med17-corner5-logs")
@@ -539,29 +529,22 @@ class Med17CornerAndInvalidCasesReplayTest : ProjectReplayTest() {
                 awaitAnalysis(0)
                 assertTrue(offeredExports().isEmpty(), "Zero-WOT MED17 Signal Chain must offer no maps")
 
-                // C. KFZWOP non-monotonic load axis refusal at BOTH UI (MapAxis) and binary-quantization (BinWriter) layers
-                openStep(CalibrationStepId.TORQUE_TIMING, "KFZWOP")
-                // C1. Obvious inversion (col 11 = 150 <= col 10 = 190.0078): MapAxis rejects in-UI before commit
-                editCell("kfzwop-output-x_cell_0_11", "150")
-                assertTrue(
-                    allTexts().any { "strictly increasing" in it },
-                    "MapAxis must immediately reject non-increasing axis value 150 <= 190.0078"
-                )
-                assertFalse(
-                    tagText("kfzwop-output-x_cell_0_11").startsWith("150"),
-                    "Rejected non-monotonic value 150 must not commit to axis"
-                )
-                // C2. Quantization-collision inversion (col 11 = 190.01 > 190.0078125 as Double, so MapAxis accepts it,
-                //     but BOTH quantize to raw 16-bit word 8107 = 190.0078125 on disk -> BinWriter MUST refuse!)
-                editCell("kfzwop-output-x_cell_0_11", "190.01")
-                pressPageWrite()
-                onNodeWithTag("write-confirm-yes").performClick()
+                // Refuse both a decreasing ignition row and two distinct inputs that store as the same count.
+                openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
+                val definition = checkNotNull(projectFixture!!.findMap(CalibrationMapSlot.KFZW)).first
+                val xdf = RawXdf(PrivateTestData.file(XDF_404E))
+                val rawAxis = xdf.table(definition.tableName, definition.zAxis.address).otherAxis(stockBytes)
+                val before = rawAxis.values(stockBytes).flatten()
+                val first = if (onAllNodes(hasTestTag("kfzw-switch-x_root")).fetchSemanticsNodes().isNotEmpty()) "kfzw-switch-x" else "kfzw-input-x"
+                val column = before.lastIndex - 1
+                val tag = "${first}_cell_0_$column"
+                editCell(tag, (before[column - 1] - 1.0).toString())
+                assertTrue(allTexts().any { "strictly increasing" in it })
+                val collision = before[column - 1] + rawAxis.oneCount(stockBytes) / 4
+                editCell(tag, collision.toString())
                 waitForIdle()
-                val zwopStatus = pageStatus()
-                assertTrue(
-                    "Write failed" in zwopStatus && "strictly increasing" in zwopStatus,
-                    "Quantization-colliding KFZWOP load axis must be refused by BinWriter: '$zwopStatus'"
-                )
+                assertTrue(onAllNodes(pageWriteMatcher and isEnabled()).fetchSemanticsNodes().isEmpty())
+                assertTrue(allTexts().any { "breakpoints do not rise" in it })
 
                 assertContentEquals(stockBytes, r1.readBytes(), "Refused writes must leave R1.bin untouched")
                 assertContentEquals(stockBytes, r0.readBytes(), "R0.bin must stay untouched")

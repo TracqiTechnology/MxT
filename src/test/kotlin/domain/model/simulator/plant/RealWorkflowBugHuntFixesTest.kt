@@ -3743,14 +3743,16 @@ class RealWorkflowBugHuntFixesTest {
         val synthBin = File(dir, "synth_med17.bin").apply { writeBytes(ByteArray(512)) }
         val synthDefs = parseXdf(synthXdf)
         fun defBy(pred: (TableDefinition) -> Boolean) = synthDefs.first(pred)
+        // 240 and 480 are whole load counts. With no MDNORM table, the top-column scale is
+        // exactly 2, so a stored 50% ends one torque count above the unsigned 16-bit maximum.
         val initIop = Map3d(
-            xAxis = arrayOf(50.0, 120.0, 200.0, 260.0),
+            xAxis = arrayOf(50.0, 120.0, 200.0, 240.0),
             yAxis = arrayOf(1500.0, 3500.0, 5500.0, 7000.0),
             zAxis = arrayOf(
-                arrayOf(15.0, 35.0, 60.0, 75.0),
-                arrayOf(18.0, 45.0, 78.0, 95.0),
-                arrayOf(16.0, 42.0, 72.0, 88.0),
-                arrayOf(12.0, 32.0, 56.0, 70.0)
+                arrayOf(10.0, 23.0, 32.0, 45.0),
+                arrayOf(12.0, 25.0, 35.0, 50.0),
+                arrayOf(11.0, 23.0, 36.0, 47.0),
+                arrayOf(9.0, 21.0, 31.0, 43.0),
             )
         )
         val initZwGas = Map3d(
@@ -3807,14 +3809,20 @@ class RealWorkflowBugHuntFixesTest {
             assertTrue(eng.callTool("mxt_project", buildJsonObject { put("action", "create_draft") })["ok"]!!.jsonPrimitive.boolean)
 
             // 1. Canonical MED17 aliases: exact KFZW (skipping KFZWWLRLCH), KFZWOP (skipping KFDZWOHSPA),
-            // KFLMIOP, KFLMIRL, GDI vs PFI KRKATE, HO1 RKW, warm PFI!
+            // KFMIOP, KFMIRL and their legacy aliases, GDI vs PFI KRKATE, HO1 RKW, warm PFI.
             assertEquals(
                 "Ignition GDI ex cam control/std valve lift (MAIN) Gasoline 0",
                 eng.callTool("mxt_inspect_map", buildJsonObject { put("map_name", "KFZW") })["name"]!!.jsonPrimitive.content
             )
             assertEquals("Opt model ref ignition", eng.callTool("mxt_inspect_map", buildJsonObject { put("map_name", "KFZWOP") })["name"]!!.jsonPrimitive.content)
-            assertEquals("Opt eng tq", eng.callTool("mxt_inspect_map", buildJsonObject { put("map_name", "KFLMIOP") })["name"]!!.jsonPrimitive.content)
-            assertEquals("Tgt filling", eng.callTool("mxt_inspect_map", buildJsonObject { put("map_name", "KFLMIRL") })["name"]!!.jsonPrimitive.content)
+            val torqueDefinition = defBy { it.tableDescription.startsWith("KFMIOP ") }
+            val fillingDefinition = defBy { it.tableDescription.startsWith("KFMIRL ") }
+            for ((definition, names) in listOf(torqueDefinition to listOf("KFMIOP", "KFLMIOP"), fillingDefinition to listOf("KFMIRL", "KFLMIRL"))) {
+                for (name in names) {
+                    val inspected = eng.callTool("mxt_inspect_map", buildJsonObject { put("map_name", name) })
+                    assertEquals(definition.tableName, inspected["name"]!!.jsonPrimitive.content, "$name alias")
+                }
+            }
             val krkGdi = eng.callTool("mxt_inspect_map", buildJsonObject { put("map_name", "KRKATE") })["name"]!!.jsonPrimitive.content
             val krkPfi = eng.callTool("mxt_inspect_map", buildJsonObject { put("map_name", "KRKATEPFI") })["name"]!!.jsonPrimitive.content
             assertTrue(krkGdi.contains("Gasoline 0") && !krkGdi.contains("PFI"), "KRKATE must resolve GDI Gasoline 0, got $krkGdi")
@@ -3824,120 +3832,93 @@ class RealWorkflowBugHuntFixesTest {
             val pfiName = eng.callTool("mxt_inspect_map", buildJsonObject { put("map_name", "PFI_SPLIT_WARM") })["name"]!!.jsonPrimitive.content
             assertTrue(pfiName.contains("warm", ignoreCase = true) && pfiName.contains("Gasoline 0"))
 
-            // 2. Bug 5a + 5b: preview-only calcKfmiop populates pendingProposals["KFMIOP"];
-            // apply calcKfmiop(5200, 5200) WITHOUT target_max_rpm hits 100.0% at (3500 RPM, col 3),
-            // keeps pendingProposals & display JSON unclamped at 100.0%, caps only the BIN write payload within
-            // 16-bit TORQUE_COUNT_PERCENT, emits at_maximum_notice, and uses Med17PhysicsModel!
-            eng.pendingProposals.clear()
-            val iopPreview = eng.callTool("mxt_calibrate_med17", buildJsonObject {
+            // 2. At 480% Max Load the peak is 2 × 50 = 100%. Verify the notice and raw word.
+            fun maxLoadArgs(apply: Boolean = false) = buildJsonObject {
                 put("calculator", "kfmiop")
-                put("target_map_mbar", 5200.0)
-                put("target_boost_mbar", 5200.0)
-            })
-            assertTrue(iopPreview["ok"]!!.jsonPrimitive.boolean)
-            assertNull(iopPreview["write_result"])
-            assertNotNull(eng.pendingProposals["KFMIOP"], "Preview-only calcKfmiop (writeRes == null) must populate pendingProposals['KFMIOP']")
-
-            // Clear preview proposal first so iopFlat (apply_to_draft=true) directly proves writeRes["ok"]==true stages pendingProposals["KFMIOP"] (Test-Auditor #1)
-            eng.pendingProposals.remove("KFMIOP")
-            val iopFlat = eng.callTool("mxt_calibrate_med17", buildJsonObject {
-                put("calculator", "kfmiop")
-                put("target_map_mbar", 5200.0)
-                put("target_boost_mbar", 5200.0)
+                put("target_max_load", 480.0)
+                put("include_ignition", false)
                 put("include_map", true)
-                put("apply_to_draft", true)
-            })
-            assertTrue(iopFlat["ok"]!!.jsonPrimitive.boolean, "5200/5200 KFLMIOP must succeed with 1-count cap: $iopFlat")
+                put("apply_to_draft", apply)
+            }
+            val iopStorageMax = 65535.0 * 100 / 65536
+            eng.pendingProposals.clear()
+            val iopPreview = eng.callTool("mxt_calibrate_med17", maxLoadArgs())
+            assertTrue(iopPreview["ok"]!!.jsonPrimitive.boolean, iopPreview.toString())
+            assertNull(iopPreview["write_result"])
+            assertNotNull(eng.pendingProposals["KFMIOP"])
+            eng.pendingProposals.remove("KFMIOP")
+            val iopFlat = eng.callTool("mxt_calibrate_med17", maxLoadArgs(apply = true))
+            assertTrue(iopFlat["ok"]!!.jsonPrimitive.boolean, iopFlat.toString())
             assertTrue(iopFlat["write_result"]!!.jsonObject["written"]!!.jsonPrimitive.boolean)
-            val atMaxNotice = assertNotNull(iopFlat["at_maximum_notice"]?.jsonPrimitive?.content, "100% cell written as 99.998% must emit at_maximum_notice")
-            assertTrue(atMaxNotice.contains("1 cell(s) at 100%") && atMaxNotice.contains("99.998%") && atMaxNotice.contains("16-bit"), "Unexpected notice: $atMaxNotice")
+            val atMaxNotice = assertNotNull(iopFlat["at_maximum_notice"]?.jsonPrimitive?.content)
+            assertTrue(atMaxNotice.contains("1 cell(s) at 100%") && atMaxNotice.contains("99.998%") && atMaxNotice.contains("16-bit"))
             assertEquals(100.0, iopFlat["z_values"]!!.jsonArray[1].jsonArray[3].jsonPrimitive.double, 1e-3)
-            assertEquals(100.0, eng.pendingProposals["KFMIOP"]!!.second.zAxis[1][3], 1e-6)
+            assertEquals(iopStorageMax, eng.pendingProposals["KFMIOP"]!!.second.zAxis[1][3], 1e-6)
             val draftBin = assertNotNull(eng.writableDraftBin())
-            // Raw disk byte verification (T3): Opt eng tq Z starts at 0x20, 4x4 u16 -> cell (row=1, col=3) is at 0x20 + 7*2 = 0x2E,
-            // where 16-bit max 65535 (99.99847%) encodes as little-endian 0xFF 0xFF.
             val iopBytes = draftBin.readBytes()
-            assertEquals(0xFF, iopBytes[0x2E].toInt() and 0xFF, "16-bit top torque cell low byte at 0x2E must be 0xFF")
-            assertEquals(0xFF, iopBytes[0x2F].toInt() and 0xFF, "16-bit top torque cell high byte at 0x2F must be 0xFF")
-            // Hand-derived MED17 BGRLSOL: topLoad=260%, maxTorque=95% -> currentMaxLoad = 260/0.95 = 273.684%;
-            // psrs_w = 273.684 / 0.1037 = 2639.2 mbar (vs ME7 Plsol ~2763 mbar)
-            assertEquals((260.0 / 0.95) / 0.1037, iopFlat["current_max_map_mbar"]!!.jsonPrimitive.double, 5.0)
-            assertEquals(260.0 / 0.1037, iopFlat["current_max_boost_mbar"]!!.jsonPrimitive.double, 5.0)
+            assertEquals(0xFF, iopBytes[0x2E].toInt() and 0xFF)
+            assertEquals(0xFF, iopBytes[0x2F].toInt() and 0xFF)
+            assertEquals(240.0, iopFlat["file_max_load_pct"]!!.jsonPrimitive.double)
+            assertEquals(480.0, iopFlat["target_max_load_pct"]!!.jsonPrimitive.double)
 
-            // 2b. Exact 1-count boundary pin (Spec 5a): peak Z = 100.0 * (5000.025 / 5000.0) = 100.0005% = zMax + 1.33 counts
-            // (strictly > 1 count + 1e-6 yet < 1.5 counts) MUST be refused by BinWriter (not silently clamped)!
+            // 2b. 100.0005 is 1.33 counts above the maximum. A fractional in-memory input
+            // pins the boundary without rounding away the difference during fixture creation.
             MxTAgentEngine(File(dir, "synth-narrow-overflow")).use { narrowEng ->
                 narrowEng.callTool("mxt_load_ecu", buildJsonObject {
                     put("bin_path", synthBin.absolutePath); put("definition_path", synthXdf.absolutePath); put("platform", "MED17")
                 })
                 narrowEng.callTool("mxt_project", buildJsonObject { put("action", "create_draft") })
-                val narrowOverflow = narrowEng.callTool("mxt_calibrate_med17", buildJsonObject {
-                    put("calculator", "kfmiop")
-                    put("target_map_mbar", 5000.0)
-                    put("target_boost_mbar", 5000.025)
-                    put("apply_to_draft", true)
-                })
-                assertFalse(narrowOverflow["ok"]!!.jsonPrimitive.boolean, "100.0005% (1.33 counts > zMax + 1 count + 1e-6) must be refused, not clamped: $narrowOverflow")
-                assertTrue(narrowOverflow["error"]!!.jsonPrimitive.content.contains("outside", ignoreCase = true))
-                // Bug-Hunter #6: preview-only genuine overflow (>1 count) must NOT emit at_maximum_notice, MUST emit
-                // encodable_overflow_warning, and MUST NOT overwrite pendingProposals["KFMIOP"]!
-                val iopSentinelDef = narrowEng.mapList.first { (d, _) -> d.tableName == "Opt eng tq" }.first
-                val iopSentinelMap = Map3d(arrayOf(50.0, 260.0), arrayOf(1500.0, 3500.0), arrayOf(arrayOf(10.0, 50.0), arrayOf(10.0, 50.0)))
-                narrowEng.pendingProposals["KFMIOP"] = iopSentinelDef to iopSentinelMap
-                val overflowPreview = narrowEng.callTool("mxt_calibrate_med17", buildJsonObject {
-                    put("calculator", "kfmiop"); put("target_map_mbar", 2500.0); put("target_boost_mbar", 2550.0)
-                })
+                fun peakRows(vararg peaks: Double) {
+                    val data = Map3d(initIop)
+                    peaks.forEachIndexed { row, peak -> data.zAxis[row][3] = peak / 2 }
+                    narrowEng.mapList = narrowEng.mapList.map { if (it.first.zAxis.address == torqueDefinition.zAxis.address) it.first to data else it }
+                }
+                peakRows(90.0, 100.0005, 94.0, 86.0)
+                val narrowDraft = assertNotNull(narrowEng.writableDraftBin())
+                val narrowBefore = narrowDraft.readBytes()
+                val refusal = narrowEng.callTool("mxt_calibrate_med17", maxLoadArgs(apply = true))
+                assertFalse(refusal["ok"]!!.jsonPrimitive.boolean, refusal.toString())
+                assertTrue(refusal["error"]!!.jsonPrimitive.content.contains("outside", ignoreCase = true))
+                assertTrue(narrowBefore.contentEquals(narrowDraft.readBytes()))
+
+                peakRows(90.0, 102.0, 94.0, 86.0)
+                narrowEng.pendingProposals["KFMIOP"] = torqueDefinition to initIop
+                val overflowPreview = narrowEng.callTool("mxt_calibrate_med17", maxLoadArgs())
                 assertTrue(overflowPreview["ok"]!!.jsonPrimitive.boolean)
-                assertNull(overflowPreview["at_maximum_notice"], "Genuine overflow preview (>1 count) must not emit at_maximum_notice")
-                val ovWarn = assertNotNull(overflowPreview["encodable_overflow_warning"]?.jsonPrimitive?.content, "Genuine overflow preview must emit encodable_overflow_warning")
-                assertTrue(
-                    ovWarn.contains("102%") && ovWarn.contains("16-bit") && ovWarn.contains("99.998%"),
-                    "encodable_overflow_warning must state peak %, bit width, and zMax: $ovWarn"
-                )
-                assertNull(narrowEng.pendingProposals["KFMIOP"], "Unencodable KFMIOP preview must clear stale pendingProposals['KFMIOP'] and never stage unencodable output")
+                assertNull(overflowPreview["at_maximum_notice"])
+                val warning = assertNotNull(overflowPreview["encodable_overflow_warning"]?.jsonPrimitive?.content)
+                assertTrue(warning.contains("102%") && warning.contains("16-bit") && warning.contains("99.998%"), warning)
+                assertNull(narrowEng.pendingProposals["KFMIOP"], "a refused preview clears stale KFMIOP")
 
-                // Round-13 Bug-Hunter Non-Blocking #5: target_boost_mbar below xAxis.first() produces NaN in Kfmiop;
-                // capSingleCountAtMaximum must mark withinSingleCount=false so all-NaN KFMIOP is NEVER staged!
-                narrowEng.pendingProposals["KFMIOP"] = iopSentinelDef to iopSentinelMap
-                val nanPreview = narrowEng.callTool("mxt_calibrate_med17", buildJsonObject {
-                    put("calculator", "kfmiop"); put("target_map_mbar", 2500.0); put("target_boost_mbar", 150.0)
-                })
-                assertTrue(nanPreview["ok"]!!.jsonPrimitive.boolean)
-                val nanWarn = assertNotNull(nanPreview["encodable_overflow_warning"]?.jsonPrimitive?.content, "All-NaN KFMIOP preview must emit encodable_overflow_warning")
-                assertTrue(nanWarn.contains("non-finite", ignoreCase = true), "All-NaN warning should mention non-finite values: $nanWarn")
-                assertNull(narrowEng.pendingProposals["KFMIOP"], "All-NaN KFMIOP preview must clear stale pendingProposals['KFMIOP'] and never stage NaNs")
+                // Exact maximum is excluded from the count. The largest overflow comes before a smaller one.
+                peakRows(iopStorageMax, 100.0, 99.999, 86.0)
+                val multi = narrowEng.callTool("mxt_calibrate_med17", maxLoadArgs())
+                val multiNotice = assertNotNull(multi["at_maximum_notice"]?.jsonPrimitive?.content)
+                assertTrue(multiNotice.contains("2 cell(s) at 100%"), multiNotice)
+                peakRows(iopStorageMax, 99.999, 94.0, 86.0)
+                val fractional = narrowEng.callTool("mxt_calibrate_med17", maxLoadArgs())
+                val fractionNotice = assertNotNull(fractional["at_maximum_notice"]?.jsonPrimitive?.content)
+                assertTrue(fractionNotice.contains("1 cell(s) at 99.999%"), fractionNotice)
+            }
 
-                // Multi-cell capSingleCountAtMaximum boundary: row 0 hits exact zMax (99.998474%, must NOT count!),
-                // row 1 hits 100.0% (larger above-max cell FIRST!) and row 2 hits 99.999% (smaller above-max cell AFTER!) ->
-                // descending order kills last-cell-wins mutation (maxAbove = v) and must report 2 cell(s) at 100%!
-                val iopDef = narrowEng.mapList.first { (d, _) -> d.tableName == "Opt eng tq" }.first
-                val multiCapMap = Map3d(
-                    xAxis = arrayOf(50.0, 260.0),
-                    yAxis = arrayOf(1500.0, 3500.0, 5500.0),
-                    zAxis = arrayOf(
-                        arrayOf(15.0, 95.0 * (99.99847412109375 / 100.0)),
-                        arrayOf(15.0, 95.0),
-                        arrayOf(15.0, 95.0 * (99.999 / 100.0))
-                    )
-                )
-                narrowEng.mapList = narrowEng.mapList.filterNot { (d, _) -> d.tableName == "Opt eng tq" } + (iopDef to multiCapMap)
-                val multiCapPreview = narrowEng.callTool("mxt_calibrate_med17", buildJsonObject {
-                    put("calculator", "kfmiop"); put("target_map_mbar", 5200.0); put("target_boost_mbar", 5200.0)
+            // ME7 still accepts pressure targets. A positive pressure converting to load below the first
+            // breakpoint can make a non-finite proposal; keep that check on the pressure path.
+            MxTAgentEngine(File(dir, "synth-nonfinite-me7")).use { me7 ->
+                val def = torqueDefinition
+                me7.platform = EcuPlatform.ME7
+                me7.activeBinFile = synthBin
+                me7.baseBinFile = synthBin
+                me7.tableDefs = listOf(def)
+                me7.mapList = listOf(def to initIop)
+                me7.pendingProposals["KFMIOP"] = def to initIop
+                val nanPreview = me7.callTool("mxt_calibrate_me7", buildJsonObject {
+                    put("calculator", "kfmiop"); put("map_name", def.tableName)
+                    put("target_map_mbar", 2500.0); put("target_boost_mbar", 150.0)
                 })
-                val multiNotice = assertNotNull(multiCapPreview["at_maximum_notice"]?.jsonPrimitive?.content)
-                assertTrue(
-                    multiNotice.contains("2 cell(s) at 100%"),
-                    "capSingleCountAtMaximum must ignore exact zMax cell and track max above-max value (100%, not 99.999%): $multiNotice"
-                )
-                // Spec 5c: sub-100 fractional peak (99.999%) pins %.3f formatting in at_maximum_notice (%.2f would round to 100%!)
-                val fracCapPreview = narrowEng.callTool("mxt_calibrate_med17", buildJsonObject {
-                    put("calculator", "kfmiop"); put("target_map_mbar", 5200.0); put("target_boost_mbar", 5199.948)
-                })
-                val fracNotice = assertNotNull(fracCapPreview["at_maximum_notice"]?.jsonPrimitive?.content)
-                assertTrue(
-                    fracNotice.contains("1 cell(s) at 99.999%"),
-                    "Sub-100 fractional peak must format with %.3f ('99.999%', not '100%'): $fracNotice"
-                )
+                assertTrue(nanPreview["ok"]!!.jsonPrimitive.boolean, nanPreview.toString())
+                val warning = assertNotNull(nanPreview["encodable_overflow_warning"]?.jsonPrimitive?.content)
+                assertTrue(warning.contains("non-finite", ignoreCase = true), warning)
+                assertNull(me7.pendingProposals["KFMIOP"])
             }
 
             // 2c. Real MED9 fixture (example/med9/1K090711S.xdf, truncated slope X*0.001525878906 -> zMax=99.99847410471)
@@ -3969,8 +3950,8 @@ class RealWorkflowBugHuntFixesTest {
             // 3. Bug 5c: target_max_rpm=8500 re-interpolates Z via AxisRescaler (row 1 shifts from 3500 -> ~4045 RPM, Z drops < 99%, no notice)
             val iopRpm = eng.callTool("mxt_calibrate_med17", buildJsonObject {
                 put("calculator", "kfmiop")
-                put("target_map_mbar", 5200.0)
-                put("target_boost_mbar", 5200.0)
+                put("target_max_load", 480.0)
+                put("include_ignition", false)
                 put("target_max_rpm", 8500.0)
                 put("include_map", true)
                 put("apply_to_draft", true)
@@ -3979,8 +3960,10 @@ class RealWorkflowBugHuntFixesTest {
             assertNull(iopRpm["at_maximum_notice"], "RPM-rescaled KFMIOP with Z < 99% must not emit at_maximum_notice")
             val zRows = iopRpm["z_values"]!!.jsonArray.map { row -> row.jsonArray.map { it.jsonPrimitive.double } }
             val rpmRow1 = iopRpm["rpm_axis"]!!.jsonArray[1].jsonPrimitive.double
-            assertTrue(rpmRow1 in 3800.0..4400.0)
-            assertTrue(zRows[1][3] in 96.5..99.0, "RPM rescale must re-interpolate Z into 96.5..99.0% (got ${zRows[1][3]})")
+            val expectedRpm = 4045.5 // 1500 + (3500 − 1500) × (8500 − 1500) / (7000 − 1500), on a quarter-RPM count.
+            assertEquals(expectedRpm, rpmRow1, 0.51)
+            val expectedTorque = iopStorageMax + (94.0 - iopStorageMax) * (expectedRpm - 3500) / (5500 - 3500)
+            assertEquals(expectedTorque, zRows[1][3], 0.01, "the new RPM samples between the two stored torque rows")
 
             // 4. Genuine torque overflow refusal (apply_to_draft=true AND dry_run=true) MUST clear stale pendingProposals["KFMIOP"]
             // consistently with preview overflow, while non-overflowing writeRes["ok"]==false refusal (draft_required)
@@ -3988,8 +3971,8 @@ class RealWorkflowBugHuntFixesTest {
             val validProposalBeforeOverflow = assertNotNull(eng.pendingProposals["KFMIOP"])
             val overflowIop = eng.callTool("mxt_calibrate_med17", buildJsonObject {
                 put("calculator", "kfmiop")
-                put("target_map_mbar", 2500.0)
-                put("target_boost_mbar", 2550.0)
+                put("target_max_load", 520.0)
+                put("include_ignition", false)
                 put("apply_to_draft", true)
             })
             assertFalse(overflowIop["ok"]!!.jsonPrimitive.boolean)
@@ -4002,8 +3985,8 @@ class RealWorkflowBugHuntFixesTest {
             eng.pendingProposals["KFMIOP"] = validProposalBeforeOverflow
             val overflowDryRun = eng.callTool("mxt_calibrate_med17", buildJsonObject {
                 put("calculator", "kfmiop")
-                put("target_map_mbar", 2500.0)
-                put("target_boost_mbar", 2550.0)
+                put("target_max_load", 520.0)
+                put("include_ignition", false)
                 put("dry_run", true)
             })
             assertFalse(overflowDryRun["ok"]!!.jsonPrimitive.boolean)
@@ -4024,7 +4007,7 @@ class RealWorkflowBugHuntFixesTest {
                 noDraftEng.pendingProposals["PFI_SPLIT_WARM"] = pfiGasDef to sentinelMap
 
                 val iopNoDraft = noDraftEng.callTool("mxt_calibrate_med17", buildJsonObject {
-                    put("calculator", "kfmiop"); put("target_map_mbar", 5200.0); put("target_boost_mbar", 5200.0); put("apply_to_draft", true)
+                    put("calculator", "kfmiop"); put("target_max_load", 480.0); put("include_ignition", false); put("apply_to_draft", true)
                 })
                 assertFalse(iopNoDraft["write_result"]!!.jsonObject["ok"]!!.jsonPrimitive.boolean)
                 assertTrue(noDraftEng.pendingProposals["KFMIOP"]!!.second === sentinelMap, "Non-throwing KFMIOP refusal must preserve pendingProposals")
@@ -4769,16 +4752,19 @@ class RealWorkflowBugHuntFixesTest {
             assertTrue(pfiWarmInsp["ok"]!!.jsonPrimitive.boolean)
             assertTrue(pfiWarmInsp["name"]!!.jsonPrimitive.content.contains("warm", ignoreCase = true) && pfiWarmInsp["name"]!!.jsonPrimitive.content.contains("Gasoline 0"))
 
-            // 5200/5200 mbar KFLMIOP + 8800 RPM rescale writes cleanly to draft BIN
+            // Max Load and RPM update KFMIOP in the draft together.
+            val raw = replay.RawXdf(xdf)
+            val stockImage = bin.readBytes()
+            val maxLoad = replay.med17MaxLoadTarget(raw, raw.tables.first { it.description.startsWith("KFMIOP ") }, stockImage, 1.15)
             val iopRes = engine.callTool("mxt_calibrate_med17", buildJsonObject {
                 put("calculator", "kfmiop")
-                put("target_map_mbar", 5200.0)
-                put("target_boost_mbar", 5200.0)
+                put("target_max_load", maxLoad)
+                put("include_ignition", false)
                 put("target_max_rpm", 8800.0)
                 put("include_map", true)
                 put("apply_to_draft", true)
             })
-            assertTrue(iopRes["ok"]!!.jsonPrimitive.boolean, "5200/5200 MED17 KFLMIOP apply must succeed: $iopRes")
+            assertTrue(iopRes["ok"]!!.jsonPrimitive.boolean, "MED17 Max Load apply must succeed: $iopRes")
             assertTrue(iopRes["write_result"]!!.jsonObject["written"]!!.jsonPrimitive.boolean)
             val rpmAxis = iopRes["rpm_axis"]!!.jsonArray.map { it.jsonPrimitive.double }
             assertEquals(8800.0, rpmAxis.last(), 1.0)

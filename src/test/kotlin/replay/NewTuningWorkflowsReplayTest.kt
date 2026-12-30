@@ -1,5 +1,6 @@
 package replay
 
+import androidx.compose.ui.test.isEnabled
 import replay.ComposeInteractions.setMe7MapRange
 import replay.ComposeInteractions.clickBandWrite
 import replay.ComposeInteractions.editCell
@@ -380,16 +381,26 @@ class NewTuningWorkflowsReplayTest : ProjectReplayTest() {
                 onAllNodesWithTag("fuel-trim-status", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
             }
 
-            // 3) KFZWOP -> switch across MED17 4-mode variant chips without error
+            // 3) Axis Rescaler -> switch across the MED17 KFZWOP variants without error
             val beforeVariants = r1.readBytes()
-            openStep(CalibrationStepId.TORQUE_TIMING, "KFZWOP")
-            for (variantTag in listOf("kfzwop-variant-native", "kfzwop-variant-gdi", "kfzwop-variant-pfi", "kfzwop-variant-gdi-pfi")) {
-                if (onAllNodesWithTag(variantTag, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()) {
-                    safeClick(variantTag)
-                    onNodeWithTag(variantTag, useUnmergedTree = true).assertIsSelected()
-                }
+            val variants = listOf("TrqMod_agOpt_GM", "TrqMod_agOptGDI_GM", "TrqMod_agOptPFI_GM", "TrqMod_agOptGDIPFI_GM")
+                .mapNotNull { token -> defs.firstOrNull { it.tableDescription.contains(token, ignoreCase = true) }?.tableName }
+                .distinct()
+            assertTrue(variants.size > 1, "404E holds more than one KFZWOP variant: $variants")
+            openSection("Tools")
+            openView("Axis Rescaler")
+            for (name in variants) {
+                pickAxisRescalerMap(name)
+                assertTrue(
+                    onAllNodes(hasText(name, substring = true), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty(),
+                    "$name is the map picked",
+                )
+                assertTrue(
+                    onAllNodes(replay.ComposeInteractions.bandWriteButton("axis-write-band") and isEnabled())
+                        .fetchSemanticsNodes().isEmpty(),
+                    "$name: nothing to write until something is moved",
+                )
             }
-            pageWriteButton().assertDoesNotExist()
             assertContentEquals(beforeVariants, r1.readBytes())
         }
     }

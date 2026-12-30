@@ -26,7 +26,9 @@ import domain.port.DualInjectionSettings
 import domain.port.PrimaryFuelingSettings
 import domain.session.buildPfiShareWriteBatch
 import domain.session.calculatePfiReversal
+import domain.session.krkateValue
 import domain.session.normalizeReferenceGdiPressureBar
+import domain.session.planPfiShareWriteBatch
 import ecu.api.MapWriteTargetPolicy
 import java.util.Locale
 import kotlin.math.abs
@@ -169,11 +171,23 @@ internal object DualInjectionHelpers {
         val activeE0Factor = hardware.dnwaFuelTrimFactors.activeFactor(Med17FuelBank.GASOLINE, tables)
         val activeE100Factor = hardware.dnwaFuelTrimFactors.activeFactor(Med17FuelBank.ETHANOL, tables)
 
+        val rowSwitches = targetSplitSwitches.toSet().takeIf { splitSwitches.isNotEmpty() && it.isNotEmpty() }
         val binKrkateContext = PfiShareCalculator.resolveBinKrkateContext(
             tables,
             loadedLogData,
             selectedSwitch = selectedSplitSwitch.takeIf { splitSwitches.isNotEmpty() },
+            rowSwitches = rowSwitches,
+            namedPortKrkate = krkateValue(pfiMap),
+            namedDirectKrkate = krkateValue(gdiMap),
         )
+        val nextUseExtendedLoadBins = if (state.split.useExtendedLoadBinsUserEdited) {
+            state.split.useExtendedLoadBins
+        } else if (loadedLogData != null) {
+            PfiShareCalculator.selectLoadBinsForLog(loadedLogData, rowSwitches = rowSwitches)
+                .contentEquals(PfiShareCalculator.EXTENDED_2D_LOAD_BINS)
+        } else {
+            state.split.useExtendedLoadBins
+        }
         val prevAutoPort = state.split.lastAutoPortKrkte
             ?: state.split.binKrkateContext?.blendedPfiKrkate?.let { format6(it) }
         val prevAutoDi = state.split.lastAutoDiKrkte
@@ -256,9 +270,10 @@ internal object DualInjectionHelpers {
                 allSwitches = switchSelection.all,
                 loggedSwitch = loggedSwitch,
                 binKrkateContext = binKrkateContext,
+                useExtendedLoadBins = nextUseExtendedLoadBins,
             ),
         )
-        return recomputePfiShare(recomputeTvub(recomputeInjectorCalculations(updated)), loadedLogData, tables)
+        return recomputePfiShare(recomputeTvub(recomputeInjectorCalculations(updated)), loadedLogData, tables, policy)
     }
 
     fun recomputeInjectorCalculations(state: DualInjectionUiState): DualInjectionUiState {
@@ -331,10 +346,17 @@ internal object DualInjectionHelpers {
         }
     }
 
+    fun filePortKrkte(state: DualInjectionUiState): Double? =
+        state.split.binKrkateContext?.blendedPfiKrkate ?: state.port.beforeE0
+
+    fun fileDirectKrkte(state: DualInjectionUiState): Double? =
+        state.split.binKrkateContext?.blendedGdiKrkate ?: state.direct.beforeE0
+
     fun recomputePfiShare(
         state: DualInjectionUiState,
         loadedLogData: Map<Med17LogFileContract.Header, List<Double>>?,
         tables: List<Pair<TableDefinition, Map3d>> = emptyList(),
+        policy: MapWriteTargetPolicy? = null,
         preserveEditedGrid: Boolean = true,
     ): DualInjectionUiState {
         val split = state.split
@@ -344,12 +366,12 @@ internal object DualInjectionHelpers {
 
         return try {
             val targetDi = DualInjectionUiMapper.parseRequiredPositiveDouble(split.targetDiOnTimeMs, "Target DI on-time")
-            val pKrkte = DualInjectionUiMapper.parseRequiredPositiveDouble(
-                split.portKrkte.ifBlank { state.port.beforeE0?.let(::format6) ?: "" },
+            val pKrkte = filePortKrkte(state) ?: DualInjectionUiMapper.parseRequiredPositiveDouble(
+                split.portKrkte,
                 "KRKATE_PFI",
             )
-            val dKrkte = DualInjectionUiMapper.parseRequiredPositiveDouble(
-                split.diKrkte.ifBlank { state.direct.beforeE0?.let(::format6) ?: "" },
+            val dKrkte = fileDirectKrkte(state) ?: DualInjectionUiMapper.parseRequiredPositiveDouble(
+                split.diKrkte,
                 "KRKATE_GDI",
             )
             val pressureCtx = buildPressureContext(split)
@@ -365,29 +387,76 @@ internal object DualInjectionHelpers {
             val hasLogDi = loadedLogData?.get(Med17LogFileContract.Header.FUEL_INJECTOR_ON_TIME_HEADER)
                 ?.any { it.isFinite() && it > 0.05 } == true
 
-            val fuelCurve = Ds1BlendCurves.from(tables)[BlendKind.FUEL]
+            val displaySwitch = if (split.pfiSplitCatalog.hasDs1Slots) {
+                split.selectedSwitch.takeIf { it in split.switches } ?: split.switches.firstOrNull()
+            } else null
             val displayBank = if (split.pfiSplitCatalog.hasDs1Slots) {
+                val cat = split.pfiSplitCatalog
+                val gas = cat.warmGasoline.firstOrNull { it.mapSwitchIndex == displaySwitch } ?: cat.warmGasoline.firstOrNull()
+                val eth = cat.warmEthanol.firstOrNull { it.mapSwitchIndex == displaySwitch } ?: cat.warmEthanol.firstOrNull()
                 val ethPct = split.binKrkateContext?.ethanolPercent
-                if (ethPct != null && ethPct >= 60.0) Med17FuelBank.ETHANOL else Med17FuelBank.GASOLINE
+                if (ethPct != null && ethPct >= 60.0) {
+                    if (eth != null) Med17FuelBank.ETHANOL else Med17FuelBank.GASOLINE
+                } else {
+                    if (gas != null) Med17FuelBank.GASOLINE else Med17FuelBank.ETHANOL
+                }
             } else null
 
-            val (logDriven, reverse) = calculatePfiReversal(
-                logData = loadedLogData,
-                useLoggedDi = hasLogDi && split.reverseCalcMode == ReverseCalcMode.LOG_DRIVEN,
-                targetDi = targetDi,
-                loadBins = loadBins,
-                portKrkte = pKrkte,
-                directKrkte = dKrkte,
-                pressure = pressureCtx,
-                lambda = lambda,
-                deadTime = deadTime,
-                diWindowDeg = diWindowDeg,
-                switch = split.selectedSwitch.takeIf { split.switches.isNotEmpty() },
-                targetFuelBank = displayBank,
-                fuelBlendCurve = fuelCurve,
-                gdiGasKrkate = split.binKrkateContext?.gdiGasKrkate,
-                gdiEthKrkate = split.binKrkateContext?.gdiEthKrkate,
-            )
+            val plan = policy?.let {
+                planPfiShareWriteBatch(
+                    catalog = split.pfiSplitCatalog,
+                    tables = tables,
+                    policy = it,
+                    targetSwitches = targetSplitSwitches(split),
+                    logData = loadedLogData,
+                    useLoggedDi = hasLogDi && split.reverseCalcMode == ReverseCalcMode.LOG_DRIVEN,
+                    targetDi = targetDi,
+                    loadBins = loadBins,
+                    fallbackPortKrkte = pKrkte,
+                    fallbackDirectKrkte = dKrkte,
+                    pressure = pressureCtx,
+                    lambda = lambda,
+                    deadTime = deadTime,
+                    diWindowDeg = diWindowDeg,
+                    fallbackNativeWarm = split.pfiSplitCatalog.nativeWarm ?: split.pfiSplitWarmMap,
+                    fallbackNativeAvg = split.pfiSplitCatalog.nativeAvgTemp,
+                )
+            }
+            val displayedSolve = plan?.solveFor(displaySwitch, displayBank)
+            val solvePortKrkte: Double
+            val solveDirectKrkte: Double
+            val logDriven: LogDrivenPfiTuneResult?
+            val reverse: ReversePfiResult
+            if (displayedSolve != null) {
+                solvePortKrkte = displayedSolve.portKrkte
+                solveDirectKrkte = displayedSolve.directKrkte
+                logDriven = displayedSolve.logDriven
+                reverse = displayedSolve.reverse
+            } else {
+                solvePortKrkte = pKrkte
+                solveDirectKrkte = dKrkte
+                val fuelCurve = Ds1BlendCurves.from(tables)[BlendKind.FUEL]
+                val pair = calculatePfiReversal(
+                    logData = loadedLogData,
+                    useLoggedDi = hasLogDi && split.reverseCalcMode == ReverseCalcMode.LOG_DRIVEN,
+                    targetDi = targetDi,
+                    loadBins = loadBins,
+                    portKrkte = pKrkte,
+                    directKrkte = dKrkte,
+                    pressure = pressureCtx,
+                    lambda = lambda,
+                    deadTime = deadTime,
+                    diWindowDeg = diWindowDeg,
+                    switch = displaySwitch,
+                    targetFuelBank = displayBank,
+                    fuelBlendCurve = fuelCurve,
+                    gdiGasKrkate = split.binKrkateContext?.gdiGasKrkate,
+                    gdiEthKrkate = split.binKrkateContext?.gdiEthKrkate,
+                    rowSwitches = targetSplitSwitches(split).toSet().takeIf { split.switches.isNotEmpty() && it.isNotEmpty() },
+                )
+                logDriven = pair.first
+                reverse = pair.second
+            }
 
             if (target == null || currentPctMap == null) {
                 return state.copy(
@@ -421,8 +490,8 @@ internal object DualInjectionHelpers {
                     rpm = rpm,
                     loadPercent = load,
                     pfiSharePercent = share,
-                    portKrkte = pKrkte,
-                    directKrkte = dKrkte,
+                    portKrkte = solvePortKrkte,
+                    directKrkte = solveDirectKrkte,
                     pressureContext = pressureCtx,
                     targetLambda = lambda,
                     portDeadTimeMs = deadTime,
@@ -570,12 +639,12 @@ internal object DualInjectionHelpers {
             }
         }
         val targetDi = DualInjectionUiMapper.parseRequiredPositiveDouble(split.targetDiOnTimeMs, "Target DI on-time")
-        val pKrkte = DualInjectionUiMapper.parseRequiredPositiveDouble(
-            split.portKrkte.ifBlank { state.port.beforeE0?.let(::format6) ?: "" },
+        val pKrkte = filePortKrkte(state) ?: DualInjectionUiMapper.parseRequiredPositiveDouble(
+            split.portKrkte,
             "KRKATE_PFI",
         )
-        val dKrkte = DualInjectionUiMapper.parseRequiredPositiveDouble(
-            split.diKrkte.ifBlank { state.direct.beforeE0?.let(::format6) ?: "" },
+        val dKrkte = fileDirectKrkte(state) ?: DualInjectionUiMapper.parseRequiredPositiveDouble(
+            split.diKrkte,
             "KRKATE_GDI",
         )
         val pressureCtx = buildPressureContext(split)

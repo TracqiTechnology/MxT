@@ -121,8 +121,8 @@ class NavigationContractTest {
         assertEquals(CalibrationStepId.PRESSURE_SENSORS, nav.stepOf(CalibrationGroupId.AIR_MODEL))
 
         nav.syncEcuFamily(EcuPlatform.ME7)
-        nav.openGroup(CalibrationGroupId.RANGE)
-        assertEquals(AppScreen.Car(CarSection.Calibration(CalibrationGroupId.RANGE)), nav.screen)
+        nav.openGroup(CalibrationGroupId.ENGINE_SPEED)
+        assertEquals(AppScreen.Car(CarSection.Calibration(CalibrationGroupId.ENGINE_SPEED)), nav.screen)
         nav.syncEcuFamily(EcuPlatform.MOTRONIC)
         assertEquals(AppScreen.Car(CarSection.Revisions), nav.screen)
 
@@ -199,7 +199,6 @@ class NavigationContractTest {
                 "Revisions",
                 "Logger",
                 "Plotter",
-                "Range",
                 "Fueling",
                 "Air Model",
                 "Torque & Timing",
@@ -289,16 +288,15 @@ class NavigationContractTest {
             LogTool.KFZW to CalibrationStepId.TORQUE_TIMING,
             LogTool.INTAKE_TEMP to CalibrationStepId.INTAKE_TEMP,
             LogTool.GEARS to CalibrationStepId.WHEELS_GEARS,
-            LogTool.RANGE to CalibrationStepId.RANGE,
             LogTool.SIMULATOR to null,
             LogTool.PID_GAINS to CalibrationStepId.BOOST_CONTROL,
         )
         assertEquals(
             listOf("ldrpid", "optimizer", "ve-model", "fuel-trim", "plsol", "closed-loop",
-                "open-loop-afr", "lambda-target", "kfvpdksd", "wdkugdn", "dual-injection", "fkkvs", "kfzw", "intake-temp", "gears", "range", "simulator", "pid-gains"),
+                "open-loop-afr", "lambda-target", "kfvpdksd", "wdkugdn", "dual-injection", "fkkvs", "kfzw", "intake-temp", "gears", "simulator", "pid-gains"),
             LogTool.entries.map { it.key },
         )
-        assertEquals(18, LogTool.entries.size)
+        assertEquals(17, LogTool.entries.size)
         // The ticks stored under Open Loop's name are read and written with the MAF page's own.
         assertEquals(listOf("open-loop"), LogTool.MAF.mirrorKeys)
         for (tool in LogTool.entries) {

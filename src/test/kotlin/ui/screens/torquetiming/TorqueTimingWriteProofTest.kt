@@ -28,8 +28,6 @@ import org.koin.core.parameter.parametersOf
 import org.koin.dsl.module
 import replay.RawXdf
 import replay.SweepOracles
-import support.PrivateTestData
-import support.RequiresPrivateTestData
 import java.io.File
 import java.io.FileInputStream
 import java.nio.ByteBuffer
@@ -42,7 +40,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * 4-family byte-level write proofs driving [TorqueTimingViewModel] against real [FileBinWriteGateway]. The expected
+ * Byte-level write proofs driving [TorqueTimingViewModel] against real [FileBinWriteGateway]. The expected
  * bytes come from [TorqueTimingOracle] or are worked out by hand, never from MxT's own reader, calculators or plan.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -313,70 +311,6 @@ class TorqueTimingWriteProofTest {
 
             val changed = oracle.assertWritten(draftBin.readBytes(), "MED9 full target write")
             val named = listOf("KFMIOP", "KFMIRL", "KFZWOP", "KFZWOP2", "KFZW_0_A", "KFZW_1_A", "KFZW_2_A").map { one(it).name }
-            assertEquals(emptyList(), named - changed.toSet(), "maps the target left as they were")
-            nothingLeftToWrite(ttVm, cal, xdf, draftBin)
-        } finally {
-            koinApp.close()
-        }
-    }
-
-    @Test
-    @RequiresPrivateTestData
-    fun `med17 twenty seven maps write proof updates all synchronized targets atomically`(@TempDir tmp: File) = runTest {
-        val xdf = PrivateTestData.file("example/med17/404E/404E_normal.xdf")
-        val stockBin = PrivateTestData.file("example/med17/404E/MED17_1_62_STOCK.bin")
-        val draftBin = File(tmp, "med17_27.bin").apply { stockBin.copyTo(this, overwrite = true) }
-        val before = draftBin.readBytes()
-
-        val (koinApp, pair) = openRealWriterApp(EcuPlatform.MED17, xdf, draftBin, StandardTestDispatcher(testScheduler))
-        val (ttVm, cal) = pair
-        try {
-            val tables = cal.state.value.tables
-            // By exact title: the definition also lists each map's two axis records under titles that start the same.
-            cal.assignSlot(CalibrationMapSlot.KFMIOP, tables.single { it.first.tableName == "Opt eng tq" })
-            cal.assignSlot(CalibrationMapSlot.KFMIRL, tables.single { it.first.tableName == "Tgt filling" })
-            cal.assignSlot(CalibrationMapSlot.KFZWOP, tables.first { it.first.tableDescription.contains("TrqMod_agOpt_GM", true) })
-            advanceUntilIdle()
-            ttVm.discoverAllKfzwSwitchMaps()
-            advanceUntilIdle()
-            ttVm.setKfzwMultiSwitch(true)
-            advanceUntilIdle()
-
-            // Rescale target + MDNORM
-            val main = "Ignition GDI ex cam control/std valve lift (MAIN)"
-            val oracle = TorqueTimingOracle(xdf, before)
-            fun titled(title: String) = oracle.tables { it.name == title }.single()
-            val iop = titled("Opt eng tq")
-            val mdnorms = oracle.tables { it.name == "Max indexed eng tq for tq normalization" }
-            assertEquals(3, mdnorms.size, "MDNORM and its two copies")
-            val mdnorm = mdnorms.first { "MDNORM" in it.description }.z.values(before)[0][0]
-            val target = (mdnorm + 150.0).toInt()
-            ttVm.updateDesiredMaxMapPressure("3500")
-            ttVm.updateDesiredMaxBoostPressure("3000")
-            ttVm.updateTargetMdnormText(target.toString())
-            ttVm.requestWrite()
-            assertNotNull(ttVm.uiState.value.pendingWrite)
-            assertEquals(BinWriteOutcome.Success, ttVm.confirmWrite())
-
-            val torque = oracle.torque(iop, sensor = 3500.0, boost = 3000.0, mdnormScale = mdnorm / target)
-            mdnorms.forEach { oracle.scalar(it, target.toDouble()) }
-            oracle.inverse(titled("Tgt filling"), iop)
-            val switchMaps = listOf("Gasoline", "Ethanol").flatMap { fuel -> (0..9).map { titled("$main $fuel $it") } }
-            val zwAxis = switchMaps.first().otherAxis(before).address!!
-            assertTrue(switchMaps.all { it.otherAxis(before).address == zwAxis }, "one load axis for all 20")
-            val modes = listOf("", " BDE must be able to SRE", " BDE op", " SRE op").map { titled("Opt model ref ignition$it") }
-            val zwLoad = oracle.follows(switchMaps, oracle.now(iop).load.last())
-            oracle.sharers(zwAxis, zwLoad, extendLoad = true)
-            // The reference ignition map on the page has a load axis of its own, so it is calculated onto it too; the three
-            // other modes stand on the same one.
-            val op = modes.first()
-            oracle.sharers(op.otherAxis(before).address!!, oracle.follows(listOf(op), oracle.now(iop).load.last()))
-            oracle.sharers(iop.otherAxis(before).address!!, torque.after.load)
-
-            val changed = oracle.assertWritten(draftBin.readBytes(), "MED17 full target write")
-            val named = listOf("Opt eng tq", "Tgt filling", "Max indexed eng tq for tq normalization") +
-                modes.map { it.name } + switchMaps.map { it.name }
-            assertEquals(27, named.size)
             assertEquals(emptyList(), named - changed.toSet(), "maps the target left as they were")
             nothingLeftToWrite(ttVm, cal, xdf, draftBin)
         } finally {

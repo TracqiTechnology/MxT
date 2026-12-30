@@ -212,10 +212,9 @@ Each ECU family has its own Calibration and Tools tabs. The table lists supporte
 
 | | ME7 | MED17 | MED9 | Motronic 3.8x–5.9x |
 |---|---|---|---|---|
-| **Range** | — | Range (load and rpm axes the logs run past) | — | — |
 | **Fueling** | Injectors · MAF | Injectors · PFI Share · Fuel Trim | Injectors | Injectors · MAF |
 | **Air Model** | MAP Sensor · VE Model · Alpha-N | — | VE Model · Alpha-N | Alpha-N |
-| **Torque & Timing** | Torque & Timing (`KFMIOP`, `KFMIRL`, `KFZWOP`, `KFZW`) | Torque & Timing (`KFLMIOP`, `KFLMIRL`, `KFZWOP`, `KFZW`) | Torque & Timing (`KFMIOP`, `KFMIRL`, `KFZWOP`, `KFZW`) | Torque & Timing (`KFMDOPT`, `KFZWOPT`, `KFZW`) |
+| **Torque & Timing** | Torque & Timing (`KFMIOP`, `KFMIRL`, `KFZWOP`, `KFZW`) | Torque & Timing (`KFMIOP`, `KFMIRL`, `KFZW`, `Knock`) | Torque & Timing (`KFMIOP`, `KFMIRL`, `KFZWOP`, `KFZW`) | Torque & Timing (`KFMDOPT`, `KFZWOPT`, `KFZW`) |
 | **Boost** | Signal Chain · Boost Request · Throttle Handoff · Boost Control · Intake Temp | Signal Chain · Boost Request · Boost Control | Signal Chain · Boost Request · Throttle Handoff · Boost Control | Boost Control |
 | **Engine Speed** | Rev Limit (with launch control) · Idle | — | — | — |
 | **Drivetrain** | Speed Limit · Wheels & Gears · Traction | — | — | — |
@@ -387,7 +386,7 @@ The physics doesn't change between platforms. The ECU's opinion about how to man
 | **MAF Scaling** | MLHFM linearization from trims and wideband (MAF step) | N/A — adaptive VE handles air metering | MLHFM linearization (same tools, 256-pt curve) | Period-based (MSHFMTPH) — no correction in MxT yet |
 | **VE Model** | KFURL / KFPBRK (static). Recalibrate by hand or from logs on Signal Chain. | Adaptive (`fupsrls_w` / `pbrints_w`). ECU adjusts continuously. | Static, no MAP sensor — load inferred entirely from MAF | Static (KFURL / KFPBRK), same as ME7 |
 | **Torque Tables** | KFMIOP / KFMIRL (load ↔ torque, %) | KFLMIOP / KFLMIRL (same math). DS1 auto-detects scalar mode. | KFMDOPT (torque at optimum timing, Nm). One-directional — no inverse map. | KFMIOP / KFMIRL (same as ME7) |
-| **Ignition Timing** | KFZWOP + KFZW/2 (single map set) | KFZWOP + KFZW/2. DS1 multi-switch: all 20 switch maps (`Gasoline 0..9`, `Ethanol 0..9`). | KFZWOPT + KFZW (same concept, different names) | KFZWOP + software-dependent KFZW/KFZW2 sets; supported MED9.1 versions select fuel-quality variants via VKKRAQU |
+| **Ignition Timing** | KFZWOP + KFZW/2 (single map set) | KFZW/2 on Torque & Timing, with native and DS1 switch maps. KFZWOP in Axis Rescaler. | KFZWOPT + KFZW (same concept, different names) | KFZWOP + software-dependent KFZW/KFZW2 sets; supported MED9.1 versions select fuel-quality variants via VKKRAQU |
 | **Throttle Model** | KFVPDKSD + WDKUGDN (throttle body choke) | Internal — not calibratable here | N/A — no throttle transition map | KFVPDKLD (same concept as KFVPDKSD) |
 | **Boost Control** | KFLDRL / KFLDIMX (pressure-based, mbar) | Same maps, same PID algorithm | KFLDP / KFLDS / KFLDTV (load-based, ms/rev) | KFLDRL / KFLDIMX (same as ME7) |
 | **Fuel Trim** | MAF step (narrowband O2 + trims, wideband) → correct MLHFM | `rk_w` STFT/LTFT → correct base fuel mass map | MAF step → correct MLHFM (same tool, 256-pt curve) | Not available in MxT for MED9 (no MLHFM) |
@@ -947,7 +946,7 @@ Move any map onto new axes, for example when a load axis has to reach further th
 
 A value at an unchanged breakpoint is carried over exactly. Cells past the source range are dashed. **Follow the slope** continues the two outermost breakpoints, bounded to the source map's value range unless **Cap to source min/max** is unchecked. Either way those cells are starting guesses, not calibrated values: review them before raising load or rpm.
 
-**Writing a map from the car** keeps its size in the file: at another size it can only be copied out. An axis is one array in the file, so the write takes every map stored on an axis it moves, and the band names and counts them. It goes to the draft. On a DS1 car, switch tables the BIN cannot confirm are left as they are and counted on the band. KFMIOP, KFMIRL and, on ME7, KFZWOP and KFZWOP2 can be rescaled and copied here; they are written on Torque & Timing. Where a write re-spaces KFMIOP or KFMIRL but not the other, the band says so.
+**Writing a map from the car** keeps its size in the file: at another size it can only be copied out. An axis is one array in the file, so the write takes every map stored on an axis it moves, and the band names and counts them. It goes to the draft. On a DS1 car, switch tables the BIN cannot confirm are left as they are and counted on the band. KFMIOP, KFMIRL and, on ME7, KFZWOP and KFZWOP2 can be rescaled and copied here; they are written on Torque & Timing. On MED17, Axis Rescaler writes KFZWOP. Where a write re-spaces KFMIOP or KFMIRL but not the other, the band says so.
 
 </details>
 

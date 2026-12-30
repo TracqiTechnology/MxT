@@ -2,6 +2,7 @@ package ui.screens.kfzw
 
 import data.writer.SharedAxisBatch
 import data.parser.xdf.TableDefinition
+import domain.model.med17.torque.Med17TorqueAxisPlan
 import domain.math.AxisRescaler
 import domain.math.CellEdits
 import domain.math.RescaleAxis
@@ -379,6 +380,14 @@ class KfzwViewModel(
     private var knockAppliedNote: String? = null
     private var propagatedFromKfmiop = false
     private var rpmAxisFromKfmiop = false
+    private var med17Axes: Med17TorqueAxisPlan? = null
+
+    internal fun useMed17Axes(plan: Med17TorqueAxisPlan?) {
+        if (med17Axes?.replacements == plan?.replacements) return
+        med17Axes = plan
+        rebuildState()
+    }
+
     /** A load axis typed or pasted since the target: taking the target back leaves it. */
     private var typedLoad = false
     private var typedSwitchLoad = false
@@ -538,7 +547,8 @@ class KfzwViewModel(
         }
     }
 
-    fun pasteSingleMap(pasted: Map3d): String? {
+    /** [loadTyped] and [rpmTyped]: the page takes that pasted row to the axis's whole family, so no row is kept here. */
+    fun pasteSingleMap(pasted: Map3d, loadTyped: Boolean = false, rpmTyped: Boolean = false): String? {
         val base = _uiState.value.shownOriginal
         return when {
             base == null -> "No KFZW map is loaded"
@@ -549,8 +559,8 @@ class KfzwViewModel(
                 val snapped = pasted.snappedTo(base)
                 setShown(snapped)
                 singleAxisAsked = true
-                editedXAxis = arrayOf(snapped.xAxis.copyOf())
-                editedYAxis = arrayOf(snapped.yAxis.copyOf())
+                editedXAxis = arrayOf((if (loadTyped) base.xAxis else snapped.xAxis).copyOf())
+                editedYAxis = arrayOf((if (rpmTyped) base.yAxis else snapped.yAxis).copyOf())
                 rebuildState()
                 null
             }
@@ -667,7 +677,7 @@ class KfzwViewModel(
         switchEdits = switchEdits - index
     }
 
-    fun pasteSwitchMap(pasted: Map3d): String? {
+    fun pasteSwitchMap(pasted: Map3d, loadTyped: Boolean = false, rpmTyped: Boolean = false): String? {
         val base = _uiState.value.activeSwitchOriginal
         val idx = _uiState.value.activeSwitchIndex
         return when {
@@ -680,10 +690,10 @@ class KfzwViewModel(
                 setSwitch(idx, snapped)
                 typedSwitchLoad = true
                 switchAxisAsked = true
-                editedSwitchXAxis = arrayOf(snapped.xAxis.copyOf())
-                editedSwitchYAxis = arrayOf(snapped.yAxis.copyOf())
+                editedSwitchXAxis = arrayOf((if (loadTyped) base.xAxis else snapped.xAxis).copyOf())
+                editedSwitchYAxis = arrayOf((if (rpmTyped) base.yAxis else snapped.yAxis).copyOf())
                 useCustomSwitchAxes = true
-                switchTargetMaxLoad = snapped.xAxis.last().toString()
+                switchTargetMaxLoad = editedSwitchXAxis[0].last().toString()
                 switchTargetGiven = true
                 rebuildState()
                 null
@@ -1019,6 +1029,9 @@ class KfzwViewModel(
 
     /** Whether an axis of [map] is not the [file]'s because KFMIOP's changes moved it, and not the tuner here. */
     internal fun standsOnKfmiopsAxes(map: Map3d, file: Map3d): Boolean = synchronized(pageLock) {
+        if (med17Axes?.replacements?.isNotEmpty() == true) {
+            return@synchronized !map.xAxis.contentEquals(file.xAxis) || !map.yAxis.contentEquals(file.yAxis)
+        }
         val loadAsked = if (_uiState.value.useMultiSwitchMode) switchAxisAsked else singleAxisAsked
         (!loadAsked && !map.xAxis.contentEquals(file.xAxis)) || (followsRpm && !map.yAxis.contentEquals(file.yAxis))
     }
@@ -1185,8 +1198,11 @@ class KfzwViewModel(
 
         fun held(definition: TableDefinition?, shownOn: TableDefinition?) = loadHeld && !kfmiopIsScalar &&
             definition?.xAxis?.address == shownOn?.xAxis?.address
-        fun rescaled(source: Map3d?, holds: Boolean): Map3d? {
+        fun rescaled(definition: TableDefinition?, source: Map3d?, holds: Boolean): Map3d? {
             val input = source ?: return null
+            // A map on a moved axis stands on its rows: one pasted on them is not read off again.
+            med17Axes?.takeIf { definition != null && it.moves(definition) }
+                ?.let { return it.onMovedAxes(definition!!, input, ignition = true) }
             val xRescaledMap = if (kfmiopIsScalar && !singleTargetGiven) {
                 Map3d(input)
             } else if (kfmiopIsScalar) {
@@ -1211,14 +1227,14 @@ class KfzwViewModel(
         }
         val singleHeld = held(kfzwPair?.first, kfzwPair?.first)
         val switchedHeld = held(switchedPair?.first, kfzwPair?.first)
-        val calculated = rescaled(source, singleHeld)
+        val calculated = rescaled(kfzwPair?.first, source, singleHeld)
         val rawOutputKfzw = calculated?.with(edits)
         val outputKfzw = rawOutputKfzw?.let { raw ->
             kfzwPair?.first?.let { raw.withStoredZ(it.zAxis, session.binWriter::storedValue) } ?: raw
         }
         val switched = switchedPair?.let { (definition, original) ->
             switchedSource?.let { src ->
-                val switchedCalc = rescaled(src, switchedHeld)
+                val switchedCalc = rescaled(definition, src, switchedHeld)
                 val switchedOut = switchedCalc?.with(switchedEdits)?.withStoredZ(definition.zAxis, session.binWriter::storedValue)
                 SwitchedTiming(definition, original, src, switchedCalc, switchedEdits, output = switchedOut)
             }
@@ -1302,6 +1318,9 @@ class KfzwViewModel(
         val newSwitchMax = switchTargetMaxLoad.parseDecimalOrNull()
         val firstSwitchDef = switchMaps.firstNotNullOfOrNull { it.second }?.first
         val calculatedSwitchMaps = switchSources.mapValues { (idx, input) ->
+            val definition = switchDefs[idx]
+            med17Axes?.takeIf { definition != null && it.moves(definition) }
+                ?.let { return@mapValues it.onMovedAxes(definition!!, input, ignition = true) }
             if (useCustomSwitchAxes && editedSwitchXAxis.isNotEmpty() && editedSwitchXAxis[0].size == input.xAxis.size) {
                 val withX = if (held(switchDefs[idx], firstSwitchDef)) SharedAxisBatch.fill(input, editedSwitchXAxis[0].copyOf(), null)
                     else Map3d(editedSwitchXAxis[0].copyOf(), input.yAxis.copyOf(), Kfzw.generateKfzw(input.xAxis, input.zAxis, editedSwitchXAxis[0]))

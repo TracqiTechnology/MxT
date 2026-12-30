@@ -88,7 +88,6 @@ import ui.screens.fueling.MlhfmWrites
 import ui.screens.plotter.LogPlotterViewModel
 import ui.screens.plsol.PlsolSessionState
 import ui.screens.plsol.PlsolViewModel
-import ui.screens.range.RangeViewModel
 import ui.screens.signalchain.SignalChainViewModel
 import ui.screens.simulator.SimulatorViewModel
 import ui.screens.torquetiming.TorqueTimingViewModel
@@ -111,9 +110,6 @@ private fun ScopeDSL.registerCarViewModels() {
     } onClose { it?.close() }
     factory { (carContext: CarContext) ->
         FuelTrimViewModel(session = get { parametersOf(carContext) })
-    }
-    factory { (carContext: CarContext) ->
-        RangeViewModel(session = get { parametersOf(carContext) })
     }
     scoped { (carContext: CarContext) ->
         AxisRescalerViewModel(session = get { parametersOf(carContext) })

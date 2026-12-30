@@ -86,12 +86,15 @@ internal object AgentSharedCalibrators {
     }
 
     fun calcKfmiop(engine: MxTAgentEngine, args: JsonObject, apply: Boolean, dryRun: Boolean): JsonObject {
+        val ecuModule = engine.ecuModule
+        val med17 = ecuModule.physics.supportsMdnormScaling
+        if (med17) AgentMed17Torque.requireMaxLoadArguments(args)
         val mapName = args.str("map_name") ?: "KFMIOP"
         val pair = engine.findMap(mapName)
             ?: throw engine.mapNotFound(mapName)
         val (def, baseMap) = pair
-        val ecuModule = engine.ecuModule
         ecuModule.workflow.kfmiopWriteBlockedReason(def)?.let { throw IllegalStateException(it) }
+        if (med17) return AgentMed17Torque.calculate(engine, args, pair, apply, dryRun)
         val targetMapMbar = args.dbl("target_map_mbar")
             ?: args.dbl("max_map_mbar")
             ?: throw IllegalArgumentException("Missing required number parameter: target_map_mbar")
@@ -143,47 +146,10 @@ internal object AgentSharedCalibrators {
             }
         }
 
-        val mdnormPairs = if (ecuModule.physics.supportsMdnormScaling) Kfmiop.findAllMdnormMaps(engine.mapList) else emptyList()
-        val mdnormPair = mdnormPairs.firstOrNull()
-        val currentMdnormNm = mdnormPair?.second?.zAxis?.firstOrNull()?.firstOrNull()
-        val maxMdnormEncodable = mdnormPairs
-            .mapNotNull { engine.binWriteGateway.encodableRange(it.first.zAxis)?.endInclusive }
-            .minOrNull()
-        val requestedMdnormNm = args.dbl("target_mdnorm_nm")
-        if (requestedMdnormNm != null) {
-            require(requestedMdnormNm.isFinite() && requestedMdnormNm > 0.0) {
-                "target_mdnorm_nm must be a finite positive torque (Nm), got $requestedMdnormNm"
-            }
-            if (maxMdnormEncodable != null) {
-                require(requestedMdnormNm <= maxMdnormEncodable + 1e-6) {
-                    "target_mdnorm_nm ($requestedMdnormNm Nm) exceeds maximum encodable ${"%.0f".format(Locale.ROOT, maxMdnormEncodable)} Nm"
-                }
-            }
-        }
-        val effectiveMdnormNm = if (requestedMdnormNm != null && mdnormPairs.isNotEmpty()) {
-            // Snap to the coarsest companion scalar quantization (e.g. MDNORM/MoF_trqNorm_C 10 Nm step) so all
-            // synchronized scalars store identical physical torque and KFMIOP scales to that exact stored value.
-            val snappedCandidates = mdnormPairs.mapNotNull { (mDef, _) ->
-                if (mDef.zAxis.address != 0 && mDef.zAxis.sizeBits > 0) {
-                    runCatching { engine.binWriteGateway.storedValue(mDef.zAxis, requestedMdnormNm) }
-                        .getOrNull()?.takeIf { it.isFinite() && it > 0.0 }
-                } else null
-            }
-            snappedCandidates.maxByOrNull { kotlin.math.abs(it - requestedMdnormNm) } ?: requestedMdnormNm
-        } else requestedMdnormNm
-        val mdnormNeedsSync = mdnormPairs.isNotEmpty() && effectiveMdnormNm != null && mdnormPairs.any { (_, mMap) ->
-            val cur = mMap.zAxis.firstOrNull()?.firstOrNull()
-            cur == null || kotlin.math.abs(effectiveMdnormNm - cur) > 0.05
-        }
-        val mdnormChanged = mdnormPair != null && currentMdnormNm != null &&
-            effectiveMdnormNm != null && kotlin.math.abs(effectiveMdnormNm - currentMdnormNm) > 0.05
-        val mdnormScale = if (mdnormChanged && effectiveMdnormNm!! > 0.0) currentMdnormNm!! / effectiveMdnormNm else 1.0
-
         val calc = Kfmiop.calculateKfmiop(
             baseKfmiop = baseWorking,
             maxMapSensorLoad = maxMapLoad,
             maxBoostPressureLoad = maxBoostLoad,
-            mdnormScale = mdnormScale,
             loadToPressureFn = { load -> ecuModule.physics.loadToPressure(load, physicsParams) },
         ) ?: throw IllegalStateException("KFMIOP calculation failed for target_map_mbar=$targetMapMbar, target_boost_mbar=$targetBoostMbar")
 
@@ -193,15 +159,6 @@ internal object AgentSharedCalibrators {
             val rescaledY = snapAxisToStored(engine, rpmAxisDef, RescaleAxis.rescaleAxis(outputKfmiop.yAxis, targetMaxRpm))
             outputKfmiop = AxisRescaler.rescaleMap(outputKfmiop, newYAxis = rescaledY).rescaledMap
         }
-
-        val rawPeakTorquePct = run {
-            val scaledPeak = outputKfmiop.zAxis.maxOfOrNull { row -> row.filter { it.isFinite() }.maxOrNull() ?: 0.0 } ?: 0.0
-            if (mdnormScale > 0.0) scaledPeak / mdnormScale else scaledPeak
-        }
-        val recommendedMdnormNm = if (currentMdnormNm != null) {
-            val maxMdnorm = maxMdnormEncodable ?: 2550.0
-            Kfmiop.recommendMdnorm(currentMdnormNm, rawPeakTorquePct, maxMdnorm)
-        } else null
 
         // Share Kfmiop.capSingleCountAtMaximum with KfmiopViewModel: keep outputKfmiop unclamped for
         // display/proposals, cap only the BIN write payload when cells exceed zMax by at most one 16-bit
@@ -229,29 +186,18 @@ internal object AgentSharedCalibrators {
             engine.pendingProposals.remove("KFMIOP")
         }
         val writeMap = ecuModule.physics.denormalizeKfmiopForWrite(writableKfmiop, def)
-        val mdnormWrites = if (mdnormNeedsSync) {
-            mdnormPairs.map { (mDef, mMap) ->
-                mDef to Map3d(mMap).apply { zAxis[0][0] = effectiveMdnormNm!! }
-            }
-        } else emptyList()
         val reference = if (ecuModule.workflow.capabilities.scalesTorqueReference) {
             TorqueReference.of(calc, engine.mapList, engine.binWriteGateway::storedValue)
         } else null
         val writeRes = if (apply || dryRun) {
-            if (mdnormWrites.isNotEmpty()) {
-                engine.commitMultiTableBatch(listOf(def to writeMap) + mdnormWrites, dryRun = dryRun)
-            } else {
-                engine.commitOrPreviewBatch(
-                    def to writeMap, baseMap, dryRun = dryRun,
-                    complete = { batch -> reference?.addTo(batch) ?: batch },
-                )
-            }
+            engine.commitOrPreviewBatch(
+                def to writeMap, baseMap, dryRun = dryRun,
+                complete = { batch -> reference?.addTo(batch) ?: batch },
+            )
         } else null
         if (!encodableOverflow && (writeRes == null || writeRes["ok"]?.jsonPrimitive?.booleanOrNull == true)) {
             engine.pendingProposals["KFMIOP"] = def to outputKfmiop
-            mdnormWrites.firstOrNull()?.let { primaryMdnorm ->
-                engine.pendingProposals["MDNORM"] = primaryMdnorm
-            }
+
         }
 
         return okObj {
@@ -264,10 +210,7 @@ internal object AgentSharedCalibrators {
             put("max_boost_load_pct", num(maxBoostLoad, 2))
             put("current_max_map_mbar", num(calc.maxMapSensorPressure, 1))
             put("current_max_boost_mbar", num(calc.maxBoostPressure, 1))
-            currentMdnormNm?.let { put("current_mdnorm_nm", num(it, 1)) }
-            if (mdnormChanged) put("target_mdnorm_nm", num(requestedMdnormNm, 1))
             reference?.let { put("torque_reference", it.toString()) }
-            recommendedMdnormNm?.let { put("recommended_mdnorm_nm", num(it, 1)) }
             put("rescaled_load_axis", doubleArrayJson(outputKfmiop.xAxis, 2))
             put("rpm_axis", doubleArrayJson(outputKfmiop.yAxis, 0))
             atMaximumNotice?.let { put("at_maximum_notice", it) }

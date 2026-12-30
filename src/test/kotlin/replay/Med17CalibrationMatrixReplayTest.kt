@@ -238,7 +238,7 @@ class Med17CalibrationMatrixReplayTest : ProjectReplayTest() {
     // ── 2. KFLMIOP / KFLMIRL / KFZW Asymmetric Boost + Iterative R0 -> R1 -> R2 Scale Up & Down ──
 
     @Test
-    fun `MED17 KFLMIOP and KFLMIRL sweep asymmetric boost targets and iterative R0 to R1 scale-up then R2 scale-down`() {
+    fun `MED17 KFMIOP and KFMIRL follow Max Load through successive scale-ups and a later scale-down`() {
         val stockBin = prepare404eCarFiles("mxt-med17-boost-matrix")
         val stockBytes = stockBin.readBytes()
         val pair = BinSweepPairs.all.single { it.platform == "MED17" && it.label == "404E stock" }
@@ -261,54 +261,36 @@ class Med17CalibrationMatrixReplayTest : ProjectReplayTest() {
             waitForTag("draft-banner")
             val r1 = draftBin(store, car.id, 1)
 
-            // Sweep asymmetric boost regimes + high boost inside R1:
-            //  (4000 MAP / 3200 Boost), (5000 MAP / 3800 Boost), (5200 MAP / 5200 Boost)
-            // Hand-derived for the DAZA profile (FR load equation, 1030 mbar ambient).
-            // (boost * 1.016 - 70 * 1030/1013) * 0.106 * 273/274.92 * 673.425/731.334 (vpsspls 1, #299).
-            // 404E KFLMIOP X[13] at 0x4FCDE + 26 is a rounded LE word (#452), 0.0234375 % per count.
-            val loadByBoost = mapOf("3200" to (308.223834 to 13151), "3800" to (367.309292 to 15672),
-                "5200" to (505.175361 to 21554))
-            val regimes = listOf(
-                Triple("4000", "3200", 8000.0),
-                Triple("5000", "3800", 8500.0),
-                Triple("5200", "5200", 9000.0),
-            )
-            for ((mapStr, boostStr, rpmTop) in regimes) {
-                openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIOP")
-                onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement(mapStr)
-                onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement(boostStr)
+            val raw = RawXdf(PrivateTestData.file(XDF_404E))
+            val iopMap = raw.med17TorqueTable("KFMIOP")
+            for ((factor, rpmTop) in listOf(1.10 to 8000, 1.08 to 8500, 1.10 to 9000)) {
+                val before = r1.readBytes()
+                val load = iopMap.otherAxis(before)
+                val target = med17MaxLoadTarget(raw, iopMap, before, factor)
+                openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
+                typeMed17MaxLoad(target, monitor = true)
+                editCell("kfmiop-output-y_cell_0_15", rpmTop.toString())
                 waitForIdle()
-                editCell("kfmiop-output-y_cell_0_15", rpmTop.toInt().toString())
-                waitForIdle()
-
-                // Rescaled KFLMIOP load axis spans up to maxBoostPressure; maxMapPressure scales torque ceiling.
-                val (expectedMaxLoad, expectedWord) = loadByBoost.getValue(boostStr)
-                val shownX = axisTexts("kfmiop-shared-x", 14).last().toDouble()
-                assertEquals(expectedMaxLoad, shownX, 0.25, "KFLMIOP max load for $mapStr/$boostStr")
+                assertEquals(target, axisTexts("kfmiop-shared-x", 14).last().toDouble(), load.oneCount(before) + 0.01)
 
                 clickPageWrite()
-                confirmTorqueWrite(PrivateTestData.file(XDF_404E)) { r1.readBytes() }
-                assertTrue(pageStatus().contains("Written successfully"), "KFLMIOP write $mapStr/$boostStr")
+                onNodeWithTag("write-confirm-yes").performClick()
+                waitForIdle()
+                assertTrue(pageStatus().contains("Written successfully"), "Max Load write")
                 awaitMapParsed {
                     val iop = projectFixture!!.findMap(CalibrationMapSlot.KFMIOP)?.second
-                    iop != null && abs(iop.xAxis.last() - expectedMaxLoad) < 0.25 && abs(iop.yAxis.last() - rpmTop) < 1.0
+                    iop != null && abs(iop.xAxis.last() - target) < 0.25 && abs(iop.yAxis.last() - rpmTop) < 1.0
                 }
-                assertEquals(expectedWord, u16(r1.readBytes(), 0x4FCF8), "R1 load for $mapStr/$boostStr")
-                val analyzed = analyzedPressures()
-                assertEquals(boostStr, analyzed[1], "Analyzed Boost pressure after $mapStr/$boostStr")
-
-                // Chain to KFLMIRL and verify exact inverse on disk for this regime!
-                assertKfmirlFollows("KFLMIRL")
-                val r1Bytes = r1.readBytes()
-                val minReachable = if (mapStr == boostStr) 150 else 100
-                val invErr = TunerSession404e.inverseViolation(variant, r1Bytes, minChecked = minReachable)
-                assertTrue(invErr == null, "KFLMIRL inverse violation at $mapStr/$boostStr: $invErr")
+                assertEquals(target, load.values(r1.readBytes()).flatten().last(), load.oneCount(before) / 2 + 1e-6)
+                assertKfmirlFollows("KFMIRL")
+                val invErr = TunerSession404e.inverseViolation(variant, r1.readBytes(), minChecked = 100)
+                assertTrue(invErr == null, "KFMIRL inverse violation: $invErr")
             }
 
-            // Finish R1 at 5200/5200 + 9000 RPM, then create draft R2 and SCALE BACK DOWN to 3500/3200 + 7500 RPM!
+            // Finish the raised-load draft, then lower Max Load on its child revision.
             click("draft-finish")
             waitForTag("draft-finish-name")
-            typeInto("draft-finish-name", "R1 5200")
+            typeInto("draft-finish-name", "Raised Max Load")
             click("draft-finish-confirm")
             waitForTag("draft-bar")
             val r1FinalBytes = store.revisionBin(car.id, 1).readBytes()
@@ -317,27 +299,28 @@ class Med17CalibrationMatrixReplayTest : ProjectReplayTest() {
             waitForTag("draft-banner")
             val r2 = draftBin(store, car.id, 2)
 
-            openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIOP")
-            onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("3500")
-            onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("3200")
-            waitForIdle()
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
+            val beforeDown = r2.readBytes()
+            val load = iopMap.otherAxis(beforeDown)
+            val expectedDownLoad = med17MaxLoadTarget(raw, iopMap, beforeDown, 0.85)
+            typeMed17MaxLoad(expectedDownLoad, monitor = true)
             editCell("kfmiop-output-y_cell_0_15", "7500")
             waitForIdle()
             clickPageWrite()
-            confirmTorqueWrite(PrivateTestData.file(XDF_404E)) { r2.readBytes() }
-            assertTrue(pageStatus().contains("Written successfully"), "R2 downscale KFLMIOP")
-            val (expectedDownLoad, downWord) = loadByBoost.getValue("3200")
-            assertEquals(downWord, u16(r2.readBytes(), 0x4FCF8), "R2 load after scale-down")
+            onNodeWithTag("write-confirm-yes").performClick()
+            waitForIdle()
+            assertTrue(pageStatus().contains("Written successfully"), "R2 downscale KFMIOP")
+            assertEquals(expectedDownLoad, load.values(r2.readBytes()).flatten().last(), load.oneCount(beforeDown) / 2 + 1e-6)
             awaitMapParsed {
                 val iop = projectFixture!!.findMap(CalibrationMapSlot.KFMIOP)?.second
                 iop != null && abs(iop.xAxis.last() - expectedDownLoad) < 0.25 && abs(iop.yAxis.last() - 7500.0) < 1.0
             }
 
-            assertKfmirlFollows("KFLMIRL")
+            assertKfmirlFollows("KFMIRL")
 
             val r2Bytes = r2.readBytes()
             val downInvErr = TunerSession404e.inverseViolation(variant, r2Bytes, minChecked = 100)
-            assertTrue(downInvErr == null, "R2 downscaled KFLMIRL inverse violation: $downInvErr")
+            assertTrue(downInvErr == null, "R2 downscaled KFMIRL inverse violation: $downInvErr")
             assertFalse(r2Bytes.contentEquals(r1FinalBytes), "R2 downscaled BIN must differ from R1 5200 BIN")
             assertContentEquals(stockBytes, store.revisionBin(car.id, 0).readBytes(), "R0 untouched")
             assertContentEquals(r1FinalBytes, store.revisionBin(car.id, 1).readBytes(), "R1 untouched while editing R2")

@@ -74,7 +74,7 @@ class AxisRescalerFamilyWriteReplayTest : Me7RealWiringTestBase() {
         val map = table("KFLDIMX")
         val move = Move(map.x!!, before)
 
-        pick("KFLDIMX")
+        pickAxisRescalerMap("KFLDIMX")
         editCell("axis-output-x_cell_0_1", move.typed)
         waitUntil(timeoutMillis = WAIT_MS) { canWrite() }
         assertTrue(bandSays("KFLDIMX axes"))
@@ -84,7 +84,7 @@ class AxisRescalerFamilyWriteReplayTest : Me7RealWiringTestBase() {
 
         // The app reads the draft again; picking the map anew shows the breakpoint the file now has.
         awaitParsedMap("KFLDIMX") { abs(it.xAxis[1] - move.axis.value(move.wanted.toDouble())) < 1e-6 }
-        pick("KFLDIMX")
+        pickAxisRescalerMap("KFLDIMX")
         onNodeWithTag("axis-input-x_cell_0_1").assertTextEquals(twoDecimals(move.axis.value(move.wanted.toDouble())))
     }
 
@@ -95,7 +95,7 @@ class AxisRescalerFamilyWriteReplayTest : Me7RealWiringTestBase() {
         val move = Move(maps.first().y!!, before)
         assertEquals(maps.first().y!!.address, maps.last().y!!.address)
 
-        pick("KFLDIMX")
+        pickAxisRescalerMap("KFLDIMX")
         editCell("axis-output-y_cell_0_1", move.typed)
         waitUntil(timeoutMillis = WAIT_MS) { canWrite() }
         assertTrue(bandSays("KFLDRL"))
@@ -123,7 +123,7 @@ class AxisRescalerFamilyWriteReplayTest : Me7RealWiringTestBase() {
         assertEquals(maps.map { it.name }.sorted(), xdf.tables.filter { it.x?.address == 0x100FF }.map { it.name }.sorted())
         val move = Move(maps.first().x!!, before)
 
-        pick("KFZW")
+        pickAxisRescalerMap("KFZW")
         editCell("axis-output-x_cell_0_1", move.typed)
         waitUntil(timeoutMillis = WAIT_MS) { canWrite() }
         assertTrue(bandSays("axes and 5 maps"))
@@ -138,7 +138,7 @@ class AxisRescalerFamilyWriteReplayTest : Me7RealWiringTestBase() {
         val move = Move(maps.first().x!!, before)
         assertEquals(listOf(0x162E8), maps.map { it.x!!.address }.distinct())
 
-        pick("KFMDS")
+        pickAxisRescalerMap("KFMDS")
         assertTrue(!bandSays("stays as it is"))
         editCell("axis-output-x_cell_0_1", move.typed)
         waitUntil(timeoutMillis = WAIT_MS) { canWrite() }
@@ -152,7 +152,7 @@ class AxisRescalerFamilyWriteReplayTest : Me7RealWiringTestBase() {
     fun `the torque maps are not written here, the band opens Torque & Timing`() = onRescaler {
         val before = sha256(tempBinFile)
         for (name in listOf("KFMIOP", "KFMIRL", "KFZWOP", "KFZWOP2")) {
-            pick(name)
+            pickAxisRescalerMap(name)
             waitUntil(timeoutMillis = WAIT_MS) { bandSays("Open Torque & Timing") }
             assertTrue(!canWrite(), "$name has no write here")
         }
@@ -189,7 +189,7 @@ class AxisRescalerFamilyWriteReplayTest : Me7RealWiringTestBase() {
         onRescaler {
             val before = sha256(tempBinFile)
 
-            pick("KFZW")
+            pickAxisRescalerMap("KFZW")
             assertTrue(!canWrite(), "nothing has moved")
 
             onNodeWithTag("axis-output-cols").performScrollTo().performTextReplacement("10")
@@ -241,7 +241,7 @@ class AxisRescalerMed17FamilyWriteReplayTest : Med17RealWiringTestBase() {
         val copies = unlistedCopies(xdf, maps, before)
         assertEquals(count, maps.size + copies.size, "maps on the axis")
 
-        pick(name)
+        pickAxisRescalerMap(name)
         editCell("axis-output-x_cell_0_1", move.typed)
         waitUntil(timeoutMillis = WAIT_MS) { canWrite() }
         assertTrue(bandSays("axes and $count maps"), "$count maps are on the axis")
@@ -271,7 +271,7 @@ private fun ComposeUiTest.axisShown(prefix: String): List<String> =
         .map { nodes -> nodes.first().config[SemanticsProperties.Text].joinToString("") { it.text } }
         .toList()
 
-private fun ComposeUiTest.pick(name: String) {
+internal fun ComposeUiTest.pickAxisRescalerMap(name: String) {
     onNodeWithTag("axis-car-map").performScrollTo().performClick()
     waitForIdle()
     onNodeWithTag("map-picker-list").performScrollToNode(hasTestTag("map-picker-item-$name"))

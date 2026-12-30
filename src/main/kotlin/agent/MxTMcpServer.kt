@@ -407,7 +407,7 @@ class MxTMcpServer(
         )
         tool(
             name = "mxt_calibrate_med17",
-            description = "Run any Bosch MED17.1.62 (DAZA / DNWA / DS1) calibration calculator (fuel_trim, dual_injection, krkate, ldrpid, kfmiop, kfmirl, kfzw, kfzwop, plsol) with optional dry_run or apply_to_draft.",
+            description = "Run a Bosch MED17.1.62 calibration calculator with optional dry_run or apply_to_draft. KFMIOP takes target_max_load (%) and calculates MDNORM automatically. Old pressure and MDNORM target fields are refused.",
             properties = {
                 prop("calculator", "string", "One of: fuel_trim, dual_injection, krkate, ldrpid, kfmiop, kfmirl, kfzw, kfzwop, plsol")
                 prop("apply_to_draft", "boolean", "Commit calculated map(s) to the active draft BIN (default false)")
@@ -417,7 +417,7 @@ class MxTMcpServer(
                 prop("min_samples", "integer", "For fuel_trim: minimum samples per bin (default 3)")
                 prop("fuel_type", "string", "For fuel_trim/krkate/dual_injection: filter targets by fuel type (e.g. GASOLINE, ETHANOL)")
                 prop("ethanol_pct", "number", "For fuel_trim/dual_injection/kfzw: ethanol percentage override (0..100)")
-                prop("map_switch", "integer", "For fuel_trim/dual_injection/kfzw: active DS1 map-switch slot index (0..9)")
+                prop("map_switch", "integer", "For fuel_trim/kfzw: active DS1 map-switch slot index (0..9). For dual_injection: solve and write this switch alone; omit to pool logs across the car's picked switches")
                 prop("sub_action", "string", "For dual_injection: reverse_pfi_split (default), auto_tune_from_log, scale_injector, rail_health")
                 prop("target", "string", "For krkate/scale_injector: GDI or PFI")
                 prop("injector_cc", "number", "For krkate: injector rated flow cc/min")
@@ -427,8 +427,8 @@ class MxTMcpServer(
                 prop("dual_fuel", "boolean", "For krkate: compute E0 + E100 pair for DS1 flex-fuel slots")
                 prop("write_ds1_slots", "boolean", "For krkate: batch-write DS1 Gasoline/Ethanol slots")
                 prop("include_native", "boolean", "For krkate: include native scalar alongside DS1 switch slots")
-                prop("krkte_pfi", "number", "For dual_injection: port KRKATE (ms/%)")
-                prop("krkte_gdi", "number", "For dual_injection: direct KRKATE (ms/%)")
+                prop("krkte_pfi", "number", "For dual_injection: port KRKATE (ms/%), used where the file holds none, or with map_switch")
+                prop("krkte_gdi", "number", "For dual_injection: direct KRKATE (ms/%), used where the file holds none, or with map_switch")
                 prop("target_di_ms", "number", "For dual_injection: target max GDI pulsewidth ms")
                 prop("extended_load_bins", "boolean", "For dual_injection: use 20-360% high-boost load bins (default true)")
                 prop("pressure_compensated", "boolean", "For dual_injection: true if KRKATE already compensates rail/boost pressure")
@@ -439,8 +439,11 @@ class MxTMcpServer(
                 prop("operating_gdi_bar", "number", "For dual_injection: operating GDI rail absolute pressure bar (default 240.0)")
                 prop("old_flow_cc", "number", "For scale_injector: stock flow cc/min")
                 prop("new_flow_cc", "number", "For scale_injector: new flow cc/min")
-                prop("target_map_mbar", "number", "For kfmiop: target MAP ceiling mbar")
-                prop("target_boost_mbar", "number", "For kfmiop: target boost ceiling mbar")
+                prop("target_max_load", "number", "For kfmiop: Max Load (%), with automatic MDNORM. Old pressure and MDNORM target fields are refused.")
+                prop("target_max_rpm", "number", "For kfmiop: optional RPM axis ceiling")
+                prop("include_ignition", "boolean", "For kfmiop: include the ignition axis family")
+                prop("include_lambda_target", "boolean", "For kfmiop: include the lambda-target axis family (default false)")
+                prop("include_monitor", "boolean", "For kfmiop: include the torque monitor (defaults on for a changed MDNORM)")
             },
             required = listOf("calculator"),
         )

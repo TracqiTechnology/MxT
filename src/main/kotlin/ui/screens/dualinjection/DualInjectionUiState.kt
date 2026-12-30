@@ -206,6 +206,7 @@ data class SplitCalculatorTabState(
     val manualPfiShare: String = "30.0",
     val useAbsolutePfiPressures: Boolean = false,
     val useExtendedLoadBins: Boolean = false,
+    val useExtendedLoadBinsUserEdited: Boolean = false,
     val showReverseCalc: Boolean = false,
     val sweepLoad: String = "100.0",
     val sweepRows: List<RpmSweepRow> = emptyList(),

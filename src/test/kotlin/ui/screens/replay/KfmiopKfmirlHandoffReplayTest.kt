@@ -5,6 +5,7 @@ import domain.model.me7.withMapSensorRange
 import replay.pageBandText
 import replay.pageWriteButton
 import replay.pageWriteMatcher
+import replay.pageWriteLabel
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.input.key.Key
@@ -35,8 +36,10 @@ import org.junit.jupiter.api.Tag
 import replay.ReplayFixtures
 import replay.DraftSessions
 import replay.RawXdf
-import replay.TimingTaken
-import replay.confirmTorqueWrite
+import replay.confirmMed17TorqueWrite
+import replay.med17MaxLoadTarget
+import replay.med17TorqueTable
+import replay.typeMed17MaxLoad
 import replay.ReplaySession
 import replay.ReplayTestBase
 import support.PrivateTestData
@@ -68,15 +71,13 @@ abstract class KfmiopKfmirlHandoffReplayTest : ReplayTestBase() {
     protected abstract val profileResource: String
     /** XDF title of the KFMIOP table. */
     protected abstract val kfmiopTitle: String
-    /** Platform display label of the KFMIOP tab ("KFLMIOP" on MED17). */
+    /** Display label of the KFMIOP view. */
     protected abstract val kfmiopLabel: String
     protected abstract val kfmirlLabel: String
     /** XDF title of the KFMIRL table (for byte-level write verification). */
     protected abstract val kfmirlTitle: String
     /** Last (highest-load) column index of the KFMIOP table. */
     protected abstract val lastCol: Int
-    /** Stock KFMIOP z[0][lastCol], hand-decoded from BIN bytes + XDF equation. */
-    protected abstract val stockAnchorLastCol: Double
     /**
      * Changed for the KFZWOP/KFZWOP2 shared-axis resample fix: true when this
      * XDF stores KFMIOP's breakpoints in storage other maps share (ME7 551M:
@@ -174,11 +175,17 @@ abstract class KfmiopKfmirlHandoffReplayTest : ReplayTestBase() {
         }
     }
 
-    private fun ComposeUiTest.typeRaisedTargets() {
-        if (platform == EcuPlatform.ME7) session.fixture.settings.updateHardware { it.withMapSensorRange(4000.0) }
-        else onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("4000")
+    private fun ComposeUiTest.typeRaisedTargets(): Double? {
+        if (platform == EcuPlatform.MED17) {
+            val raw = RawXdf(xdfFixture)
+            val target = med17MaxLoadTarget(raw, raw.med17TorqueTable("KFMIOP"), tempBinFile.readBytes(), 1.15)
+            typeMed17MaxLoad(target)
+            return target
+        }
+        session.fixture.settings.updateHardware { it.withMapSensorRange(4000.0) }
         onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("3300")
         waitForIdle()
+        return null
     }
 
     /**
@@ -209,26 +216,19 @@ abstract class KfmiopKfmirlHandoffReplayTest : ReplayTestBase() {
         waitForIdle()
     }
 
-    /**
-     * KFMIOP: Write and its confirmation. Where its breakpoints are shared (KFZWOP, KFZWOP2 on 551M) the question lists
-     * exactly the sharers, and confirming writes them in the same batch, resampled. Where they are not (404E), the new
-     * target still takes KFZWOP and KFZW onto its load ceiling, with the maps on their breakpoints: returns what those
-     * took, held to the definition.
-     */
-    private fun ComposeUiTest.writeKfmiopThroughScreen(): TimingTaken? {
-        var taken: TimingTaken? = null
+    /** Confirm the atomic torque batch, checking the MED17 Max Load readback when no cells were hand-edited. */
+    private fun ComposeUiTest.writeKfmiopThroughScreen(target: Double? = null) {
         writeThroughScreen {
             if (kfmiopAxesShared) {
-                // #446: on 551M KFMDS, KFZWOP and KFZWOP2 are all calculated and named in the question itself,
-                // so they are not repeated as "other map(s)" in the shared-axis warning.
                 onNodeWithTag("shared-axis-warning").assertDoesNotExist()
                 onNodeWithTag("write-confirm-yes").performClick()
                 waitForIdle()
+            } else if (target != null) {
+                confirmMed17TorqueWrite(RawXdf(xdfFixture), target) { tempBinFile.readBytes() }
             } else {
-                taken = confirmTorqueWrite(xdfFixture, { session.fixture.findMap(it)?.first }) { tempBinFile.readBytes() }
+                confirmYes()
             }
         }
-        return taken
     }
 
     /**
@@ -291,24 +291,27 @@ abstract class KfmiopKfmirlHandoffReplayTest : ReplayTestBase() {
 
     protected fun oneWritePutsBothMapsInTheFileFlow() {
         var kfmiopShown = ""
-        var timingTaken: TimingTaken? = null
         screenVisit {
             setContent { ProvideSessionCar { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFMIOP) } }
-            typeRaisedTargets()
+            val target = typeRaisedTargets()
             kfmiopShown = textOf("kfmiop-output-cell-0-$lastCol")
-            assertTrue(
-                abs(kfmiopShown.toDouble() - stockAnchorLastCol) > 0.05,
-                "anti-vacuity: calculated $kfmiopShown must differ from hand-decoded stock $stockAnchorLastCol"
-            )
+            if (target == null) {
+                val stockAnchor = RawXdf(xdfFixture).tables.single { it.name == kfmiopTitle }.z.values(binFixture.readBytes())[0][lastCol]
+                assertTrue(abs(kfmiopShown.toDouble() - stockAnchor) > 0.05, "torque moved from the stock value")
+            } else {
+                assertEquals(target, textOf("kfmiop-shared-x_cell_0_$lastCol").toDouble(), 0.03, "the editable target moves the load ceiling")
+            }
             // The band names every map of the one write.
             val band = pageBandText()
-            assertEquals(oneWriteBand, band, "the band names every map of the write")
-            timingTaken = writeKfmiopThroughScreen()
+            if (target == null) {
+                assertEquals(oneWriteBand, band, "the band names every map of the write")
+            } else {
+                assertTrue(band.startsWith(oneWriteBand), "the band names each torque group: $band")
+                assertEquals("Write 21 maps to Rev. 1", pageWriteLabel())
+            }
+            writeKfmiopThroughScreen(target)
         }
-        val expectedBefore = timingTaken?.let { taken ->
-            File.createTempFile("timing_", ".bin").also { it.deleteOnExit(); it.writeBytes(taken.into(stockBinFile.readBytes())) }
-        } ?: stockBinFile
-        BinaryDiffHelper.assertOnlyExpectedBytesChanged(expectedBefore, tempBinFile, kfmiopWriteTables() + kfmirlDef())
+        if (kfmiopAxesShared) BinaryDiffHelper.assertOnlyExpectedBytesChanged(stockBinFile, tempBinFile, kfmiopWriteTables() + kfmirlDef())
         // The monitor's copies of KFMIOP and of the optimal timing went with it, by the file's own definition.
         if (kfmiopAxesShared) {
             replay.Me7SessionW5.withMonitors(tempBinFile.readBytes(), xdfFixture, stockBinFile.readBytes(), tempBinFile.readBytes())
@@ -411,12 +414,7 @@ abstract class KfmiopKfmirlHandoffReplayTest : ReplayTestBase() {
 }
 
 /**
- * MED17 404E variant (private fixtures from me7-internal, installed by Gradle;
- * skipped when absent, required in same-repo CI). Stock anchor: XDF 'Opt eng tq'
- * z at 0x9CFCFA − baseoffset 0x980000 = file offset 0x4FCFA, 16-bit LSB-first,
- * equation X*0.00152587890625; z[0][13] at file 0x4FD14 holds bytes 0d af →
- * raw 0xAF0D = 44813 → 68.37921142578125 % (row 0 decodes LE as a
- * monotonically increasing torque row: 0, 2053, 3263, …, 41863, 44813).
+ * MED17 404E variant, with the stock torque request decoded directly from the fixture files.
  */
 @RequiresPrivateTestData
 @Tag("replay")
@@ -427,12 +425,11 @@ class Med17KfmiopKfmirlHandoffReplayTest : KfmiopKfmirlHandoffReplayTest() {
     override val profileResource = "/profiles/MED17_162_RS3_TTRS_2_5T.mxtprofile.json"
     override val kfmiopTitle = "Opt eng tq"
     override val kfmirlTitle = "Tgt filling"
-    override val kfmiopLabel = "KFLMIOP"
-    override val kfmirlLabel = "KFLMIRL"
+    override val kfmiopLabel = "KFMIOP"
+    override val kfmirlLabel = "KFMIRL"
     override val lastCol = 13
-    override val stockAnchorLastCol = 68.37921142578125
     override val kfmiopAxesShared = false // 404E KFMIOP's axes are not shared
-    override val oneWriteBand = "KFLMIOP · KFLMIRL · KFZWOP · KFZW Write 4 maps to Rev. 1 WRITE 4 MAPS TO REV. 1"
+    override val oneWriteBand = "KFMIOP · KFMIRL · MDNORM × 3 · Pedal maps × 10 · Torque limits × 6"
 
     @Test
     fun oneWritePutsBothMapsInTheFile() = oneWritePutsBothMapsInTheFileFlow()
@@ -460,7 +457,6 @@ class Me7KfmiopKfmirlHandoffReplayTest : KfmiopKfmirlHandoffReplayTest() {
     override val kfmiopLabel = "KFMIOP"
     override val kfmirlLabel = "KFMIRL"
     override val lastCol = 10
-    override val stockAnchorLastCol = 55.755462
     override val kfmiopAxesShared = true // KFZWOP/KFZWOP2 share 0x162E8 / 0x12B04
     override val oneWriteBand = "KFMIOP · KFMIRL · KFMDS · KFMRES · KFMRESK · KFDMDARO · KFDMDADP · MDNORM · KFMI_UM · " +
         "KFZWOP · KFZWOP2 · KFZW_UM Torque Monitor Write 12 maps to Rev. 1 WRITE 12 MAPS TO REV. 1"

@@ -10,7 +10,7 @@ import domain.model.range.RangeQuantity
 import domain.model.range.RangeSpec
 import ecu.api.MapWriteTargetPolicy.CalibrationMapFamily
 
-/** What MED17's Range step stretches: the axes of its ignition and lambda target maps. */
+/** The ignition and lambda-target axis families used by Torque & Timing. */
 internal object Med17Range {
 
     private val CRANK_ANGLE = Regex("""grad\s*kw|°\s*(crk|kw)""", RegexOption.IGNORE_CASE)

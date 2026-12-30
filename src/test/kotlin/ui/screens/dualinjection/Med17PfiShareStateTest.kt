@@ -12,6 +12,7 @@ import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import data.contract.Med17LogFileContract
 import data.model.EcuPlatform
 import data.parser.xdf.TableDefinition
 import data.project.CarContext
@@ -210,6 +211,133 @@ class Med17PfiShareStateTest {
         assertFalse(vm.uiState.value.canWritePfiShare, "the share on the page is the default curve, not the log's")
     }
 
+    @Test
+    fun `shown suggestion and chart match the written batch entry with mixed-blend logs on another switch`(@TempDir tmp: Path) {
+        val log = mapOf(
+            Med17LogFileContract.Header.RPM_COLUMN_HEADER to listOf(4000.0),
+            Med17LogFileContract.Header.ENGINE_LOAD_HEADER to listOf(200.0),
+            Med17LogFileContract.Header.PFI_SPLIT_FACTOR_HEADER to listOf(0.0),
+            Med17LogFileContract.Header.FUEL_INJECTOR_ON_TIME_HEADER to listOf(10.0),
+            Med17LogFileContract.Header.THROTTLE_PLATE_ANGLE_HEADER to listOf(99.0),
+            Med17LogFileContract.Header.MAP_SWITCH_HEADER to listOf(1.0),
+            Med17LogFileContract.Header.ETHANOL_CONTENT_HEADER to listOf(50.0),
+            Med17LogFileContract.Header.FUEL_BLEND_HEADER to listOf(50.0),
+        )
+        withPage(tmp, parsedLog = log) { vm, writer, _ ->
+            vm.updateTargetDiOnTime("6.0")
+            vm.loadPfiLogs(listOf(tmp.resolve("pull.csv").toFile()))
+            waitUntil(timeoutMillis = 10_000) {
+                dispatcher.scheduler.advanceUntilIdle()
+                vm.uiState.value.split.hasLogDiTime && !vm.uiState.value.split.showProgress
+            }
+            waitForIdle()
+
+            // Switch 1 ran at 50% blend with GDI gas=0.040 / eth=0.060 (blended=0.050).
+            // Gasoline 1 table scales 10.0 * (0.040 / 0.050) = 8.0 ms -> 1 - 6.0/8.0 = 25.0 %.
+            assertEquals(BinWriteOutcome.Success, vm.writePfiShare())
+            val batch = writer.writtenBatches.last().second.associate { it.first.tableName to it.second }
+            val shown = vm.uiState.value.split.suggestedTableMap!!
+            val writtenGas1 = batch.getValue("PFI share normal op HOM warm Gasoline 1")
+            for (r in shown.zAxis.indices) {
+                for (c in shown.zAxis[r].indices) {
+                    assertEquals(writtenGas1.zAxis[r][c] * 100.0, shown.zAxis[r][c], 0.05, "cell ($r,$c) must match written batch")
+                }
+            }
+            assertEquals(25.0, shown.zAxis[1][1], 0.05, "shown Gasoline 1 @ 4000 rpm, 200% load must be 25.0 %")
+            // Switch 0 (no rows of its own) pools switch 1's row scaled by 0.032 / 0.050 = 6.4 ms -> 6.25 %
+            val writtenGas0 = batch.getValue("PFI share normal op HOM warm Gasoline 0")
+            assertEquals(6.25, writtenGas0.zAxis[1][1] * 100.0, 0.05, "written Gasoline 0 @ 4000 rpm, 200% load must be 6.25 %")
+            // Chart logged DI point at 4000 rpm comes from the Gasoline 1 solve (8.0 ms), not unscaled/blended 10.0 ms
+            val loggedAt4000 = vm.uiState.value.split.loggedDiPoints.first { it.first == 4000.0 }.second
+            assertEquals(8.0, loggedAt4000, 0.05)
+        }
+    }
+
+    @Test
+    fun `typing a direct KRKATE on a file that holds it changes the one-point math and leaves table, chart, batch and cell edits unchanged`(@TempDir tmp: Path) =
+        withPage(tmp) { vm, writer, _ ->
+            vm.updateTargetDiOnTime("3.0")
+            waitForIdle()
+            val beforeShown = vm.uiState.value.split.suggestedTableMap!!
+            val beforeChart = vm.uiState.value.split.suggestedDiPoints
+            val edited = Map3d(beforeShown.xAxis, beforeShown.yAxis, Array(beforeShown.zAxis.size) { beforeShown.zAxis[it].copyOf() })
+            edited.zAxis[0][0] = 42.0
+            vm.editPfiSuggestedMap(edited)
+            vm.calculateAtRpm()
+            waitForIdle()
+            val beforePointStatus = vm.uiState.value.split.logStatus
+
+            vm.updateSplitDiKrkte("0.060000")
+            vm.calculateAtRpm()
+            waitForIdle()
+            assertEquals("0.060000", vm.uiState.value.split.diKrkte, "dialog field stays open")
+            assertEquals(beforeShown.zAxis[1][1], vm.uiState.value.split.calculatedSuggestedMap!!.zAxis[1][1], 0.05)
+            assertEquals(42.0, vm.uiState.value.split.suggestedTableMap!!.zAxis[0][0], 0.05, "typed cell edit must not be discarded")
+            assertEquals(beforeChart, vm.uiState.value.split.suggestedDiPoints)
+            assertTrue(vm.uiState.value.split.logStatus != beforePointStatus, "one-point calculation must reflect typed KRKATE")
+
+            // Reset typed cell edit and verify written batch also uses the file's constant
+            vm.resetPfiSuggestedMap()
+            waitForIdle()
+            assertEquals(BinWriteOutcome.Success, vm.writePfiShare())
+            val batch = writer.writtenBatches.last().second.associate { it.first.tableName to it.second }
+            val writtenGas0 = batch.getValue("PFI share normal op HOM warm Gasoline 0")
+            assertEquals(beforeShown.zAxis[1][1], writtenGas0.zAxis[1][1] * 100.0, 0.05)
+        }
+
+    @Test
+    fun `missing KRKATE constant stays open and typed value fills both shown table and written batch`(@TempDir tmp: Path) =
+        withPage(tmp, includeGdiKrkate = false) { vm, writer, _ ->
+            vm.updateTargetDiOnTime("3.0")
+            vm.updateSplitDiKrkte("0.060000")
+            waitForIdle()
+            assertEquals("0.060000", vm.uiState.value.split.diKrkte)
+            val typedShown = vm.uiState.value.split.suggestedTableMap!!
+            assertTrue(typedShown.zAxis[1][1] > 50.0, "typed GDI KRKATE 0.060 at 200% load -> high PFI share")
+
+            assertEquals(BinWriteOutcome.Success, vm.writePfiShare())
+            val batch = writer.writtenBatches.last().second.associate { it.first.tableName to it.second }
+            val writtenGas0 = batch.getValue("PFI share normal op HOM warm Gasoline 0")
+            for (r in typedShown.zAxis.indices) {
+                for (c in typedShown.zAxis[r].indices) {
+                    assertEquals(writtenGas0.zAxis[r][c] * 100.0, typedShown.zAxis[r][c], 0.05, "cell ($r,$c)")
+                }
+            }
+        }
+
+    @Test
+    fun `extended load bins follow the picked switches unless toggled by the user`(@TempDir tmp: Path) {
+        val log = mapOf(
+            Med17LogFileContract.Header.RPM_COLUMN_HEADER to listOf(4000.0, 4000.0),
+            Med17LogFileContract.Header.ENGINE_LOAD_HEADER to listOf(160.0, 260.0),
+            Med17LogFileContract.Header.PFI_SPLIT_FACTOR_HEADER to listOf(0.0, 0.0),
+            Med17LogFileContract.Header.FUEL_INJECTOR_ON_TIME_HEADER to listOf(6.0, 9.0),
+            Med17LogFileContract.Header.THROTTLE_PLATE_ANGLE_HEADER to listOf(99.0, 99.0),
+            Med17LogFileContract.Header.MAP_SWITCH_HEADER to listOf(0.0, 1.0),
+        )
+        withPage(tmp, parsedLog = log) { vm, _, _ ->
+            vm.loadPfiLogs(listOf(tmp.resolve("pull.csv").toFile()))
+            waitUntil(timeoutMillis = 10_000) {
+                dispatcher.scheduler.advanceUntilIdle()
+                vm.uiState.value.split.hasLogDiTime && !vm.uiState.value.split.showProgress
+            }
+            waitForIdle()
+            assertTrue(vm.uiState.value.split.useExtendedLoadBins, "all switches include switch 1 @ 260% load")
+
+            vm.selectPfiMapSwitches(setOf(0))
+            waitForIdle()
+            assertFalse(vm.uiState.value.split.useExtendedLoadBins, "picked {0} stays <= 160% load")
+
+            vm.setUseExtendedLoadBins(true)
+            waitForIdle()
+            assertTrue(vm.uiState.value.split.useExtendedLoadBins, "explicit user tick wins")
+
+            vm.selectPfiMapSwitches(setOf(0))
+            waitForIdle()
+            assertTrue(vm.uiState.value.split.useExtendedLoadBins, "user tick survives switch selection changes")
+        }
+    }
+
     private val dispatcher = StandardTestDispatcher()
 
     /** Holds log reads back until completed; only the unreadable-log test ever reads one. */
@@ -230,6 +358,8 @@ class Med17PfiShareStateTest {
         averageTables: Boolean = true,
         avgInitialShare: Double = 0.0,
         width: Int = 1100,
+        parsedLog: Map<Med17LogFileContract.Header, List<Double>>? = null,
+        includeGdiKrkate: Boolean = true,
         block: ComposeUiTest.(DualInjectionViewModel, FakeBinWriteGateway, FakeCarSettingsRepository) -> Unit,
     ) =
         runDesktopComposeUiTest(width = width, height = 800) {
@@ -243,11 +373,25 @@ class Med17PfiShareStateTest {
                 address += 0x40
                 return fakeTableDef(name, name, "%", 3, 3, zAddress = address) to shareMap(initialValue)
             }
+            val blendCurve = fakeTableDef("Fuel Blend Curve", "DS1 Flex Fuel Blend Curve", "%", 1, 2, zAddress = 0x80) to
+                Map3d(arrayOf(0.0, 100.0), emptyArray(), arrayOf(arrayOf(0.0, 100.0)))
+            val gdiConstants = if (includeGdiKrkate) {
+                listOf(
+                    constant("KRKATE Gasoline 0", 0.032),
+                    constant("KRKATE Gasoline 1", 0.040),
+                    constant("KRKATE Ethanol 0", 0.048),
+                    constant("KRKATE Ethanol 1", 0.060),
+                )
+            } else {
+                emptyList()
+            }
             val tables = listOf(
+                blendCurve,
                 constant("KRKATEPFI Gasoline 0", 0.23),
                 constant("KRKATEPFI Gasoline 1", 0.115),
-                constant("KRKATE Gasoline 0", 0.032),
-                constant("KRKATE Gasoline 1", 0.040),
+                constant("KRKATEPFI Ethanol 0", 0.345),
+                constant("KRKATEPFI Ethanol 1", 0.1725),
+            ) + gdiConstants + listOf(
                 share("PFI share normal op HOM warm Gasoline 0"),
                 share("PFI share normal op HOM warm Gasoline 1"),
                 share("PFI share normal op HOM warm Ethanol 0"),
@@ -279,7 +423,15 @@ class Med17PfiShareStateTest {
                         calibration = cal,
                         binWriter = writer,
                         settings = settings,
-                        logsFactory = { FakeLogSessionRepository().apply { suspendGate = logRead } },
+                        logsFactory = {
+                            FakeLogSessionRepository().apply {
+                                if (parsedLog != null) {
+                                    nextPfiSplitLogData = parsedLog
+                                } else {
+                                    suspendGate = logRead
+                                }
+                            }
+                        },
                     ),
                 ),
             )

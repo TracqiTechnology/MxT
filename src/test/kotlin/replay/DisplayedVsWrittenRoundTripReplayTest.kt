@@ -430,7 +430,7 @@ class DisplayedVsWrittenRoundTripReplayTest : ProjectReplayTest() {
         }
     }
 
-    // ── 3. MED17 Displayed-UI vs Written-BIN round-trip across KFLMIOP, KFLMIRL, KFZW, and Fuel Trim ──
+    // ── 3. MED17 Displayed-UI vs Written-BIN round-trip across KFMIOP, KFMIRL, KFZW, and Fuel Trim ──
 
     @Test
     @RequiresPrivateTestData
@@ -460,11 +460,12 @@ class DisplayedVsWrittenRoundTripReplayTest : ProjectReplayTest() {
                     projectFixture!!.findMap(CalibrationMapSlot.RKW) != null
             }
 
-            // ── A. MED17 KFLMIOP: edit target max boost + RPM axis -> displayed output == disk BIN ──
-            openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIOP")
-            waitForTag("kfmiop-target-boost-pressure")
-            typeInto("kfmiop-target-map-pressure", "3500")
-            typeInto("kfmiop-target-boost-pressure", "3100")
+            // ── A. MED17 KFMIOP: edit Max Load + RPM axis -> displayed output == disk BIN ──
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
+            waitForTag("med17-max-load")
+            val rawTorque = RawXdf(xdf)
+            val loadTarget = med17MaxLoadTarget(rawTorque, rawTorque.med17TorqueTable("KFMIOP"), r1Bin.readBytes(), 1.12)
+            typeMed17MaxLoad(loadTarget)
             val kfmiopDef = assertNotNull(projectFixture!!.findMap(CalibrationMapSlot.KFMIOP)).first
             editAxisCell("kfmiop-output-y", kfmiopDef.zAxis.rowCount - 1, "7200")
             val kfmiopShownZ = readDisplayedTable("kfmiop-output", kfmiopDef.zAxis.rowCount, kfmiopDef.zAxis.columnCount)
@@ -473,23 +474,23 @@ class DisplayedVsWrittenRoundTripReplayTest : ProjectReplayTest() {
             writePageAndWaitForCommit()
 
             val kfmiopDisk = parseMapFromDisk(r1Bin, xdf, kfmiopDef)
-            assertTableMatchesDisplayed("MED17 KFLMIOP z", kfmiopShownZ, kfmiopDisk, tolerance = 0.06)
+            assertTableMatchesDisplayed("MED17 KFMIOP z", kfmiopShownZ, kfmiopDisk, tolerance = 0.06)
             for (c in kfmiopShownX.indices) {
-                assertEquals(kfmiopShownX[c], kfmiopDisk.xAxis[c], 0.06, "MED17 KFLMIOP x[$c]")
+                assertEquals(kfmiopShownX[c], kfmiopDisk.xAxis[c], 0.06, "MED17 KFMIOP x[$c]")
             }
             for (r in kfmiopShownY.indices) {
-                assertEquals(kfmiopShownY[r], kfmiopDisk.yAxis[r], 0.5, "MED17 KFLMIOP y[$r]")
+                assertEquals(kfmiopShownY[r], kfmiopDisk.yAxis[r], 0.5, "MED17 KFMIOP y[$r]")
             }
 
-            // ── B. MED17 KFLMIRL: TSV paste into the load requests -> displayed calculated == disk BIN ──
-            openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIRL")
+            // ── B. MED17 KFMIRL: TSV paste into the load requests -> displayed calculated == disk BIN ──
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFMIRL")
             pasteTsvIntoCell(clipboard, "kfmirl-calculated", 0, 1, "16.0\t32.5\n17.5\t34.0")
             val kfmirlDef = assertNotNull(projectFixture!!.findMap(CalibrationMapSlot.KFMIRL)).first
             val kfmirlShown = readDisplayedTable("kfmirl-calculated", kfmirlDef.zAxis.rowCount, kfmirlDef.zAxis.columnCount)
             writePageAndWaitForCommit()
 
             val kfmirlDisk = parseMapFromDisk(r1Bin, xdf, kfmirlDef)
-            assertTableMatchesDisplayed("MED17 KFLMIRL z", kfmirlShown, kfmirlDisk, tolerance = 0.06)
+            assertTableMatchesDisplayed("MED17 KFMIRL z", kfmirlShown, kfmirlDisk, tolerance = 0.06)
 
             // ── C. MED17 KFZW: TSV paste with negative timing -> displayed calculated == disk BIN ──
             openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")

@@ -13,7 +13,11 @@ import agent.AgentJson.reqStr
 import agent.AgentJson.str
 import data.parser.med17log.Med17LogParser
 import data.parser.xdf.TableDefinition
+import data.profile.ConfigurationProfile
+import data.project.CarHardware
+import data.project.withHardware
 import domain.math.map.Map3d
+import domain.model.calibration.MapSlotResolver
 import domain.model.fueltrim.FuelTrimAnalyzer
 import domain.model.fueltrim.FuelTrimBulkApply
 import domain.model.fueltrim.FuelTrimRowWeights
@@ -21,6 +25,7 @@ import domain.model.fueltrim.FuelTrimSettings
 import domain.model.injector.InjectorScalingSolver
 import domain.model.injector.InjectorSpec
 import domain.model.krkte.KrkteCalculator
+import domain.model.med17.switches.Med17FuelBank
 import domain.model.pfi.FuelRailDiagnostics
 import domain.model.pfi.InjectionPressureContext
 import domain.model.pfi.Med17InjectorCalculator
@@ -28,6 +33,11 @@ import domain.model.pfi.PfiShareCalculator
 import domain.model.pfi.PressureCompensationMode
 import domain.model.presets.FuelPresets
 import domain.model.simulator.plant.EcuCalibrationSnapshot
+import domain.port.CalibrationMapSlot
+import domain.session.formatInjectorInput
+import domain.session.krkateValue
+import domain.session.normalizeReferenceGdiPressureBar
+import domain.session.planPfiShareWriteBatch
 import ecu.api.MapWriteTargetPolicy
 import ecu.api.MapWriteTargetPolicy.CalibrationMapFamily
 import kotlinx.serialization.json.JsonArray
@@ -404,20 +414,222 @@ internal object AgentMed17Calibrators {
 
             "reverse_pfi_split", "auto_tune_from_log" -> {
                 val isLogDriven = action != "reverse_pfi_split"
+                val explicitMapSwitch = args.int("map_switch")
                 val logData = if (isLogDriven) engine.ensureMed17LogMap(Med17LogParser.LogType.PFI_SPLIT) else null
+                val fuelKind = parseRequestedFuelKind(args.str("fuel_type")).getOrElse {
+                    return errorObj(it.message ?: "Invalid fuel_type")
+                }
+
+                if (explicitMapSwitch == null) {
+                    val catalog = PfiShareCalculator.enumerateDs1PfiShareTables(engine.mapList)
+                    val policy = engine.ecuModule.writeTargetPolicy
+                    val car = engine.activeCar()
+                    val hardware = car?.setup?.hardware ?: CarHardware()
+                    val dualSettings = (car?.setup?.settings ?: ConfigurationProfile()).withHardware(hardware).dualInjection
+                    val detectedSwitch = logData?.let { PfiShareCalculator.extractLoggedMapSwitch(it) }
+                    val switches = (catalog.warmGasoline + catalog.warmEthanol).map { it.mapSwitchIndex }.distinct().sorted()
+                    val targetSwitches = hardware.fuelSwitchSelection.targetSwitches(
+                        available = switches,
+                        loggedFallback = setOfNotNull(detectedSwitch),
+                    )
+                    val rowSwitches = targetSwitches.toSet().takeIf { catalog.hasDs1Slots && it.isNotEmpty() }
+                    val detectedEthanol = logData?.let {
+                        PfiShareCalculator.extractLoggedEthanolPercent(it, rowSwitches = rowSwitches)
+                    }
+                    val requestedEthanol = args.dbl("ethanol_pct") ?: fuelKind?.defaultEthanolPct
+                    val allowedFuelBanks: Set<Med17FuelBank>? = when {
+                        requestedEthanol == null -> null
+                        requestedEthanol >= 60.0 -> setOf(Med17FuelBank.ETHANOL)
+                        requestedEthanol <= 20.0 -> setOf(Med17FuelBank.GASOLINE)
+                        else -> null
+                    }
+                    val displaySwitch = when {
+                        switches.isEmpty() -> null
+                        detectedSwitch != null && detectedSwitch in targetSwitches -> detectedSwitch
+                        targetSwitches.isNotEmpty() -> targetSwitches.first()
+                        else -> switches.first()
+                    }
+                    val displayBank = if (catalog.hasDs1Slots) {
+                        when {
+                            allowedFuelBanks?.size == 1 -> allowedFuelBanks.single()
+                            (requestedEthanol ?: detectedEthanol)?.let { it >= 60.0 } == true -> Med17FuelBank.ETHANOL
+                            else -> Med17FuelBank.GASOLINE
+                        }
+                    } else null
+
+                    fun assigned(slot: CalibrationMapSlot) =
+                        MapSlotResolver.resolve(car?.setup?.maps?.get(slot.storageKey), engine.mapList)
+                    val portCatalog = policy.discoverTargets(CalibrationMapFamily.KRKATE_PFI, engine.mapList)
+                    val directCatalog = policy.discoverTargets(CalibrationMapFamily.KRKATE_GDI, engine.mapList)
+                    val ctx = PfiShareCalculator.resolveBinKrkateContext(
+                        engine.mapList,
+                        logData,
+                        selectedSwitch = targetSwitches.firstOrNull(),
+                        rowSwitches = rowSwitches,
+                        namedPortKrkate = krkateValue(assigned(CalibrationMapSlot.KRKTE_PFI) ?: portCatalog.nativeTables.firstOrNull()),
+                        namedDirectKrkate = krkateValue(assigned(CalibrationMapSlot.KRKTE_GDI) ?: directCatalog.nativeTables.firstOrNull()),
+                    )
+                    val fallbackPortKrkte = ctx?.blendedPfiKrkate?.let { String.format(Locale.ROOT, "%.6f", it).toDouble() }
+                        ?: args.dbl("krkte_pfi")
+                        ?: 0.032
+                    val fallbackDirectKrkte = ctx?.blendedGdiKrkate?.let { String.format(Locale.ROOT, "%.6f", it).toDouble() }
+                        ?: args.dbl("krkte_gdi")
+                        ?: 0.015
+
+                    val targetDiMs = args.dbl("target_di_ms") ?: String.format(
+                        Locale.ROOT,
+                        "%.1f",
+                        Med17InjectorCalculator.defaultTargetDiOnTimeMs(
+                            binFileName = engine.activeBinFile?.name,
+                            tables = engine.mapList,
+                            directInjectorFlowCcMin = dualSettings.directInjectorFlowRateCcMin,
+                            gdiKrkateMsPerPct = fallbackDirectKrkte,
+                        ),
+                    ).toDouble()
+                    val targetLambda = args.dbl("target_lambda") ?: 1.0
+                    val portDeadTimeMs = args.dbl("port_dead_time_ms") ?: 0.0
+                    val diWindowCrankDeg = args.dbl("di_window_crank_deg")
+                    val loadBins = if ("extended_load_bins" in args) {
+                        if (args.bool("extended_load_bins", default = false)) {
+                            PfiShareCalculator.EXTENDED_2D_LOAD_BINS
+                        } else {
+                            PfiShareCalculator.DEFAULT_2D_LOAD_BINS
+                        }
+                    } else {
+                        logData?.let { PfiShareCalculator.selectLoadBinsForLog(it, rowSwitches = rowSwitches) }
+                            ?: PfiShareCalculator.DEFAULT_2D_LOAD_BINS
+                    }
+                    val hasExplicitPressure = listOf(
+                        "pressure_compensated",
+                        "reference_pfi_bar",
+                        "operating_pfi_rail_bar",
+                        "operating_manifold_bar",
+                        "reference_gdi_bar",
+                        "operating_gdi_bar",
+                    ).any { it in args }
+                    val pressureCtx = if (hasExplicitPressure || car == null) {
+                        buildPressureContext(args)
+                    } else {
+                        fun displayed(value: Double) = formatInjectorInput(value).toDouble()
+                        if (dualSettings.krkateAlreadyPressureCompensated) {
+                            InjectionPressureContext(mode = PressureCompensationMode.ALREADY_COMPENSATED)
+                        } else {
+                            InjectionPressureContext(
+                                mode = PressureCompensationMode.REFERENCE_TO_OPERATING,
+                                referencePfiDifferentialBar = displayed(
+                                    dualSettings.referencePortDifferentialPressureBar.takeIf { it > 0 }
+                                        ?: Med17InjectorCalculator.DEFAULT_PFI_REFERENCE_PRESSURE_BAR
+                                ),
+                                operatingPfiRailGaugeBar = displayed(dualSettings.portInjectorFuelPressureBar),
+                                operatingManifoldGaugeBar = displayed(dualSettings.operatingManifoldPressureBarGauge),
+                                referenceGdiRailBarAbsolute = displayed(
+                                    normalizeReferenceGdiPressureBar(dualSettings.referenceDirectPressureBarAbsolute)
+                                ),
+                                operatingGdiRailBarAbsolute = displayed(dualSettings.directInjectorFuelPressureBar),
+                            ).also { it.validate() }
+                        }
+                    }
+                    val fallbackNativeWarm = catalog.nativeWarm ?: engine.mapList.firstOrNull { (d, m) ->
+                        (d.tableDescription.contains("InjSys_facPrtnPfiGdiHomNrmWrm_GM", ignoreCase = true) ||
+                            d.tableName.equals("PFI_SPLIT_WARM", ignoreCase = true) ||
+                            d.tableName.equals("PFI share normal op HOM warm", ignoreCase = true)) &&
+                            m.zAxis.size >= 2 && (m.zAxis.firstOrNull()?.size ?: 0) >= 2
+                    }
+                    val plan = planPfiShareWriteBatch(
+                        catalog = catalog,
+                        tables = engine.mapList,
+                        policy = policy,
+                        targetSwitches = targetSwitches,
+                        logData = logData,
+                        useLoggedDi = isLogDriven,
+                        targetDi = targetDiMs,
+                        loadBins = loadBins,
+                        fallbackPortKrkte = fallbackPortKrkte,
+                        fallbackDirectKrkte = fallbackDirectKrkte,
+                        pressure = pressureCtx,
+                        lambda = targetLambda,
+                        deadTime = portDeadTimeMs,
+                        diWindowDeg = diWindowCrankDeg,
+                        fallbackNativeWarm = fallbackNativeWarm,
+                        fallbackNativeAvg = catalog.nativeAvgTemp,
+                        allowedFuelBanks = allowedFuelBanks,
+                    )
+                    if ((apply || dryRun) && plan.writes.isEmpty()) {
+                        return errorObj("No PFI_SHARE_WARM map found in loaded definitions")
+                    }
+                    val previewSolve = plan.solveFor(displaySwitch, displayBank)
+                    val logDrivenPreview = previewSolve?.logDriven
+                    if (isLogDriven && (logDrivenPreview == null || logDrivenPreview.measuredCells <= 0)) {
+                        return errorObj(
+                            "auto_tune_from_log found 0 measured DI on-time cells in loaded log(s) " +
+                                "(requires RPM, load rl_w, PFI split factor, and DI pulsewidth ti_l)"
+                        )
+                    }
+                    val rev = previewSolve?.reverse ?: PfiShareCalculator.reverseCalculate(
+                        targetDiOnTimeMs = targetDiMs,
+                        rpmBins = PfiShareCalculator.DEFAULT_2D_RPM_BINS,
+                        loadBins = loadBins,
+                        portKrkte = fallbackPortKrkte,
+                        directKrkte = fallbackDirectKrkte,
+                        pressureContext = pressureCtx,
+                        targetLambda = targetLambda,
+                        portDeadTimeMs = portDeadTimeMs,
+                        diWindowCrankDeg = diWindowCrankDeg,
+                    )
+                    val portKrkte = previewSolve?.portKrkte ?: fallbackPortKrkte
+                    val directKrkte = previewSolve?.directKrkte ?: fallbackDirectKrkte
+
+                    var writeRes: JsonObject? = null
+                    if ((apply || dryRun) && plan.writes.isNotEmpty()) {
+                        val writes = plan.writes
+                        writeRes = if (writes.size == 1) {
+                            val currentMap = engine.mapList.firstOrNull {
+                                it.first.zAxis.address == writes.first().first.zAxis.address
+                            }?.second
+                            engine.commitOrPreviewBatch(writes.first(), currentMap, dryRun = dryRun)
+                        } else {
+                            engine.commitMultiTableBatch(writes, dryRun = dryRun)
+                        }
+                        if (writeRes["ok"]?.jsonPrimitive?.booleanOrNull == true) {
+                            engine.pendingProposals["PFI_SPLIT_WARM"] = writes.first()
+                        }
+                    }
+
+                    return okObj {
+                        put(
+                            "calculator",
+                            if (isLogDriven) "med17.dual_injection.auto_tune_from_log" else "med17.dual_injection.reverse_pfi_split"
+                        )
+                        put("target_di_ms", num(targetDiMs, 2))
+                        put("krkte_pfi", num(portKrkte, 5))
+                        put("krkte_gdi", num(directKrkte, 5))
+                        detectedSwitch?.let { put("detected_map_switch", it) }
+                        detectedEthanol?.let { put("detected_ethanol_pct", num(it, 1)) }
+                        logDrivenPreview?.let { ld ->
+                            put("measured_cells", ld.measuredCells)
+                            put("over_target_cells", ld.overTargetCells)
+                            put("max_logged_di_ms", num(ld.maxLoggedDiMs, 2))
+                        }
+                        put("pfi_warm_map_found", plan.writes.firstOrNull()?.first?.tableName)
+                        putJsonArray("pfi_warm_targets") {
+                            plan.writes.forEach { (def, _) -> add(def.tableName) }
+                        }
+                        put("rpm_bins", doubleArrayJson(rev.rpmAxis, 0))
+                        put("load_bins", doubleArrayJson(rev.loadAxis, 0))
+                        put("required_pfi_pct", matrixJson(rev.suggestedPfiShare, 1))
+                        writeRes?.let { put("write_result", it) }
+                    }
+                }
+
                 val detectedSwitch = logData?.let { PfiShareCalculator.extractLoggedMapSwitch(it) }
-                val mapSwitchArg = args.int("map_switch") ?: detectedSwitch
+                val mapSwitchArg = explicitMapSwitch
                 val detectedEthanol = logData?.let {
                     PfiShareCalculator.extractLoggedEthanolPercent(it, targetMapSwitch = mapSwitchArg)
                 }
 
-                val fuelKind = parseRequestedFuelKind(args.str("fuel_type")).getOrElse {
-                    return errorObj(it.message ?: "Invalid fuel_type")
-                }
                 val ethanolArg = args.dbl("ethanol_pct") ?: fuelKind?.defaultEthanolPct ?: detectedEthanol
                 val explicitPortKrkte = args.dbl("krkte_pfi")
                 val explicitDirectKrkte = args.dbl("krkte_gdi")
-                val targetDiMs = args.dbl("target_di_ms") ?: 5.0
                 val targetLambda = args.dbl("target_lambda") ?: 0.80
                 val portDeadTimeMs = args.dbl("port_dead_time_ms") ?: 0.0
                 val diWindowCrankDeg = args.dbl("di_window_crank_deg")
@@ -505,6 +717,18 @@ internal object AgentMed17Calibrators {
                 // KRKATE/matrix for that requested blend while still writing fuel-specific curves per slot.
                 val previewTargetDef = if (targets.size > 1 && ethanolArg != null) null else targets.firstOrNull()?.first
                 val (portKrkte, directKrkte) = krktePairForTarget(previewTargetDef)
+                val targetDiMs = args.dbl("target_di_ms") ?: String.format(
+                    Locale.ROOT,
+                    "%.1f",
+                    Med17InjectorCalculator.defaultTargetDiOnTimeMs(
+                        binFileName = engine.activeBinFile?.name,
+                        tables = engine.mapList,
+                        directInjectorFlowCcMin = (engine.activeCar()?.setup?.settings ?: ConfigurationProfile())
+                            .withHardware(engine.activeCar()?.setup?.hardware ?: CarHardware())
+                            .dualInjection.directInjectorFlowRateCcMin,
+                        gdiKrkateMsPerPct = directKrkte,
+                    ),
+                ).toDouble()
 
                 fun computeReverse(pKrkte: Double, dKrkte: Double) =
                     if (isLogDriven && logData != null) {

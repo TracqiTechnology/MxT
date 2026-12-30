@@ -1,5 +1,7 @@
 package replay
 
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasAnyAncestor
@@ -105,7 +107,11 @@ class Ds1KnockSwitchReplayTest : ProjectReplayTest() {
 
             // The pill is named after the definition picked for it.
             click("torque-timing-pill-kfmiop")
-            typeInto("kfmiop-scalar-value", "300")
+            typeInto("med17-max-load", "300")
+            // The timing maps' load axis stops short of the file's one value, so the tuner ticks it.
+            onNodeWithTag("med17-ignition-axis-tick").assertIsOff()
+            click("med17-ignition-axis-tick")
+            onNodeWithTag("med17-ignition-axis-tick").assertIsOn()
             clickPageWrite()
             click("write-confirm-yes")
             awaitPageWritten()

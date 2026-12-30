@@ -479,21 +479,29 @@ object PfiShareCalculator {
     fun isFuelCutRow(logData: Map<Header, List<Double>>, index: Int): Boolean =
         PfiLogRefiner.isFuelCutRow(logData, index)
 
-    fun selectLoadBinsForLog(logData: Map<Header, List<Double>>): DoubleArray =
-        PfiLogRefiner.selectLoadBinsForLog(logData)
+    fun selectLoadBinsForLog(
+        logData: Map<Header, List<Double>>,
+        rowSwitches: Set<Int>? = null,
+    ): DoubleArray = PfiLogRefiner.selectLoadBinsForLog(logData, rowSwitches)
 
     fun resolveBinKrkateContext(
         maps: List<Pair<TableDefinition, Map3d>>,
         logData: Map<Header, List<Double>>? = null,
         minThrottlePercent: Double = 80.0,
-        selectedSwitch: Int? = null
-    ): BinKrkateContext? = PfiLogRefiner.resolveBinKrkateContext(maps, logData, minThrottlePercent, selectedSwitch)
+        selectedSwitch: Int? = null,
+        rowSwitches: Set<Int>? = null,
+        namedPortKrkate: Double? = null,
+        namedDirectKrkate: Double? = null,
+    ): BinKrkateContext? = PfiLogRefiner.resolveBinKrkateContext(
+        maps, logData, minThrottlePercent, selectedSwitch, rowSwitches, namedPortKrkate, namedDirectKrkate,
+    )
 
     fun extractLoggedEthanolPercent(
         logData: Map<Header, List<Double>>,
         minThrottlePercent: Double = 80.0,
-        targetMapSwitch: Int? = null
-    ): Double? = PfiLogRefiner.extractLoggedEthanolPercent(logData, minThrottlePercent, targetMapSwitch)
+        targetMapSwitch: Int? = null,
+        rowSwitches: Set<Int>? = null,
+    ): Double? = PfiLogRefiner.extractLoggedEthanolPercent(logData, minThrottlePercent, targetMapSwitch, rowSwitches)
 
     fun extractLoggedMapSwitch(
         logData: Map<Header, List<Double>>,
@@ -518,7 +526,10 @@ object PfiShareCalculator {
         targetFuelBank: Med17FuelBank? = null,
         fuelBlendCurve: BlendCurve? = null,
         gdiGasKrkate: Double? = null,
-        gdiEthKrkate: Double? = null
+        gdiEthKrkate: Double? = null,
+        rowSwitches: Set<Int>? = null,
+        gdiGasKrkateBySwitch: Map<Int, Double> = emptyMap(),
+        gdiEthKrkateBySwitch: Map<Int, Double> = emptyMap(),
     ): LogDrivenPfiTuneResult = PfiLogRefiner.autoTunePfiFromLog(
         logData = logData,
         targetDiOnTimeMs = targetDiOnTimeMs,
@@ -537,7 +548,10 @@ object PfiShareCalculator {
         targetFuelBank = targetFuelBank,
         fuelBlendCurve = fuelBlendCurve,
         gdiGasKrkate = gdiGasKrkate,
-        gdiEthKrkate = gdiEthKrkate
+        gdiEthKrkate = gdiEthKrkate,
+        rowSwitches = rowSwitches,
+        gdiGasKrkateBySwitch = gdiGasKrkateBySwitch,
+        gdiEthKrkateBySwitch = gdiEthKrkateBySwitch,
     )
 
     // ── DS1 PFI write target planning (delegated to PfiDs1TargetPlanner) ─
