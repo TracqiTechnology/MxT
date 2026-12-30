@@ -1336,8 +1336,8 @@ The tables:
 - **KFZWWLNM** takes out the timing that warm air makes knock. Knock logged at 20 to 30 °C belongs to **KFZW** (the
   Knock view of Torque & Timing). Only what rises above that level with intake temperature comes out of KFZWWLNM, in
   steps of 0.75°, and it carries up to the engine speeds the logs did not reach. Timing is never added. KFZWWLNM has no
-  load axis, so a cell takes no more than leaves every load logged in it within 0.75° of its own knock; the rest stays
-  in KFZW.
+  load axis, so a cell also acts on the other loads at that rpm and temperature, weighed by FZWWLRLN, and those can lose
+  more timing than they knocked, never less.
 
 Logs are read against the file they were driven on, so running the same logs again after a write takes nothing more.
 

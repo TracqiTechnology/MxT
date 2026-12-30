@@ -132,8 +132,8 @@ class Me7IatKnockSplitTest {
     @Test
     fun `only a row FZWWLRLN weighs fully takes anything to KFZWWLNM`() {
         val tables = listOf(table("FZWWLRLN", weight(0.0, 0.75, 1.0)), table("KFZWWLNM", warmUp))
-        val rows = listOf(2000.0 to 40.0, 2000.0 to 75.0, 4000.0 to 90.0, 4000.0 to 120.0).flatMap { (rpm, load) ->
-            listOf(row(rpm, load, iat = 25.0, retard = 0.0), row(rpm, load, iat = 45.0, retard = 3.0))
+        val rows = listOf(40.0, 75.0, 90.0, 120.0).flatMap { load ->
+            listOf(row(4000.0, load, iat = 25.0, retard = 0.0), row(4000.0, load, iat = 45.0, retard = 3.0))
         }
         // At 75 % the weight is half way from 0.75 to 1; past the last column it stays 1. The 0 degree rows set the levels.
         assertEquals(
@@ -177,6 +177,41 @@ class Me7IatKnockSplitTest {
     }
 
     @Test
+    fun `a part-load row above the last full-load one leaves that cell the pull of the speed below`() {
+        val map = Map3d(arrayOf(20.0, 40.0), arrayOf(2000.0, 4000.0, 6000.0), Array(3) { Array(2) { 0.0 } })
+        val tables = listOf(table("FZWWLRLN", weight(0.0, 0.75, 1.0)), table("KFZWWLNM", map))
+        // Full load knocks 3° more when warm at 2000 rpm; at 4000 rpm only 60 % load was logged, weighed 0.75.
+        val result = split(
+            listOf(
+                row(2000.0, 90.0, iat = 25.0, retard = 0.0),
+                row(2000.0, 90.0, iat = 40.0, retard = 3.0),
+                row(4000.0, 60.0, iat = 40.0, retard = 0.0),
+            ),
+            tables,
+        )
+        val pulls = Me7IatKnockSplit.projectExcessOntoKfzwwlnm(result, map)
+        assertEquals(listOf(3.0, 3.0, 3.0), pulls.map { it[1] })
+    }
+
+    @Test
+    fun `loads without knock and a KFZW cell that takes more than warm air knocks leave the offset its pull`() {
+        val result = split(
+            listOf(
+                // The 120 % cell takes 9° for its cold knock, far more than the 4.5° it knocks at 45 degrees.
+                row(4000.0, 120.0, iat = 10.0, retard = 9.0),
+                row(4000.0, 120.0, iat = 25.0, retard = 1.5),
+                row(4000.0, 120.0, iat = 45.0, retard = 4.5),
+                // Every pull passes 65 and 75 % load, which knock at neither temperature.
+                row(4000.0, 65.0, iat = 25.0, retard = 0.0),
+                row(4000.0, 65.0, iat = 45.0, retard = 0.0),
+                row(4000.0, 75.0, iat = 25.0, retard = 0.0),
+                row(4000.0, 75.0, iat = 45.0, retard = 0.0),
+            ),
+        )
+        assertEquals(3.0, Me7IatKnockSplit.projectExcessOntoKfzwwlnm(result, warmUp)[1][1])
+    }
+
+    @Test
     fun `the two pages together take out what was logged, to within one step`() {
         val tables = listOf(table("FZWWLRLN", weight(1.0, 1.0, 1.0)), table("KFZWWLNM", warmUp))
         val load = arrayOf(40.0, 60.0, 100.0)
@@ -204,39 +239,9 @@ class Me7IatKnockSplitTest {
             val warmPull = air?.let { warmUp.zAxis[rpm][it] - newWarm.zAxis[rpm][it] } ?: 0.0
             val total = kfzwPull + warmPull
             assertTrue(total >= r.maxKnockRetardDeg - 0.75 - 1e-9, "$r: $total taken for ${r.maxKnockRetardDeg}")
-            // Nor twice: a warm row is never pulled further than its own knock and one step. A reference row is, where
-            // knock the warm-up offset cannot take stays in its KFZW cell.
-            if (air != null) {
-                assertTrue(total <= r.maxKnockRetardDeg + 0.75 + 1e-9, "$r: $total taken for ${r.maxKnockRetardDeg}")
-            }
         }
         // The 4000 rpm rows at 60 and 100 % share KFZWWLNM's cell, and only the 100 % one knocks more when warm.
         val alone = pageKfzw.zAxis[1][2] - newKfzw.zAxis[1][2] + warmUp.zAxis[1][1] - newWarm.zAxis[1][1]
         assertEquals(5.9, alone, 0.75)
-    }
-
-    /** 1.5° at 25 °C at 40, 60 and 100 % load, and [warm] at 45 °C: one KFZWWLNM cell under three KFZW cells. */
-    private fun pullsByLoad(vararg warm: Double): List<Double> {
-        val load = arrayOf(40.0, 60.0, 100.0)
-        val pageKfzw = Map3d(load, arrayOf(2000.0, 4000.0), Array(2) { Array(3) { 15.0 } })
-        val rows = load.indices.flatMap {
-            listOf(row(4000.0, load[it], iat = 25.0, retard = 1.5), row(4000.0, load[it], iat = 45.0, retard = warm[it]))
-        }
-        val split = Me7IatKnockSplit.split(rows, pageKfzw, full)
-        val atStep = { value: Double -> kotlin.math.ceil(value / 0.75 - 1e-9) * 0.75 }
-        val newKfzw = KfzwKnockOverlay.applySafeKnockRetard(
-            pageKfzw, KfzwKnockOverlay.analyzeSamples(split.baseSamples, pageKfzw), atStep
-        )
-        val newWarm = Me7IatKnockSplit.applyToKfzwwlnm(warmUp, Me7IatKnockSplit.projectExcessOntoKfzwwlnm(split, warmUp), atStep)
-        val warmPull = warmUp.zAxis[1][1] - newWarm.zAxis[1][1]
-        return load.indices.map { pageKfzw.zAxis[1][it] - newKfzw.zAxis[1][it] + warmPull } + warmPull
-    }
-
-    @Test
-    fun `a warm-up cell under loads that knock differently gives no load more than its own knock and a step`() {
-        // 40 % knocks no more when warm, so KFZWWLNM takes one step at most and KFZW the rest, each load exactly.
-        assertEquals(listOf(2.25, 3.0, 4.5, 0.75), pullsByLoad(1.5, 3.0, 4.5))
-        // Where every load knocks 3° more when warm, all of that is intake temperature's.
-        assertEquals(listOf(4.5, 4.5, 4.5, 3.0), pullsByLoad(4.5, 4.5, 4.5))
     }
 }

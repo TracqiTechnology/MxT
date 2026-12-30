@@ -6,7 +6,6 @@ import domain.model.CalibrationDefaults
 import domain.model.simulator.plant.EcuCalibrationSnapshot
 import domain.model.simulator.plant.EngineLogSample
 import kotlin.math.abs
-import kotlin.math.ceil
 import kotlin.math.floor
 
 /** One logged row, with its knock retard (°KW, positive) divided between KFZW and KFZWWLNM. */
@@ -28,8 +27,8 @@ data class Me7IatKnockPoint(
     val levelDeg: Double?,
     /** The part of the retard KFZWWLNM takes, in whole steps of 0.75°; 0 where KFZW keeps it all. */
     val excessRetardDeg: Double,
-    /** Whether FZWWLRLN lets any of KFZWWLNM act at this row, so the row says something about its cell. */
-    val weighted: Boolean = true,
+    /** Whether FZWWLRLN lets the whole of KFZWWLNM act at this row, so the row says something about its cell. */
+    val fullWeight: Boolean = true,
 )
 
 /** A KFZW cell by its breakpoints. */
@@ -58,8 +57,9 @@ data class Me7IatKnockSplitResult(
  * file's weight is 1 or more moves anything to it. A level under the knock threshold is no knock, as KFZW takes none
  * of it either. What is moved is in whole steps of the map, so that nothing is lost between the two pages.
  *
- * KFZWWLNM has no load axis: one of its cells acts on every KFZW cell its rows come from. It takes no more than leaves
- * each of those loads, with what KFZW takes there, within one step of its own knock.
+ * KFZWWLNM has no load axis: a cell takes the largest excess of its fully weighed rows, and acts as well on the other
+ * loads at that engine speed and temperature, which can then lose more timing than they knocked. KFZW takes whole what
+ * a row with no level or less than full weight knocked, as whether air caused it is not known.
  */
 object Me7IatKnockSplit {
 
@@ -122,10 +122,11 @@ object Me7IatKnockSplit {
             if (rpmAxis.isEmpty() || loadAxis.isEmpty() || !KfzwKnockOverlay.isEligible(s, minLoadPct)) null
             else Me7IatKnockCell(nearest(rpmAxis, s.rpm), nearest(loadAxis, s.actualLoadPct))
 
-        fun weightAt(s: EngineLogSample): Double {
-            val map = weight ?: return 0.0
-            return if (EcuCalibrationSnapshot.isRpmOnXAxis(map)) map.lookup(s.rpm, s.actualLoadPct)
+        fun weighsFully(s: EngineLogSample): Boolean {
+            val map = weight ?: return false
+            val at = if (EcuCalibrationSnapshot.isRpmOnXAxis(map)) map.lookup(s.rpm, s.actualLoadPct)
             else map.lookup(s.actualLoadPct, s.rpm)
+            return at >= 1.0 - 1e-9
         }
 
         val levels = HashMap<Me7IatKnockCell, Double>()
@@ -135,35 +136,21 @@ object Me7IatKnockSplit {
             levels[cell] = maxOf(levels[cell] ?: 0.0, retard(s))
         }
 
-        val offset = offsetMap(tables)?.second
-        val rows = samples.map { s ->
-            val cell = cellOf(s)
-            if (cell == null || !(s.iatLogged && s.iatC.isFinite() && s.iatC > refMaxIatC)) {
-                return@map Row(s, cell, warm = false)
-            }
-            val level = levels[cell]
-            val at = if (usable) weightAt(s) else 0.0
-            val above = if (level == null || at < 1.0 - 1e-9) 0.0 else {
-                val counted = if (level < KfzwKnockOverlay.DEFAULT_KNOCK_THRESHOLD_DEG) 0.0 else level
-                floor((retard(s) - counted) / STEP_DEG + 1e-9).coerceAtLeast(0.0) * STEP_DEG
-            }
-            val offsetCell = if (at > 0.0) offset?.let { offsetCellOf(it, s.rpm, s.iatC, refMaxIatC) } else null
-            Row(s, cell, warm = true, level, above, at, offsetCell)
-        }
-        val taken = offsetPulls(rows)
-
         val kept = LinkedHashSet<Me7IatKnockCell>()
         val warm = mutableListOf<Me7IatKnockPoint>()
-        val split = rows.map { row ->
-            val kr = retard(row.sample)
-            val moved = row.offsetCell?.let { minOf(row.above, taken.getValue(it)) } ?: 0.0
-            if (row.warm && row.cell != null) {
-                if (row.level == null) kept += row.cell
-                warm += Me7IatKnockPoint(
-                    row.sample.rpm, row.sample.actualLoadPct, row.sample.iatC, kr, row.level, moved, row.weight > 0.0
-                )
+        val split = samples.map { s ->
+            val kr = retard(s)
+            val cell = if (s.iatLogged && s.iatC.isFinite() && s.iatC > refMaxIatC) cellOf(s) else null
+            if (cell == null) return@map SplitKnockSample(s, kr, 0.0)
+            val level = levels[cell]
+            if (level == null) kept += cell
+            val full = usable && weighsFully(s)
+            val moved = if (level == null || !full) 0.0 else {
+                val counted = if (level < KfzwKnockOverlay.DEFAULT_KNOCK_THRESHOLD_DEG) 0.0 else level
+                floor((kr - counted) / STEP_DEG + 1e-9).coerceAtLeast(0.0) * STEP_DEG
             }
-            SplitKnockSample(row.sample, kr - moved, moved)
+            warm += Me7IatKnockPoint(s.rpm, s.actualLoadPct, s.iatC, kr, level, moved, full)
+            SplitKnockSample(s, kr - moved, moved)
         }
         return Me7IatKnockSplitResult(
             baseSamples = split.map {
@@ -177,61 +164,9 @@ object Me7IatKnockSplit {
         )
     }
 
-    /** A logged row on its way to the split: its KFZW cell, and what KFZWWLNM could take of its knock. */
-    private class Row(
-        val sample: EngineLogSample,
-        val cell: Me7IatKnockCell?,
-        val warm: Boolean,
-        val level: Double? = null,
-        /** The knock above the level of its cell, in whole steps, where FZWWLRLN weighs the row fully. */
-        val above: Double = 0.0,
-        val weight: Double = 0.0,
-        /** The KFZWWLNM cell that acts on the row. */
-        val offsetCell: Pair<Int, Int>? = null,
-    )
-
-    /**
-     * What each KFZWWLNM cell takes: the most any of its rows knocks above its level, lowered a step at a time while
-     * that and KFZW's own pull would take more than a step past the knock of one of the loads it acts on.
-     */
-    private fun offsetPulls(rows: List<Row>): Map<Pair<Int, Int>, Double> {
-        val groups = rows.filter { it.offsetCell != null }.groupBy { it.offsetCell!! to it.cell!! }
-        val pulls = HashMap<Pair<Int, Int>, Double>()
-        for ((key, ofIt) in groups) {
-            val most = minOf(ofIt.maxOf { it.above }, KfzwKnockOverlay.MAX_AUTO_RETARD_DEG)
-            pulls[key.first] = maxOf(pulls[key.first] ?: 0.0, most)
-        }
-        val byCell = rows.filter { it.cell != null }.groupBy { it.cell!! }
-        do {
-            // As the Knock page will take it: the most left in the cell, up to the next step.
-            val kfzw = byCell.mapValues { (_, ofCell) ->
-                val left = ofCell.maxOf { row ->
-                    retard(row.sample) - (row.offsetCell?.let { minOf(row.above, pulls.getValue(it)) } ?: 0.0)
-                }
-                if (left < KfzwKnockOverlay.DEFAULT_KNOCK_THRESHOLD_DEG) 0.0
-                else ceil(left / STEP_DEG - 1e-9) * STEP_DEG
-            }
-            val over = groups.filter { (key, ofIt) ->
-                val pull = pulls.getValue(key.first)
-                val total = kfzw.getValue(key.second) + ofIt.maxOf { it.weight } * pull
-                pull > 0.0 && total > ofIt.maxOf { retard(it.sample) } + STEP_DEG + 1e-9
-            }.keys.map { it.first }.toSet()
-            for (cell in over) pulls[cell] = (pulls.getValue(cell) - STEP_DEG).coerceAtLeast(0.0)
-        } while (over.isNotEmpty())
-        return pulls
-    }
-
-    /** The air and engine speed breakpoints of [offset] that take a warm row; null where no air is above [refMaxIatC]. */
-    private fun offsetCellOf(offset: Map3d, rpm: Double, iatC: Double, refMaxIatC: Double): Pair<Int, Int>? {
-        val airAxis = airAxisOf(offset)
-        val rpmAxis = if (EcuCalibrationSnapshot.isRpmOnXAxis(offset)) offset.xAxis else offset.yAxis
-        val air = airAxis.indices.filter { airAxis[it] > refMaxIatC }.minByOrNull { abs(airAxis[it] - iatC) }
-        return if (air == null || rpmAxis.isEmpty()) null else air to nearestIndex(rpmAxis, rpm)
-    }
-
     /**
      * The retard (°KW, positive) each cell of [kfzwwlnm] takes, `[row][col]`. At each warm temperature the logs
-     * reached, a cell a weighted row is nearest to takes the largest excess there, 0 if it had none, and a cell
+     * reached, a cell a full-weight row is nearest to takes the largest excess there, 0 if it had none, and a cell
      * above it in rpm that the logs did not reach takes what the next lower logged rpm took. Below the first logged
      * rpm, and at a temperature the logs did not reach, nothing is taken. A cell at or below [refMaxIatC] takes
      * nothing, as KFZW has its level in that air already: a row nearest to one goes to the nearest breakpoint above,
@@ -251,12 +186,16 @@ object Me7IatKnockSplit {
         val pulls = Array(rows) { DoubleArray(cols) }
         if (rows == 0 || cols == 0 || kfzwwlnm.xAxis.isEmpty() || kfzwwlnm.yAxis.isEmpty()) return pulls
         val rpmOnX = EcuCalibrationSnapshot.isRpmOnXAxis(kfzwwlnm)
+        val airAxis = airAxisOf(kfzwwlnm)
         val rpmAxis = if (rpmOnX) kfzwwlnm.xAxis else kfzwwlnm.yAxis
+        val warmAir = airAxis.indices.filter { airAxis[it] > refMaxIatC }
+        if (warmAir.isEmpty()) return pulls
         /** Air breakpoint -> rpm breakpoint -> the pull there, for the cells the logs reached. */
         val reached = HashMap<Int, HashMap<Int, Double>>()
         for (point in splitResult.warmPoints) {
-            if (!point.weighted) continue
-            val (air, rpm) = offsetCellOf(kfzwwlnm, point.rpm, point.iatC, refMaxIatC) ?: continue
+            if (!point.fullWeight) continue
+            val air = warmAir.minBy { abs(airAxis[it] - point.iatC) }
+            val rpm = nearestIndex(rpmAxis, point.rpm)
             val pull = if (point.excessRetardDeg < knockThresholdDeg - 1e-9) 0.0
             else (point.excessRetardDeg * marginFactor).coerceAtMost(KfzwKnockOverlay.MAX_AUTO_RETARD_DEG)
             val column = reached.getOrPut(air) { HashMap() }
