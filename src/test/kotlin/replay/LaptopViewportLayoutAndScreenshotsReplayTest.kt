@@ -268,7 +268,6 @@ class LaptopViewportLayoutAndScreenshotsReplayTest : ProjectReplayTest() {
             importOnTool(chooser, listOf(ldrLog), revision = 0)
             waitForTag("ldrpid-nonlinear-root", timeoutMs = WAIT_MS)
             captureAndAudit("me7_15_ldrpid_boost")
-            click("ldrpid-view-2")
             waitForTag("ldrpid-kfldimx-calculated-root", timeoutMs = WAIT_MS)
             onNodeWithTag("ldrpid-kfldimx-calculated-root").performScrollTo()
             assertTableUncollapsed("ldrpid-kfldimx-calculated-root", "me7_16_ldrpid_kfldimx")

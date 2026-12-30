@@ -120,6 +120,21 @@ class TuneProof(val pair: BinPair, val tune: Tune, val xdf: RawXdf) {
         lines += Line(step, map, sumOld / n, sumNew / n, up + down)
     }
 
+    /** [copy] holds what [map] gives at the copy's own breakpoints after the write, and moved with it. */
+    fun copied(step: String, copy: RawXdf.Table, map: RawXdf.Table, before: ByteArray, after: ByteArray) {
+        val speeds = copy.speedAxis(after).values(after).flatten(); val others = copy.otherAxis(after).values(after).flatten()
+        val onX = copy.speedAxis(after) === copy.x
+        val now = copy.z.values(after)
+        val same = map.speedAxis(after).values(after).flatten() == speeds && map.otherAxis(after).values(after).flatten() == others && (map.speedAxis(after) === map.x) == onX
+        val from = map.z.values(after)
+        for (s in speeds.indices) for (o in others.indices) {
+            val (r, c) = if (onX) o to s else s to o
+            val want = if (same) from[r][c] else map.at(after, others[o], speeds[s])
+            assertEquals(want, now[r][c], copy.z.oneCount(after) * 1.01, "$pair ${tune.word}: $step: ${copy.symbol} at ${speeds[s]} rpm and ${others[o]} copies ${map.name}")
+        }
+        lines += Line(step, "${copy.symbol} (copy)", copy.z.values(before).flatten().average(), now.flatten().average(), now.indices.sumOf { r -> now[r].indices.count { now[r][it] != copy.z.values(before)[r][it] } })
+    }
+
     private val kpText: String? by lazy { if (pair.isKp) ConfigurationW6.kpText(pair.xdf) else null }
 
     /**

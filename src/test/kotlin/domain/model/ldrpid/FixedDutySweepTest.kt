@@ -11,11 +11,19 @@ class FixedDutySweepTest {
     private val noOlder = IntArray(axis.size)
 
     @Test
-    fun `only the zero duty baseline is offered without a measured baseline`() {
+    fun `with no logs only zero duty is offered and without a baseline logged duties still allow up to ten percent higher`() {
+        val empty = FixedDutySweep.of(emptyMap(), noOlder, axis)
+        assertEquals(-1, empty.reach)
+        assertEquals(-1, empty.highestLogged)
+        assertEquals(50, empty.goal)
+        assertEquals(listOf(0, 0, 0), listOf(empty.lo, empty.hi, empty.next))
+        assertFalse(empty.complete)
+
         val state = FixedDutySweep.of(mapOf(10 to measured), noOlder, axis)
         assertEquals(-1, state.reach)
+        assertEquals(10, state.highestLogged)
         assertEquals(50, state.goal)
-        assertEquals(listOf(0, 0, 0), listOf(state.lo, state.hi, state.next))
+        assertEquals(listOf(0, 20, 0), listOf(state.lo, state.hi, state.next))
         assertFalse(state.complete)
     }
 
@@ -40,7 +48,8 @@ class FixedDutySweepTest {
         assertEquals(50, baseline.goal)
         assertFalse(baseline.complete)
         val atFive = FixedDutySweep.of(mapOf(5 to measured), older, axis, preferredDutyAxis = nativeAxis)
-        assertEquals(listOf(10, 15, 10), listOf(atFive.lo, atFive.hi, atFive.next))
+        assertEquals(60, atFive.highestLogged)
+        assertEquals(listOf(0, 70, 10), listOf(atFive.lo, atFive.hi, atFive.next))
     }
 
     @Test

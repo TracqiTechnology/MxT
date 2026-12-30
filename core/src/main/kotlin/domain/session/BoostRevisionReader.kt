@@ -24,8 +24,8 @@ class BoostRevisionReader(
     val maps = BoostRunMaps.resolve(tables, kfldrl, hack5120, definitions, oscillationSpec)
     private val loaded = mutableMapOf<Int, FixedDutyRevision.Snapshot?>()
     private val mapDefinitions = (listOfNotNull(
-        maps.kfldrl, maps.cut?.table, maps.kfldrlLowLift, maps.baseBoost,
-        maps.baseBoostFactor, maps.fallbackDuty, maps.cwmdapp, maps.tvldmx
+        maps.kfldrl, maps.cut?.table, maps.kfldrlLowLift, maps.kfldimxLowLift, maps.baseBoost,
+        maps.baseBoostFactor, maps.cwmdapp, maps.tvldmx
     ).map { it.first } + maps.steadyGains?.definitions.orEmpty()).distinct()
 
     fun read(number: Int): FixedDutyRevision.Snapshot? {

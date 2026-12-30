@@ -2,18 +2,20 @@ package ui.screens.ldrpid
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import data.project.draft.WriteTarget
-import data.project.revLabel
 import domain.session.CarFlowClosing
 import domain.model.ldrpid.FixedDutySweep
 import ui.components.BinWriteStatus
@@ -24,8 +26,8 @@ import ui.components.WriteBandValue
 import ui.components.writeQuestion
 import ui.components.tq.StatusDot
 import ui.components.tq.StatusKind
-import ui.components.tq.TqOutlineButton
 import ui.components.tq.TqStepper
+import ui.components.tq.TqSwitch
 import ui.screens.logs.ToolLogs
 import ui.theme.TqTheme
 import java.util.Locale
@@ -41,6 +43,9 @@ internal fun FixedDutyBand(state: LdrpidUiState, target: WriteTarget, vm: Ldrpid
     when (mode) {
         is FixedDutyBandMode.Next -> {
             val cut = remember(state, mode.duty) { vm.previewRunCut(state, mode.duty) }
+            val unpredictedCut = remember(state, mode.duty, cut) {
+                if (cut != null) null else vm.previewRunCutUnpredictedSymbol(state, mode.duty)
+            }
             val sweep = state.sweep
             val values = cut?.let {
                 listOf(WriteBandValue("Overboost cut", hpa(it.beforeHpa), hpa(it.afterHpa), "hPa over the request"))
@@ -56,6 +61,20 @@ internal fun FixedDutyBand(state: LdrpidUiState, target: WriteTarget, vm: Ldrpid
                 reason = reason,
                 status = status,
                 controls = {
+                    if (unpredictedCut != null) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            StatusDot(StatusKind.Warn)
+                            Text(
+                                text = "No boost predicted for ${mode.duty} %: $unpredictedCut stays as it is",
+                                style = TqTheme.typography.bodySmall,
+                                color = TqTheme.colors.text2,
+                                modifier = Modifier.testTag("ldrpid-run-cut-unpredicted"),
+                            )
+                        }
+                    }
                     if (sweep.hi > sweep.lo) {
                         TqStepper(
                             "${mode.duty} %",
@@ -67,9 +86,8 @@ internal fun FixedDutyBand(state: LdrpidUiState, target: WriteTarget, vm: Ldrpid
                         )
                     }
                     HeldRunNotice(state)
-                    TqOutlineButton("Use these logs", vm::useTheseLogs, modifier = Modifier.testTag("ldrpid-use-these-logs"))
-                },
-                options = { MapChoices(state, vm) }
+                    FixedDutyRunSwitch(state, vm)
+                }
             )
         }
         is FixedDutyBandMode.Written -> {
@@ -110,7 +128,10 @@ internal fun FixedDutyBand(state: LdrpidUiState, target: WriteTarget, vm: Ldrpid
                 pending = pending,
                 reason = reason,
                 status = notice,
-                controls = { HeldRunNotice(state) },
+                controls = {
+                    HeldRunNotice(state)
+                    FixedDutyRunSwitch(state, vm)
+                },
                 options = {
                     if (state.proposes(BoostMap.KFLDRL) && state.fixedDuty?.activeDuty == null) {
                         LabelledCheckbox(
@@ -131,10 +152,31 @@ internal fun FixedDutyBand(state: LdrpidUiState, target: WriteTarget, vm: Ldrpid
                             Modifier.testTag("ldrpid-write-${name.lowercase(Locale.ROOT)}-tick")
                         )
                     }
-                    MapChoices(state, vm)
                 }
             )
         }
+    }
+}
+
+@Composable
+private fun FixedDutyRunSwitch(state: LdrpidUiState, vm: LdrpidViewModel) {
+    if (!state.showsBoostStrategy || state.feedForward || state.invertThroughKfldrl || state.kfldimxFromSteadyDuty) return
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        TqSwitch(
+            checked = state.fixedDutyRun,
+            onCheckedChange = vm::setFixedDutyRun,
+            modifier = Modifier
+                .testTag("ldrpid-fixed-duty-run-tick")
+                .semantics { contentDescription = "Fixed-duty run" },
+        )
+        Text(
+            text = "Fixed-duty run",
+            style = TqTheme.typography.bodySmall,
+            color = TqTheme.colors.text2,
+        )
     }
 }
 

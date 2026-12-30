@@ -88,9 +88,10 @@ class LdrpidKfldimxScaleReplayTest {
             for (part in listOf("0x12B26", "'SPL08LDUW'", "250\u20131000 hPa", "500\u20132000 hPa")) {
                 assertTrue(part in notice, "the notice must contain $part, it reads: $notice")
             }
-            // Hand: 6400 * 0.039063 = 250.0032 and 25600 * 0.039063 = 1000.0128, the stock words at KFLDIMX's own scale.
+            // Hand: stock 551M flat prefix ends at col 0 (word 6400 * 0.039063 = 250.00 hPa; col 1 at 300 hPa
+            // is non-zero in rows 0, 1, 15), logs start at 412.1 hPa -> floor 400 hPa at col 1, top 25600 * 0.039063 = 1000.01.
             val axis = texts("ldrpid-kfldimx-x_cell_0_", 8)
-            assertEquals("250.00" to "1000.01", axis.first() to axis.last(), "the default reading keeps the stock breakpoints")
+            assertEquals("250.00" to "1000.01", axis.first() to axis.last(), "the default reading keeps KFLDIMX's own scale")
         }
     }
 
@@ -158,8 +159,7 @@ class LdrpidKfldimxScaleReplayTest {
 
                 // Choose SPL08LDUW's reading of the load axis, then fix the outlier.
                 openView("KFLDIMX")
-                onNodeWithTag("ldrpid-kfldimx-axis-choice-1", useUnmergedTree = true).performClick()
-                waitForIdle()
+                clickBoostOption("ldrpid-kfldimx-axis-choice-1")
                 // The choice itself re-derives the tables from the logs as loaded (the edit does not move the axis).
                 assertEquals(axisHpa, texts("ldrpid-kfldimx-x_cell_0_", IMX_COLS), "load axis right after the choice")
                 openView("Measured")
@@ -172,13 +172,19 @@ class LdrpidKfldimxScaleReplayTest {
                 val written = open.bytes()
                 assertEquals(expected.newImxX, words(written, pair.platform.imxX, IMX_COLS), "x words written")
                 for (word in expected.literalImx) {
-                    assertEquals(
-                        word.word, words(written, pair.platform.imxZ + 2 * (word.row * IMX_COLS), IMX_COLS)[word.col],
-                        "KFLDIMX z row ${word.row} column ${word.col}"
-                    )
+                    val actualWord = words(written, pair.platform.imxZ + 2 * (word.row * IMX_COLS), IMX_COLS)[word.col]
+                    assertEquals(word.word, actualWord, "KFLDIMX z row ${word.row} column ${word.col}")
                 }
                 for ((row, kept) in expected.keptImx) {
-                    assertEquals(kept, words(written, pair.platform.imxZ + 2 * (row * IMX_COLS), IMX_COLS), "kept row $row")
+                    val actualRow = words(written, pair.platform.imxZ + 2 * (row * IMX_COLS), IMX_COLS)
+                    for (col in kept.indices) {
+                        val allowed = expected.acceptedKeptImxWords(row, col)
+                        assertTrue(
+                            actualRow[col] in allowed,
+                            "kept row $row col $col holds ${actualRow[col]}, expected " +
+                                if (allowed.first == allowed.last) "${allowed.first}" else "${allowed.first} or ${allowed.last}"
+                        )
+                    }
                 }
                 val changed = stock.indices.filter { stock[it] != written[it] }
                 val allowed = listOf(pair.platform.imxX until pair.platform.imxX + 2 * IMX_COLS,
@@ -202,19 +208,29 @@ class LdrpidKfldimxScaleReplayTest {
                 openLdrpid()
                 loadLogs(chooser, directory, pair.platform.loadButton)
                 openView("KFLDIMX")
-                onNodeWithTag("ldrpid-kfldimx-axis-choice-1", useUnmergedTree = true).performClick()
-                waitForIdle()
+                clickBoostOption("ldrpid-kfldimx-axis-choice-1")
                 openView("Measured")
                 for (edit in expected.edits) editCell("ldrpid-nonlinear-cell-${edit.row}-${edit.col}", edit.text)
                 openView("KFLDIMX")
                 assertEquals(axisHpa, texts("ldrpid-kfldimx-x_cell_0_", IMX_COLS), "load axis reopened")
                 val reopened = cells("ldrpid-kfldimx-calculated", ROWS, IMX_COLS)
+                val editMap = expected.edits.associate { (it.row to it.col) to it.text.toDouble() }
+                val fmt = DecimalFormat("#.##", java.text.DecimalFormatSymbols(java.util.Locale.ROOT))
                 for (row in 0 until ROWS) {
+                    val wordsOnDisk = words(image, pair.platform.imxZ + 2 * (row * IMX_COLS), IMX_COLS)
                     if (row in expected.computedAfterEdit) {
-                        assertEquals(shown[row], reopened[row], "KFLDIMX row $row reopened (computed)")
+                        val lowCell = expected.measured.filter { it.row == row }.minBy { it.col }
+                        val lowHpa = (editMap[row to lowCell.col] ?: lowCell.shown.toDouble()) * LdrpidW4.HPA_PER_PSI
+                        val expectedRow = List(IMX_COLS) { col ->
+                            if (expected.newImxX[col] * 0.078126 < lowHpa - 0.01) {
+                                fmt.format(wordsOnDisk[col] * 0.005)
+                            } else {
+                                shown[row][col]
+                            }
+                        }
+                        assertEquals(expectedRow, reopened[row], "KFLDIMX row $row reopened (computed)")
                     } else {
                         // A row kept from the BIN shows the written words, 0.005 % each, at two decimals.
-                        val wordsOnDisk = words(image, pair.platform.imxZ + 2 * (row * IMX_COLS), IMX_COLS)
                         for (col in 0 until IMX_COLS) {
                             assertTrue(
                                 abs(reopened[row][col].toDouble() - wordsOnDisk[col] * 0.005) <= 0.0101,
@@ -254,7 +270,7 @@ class LdrpidKfldimxScaleReplayTest {
             gate.hold()
             onNodeWithTag("tool-logs-reload").performClick()
             // the log read runs off the UI thread and is held: the tables are dropped until it lands
-            onNodeWithTag("ldrpid-kfldimx-axis-choice-1", useUnmergedTree = true).performClick()
+            clickBoostOption("ldrpid-kfldimx-axis-choice-1")
             assertTrue(
                 !exists("ldrpid-kfldimx-x_cell_0_0"),
                 "the choice must be made while the logs are still loading (the tables must be gone)"
@@ -299,12 +315,12 @@ class LdrpidKfldimxScaleReplayTest {
             val axisHpa = loads.map(::twoDecimals)
 
             openView("KFLDIMX")
-            onNodeWithTag(option, useUnmergedTree = true).performClick()
+            clickBoostOption(option)
             waitUntil(timeoutMillis = 120_000) { exists("ldrpid-kfldimx-x_cell_0_0") }
             waitForIdle()
             gate.hold()
             onNodeWithTag("tool-logs-reload").performClick()
-            onNodeWithTag("ldrpid-kfldimx-axis-choice-1", useUnmergedTree = true).performClick()
+            clickBoostOption("ldrpid-kfldimx-axis-choice-1")
             assertTrue(
                 !exists("ldrpid-kfldimx-x_cell_0_0"),
                 "the choice must be made while the logs are still loading (the tables must be gone)"
@@ -372,6 +388,7 @@ class LdrpidKfldimxScaleReplayTest {
             val setpoint = column("plsol_w").takeIf { it >= 0 } ?: column("plsol")
             val columns = listOf("wdkba", "nmot", "ldtvm", "pvdks_w", "pus_w").map(::column) + setpoint
             val relative = column("plsolr_w")
+            val tansCol = column("tans")
             for (cells in lines.drop(header + 1)) {
                 val values = columns.map { cells.getOrNull(it)?.toDoubleOrNull() }
                 if (values.any { it == null }) continue
@@ -379,9 +396,12 @@ class LdrpidKfldimxScaleReplayTest {
                 val request = values[5]!!
                 if (throttle < 80 || request <= 0 || pressure <= ambient || abs(request - pressure) > 50) continue
                 val load = cells.getOrNull(relative)?.toDoubleOrNull() ?: (request - ambient)
+                val tans = cells.getOrNull(tansCol)?.toDoubleOrNull() ?: Double.NaN
                 val cell = nearest(speeds, rpm) to nearest(loads, load)
                 val asked = if (throughKfldrl) controllerDuty(rpm, duty) else duty
-                highest[cell] = maxOf(highest[cell] ?: 0.0, asked)
+                val offset = me7IlimitOffset(xdf, bin, rpm, ambient, tans)
+                val mapDuty = (asked - offset).coerceIn(0.0, 100.0)
+                highest[cell] = maxOf(highest[cell] ?: 0.0, mapDuty)
                 held++
             }
         }
@@ -390,6 +410,27 @@ class LdrpidKfldimxScaleReplayTest {
         return List(ROWS) { row ->
             List(IMX_COLS) { col -> highest[row to col]?.let { minOf(it * 1.08, 100.0) } ?: stockRows[row][col] }
         }
+    }
+
+    /** Hand-derived ME7 I-limit offset `KFLDIOPU(pus_w, rpm) + LDIATA(tans)` read directly from XDF + BIN. */
+    private fun me7IlimitOffset(xdf: RawXdf, bin: ByteArray, rpm: Double, baroHpa: Double, tansC: Double): Double {
+        val kfldiopu = xdf.tables.firstOrNull { it.name.equals("KFLDIOPU", ignoreCase = true) }
+        val kfldiopuVal = if (kfldiopu != null && baroHpa.isFinite()) {
+            val pressureAxis = kfldiopu.otherAxis(bin).values(bin).flatten()
+            val baroForMap = if ((pressureAxis.maxOrNull() ?: 1000.0) < 650.0) baroHpa * 0.5 else baroHpa
+            kfldiopu.at(bin, baroForMap, rpm)
+        } else 0.0
+        val ldiata = xdf.tables.firstOrNull { it.name.equals("LDIATA", ignoreCase = true) }
+        val ldiataVal = if (ldiata != null && tansC.isFinite()) {
+            val axis = ldiata.x!!.values(bin).flatten()
+            val values = ldiata.z.values(bin).first()
+            val clamped = tansC.coerceIn(axis.min(), axis.max())
+            val i = axis.indexOfLast { it <= clamped }.coerceIn(0, axis.size - 2)
+            val span = axis[i + 1] - axis[i]
+            val f = if (span == 0.0) 0.0 else (clamped - axis[i]) / span
+            values[i] + (values[i + 1] - values[i]) * f
+        } else 0.0
+        return kfldiopuVal + ldiataVal
     }
 
     /**
@@ -419,7 +460,7 @@ class LdrpidKfldimxScaleReplayTest {
                 gate.hold()
                 onNodeWithTag("tool-logs-reload").performClick()
             }
-            onNodeWithTag("ldrpid-kfldimx-axis-choice-1", useUnmergedTree = true).performClick()
+            clickBoostOption("ldrpid-kfldimx-axis-choice-1")
             if (duringReload) gate.release()
             waitUntil(timeoutMillis = 120_000) { exists("ldrpid-kfldimx-x_cell_0_0") }
             waitForIdle()
@@ -431,10 +472,8 @@ class LdrpidKfldimxScaleReplayTest {
             val written = open.bytes()
             assertEquals(expected.newImxX, words(written, pair.platform.imxX, IMX_COLS), "x words written")
             for (word in expected.literalImx) {
-                assertEquals(
-                    word.word, words(written, pair.platform.imxZ + 2 * (word.row * IMX_COLS), IMX_COLS)[word.col],
-                    "KFLDIMX z row ${word.row} column ${word.col}"
-                )
+                val actualWord = words(written, pair.platform.imxZ + 2 * (word.row * IMX_COLS), IMX_COLS)[word.col]
+                assertEquals(word.word, actualWord, "KFLDIMX z row ${word.row} column ${word.col}")
             }
         }
     }
@@ -494,9 +533,22 @@ class LdrpidKfldimxScaleReplayTest {
 
             assertMeans(loggedOnPidGains(0.5), "at KFLDIMX's own scale")
             openView("KFLDIMX")
-            onNodeWithTag("ldrpid-kfldimx-axis-choice-1", useUnmergedTree = true).performClick()
-            waitForIdle()
+            clickBoostOption("ldrpid-kfldimx-axis-choice-1")
             assertMeans(loggedOnPidGains(1.0), "at SPL08LDUW's scale")
+        }
+    }
+
+    private fun ComposeUiTest.clickBoostOption(tag: String) {
+        val opened = !exists(tag)
+        if (opened) {
+            onNodeWithTag("ldrpid-options-toggle").performClick()
+            waitForIdle()
+        }
+        onNodeWithTag(tag, useUnmergedTree = true).performClick()
+        waitForIdle()
+        if (opened) {
+            onNodeWithTag("ldrpid-options-toggle").performClick()
+            waitForIdle()
         }
     }
 

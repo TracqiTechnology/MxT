@@ -511,11 +511,11 @@ This is one of the highest-value calibrations you can do. Highly recommended for
 
 The linearization process is tedious to do by hand — you need WOT pulls at various fixed duty cycles, manual duty cycle vs. boost pressure plotting, and careful interpolation. MxT automates most of this. You provide the logs; it provides the linearization table.
 
-<img src="/documentation/images/med17/ldrpid_med17.png" alt="MED17 Boost Control, Measured: WOT rows by duty over rpm, and boost over duty for the picked rpm" width="800">
+<img src="/documentation/images/med17/ldrpid_med17.png" alt="MED17 Boost Control, Linearization: measured boost over duty, KFLDRL and KFLDIMX" width="800">
 
 #### Algorithm
 
-The algorithm fits a one-dimensional polynomial to the duty cycle vs. boost relationship from logged data. This produces a smoother result from far more data — MxT can parse millions of data points across dozens of log files, versus the handful of points you'd get from doing it manually.
+For each RPM row with at least two rising logged duty columns, MxT fits a straight line between the lowest and highest logged duties; rows without two duties keep the file's cells. Outside a row's logged duty span, boost is not extrapolated: **Non-Linear Boost** and **Linear Boost** stay empty with no chart line, **KFLDRL** passes the controller duty straight through (`out = in`, joining the line at both ends without falling), and **KFLDIMX** keeps the file's value read at the new pressure breakpoint below the line (capped at the line's start, with I-limit corrections taken off the line only) and holds the line's end above it. When the logs start above the file's first breakpoint, the new **KFLDIMX** pressure axis fixes its anchors at the last file breakpoint up to which every row still holds its first value, the lowest and highest logged boost, and the file's highest boost request, then places each remaining column where the rows (kept or computed) differ most from linear interpolation over the breakpoints chosen so far.
 
 #### What to Log (DS1)
 
@@ -527,47 +527,34 @@ The algorithm fits a one-dimensional polynomial to the duty cycle vs. boost rela
 | `wdkba` | Throttle plate angle (%) |
 | `ldtvm_w` (or `tvldste_w` in a log without it) | Wastegate duty cycle (%) |
 | `gangi` | Selected gear |
-| `tans` | Intake air temperature (°C), optional, for **At 20 °C** |
+| `tans` | Intake air temperature (°C), optional, for **At 20 °C** and `LDIATA` offset |
 | `plsolr_w` | Relative boost request (mbar), optional |
+| `tmot`, `ubsq` / `wub` | Coolant temperature & battery voltage, optional, for `KFLDIWL` / `KFLDIBS` I-limit offsets |
 
 MxT's adapter layer handles the translation from DS1 signal names to the internal equivalents automatically. DS1 logs are detected by themselves and need no log header setup.
 
 #### Usage
 
-Use **Next run** in Boost Control to write the 0 % baseline to a draft. The ECU's minimum
-duty still applies, so the log can show a small positive duty. Finish the run revision and import
-its full-throttle log into that revision. The band offers the next duty once the logs show enough
-samples at the duty written. A step is at most 10 percentage points. The sweep stops when it
-reaches within 10 points of the lowest positive duty represented by older logs, or at 50 %.
+Boost Control has two views on MED17: **Linearization** and **PID gains**.
 
-A run makes KFLDRL and KFLDRLAVS where defined flat at the chosen duty. Above 0 %, the write can also
-raise KLDLUL to leave 150 hPa above the predicted boost relative to the request. Review the
-overboost cut in the band. If boost goes above the request, throttle closure can remove rows
-from the full-throttle measurement.
+**Linearization** puts the measured boost-over-duty chart (with **Non-Linear Boost**, where cells outside a row's logged span stay empty and typing a value into an empty cell extends the line to that duty, and **Linear Boost** derived from it) together with the proposed **KFLDRL** (plus low-lift **KFLDRLAVS** where defined) and **KFLDIMX** (plus its low-lift twin where defined) beside the tables in the file. For feed-forward pre-control, the proposed **KFLDRL** uses the duty of pulls on target and steps it away from the target within the logged range.
 
-Use **Use these logs** to finish from the selected logs before completing the sweep. The band
-identifies any draft carrying a fixed-duty run or its raised cut. The finishing write puts the
-calculated boost maps and restored protection into the draft together. The finishing write also offers KFDPVDPU where the logged ambient pressure supports it. MxT does not write KFTVLDREW, the duty the ECU falls back to after a boost fault. KFLDRL low lift returns to its pre-sweep values unless you edit it.
+Open **Options** in the header to configure:
+* **At 20 °C** (on by default): corrects boost above ambient using logged `tans` before rows are pooled. If no log has `tans`, rows are used as logged; if only some have it, rows without it are left out and counted.
+* **KFLDIMX from steady duty** (off by default, for a car that runs the Bosch PID): takes `KFLDIMX` from the duty your logs held within 50 mbar of the boost request, adds the configured overhead (default 8 %), subtracts the ECU's additive I-limit offsets (`KFLDIOPU`, `LDIATA`, `KFLDIWL`, and `KFLDIBS` when present, or logged I-limit channels), and checks whether the `KFLDIMX` pressure axis reaches the file's boost request. **Invert through KFLDRL** takes that duty back through the file's `KFLDRL`.
+* Log filter thresholds (minimum throttle angle, minimum RPM, minimum sample count).
 
-**Measured** counts the full-throttle rows by duty and rpm. Pick an rpm to see its boost over duty against the request, in mbar absolute. Under the chart are the measured table (**Non-Linear Boost**, which you can edit) and the **Linear Boost** table derived from it, both in psi over ambient.
+**Fixed-duty run** (opt-in tick in the write band, off by default): leave it unticked to calculate and write your linearization directly from existing logs. Tick it when you want MxT to guide a fixed-duty sweep starting from the 0 % baseline. Each step advances by at most 10 percentage points and stops within 10 points of older logged duties or at 50 %. A run flattens `KFLDRL` and `KFLDRLAVS` (where defined) at the chosen duty and, above 0 %, can raise `KLDLUL` to leave 150 hPa above predicted boost relative to the request. Use **Use these logs** to finish from the selected logs at any time: the finishing write writes the calculated boost maps, `KLDLUL`, and `KFDPVDPU` (where logged ambient pressure supports it) in one atomic draft batch, restoring `KFLDRLAVS` to its pre-sweep values unless edited. MxT never writes `KFTVLDREW`, the fault fallback duty map. Untick any optional map in the band to leave it as it is.
 
-**At 20 °C** (under **Options**, on by default) corrects boost above ambient using the logged `tans` before the rows are pooled. The feed-forward KFLDRL proposal and the agent's LDRPID calculator use the same correction. If no log has `tans`, the rows are used as logged. If only some have it, the rows without it are left out and counted.
+**PID gains** shows the boost-over-RPM chart with the signed tracking error strip directly underneath, plus all dynamic gain maps (**KFLDRQ0**, **KFLDRQ1**, and **KFLDRQ2**) at once (side by side on wide screens). When logged rows sit at the ECU's effective I-limit in the controller domain, the metrics strip reports the **at I-limit** count and the optimizer refuses to raise `KFLDRQ1` into windup.
 
-The linearized duty cycle is proposed in **KFLDRL**, beside the table in the file. It may not be perfect out of the box — boost control linearization is sensitive to exhaust housing characteristics, wastegate spring rates, and turbo-to-turbo variation. Some manual adjustment is usually needed to get the final result dialed in.
+<img src="/documentation/images/med17/ldrpid_pid_gains_med17.png" alt="MED17 Boost Control, PID gains: boost tracking over RPM with error strip and KFLDRQ0, KFLDRQ1, KFLDRQ2" width="800">
 
-For feed-forward pre-control, the proposed **KFLDRL** uses the duty of pulls on target and steps it away from the target. The file's **KFLDIMX** stays in use.
-
-**KFLDIMX from steady duty** (in the write band, off by default, for a car that runs the Bosch PID) takes KFLDIMX from the duty your logs held while they were on the boost request, with 8 % over it, and leaves KFLDRL as the file has it. It needs at least ten full-throttle rows whose logged boost is within 50 mbar of the request. **Invert through KFLDRL** also starts from that duty, taken back through the file's KFLDRL, so the steady-duty choice is off while it is ticked.
-
-The band lists the maps included in the finishing write. Untick an optional map to leave it as it is.
-
-**Tracking** shows requested and logged boost by rpm with the signed error. **PID gains** shows **KFLDRQ0**, **KFLDRQ1**, and **KFLDRQ2** where the file has those maps.
-
-Hand edits in the selected dynamic gain turn amber. The count above the table tracks that map's edits. **Reset** restores its suggestion, and typing after a write makes the changed gain available to write again.
+Every cell in every gain map is typeable; hand edits turn amber with a per-map count, **Reset** restores the suggestion, and unmoved maps stay out of writes.
 
 - On MED17, the boost controller scales the gains by gear and altitude factor maps (`F0 = KLLDRQ0GANG × KFLDRQ0H`, `F1 = KLLDRQ1GANG × KFLDRQ1H`, `F2 = KLLDRQ2GANG × KFLDRQ2H`, with `fho = pu_w / 1013 hPa`).
 - With a **0 % baseline** run, gear (`gangi`), ambient pressure (`pu_w`), and all six factor maps present, **KFLDRQ0** is `100 % / emax / F0` (using the largest `F0` across logged gears) and **KFLDRQ2** is capped at `0.6 × KFLDRQ0 × (F0 / F2)` (using the smallest `F0 / F2` across logged gears), `0` below 2500 rpm and outside 100–500 hPa of deviation; neither raises a cell above the file's value. **KFLDRQ1** keeps the log-based optimizer suggestion.
-- Without a 0 % baseline, or when gear, ambient pressure, or any factor map is missing, the existing **PidGainOptimizer** suggestions are kept for **KFLDRQ0**, **KFLDRQ1**, and **KFLDRQ2** (MxT never assumes factor = 1).
+- Without a 0 % baseline, or when gear, ambient pressure, or any factor map is missing, the **PidGainOptimizer** suggestions are kept for **KFLDRQ0**, **KFLDRQ1**, and **KFLDRQ2** (MxT never assumes factor = 1).
 - **Steady-state gains** (tick in the write band, available when the definition holds `LDRQ0ST`, `LDRQ1ST`, and **both** `KLUMDYLDRL` and `KLUMDYLDRR`) writes `LDRQ1ST = 0`, `LDRQ0ST` to the gain you enter, and both limiter curves to their largest encodable value in one atomic draft batch. If only one of `KLUMDYLDRL` / `KLUMDYLDRR` is defined, no run is offered.
 - After logging the oscillation run, `LDRQ0ST = 0.4 × Kkrit` (`F0` cancels) and `LDRQ1ST = 0.5 × Kkrit × (F0 / F1) × 0.05 s / Tkrit`. If gear or ambient pressure is missing, gear changes inside the oscillation, or a factor map is absent, only `LDRQ0ST` is suggested and `LDRQ1ST` restores to the base revision's value. The next write leaving the run restores both `KLUMDYLDRL` and `KLUMDYLDRR` to the base revision's values. Logs driven on an oscillation run never feed `KFLDRL`, `KFLDIMX`, or dynamic gain suggestions.
 

@@ -18,6 +18,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
@@ -174,11 +175,21 @@ class PidGainsOscillationReplayTest : ReplayTestBase() {
             }
             val dynState = pidVm.uiState.value
             assertTrue(dynState.canOfferSteadyTick, "ME7 with baseline, closed loop, and UMDYLDR must offer steady-state tick")
-            assertTrue(dynState.isFileOnly("LDRQ1DY"))
+            assertFalse(dynState.isFileOnly("LDRQ1DY"))
             assertNull(dynState.suggested("LDRQ1DY"))
             assertFalse("LDRQ1DY" in dynState.bandMapNames)
 
             // Dark and light screenshots of dynamic gains at 1100 x 800.
+            // No button or link inside the PID gains write band opens another page.
+            val pidBandTexts = onAllNodes(
+                hasClickAction() and hasAnyAncestor(hasTestTag("ldrpid-pid-write-band"))
+            ).fetchSemanticsNodes().flatMap { node ->
+                node.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.Text).orEmpty().map { it.text }
+            }
+            assertTrue(
+                pidBandTexts.none { it.contains("Setup", ignoreCase = true) || it.contains("Open", ignoreCase = true) },
+                "PID gains write band must not contain links opening another page: $pidBandTexts",
+            )
             capture("pid-gains-dynamic-dark")
             dark.value = false
             waitForIdle()
@@ -322,15 +333,14 @@ class PidGainsOscillationReplayTest : ReplayTestBase() {
                 !state.isFixedDutyBlocked && !state.showProgress && state.suggested("LDRQ0DY") != null
             }
 
-            onNodeWithTag(gain).performScrollTo().performClick()
             // The baseline log's 2250 - 1450 mbar error gives 10000 / 800 = 12.5.
-            onNodeWithTag(firstCell).assertTextEquals("12.5")
-            onNodeWithTag(secondCell).assertTextEquals("12.5")
+            onNodeWithTag(firstCell).performScrollTo().assertTextEquals("12.5")
+            onNodeWithTag(secondCell).performScrollTo().assertTextEquals("12.5")
             editCell(firstCell, "10")
             editCell(secondCell, "11")
-            onNodeWithTag("$gain-by-hand").assertTextEquals("2 by hand")
+            onNodeWithTag("$gain-by-hand").performScrollTo().assertTextEquals("2 by hand")
             for ((tag, value) in listOf(firstCell to "10", secondCell to "11")) {
-                val cell = onNodeWithTag(tag).assertTextEquals(value)
+                val cell = onNodeWithTag(tag).performScrollTo().assertTextEquals(value)
                 assertEquals(true, cell.fetchSemanticsNode().config.getOrNull(MapCellTypedKey))
                 val layouts = mutableListOf<TextLayoutResult>()
                 onNode(hasText(value) and hasAnyAncestor(hasTestTag(tag)), useUnmergedTree = true)
@@ -339,20 +349,17 @@ class PidGainsOscillationReplayTest : ReplayTestBase() {
                 assertEquals(Color(0xFF7A5000), textStyle.color)
                 assertEquals(FontWeight.Bold, textStyle.fontWeight)
             }
-            onNodeWithTag("ldrpid-pid-kfldrq2").performScrollTo().performClick()
-            onNodeWithTag("ldrpid-pid-kfldrq2-calculated-cell-0-0").assertTextEquals("0")
+            onNodeWithTag("ldrpid-pid-kfldrq2-calculated-cell-0-0").performScrollTo().assertTextEquals("0")
             onNodeWithTag("ldrpid-pid-kfldrq2-by-hand").assertDoesNotExist()
 
-            val fileOnly = "ldrpid-pid-ldrq1dy"
-            onNodeWithTag(fileOnly).performScrollTo().performClick()
-            onNodeWithTag("$fileOnly-original-root").assertExists()
-            onNodeWithTag("$fileOnly-calculated-root").assertDoesNotExist()
-            onNodeWithTag("$fileOnly-by-hand").assertDoesNotExist()
-            onNodeWithTag("$fileOnly-reset").assertDoesNotExist()
+            val dynamicI = "ldrpid-pid-ldrq1dy"
+            onNodeWithTag("$dynamicI-original-root").assertExists()
+            onNodeWithTag("$dynamicI-calculated-root").assertExists()
+            onNodeWithTag("$dynamicI-by-hand").assertDoesNotExist()
+            onNodeWithTag("$dynamicI-reset").assertDoesNotExist()
 
-            onNodeWithTag(gain).performScrollTo().performClick()
             onNodeWithTag("$gain-by-hand").performScrollTo().assertIsDisplayed()
-            onNodeWithTag("$gain-reset").assertIsDisplayed()
+            onNodeWithTag("$gain-reset").performScrollTo().assertIsDisplayed()
             capture("typed-light")
             onNodeWithTag("$gain-reset").performClick()
             onNodeWithTag("$gain-by-hand").assertDoesNotExist()

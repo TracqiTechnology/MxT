@@ -245,6 +245,11 @@ fun main() {
         return
     }
 
+    if (System.getenv("MXT_BOOST_CONTROL_ONLY") == "1") {
+        captureBoostControlOnly()
+        return
+    }
+
     if (System.getenv("MXT_SCREENSHOTS_THROTTLE") == "1") {
         initProjectStore(File(ProjectStore.appDataDir(), "throttle-me7"))
         try {
@@ -541,6 +546,7 @@ private fun captureMe7Documentation(
     onlyKit: Boolean = false,
     onlyInjectors: Boolean = false,
     onlyAirModel: Boolean = false,
+    onlyBoostControl: Boolean = false,
     onlyThrottle: Boolean = false,
     onlyTorqueTiming: Boolean = false,
 ) {
@@ -557,7 +563,7 @@ private fun captureMe7Documentation(
         partNumber = "8D0907551M",
     )
 
-    if (!onlyKit && !onlyInjectors && !onlyAirModel && !onlyThrottle && !onlyTorqueTiming) {
+    if (!onlyKit && !onlyInjectors && !onlyAirModel && !onlyBoostControl && !onlyThrottle && !onlyTorqueTiming) {
         // Start screen: customer list with "You" (1 car · ME7) and "Without a customer"
         captureScreen("workflow/start.png") {
             MxTApp(NavigationState().also { it.navigateToChooseCustomer() })
@@ -638,6 +644,12 @@ private fun captureMe7Documentation(
             captureAirModelFocus("alpha_n", CalibrationStepId.ALPHA_N, "alphan-view-wdkugdn", width)
             captureDisplacement("narrow/displacement_$width.png", width, focus = true)
         }
+        return
+    }
+
+    if (onlyBoostControl) {
+        openDraft()
+        captureMe7BoostControl(includeViewports = System.getenv("MXT_BOOST_CONTROL_VIEWPORTS") == "1")
         return
     }
 
@@ -829,35 +841,8 @@ private fun captureMe7Documentation(
 
     captureVeModelAndAlphaN()
 
-    // Boost Control (Measured, KFLDRL, KFLDIMX, Tracking, PID gains — all with R0's logs)
-    captureScreenWithLogData("ldrpid.png") { AppBehindDialog(CalibrationStepId.BOOST_CONTROL) }
-    captureInteractive(
-        filename = "ldrpid_kfldrl.png",
-        waitMs = 3500,
-        interact = { scene, frame ->
-            scene.clickTextInTag("ldrpid-views", "KFLDRL", frame)
-            renderFor(scene, 600) { frame[0]++ }
-        },
-    ) {
-        AppBehindDialog(CalibrationStepId.BOOST_CONTROL)
-    }
-    captureInteractive("narrow/ldrpid-kfdluls.png", width = 1100, height = 800, readyTags = setOf("ldrpid-views"),
-        interact = { scene, frame -> scene.clickTextInTag("ldrpid-views", "KFDLULS", frame) }
-    ) { AppBehindDialog(CalibrationStepId.BOOST_CONTROL) }
-
-    listOf("Tracking" to "ldrpid_pid.png", "PID gains" to "ldrpid_pid_gains.png")
-        .forEach { (view, filename) ->
-            captureInteractive(
-                filename = filename,
-                waitMs = 3500,
-                interact = { scene, frame ->
-                    scene.clickTextInTag("ldrpid-views", view, frame)
-                    renderFor(scene, 600) { frame[0]++ }
-                },
-            ) {
-                AppBehindDialog(CalibrationStepId.BOOST_CONTROL)
-            }
-        }
+    // Boost Control (Linearization, PID gains, Faults — all with R0's logs)
+    captureMe7BoostControl(includeViewports = false)
 
     captureIntakeTemp()
 
@@ -1311,11 +1296,14 @@ private fun captureMed17Documentation(
     med17Xdf: File,
     onlyFuelTrim: Boolean = false,
     onlyTorqueTiming: Boolean = false,
+    onlyBoostControl: Boolean = false,
 ) {
     println("\n--- MED17 Screenshots ---")
     File(outputRoot, "med17").mkdirs()
 
-    if (!onlyFuelTrim && !onlyTorqueTiming) captureMed17NewCar("med17/new_car_med17.png", med17Bin, med17Xdf, "MED17 404E")
+    if (!onlyFuelTrim && !onlyTorqueTiming && !onlyBoostControl) {
+        captureMed17NewCar("med17/new_car_med17.png", med17Bin, med17Xdf, "MED17 404E")
+    }
 
     openCarWithFiles(
         customerName = ProjectMigration.CUSTOMER_NAME,
@@ -1337,6 +1325,12 @@ private fun captureMed17Documentation(
 
     applyProfile("Audi RS3 / TTRS 2.5T DAZA — MED17.1.62 (DS1)")
 
+    if (onlyBoostControl) {
+        openDraft()
+        useLogs(Ldrpid.med17Logs)
+        captureMed17BoostControl(includeViewports = System.getenv("MXT_BOOST_CONTROL_VIEWPORTS") == "1")
+        return
+    }
     if (onlyFuelTrim) {
         openDraft()
         captureFuelTrimAxes()
@@ -1405,12 +1399,9 @@ private fun captureMed17Documentation(
         MxTApp(carNavState().also { it.openStep(CalibrationStepId.SIGNAL_CHAIN) })
     }
 
-    // LDRPID with MED17 WOT logs (Boost tables + test PID capture under draft/)
+    // LDRPID with MED17 WOT logs (Linearization + PID gains)
     useLogs(Ldrpid.med17Logs)
-    captureScreenWithLogData("med17/ldrpid_med17.png") { AppBehindDialog(CalibrationStepId.BOOST_CONTROL) }
-    captureInteractive("narrow/med17-ldrpid-protection.png", width = 1100, height = 800, waitMs = 4500,
-        interact = { scene, frame -> scene.clickTextInTag("ldrpid-views", "Protection", frame) }
-    ) { AppBehindDialog(CalibrationStepId.BOOST_CONTROL) }
+    captureMed17BoostControl(includeViewports = false)
     captureLdrpidPid("draft/ldrpid_pid_404e.png", Ldrpid.med17Logs)
 
     // Fuel Trim with DS1 fuel trim logs (doc shot + layout test captures under narrow/ and draft/)
@@ -1876,7 +1867,7 @@ private object Ldrpid {
     )
 }
 
-/** LDRPID on the open car's draft with [logs]: clicks "Tracking". */
+/** LDRPID on the open car's draft with [logs]: clicks "PID gains". */
 private fun captureLdrpidPid(filename: String, logs: List<File>) {
     captureInteractive(
         filename = filename,
@@ -1885,11 +1876,139 @@ private fun captureLdrpidPid(filename: String, logs: List<File>) {
         waitMs = 4500,
         loadData = { useLogs(logs) },
         interact = { scene, frame ->
-            scene.clickTextInTag("ldrpid-views", "Tracking", frame)
+            scene.clickTextInTag("ldrpid-views", "PID gains", frame)
             renderFor(scene, 600) { frame[0]++ }
         },
     ) {
         AppBehindDialog(CalibrationStepId.BOOST_CONTROL)
+    }
+}
+
+private fun captureMe7BoostControl(includeViewports: Boolean) {
+    captureScreenWithLogData("ldrpid.png") { AppBehindDialog(CalibrationStepId.BOOST_CONTROL) }
+    for ((view, filename) in listOf("PID gains" to "ldrpid_pid_gains.png", "Faults" to "ldrpid_faults.png")) {
+        captureInteractive(
+            filename = filename,
+            waitMs = 3500,
+            interact = { scene, frame ->
+                scene.clickTextInTag("ldrpid-views", view, frame)
+                renderFor(scene, 600) { frame[0]++ }
+            },
+        ) {
+            AppBehindDialog(CalibrationStepId.BOOST_CONTROL)
+        }
+    }
+    if (includeViewports) {
+        val viewports = listOf(1100 to 800, 1440 to 900, 2000 to 1100)
+        for ((w, h) in viewports) {
+            captureScreenWithLogData("boost/me7_linearization_${w}x$h.png", width = w, height = h) {
+                AppBehindDialog(CalibrationStepId.BOOST_CONTROL)
+            }
+            for ((view, slug) in listOf("PID gains" to "pid_gains", "Faults" to "faults")) {
+                captureInteractive(
+                    filename = "boost/me7_${slug}_${w}x$h.png",
+                    width = w,
+                    height = h,
+                    waitMs = 3500,
+                    interact = { scene, frame ->
+                        scene.clickTextInTag("ldrpid-views", view, frame)
+                        renderFor(scene, 600) { frame[0]++ }
+                    },
+                ) {
+                    AppBehindDialog(CalibrationStepId.BOOST_CONTROL)
+                }
+            }
+        }
+    }
+}
+
+private fun captureMed17BoostControl(includeViewports: Boolean) {
+    captureScreenWithLogData("med17/ldrpid_med17.png") { AppBehindDialog(CalibrationStepId.BOOST_CONTROL) }
+    captureInteractive(
+        filename = "med17/ldrpid_pid_gains_med17.png",
+        waitMs = 4500,
+        interact = { scene, frame ->
+            scene.clickTextInTag("ldrpid-views", "PID gains", frame)
+            renderFor(scene, 600) { frame[0]++ }
+        },
+    ) {
+        AppBehindDialog(CalibrationStepId.BOOST_CONTROL)
+    }
+    if (includeViewports) {
+        val viewports = listOf(1100 to 800, 1440 to 900, 2000 to 1100)
+        for ((w, h) in viewports) {
+            captureScreenWithLogData("boost/med17_linearization_${w}x$h.png", width = w, height = h) {
+                AppBehindDialog(CalibrationStepId.BOOST_CONTROL)
+            }
+            captureInteractive(
+                filename = "boost/med17_pid_gains_${w}x$h.png",
+                width = w,
+                height = h,
+                waitMs = 4500,
+                interact = { scene, frame ->
+                    scene.clickTextInTag("ldrpid-views", "PID gains", frame)
+                    renderFor(scene, 600) { frame[0]++ }
+                },
+            ) {
+                AppBehindDialog(CalibrationStepId.BOOST_CONTROL)
+            }
+        }
+    }
+}
+
+private fun captureBoostControlOnly() {
+    val includeViewports = System.getenv("MXT_BOOST_CONTROL_VIEWPORTS") == "1"
+    initProjectStore(File(ProjectStore.appDataDir(), "boost-me7"))
+    try {
+        captureMe7Documentation(onlyBoostControl = true)
+    } finally {
+        harnessController.closeCar()
+        harnessKoinApp.close()
+    }
+    if (!includeViewports) {
+        initProjectStore(File(ProjectStore.appDataDir(), "boost-med9"))
+        try {
+            captureOtherPlatform(
+                platform = EcuPlatform.MED9,
+                dir = "med9",
+                carName = "Golf V GTI 2.0 TFSI",
+                xdf = File("example/med9/1K090711S.xdf"),
+                bin = File("example/med9/MED9_STOCK.bin"),
+                profileName = "VW Golf V GTI 2.0 TFSI — MED9.1",
+                calibrationSteps = listOf(Triple("ldrpid", CalibrationStepId.BOOST_CONTROL, null)),
+                toolsTabs = emptyList(),
+            )
+        } finally {
+            harnessController.closeCar()
+            harnessKoinApp.close()
+        }
+        initProjectStore(File(ProjectStore.appDataDir(), "boost-motronic"))
+        try {
+            captureOtherPlatform(
+                platform = EcuPlatform.MOTRONIC,
+                dir = "motronic",
+                carName = "1.8T AGU",
+                xdf = File("example/motronic/06A906018CG.xdf"),
+                bin = File("example/motronic/06A906018CG.bin"),
+                profileName = "VW/Audi 1.8T AGU — Motronic 3.8.3",
+                calibrationSteps = listOf(Triple("ldrpid", CalibrationStepId.BOOST_CONTROL, null)),
+                toolsTabs = emptyList(),
+            )
+        } finally {
+            harnessController.closeCar()
+            harnessKoinApp.close()
+        }
+    }
+    val med17Xdf = File("example/med17/404E/404E_normal.xdf")
+    val med17Bin = File("example/med17/404E/MED17_1_62_STOCK.bin")
+    if (med17Xdf.isFile && med17Bin.isFile) {
+        initProjectStore(File(ProjectStore.appDataDir(), "boost-med17"))
+        try {
+            captureMed17Documentation(med17Bin, med17Xdf, onlyBoostControl = true)
+        } finally {
+            harnessController.closeCar()
+            harnessKoinApp.close()
+        }
     }
 }
 

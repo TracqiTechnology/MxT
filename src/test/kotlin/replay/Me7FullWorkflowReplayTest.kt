@@ -132,19 +132,22 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
         const val KFLDIMX_BYTES = 16 * 8 * 2
         const val KFLDIMX_X = 0x12B26
         const val KFLDIMX_X_BYTES = 8 * 2
-        val LDRPID_NEW_IMX_X = listOf(6400, 9143, 11886, 14629, 17371, 20114, 22857, 25600)
+        // KFLDIMX's new load axis, with boost at 20 °C, by src/test/resources/e2e/derive_me7_full_e2e.py: 250 hPa (where the file's
+        // rows leave their first value), 400 and 1000 (the logged boost), and the points the kept and computed rows need most.
+        val LDRPID_NEW_IMX_X = listOf(6400, 7680, 10240, 10833, 14080, 16396, 21760, 25600)
 
-        // Step 12: Optimizer KFLDIMX cells computed ON TOP OF LDRPID's new KFLDIMX x-axis (8% overhead)
+        // Step 12: Optimizer KFLDIMX cells computed ON TOP OF LDRPID's new KFLDIMX x-axis (8% overhead),
+        // after KFLDIOPU and LDIATA, which the ECU adds to KFLDIMX itself, come off each logged duty.
         // Independently derived by src/test/resources/e2e/derive_me7_full_e2e.py
         val CHAINED_OPT_IMX_CELLS = mapOf(
-            (7 to 0) to 3797,
-            (7 to 1) to 4556,
+            (7 to 0) to 2241,
+            (7 to 1) to 2976,
             (8 to 0) to 0,
-            (8 to 1) to 2194,
-            (9 to 5) to 20000,
-            (13 to 7) to 18056,
-            (14 to 7) to 17972,
-            (15 to 7) to 18562,
+            (8 to 1) to 634,
+            (9 to 6) to 19010,
+            (13 to 7) to 16719,
+            (14 to 7) to 16703,
+            (15 to 7) to 17219,
         )
     }
 

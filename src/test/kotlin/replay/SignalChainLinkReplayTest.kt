@@ -51,12 +51,11 @@ class SignalChainLinkReplayTest {
 
             val duty = "ldrpid-kfldrl-calculated-cell-12-5"
             openStep(BOOST_CONTROL)
-            pick("ldrpid-view-1")
             awaitTag(duty)
             editCell(duty, "60.00")
+            pick("ldrpid-view-1")
             followLink("sc-link-BOOST")
             onNodeWithTag("ldrpid-view-0").assertIsSelected()
-            pick("ldrpid-view-1")
             assertEquals("60", text(duty), "the typed duty")
 
             val kfpbrk = "vemodel-kfpbrk-calculated-cell-0-0"

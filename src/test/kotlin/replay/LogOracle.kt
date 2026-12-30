@@ -23,7 +23,9 @@ class LogOracle(private val proof: TuneProof, private val logs: List<File>, priv
         /** ME7 only: the boost controller's own setpoint (plsol_w, else plsol) and plsolr_w where it is logged. */
         val setpoint: Double?, val loggedRequest: Double?,
         /** MED17 only: the gear, and the map switch slot the row ran with the fuel its log held. */
-        val gear: Double?, val slot: Pair<String, Int>?)
+        val gear: Double?, val slot: Pair<String, Int>?,
+        /** What the ECU's corrections of KFLDIMX read: coolant, battery voltage, ldimxr_w and ldimxrk_w, and MED17's base boost plgru_w. */
+        val coolant: Double?, val battery: Double?, val limit: Double?, val learnedLimit: Double?, val baseBoost: Double?)
 
     private val med17 = proof.pair.platform == "MED17"
     private val who = "${proof.pair} ${proof.tune.word}"
@@ -45,6 +47,8 @@ class LogOracle(private val proof: TuneProof, private val logs: List<File>, priv
         // MED17 logs ldtvm_w and, one sample later, tvldste_w: the duty of both pages is ldtvm_w, and tvldste_w
         // only for a log without the column. A row with a blank ldtvm_w has no duty.
         val duties = if (at[4] < 0) listOf(5, 5) else listOf(4, 4)
+        val corrections = listOf(listOf("tmot"), listOf("ubsq", "wub", "ub"), listOf("ldimxr_w"), listOf("ldimxrk_w"), listOf("plgru_w", "plgru"))
+            .map { names -> names.map { column(lines[header].split(','), it) }.firstOrNull { it >= 0 } ?: -1 }
         val torqueColumns = listOf("gangi", "mapswitch", "ethanolpercent").map { if (med17) column(lines[header].split(','), it) else -1 }
         // MED17's bank is chosen by the fuel of the whole log: Ethanol where its median content is 50 % or more.
         val ethanol = lines.drop(header + 1).mapNotNull { it.split(',').getOrNull(torqueColumns[2])?.trim()?.toDoubleOrNull() }.sorted()
@@ -57,7 +61,8 @@ class LogOracle(private val proof: TuneProof, private val logs: List<File>, priv
             else Row(v[1]!!, v[2]!! * pressureUnit, v[3]!! * pressureUnit, v[duties[0]], v[duties[1]], (value(direct) ?: v[6]?.let { it - v[3]!! })?.let { it * pressureUnit },
                 value(more[0]) ?: value(more[1]), value(more[1]) ?: value(more[0]), value(more[2]), value(more[3])?.let { it * pressureUnit }, value(more[4]),
                 value(plsol)?.let { it * pressureUnit }, value(direct)?.let { it * pressureUnit },
-                value(torqueColumns[0]), value(torqueColumns[1])?.let { bank to it.toInt() })
+                value(torqueColumns[0]), value(torqueColumns[1])?.let { bank to it.toInt() },
+                value(corrections[0]), value(corrections[1]), value(corrections[2]), value(corrections[3]), value(corrections[4])?.let { it * pressureUnit })
         }
     }
 
@@ -86,7 +91,57 @@ class LogOracle(private val proof: TuneProof, private val logs: List<File>, priv
     private fun rising(cells: Map<Pair<Int, Int>, Double>, row: Int): Boolean =
         cells.filterKeys { it.first == row }.toSortedMap(compareBy { it.second }).values.toList().let { m -> m.size >= 2 && m.zipWithNext().all { (a, b) -> b > a } }
 
-    private fun List<List<String>>.numbers() = map { row -> row.map { it.replace(",", "").toDouble() } }
+    /** The cells of a table on screen; an empty one is NaN. */
+    private fun List<List<String>>.numbers() = map { row -> row.map { if (it.isBlank()) Double.NaN else it.replace(",", "").toDouble() } }
+
+    /** The columns the screen shows a boost in: from the lowest duty logged at this speed to the highest. */
+    private fun span(curve: List<Double>): IntRange = curve.indexOfFirst { !it.isNaN() }..curve.indexOfLast { !it.isNaN() }
+
+    /**
+     * What the ECU adds to KFLDIMX on this logged row before KFLDRL (ME7 LDRPID, me7-raw.txt l.143589-143659; MED17.1.62 fig. 558,
+     * l.108479-108559), in % of controller duty: ldimxr_w less the KFLDIMX of the [stock] file that ran the log, where the row has both. Without
+     * them KFLDIOPU at the ambient pressure, LDIATA at the intake temperature, KFLDIWL's warm cell and KFLDIBS at the battery voltage
+     * of [bin]. KFLDIOPU goes only with a warm KFLDIWL where the file has one, and alone only where it is 0 at sea level: MED17's two cancel out in a warm
+     * engine. What the ECU has learned (ldimxrk_w - ldimxr_w) comes on top.
+     */
+    private fun added(row: Row, bin: ByteArray, stock: ByteArray, imx: RawXdf.Table): Double {
+        val learned = if (row.limit != null && row.learnedLimit != null) row.learnedLimit - row.limit else 0.0
+        // CWLDIMX over 0 makes KFLDIMX read the request over base boost, not over ambient.
+        val overBase = correction("CWLDIMX")?.let { it.z.values(bin)[0][0] > 0 } == true
+        val asked = when {
+            row.loggedRequest != null -> row.loggedRequest
+            overBase -> if (row.askedPressure != null && row.baseBoost != null) row.askedPressure - row.baseBoost else null
+            else -> (if (med17) row.askedPressure else row.setpoint)?.let { it - row.ambient }
+        }
+        if (row.limit != null && asked != null) return row.limit - imx.at(stock, asked, row.rpm) + learned
+        val altitude = correction("KFLDIOPU")?.let { Upright(it, bin) }
+        val warmUp = correction("KFLDIWL")
+        val ambient = row.ambient / pressureUnit
+        // The 551M's definitions list this axis at 1/2 of the pressure.
+        fun offset() = altitude!!.let { t -> at(t.rpm, t.z.map { at(t.x, it, if (t.x.max() < 650) ambient / 2 else ambient) }, row.rpm) }
+        val air = when {
+            altitude == null -> 0.0
+            warmUp != null -> {
+                val start = warmUp.y!!.values(bin).flatten(); val mass = warmUp.x!!.values(bin).flatten()
+                if (row.coolant == null || row.coolant < minOf(70.0, start.max())) 0.0
+                else offset() + warmUp.z.values(bin)[start.indexOf(start.max())][mass.indexOf(mass.max())]
+            }
+            altitude.z.all { abs(it[altitude.x.indexOf(altitude.x.max())]) <= 0.5 } -> offset()
+            else -> 0.0
+        }
+        val intake = if (row.intake == null) 0.0 else correction("LDIATA")?.let { t ->
+            at(listOfNotNull(t.x, t.y).first { it.address != null && it.rows * it.cols > 1 }.values(bin).flatten(), t.z.values(bin).flatten(), row.intake)
+        } ?: 0.0
+        val battery = if (row.battery == null) 0.0 else correction("KFLDIBS")?.let { t ->
+            val volts = t.x!!.values(bin).flatten() // in mV
+            at(t.y!!.values(bin).flatten(), t.z.values(bin).map { at(volts, it, if (volts.max() > 100 && row.battery < 100) row.battery * 1000 else row.battery) }, row.rpm)
+        } ?: 0.0
+        return air + intake + battery + learned
+    }
+
+    /** The map or codeword of this Bosch name: ME7's definitions title it so, MED17's descriptions begin with it. */
+    private fun correction(symbol: String): RawXdf.Table? =
+        proof.xdf.tables.firstOrNull { (it.name == symbol || it.symbol == symbol) && (symbol == "CWLDIMX" || it.z.rows * it.z.cols > 1) }
 
     /** "Boost tables" on screen (psi) against the logs: each measured cell is the mean of its logged rows. Returns the speeds with a rising curve. */
     fun boostTable(drl: RawXdf.Table, bin: ByteArray, shown: List<List<String>>): List<Int> {
@@ -97,12 +152,15 @@ class LogOracle(private val proof: TuneProof, private val logs: List<File>, priv
             val physicalPsi = hpa / pressureUnit * PSI
             assertEquals(physicalPsi, screen[r][c], 0.0051 + physicalPsi * 1e-4, "$who: boost at ${t.rpm[r]} rpm and ${t.x[c]} % duty: the logs' mean")
         }
+        for ((r, columns) in cells.keys.groupBy({ it.first }, { it.second })) for (c in t.x.indices) if (c < columns.min() || c > columns.max())
+            assertTrue(screen[r][c].isNaN(), "$who: boost at ${t.rpm[r]} rpm and ${t.x[c]} % duty, which these logs do not reach, shows ${screen[r][c]}")
         return t.rpm.indices.filter { rising(cells, it) }
     }
 
     /**
      * KFLDRL makes the duty the controller asks for give a straight line of boost: at each duty breakpoint it holds the
-     * duty that gave the line's boost in the logs. A speed whose boost did not rise with duty keeps the BIN's row.
+     * duty that gave the line's boost in the logs. The line runs from the lowest duty logged to the highest; outside it KFLDRL gives
+     * the duty it is asked for. A speed whose boost did not rise with duty keeps the BIN's row.
      */
     fun linearized(drl: RawXdf.Table, before: ByteArray, after: ByteArray, shown: List<List<String>>, usable: List<Int>) {
         val old = Upright(drl, before); val new = Upright(drl, after); val curve = shown.numbers()
@@ -112,30 +170,50 @@ class LogOracle(private val proof: TuneProof, private val logs: List<File>, priv
                 if (r in logged) assertEquals(old.z[r], new.z[r], "$who: KFLDRL at ${old.rpm[r]} rpm, where boost does not rise with duty, stays the BIN's")
                 continue
             }
-            val line = { duty: Double -> curve[r].first() + (curve[r].last() - curve[r].first()) * (duty - old.x.first()) / (old.x.last() - old.x.first()) }
+            val logs = span(curve[r]); val x = old.x.slice(logs); val y = curve[r].slice(logs)
+            val line = { duty: Double -> y.first() + (y.last() - y.first()) * (duty - x.first()) / (x.last() - x.first()) }
             for (c in new.x.indices) {
-                val got = at(old.x, curve[r], new.z[r][c])
-                val slope = curve[r].zipWithNext().zip(old.x.zipWithNext()).filter { (_, d) -> d.second > d.first }.maxOf { (p, d) -> abs(p.second - p.first) / (d.second - d.first) }
+                if (c !in logs) {
+                    assertEquals(new.x[c], new.z[r][c], new.count * 1.01, "$who: KFLDRL at ${new.rpm[r]} rpm and ${new.x[c]} %, which these logs do not reach, gives the duty it is asked for")
+                    continue
+                }
+                val got = at(x, y, new.z[r][c])
+                val slope = y.zipWithNext().zip(x.zipWithNext()).filter { (_, d) -> d.second > d.first }.maxOf { (p, d) -> abs(p.second - p.first) / (d.second - d.first) }
                 // MxT bends the curve between two measured duties, this reads it straight: at most a fifth of that step apart.
-                val i = old.x.indexOfLast { it <= new.z[r][c] }.coerceIn(0, old.x.size - 2)
-                if (abs(got - line(new.x[c])) > 0.03 + slope * new.count * 1.01 + abs(curve[r][i + 1] - curve[r][i]) * 0.2) fail("$who: KFLDRL at ${new.rpm[r]} rpm, ${new.x[c]} %: ${new.z[r][c]} % duty gave $got psi in the logs, the straight line has ${line(new.x[c])}")
+                val i = x.indexOfLast { it <= new.z[r][c] }.coerceIn(0, x.size - 2)
+                if (abs(got - line(new.x[c])) > 0.03 + slope * new.count * 1.01 + abs(y[i + 1] - y[i]) * 0.2) fail("$who: KFLDRL at ${new.rpm[r]} rpm, ${new.x[c]} %: ${new.z[r][c]} % duty gave $got psi in the logs, the straight line has ${line(new.x[c])}")
             }
         }
     }
 
-    /** KFLDIMX holds the duty that gives its breakpoint's boost on that straight line; other speeds keep the BIN's curve, read at the new breakpoints. */
-    fun limited(imx: RawXdf.Table, drl: RawXdf.Table, before: ByteArray, after: ByteArray, shown: List<List<String>>, usable: List<Int>) {
+    /**
+     * KFLDIMX holds the duty that gives its breakpoint's boost on that straight line, less what the ECU adds to KFLDIMX itself at this speed in the
+     * logs: [added]. Above the line it holds the line's end; below, the file's duty read there, at most the line's start. Other
+     * speeds keep the BIN's curve, read at the new breakpoints. [stock] is the file the logs were recorded with.
+     */
+    fun limited(imx: RawXdf.Table, drl: RawXdf.Table, before: ByteArray, after: ByteArray, stock: ByteArray, shown: List<List<String>>, usable: List<Int>) {
         val old = Upright(imx, before); val new = Upright(imx, after); val duty = Upright(drl, before).x; val curve = shown.numbers()
+        val corrections = rows.filter { it.duty != null && it.pressure > it.ambient }.groupBy({ nearest(old.rpm, it.rpm) }, { added(it, before, stock, imx) }).mapValues { it.value.average() }
         val logged = measured(old.rpm, duty).keys.map { it.first }.toSet()
         var checked = 0
         for (r in new.z.indices) for (c in new.x.indices) {
             val x = new.x[c]
             if (r in usable) {
-                val low = curve[r].first() / PSI * pressureUnit
-                val high = curve[r].last() / PSI * pressureUnit
-                if (x <= low || x >= high) continue
-                val want = duty.last() * (x - low) / (high - low)
-                assertEquals(want, new.z[r][c], new.count * 1.01 + duty.last() * (1.4 + new.xCount) / (high - low), "$who: KFLDIMX at ${new.rpm[r]} rpm and $x hPa on the straight line")
+                val logs = span(curve[r])
+                val low = curve[r][logs.first] / PSI * pressureUnit
+                val high = curve[r][logs.last] / PSI * pressureUnit
+                fun net(asked: Double) = (asked - corrections.getValue(r)).coerceIn(0.0, 100.0)
+                val slope = (duty[logs.last] - duty[logs.first]) / (high - low)
+                // The screen's boost has two decimals of a psi, 0.7 hPa: a breakpoint that close to the line's start can be on either side of it.
+                if (abs(x - low) <= 1.4 + new.xCount) continue
+                if (x < low) {
+                    val file = if (new.x == old.x) old.z[r][c] else at(old.x, old.z[r], x)
+                    val slack = if (new.x == old.x) 0.0 else listOf(-new.xCount, new.xCount).maxOf { abs(at(old.x, old.z[r], x + it) - file) }
+                    assertEquals(minOf(file, net(duty[logs.first])), new.z[r][c], new.count * 1.01 + slack + 0.001, "$who: KFLDIMX at ${new.rpm[r]} rpm and $x hPa, below the logged boost: the file's, at most the line's start")
+                } else {
+                    val want = net(minOf(duty[logs.first] + slope * (x - low), duty[logs.last]))
+                    assertEquals(want, new.z[r][c], new.count * 1.01 + slope * (1.4 + new.xCount), "$who: KFLDIMX at ${new.rpm[r]} rpm and $x hPa on the straight line, less the ${corrections[r]} % the ECU adds")
+                }
                 checked++
             } else if (r in logged) {
                 val want = at(old.x, old.z[r], x)
@@ -147,20 +225,35 @@ class LogOracle(private val proof: TuneProof, private val logs: List<File>, priv
         assertTrue(checked > 0, "$who: no KFLDIMX cell could be checked against the logs")
     }
 
+    /** The rows on which boost was within 50 hPa of the request: what the duty that holds a request is read from. */
+    private val steady by lazy { rows.filter { it.steadyDuty != null && it.request != null && abs(it.request - (it.pressure - it.ambient)) <= 50 * pressureUnit && it.pressure > it.ambient } }
+
+    /**
+     * Whether the logs say what duty [asked] mbar of boost takes at this speed: they held a request that low, or more duty gave more boost from there up.
+     * Where they do not, KFLDIMX keeps the file's duty, and fitting cannot bring boost to its target.
+     */
+    fun reaches(imx: RawXdf.Table, drl: RawXdf.Table, bin: ByteArray, rpm: Double, asked: Double): Boolean {
+        val speeds = Upright(imx, bin).rpm; val r = nearest(speeds, rpm)
+        val cells = measured(speeds, Upright(drl, bin).x)
+        return steady.any { nearest(speeds, it.rpm) == r && it.request!! <= (asked + 50) * pressureUnit } ||
+            rising(cells, r) && cells.filterKeys { it.first == r }.values.min() <= asked * pressureUnit
+    }
+
     /**
      * Signal Chain's KFLDIMX: where the logs held a boost request steadily, the highest duty that held it plus 8 %,
      * its margin on screen. With [throughKfldrl] that is the controller's own duty, which KFLDRL turns into the logged
-     * one. Returns how many cells the logs reach.
+     * one. What the ECU adds to KFLDIMX itself comes off each row first: [added]. [stock] is the file the logs were recorded with. Returns how many cells the
+     * logs reach.
      */
-    fun steadyDuty(imx: RawXdf.Table, drl: RawXdf.Table, before: ByteArray, after: ByteArray, throughKfldrl: Boolean): Int {
+    fun steadyDuty(imx: RawXdf.Table, drl: RawXdf.Table, before: ByteArray, after: ByteArray, stock: ByteArray, throughKfldrl: Boolean): Int {
         val new = Upright(imx, after); val old = Upright(imx, before); val line = Upright(drl, before)
-        val held = rows.filter { it.steadyDuty != null && it.request != null && abs(it.request - (it.pressure - it.ambient)) <= 50 * pressureUnit && it.pressure > it.ambient }
         var checked = 0
-        for ((cell, samples) in held.groupBy { nearest(old.rpm, it.rpm) to nearest(old.x, it.request!!) }) {
+        for ((cell, samples) in steady.groupBy { nearest(old.rpm, it.rpm) to nearest(old.x, it.request!!) }) {
             val (r, c) = cell
             val asked = samples.map { s ->
                 val row = line.z[nearest(line.rpm, s.rpm)]
-                if (!throughKfldrl) s.steadyDuty!! else back(row, line.x, s.steadyDuty!!)
+                val duty = if (!throughKfldrl) s.steadyDuty!! else back(row, line.x, s.steadyDuty!!)
+                if (duty.isNaN()) duty else (duty - added(s, before, stock, imx)).coerceIn(0.0, 100.0)
             }
             if (asked.any { it.isNaN() }) continue
             val want = minOf(asked.max() * 1.08, 100.0)

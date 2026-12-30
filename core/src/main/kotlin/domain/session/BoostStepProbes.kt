@@ -1,15 +1,18 @@
 package domain.session
 
+import data.contract.LogHeaderConfig
 import data.contract.Me7LogFileContract.Header
 import data.project.draft.WriteTarget
 import domain.math.map.Map3d
 import domain.model.optimizer.OptimizerCalculator.BoostControlMode
+import domain.model.ldrpid.BaseBoostRatio
 import domain.model.ldrpid.BoostControlProposal
 import domain.model.ldrpid.BoostTracking
+import domain.model.ldrpid.FileBoostRequest
 import domain.model.ldrpid.FixedDutyMeasurements
 import domain.model.ldrpid.FixedDutyMeasurements.LogProvenance
 import domain.model.ldrpid.FixedDutyRevision
-import domain.model.ldrpid.FixedDutyRun
+import domain.model.ldrpid.IlimitMaps
 import domain.model.sharedaxis.SharedAxisWritePlanner
 import domain.model.simulator.plant.EcuCalibrationSnapshot
 import domain.port.CalibrationMapSlot.KFLDIMX
@@ -18,10 +21,13 @@ import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.BOOST_CONTROL
 import kotlinx.coroutines.withContext
 
 internal fun boostLinearizationProbe() = StepProbe(
-    stop = FlowStop(BOOST_CONTROL, "Measured"),
+    stop = FlowStop(BOOST_CONTROL, "Linearization"),
     maps = { inputs ->
         val run = inputs.map(KFLDRL)?.let(inputs::boostRevisionReader)?.maps
-        listOfNotNull(run?.kfldrl, inputs.map(KFLDIMX), run?.cut?.table, run?.kfldrlLowLift, run?.baseBoost).map { it.first }
+        listOfNotNull(
+            run?.kfldrl, inputs.map(KFLDIMX), run?.cut?.table,
+            run?.kfldrlLowLift, run?.kfldimxLowLift, run?.baseBoost,
+        ).map { it.first }
     },
     prepare = { inputs -> prepareBoostLinearization(inputs) },
 )
@@ -54,6 +60,7 @@ internal fun prepareBoostLinearization(inputs: StepInputs, runWorkflow: Boolean 
     val imx = inputs.map(KFLDIMX) ?: return null
     val session = inputs.session
     if (session.ecuModule.workflow.ldrpidWriteBlockedReason(drl.first, imx.first) != null) return null
+    if (BaseBoostRatio.refusal(inputs.tables, inputs.calibration.allTableDefinitions) != null) return null
     val logs = inputs.logs("ldrpid")
     if (logs.pending || logs.logs.isEmpty()) return null
     val options = inputs.boostFlowOptions()
@@ -94,25 +101,23 @@ internal fun prepareBoostLinearization(inputs: StepInputs, runWorkflow: Boolean 
         val sweep = curve?.sweep()
         val pressureScale = analysis.pressureScale
         val cutScale = boostRunCutScale(runMaps, inputs.workspace.openCarHack5120)
-        if (runWorkflow && !feedForward && sweep != null && !sweep.complete) {
-            // The initial 0 % setup is available even without a measured result.
-            if (sweep.reach < 0) return@StepProposal null
-            val tracking = BoostTracking.perRpm(pooled, proposal.measured.nonLinearOutput.yAxis)
-            return@StepProposal (FixedDutyRun.plan(sweep.next, sweep, runMaps, cutChange = {
-                calculateBoostRunCut(sweep.next, runMaps, original, curve, tracking, sweep, pressureScale, cutScale, session.binWriter)
-            }, validate = { null }) as? FixedDutyRun.RunPlan.Write)?.batch
-        }
-        if (runWorkflow && !feedForward && sweep == null) return@StepProposal null
         buildList {
-            if (openRun.heldDuty != null && original != null) {
+            val drlWritten = if (openRun.heldDuty != null && original != null) {
                 val file = original.kfldrl
                 val normalized = if (EcuCalibrationSnapshot.isRpmOnXAxis(file.second)) Map3d.transpose(file.second) else file.second
-                proposal.kfldrlToWrite(null, normalized, true)?.let { add(restoreBoostOrientation(file, it)) }
-            } else if (proposal.proposesKfldrl) add(restoreBoostOrientation(drl, proposal.kfldrl))
+                proposal.kfldrlToWrite(null, normalized, true)?.let { restoreBoostOrientation(file, it) }
+            } else if (proposal.proposesKfldrl) {
+                restoreBoostOrientation(drl, proposal.kfldrl)
+            } else null
+            if (drlWritten != null) {
+                add(drlWritten)
+                copyBoostTwin(drlWritten, runMaps.kfldrlLowLift)?.let(::add)
+            }
             if (proposal.proposesKfldimx) {
-                val plan = SharedAxisWritePlanner.planSingleWithSiblings(
+                val plan = planKfldimxWithTwin(
                     inputs.calibration.definitionsInBin, inputs.tables, inputs.calibration.binFile,
                     restoreBoostOrientation(imx, proposal.kfldimx), imx.second,
+                    runMaps.kfldimxLowLift, inputs.calibration.axisFamilies,
                     checkBatch = session.binWriter::checkBatch,
                 )
                 addAll(plan.buildBatch())
@@ -126,7 +131,6 @@ internal fun prepareBoostLinearization(inputs: StepInputs, runWorkflow: Boolean 
                 )
                 if (hasBaseline || force) {
                     products.cut?.let { add(requireNotNull(runMaps.cut).table.first to it) }
-                    products.lowLift?.let { add(requireNotNull(runMaps.kfldrlLowLift).first to it) }
                 }
                 if (hasBaseline) products.baseBoost?.let { add(requireNotNull(runMaps.baseBoost).first to it) }
             }
@@ -188,8 +192,48 @@ internal suspend fun StepInputs.analyzeBoostFlow(
         group?.let { FixedDutyMeasurements.LogGroup(kind, it) }
     }
     val sourceDrl = resolution.base?.maps?.kfldrl?.second.takeIf { resolution.heldDuty != null } ?: drl.second
+    val ilimitMaps = IlimitMaps.resolve(tables)
+    val logHeaders = LogHeaderConfig(me7 = workspace.logHeaders, med17 = workspace.med17LogHeaders)
+    val ilimitRead = readBoostIlimitChannelsWithFiles(
+        session.ecuModule.platform, selected.map { it.file }, logHeaders,
+    )
+    val revisionByFile = selected.associate { it.file to it.revision }
+    val revisionsByNumber = workspace.revisions.associateBy { it.number }
+    val imxByRevision = mutableMapOf<Int, Map3d?>()
+    val runFileKfldimxByRow = buildList<Map3d?> {
+        for ((file, count) in ilimitRead.rowsPerFile) {
+            val rev = revisionByFile[file]
+            val revImx = if (rev != null && rev >= 0 && revisionsByNumber[rev]?.hasOpenDefinition != false) {
+                imxByRevision.getOrPut(rev) {
+                    revisionBin(rev)?.let { revBin ->
+                        session.calibration.readTablesFromBin(revBin, listOf(imx.first))
+                            .getOrNull()?.firstOrNull()?.second?.let { m ->
+                                if (EcuCalibrationSnapshot.isRpmOnXAxis(m)) Map3d.transpose(m) else m
+                            }
+                    }
+                }
+            } else null
+            repeat(count) { add(revImx) }
+        }
+    }
+    val pressureUnit = BoostControlProposal.pressureUnitOf(values)
+    val maxFileRequestMbar = FileBoostRequest.maxRelativeMbar(
+        platform = session.ecuModule.platform,
+        tables = tables,
+        selectedMaps = session.calibration.selectedMapAssignments(),
+        hack5120 = hack5120,
+        pressureUnit = pressureUnit,
+    )
     val boost = BoostControlProposal.inputs(
-        values, sourceDrl, imx, session.binWriter, options,
+        values = values,
+        kfldrl = sourceDrl,
+        kfldimx = imx,
+        gateway = session.binWriter,
+        options = options,
+        ilimitMaps = ilimitMaps,
+        ilimitChannels = ilimitRead.channels,
+        runFileKfldimxByRow = runFileKfldimxByRow,
+        maxFileRequestMbar = maxFileRequestMbar,
     )
     return BoostFlowAnalysis(pooled, BoostControlProposal.propose(boost.copy(sweepLogs = sweepGroups)))
 }

@@ -32,16 +32,28 @@ class Med17FixedDutyReplayTest : ReplayTestBase() {
         val duty: IntRange,
         val cut: IntRange,
         val nonPositiveCutColumns: Int,
-        val lowLift: IntRange? = null
+        val lowLift: IntRange? = null,
+        val imx: IntRange? = null,
+        val imxLowLift: IntRange? = null
     )
 
     @Test
-    fun `404E batches the held duty and raised cut then finishes with all five maps`() =
+    fun `404E batches the held duty and raised cut then finishes with all four maps`() =
         sweep(Layout("404E", 0x4D7B8 until 0x4D8F8, 0x3E24A until 0x3E25A, 6))
 
     @Test
-    fun `404H runs with both lift tables and restores low lift when it finishes`() =
-        sweep(Layout("404H", 0x550A4 until 0x55224, 0x45E12 until 0x45E22, 4, 0x55224 until 0x553A4))
+    fun `404H runs with both lift tables and copies both low lift twins when it finishes`() =
+        sweep(
+            Layout(
+                "404H",
+                duty = 0x550A4 until 0x55224,
+                cut = 0x45E12 until 0x45E22,
+                nonPositiveCutColumns = 4,
+                lowLift = 0x55224 until 0x553A4,
+                imx = 0x54C4E until 0x54DCE,
+                imxLowLift = 0x5499A until 0x54B1A
+            )
+        )
 
     private fun sweep(layout: Layout) {
         val stock = PrivateTestData.file("example/med17/${layout.box}/MED17_1_62_STOCK.bin")
@@ -146,9 +158,9 @@ class Med17FixedDutyReplayTest : ReplayTestBase() {
                     vm.requestFinishingWrite(target)
                     val question = assertNotNull(vm.uiState.value.pendingSweepWrite, vm.uiState.value.writeOutcome.toString())
                     val names = if (layout.lowLift == null) listOf("KFDPVDPU", "KFLDRL", "KFLDIMX", "KLDLUL")
-                        else listOf("KFDPVDPU", "KFLDRL", "KFLDRLAVS", "KFLDIMX", "KLDLUL")
+                        else listOf("KFDPVDPU", "KFLDRL", "KFLDRLAVS", "KFLDIMX", "KFLDIAVSMX", "KLDLUL")
                     // These pulls never hold their request, so the steady-duty option cannot propose KFLDIMX.
-                    assertEquals(if (restoresOriginalDrl) names - "KFLDIMX" else names, question.names)
+                    assertEquals(if (restoresOriginalDrl) names - listOf("KFLDIMX", "KFLDIAVSMX") else names, question.names)
                     assertEquals(BinWriteOutcome.Success, vm.confirmSweepWrite(target))
                 }
                 val actualDraft = assertNotNull(fixture.drafts.draftOf(car))
@@ -171,8 +183,21 @@ class Med17FixedDutyReplayTest : ReplayTestBase() {
                 assertIdentical(expectedCut, finalBytes.copyOfRange(layout.cut.first, layout.cut.last + 1), "KLDLUL")
                 layout.lowLift?.let { cells ->
                     assertIdentical(
-                        original.copyOfRange(cells.first, cells.last + 1), finalBytes.copyOfRange(cells.first, cells.last + 1),
-                        "KFLDRLAVS"
+                        finalBytes.copyOfRange(layout.duty.first, layout.duty.last + 1),
+                        finalBytes.copyOfRange(cells.first, cells.last + 1),
+                        "KFLDRLAVS matches KFLDRL"
+                    )
+                }
+                if (layout.imx != null && layout.imxLowLift != null) {
+                    val expectedImxLowLift = if (restoresOriginalDrl) {
+                        original.copyOfRange(layout.imxLowLift.first, layout.imxLowLift.last + 1)
+                    } else {
+                        finalBytes.copyOfRange(layout.imx.first, layout.imx.last + 1)
+                    }
+                    assertIdentical(
+                        expectedImxLowLift,
+                        finalBytes.copyOfRange(layout.imxLowLift.first, layout.imxLowLift.last + 1),
+                        "KFLDIAVSMX"
                     )
                 }
             }
@@ -226,6 +251,82 @@ class Med17FixedDutyReplayTest : ReplayTestBase() {
             }
         }
         assertIdentical(stock.readBytes(), requireNotNull(draftCar).r0.readBytes(), "Stock BIN")
+    }
+
+    @Test
+    fun `writing KFLDRL without a 0 percent run stores word 0 at 0 percent in every computed row of main map and twin`() {
+        val stock = PrivateTestData.file("example/med17/404H/MED17_1_62_STOCK.bin")
+        val tune = loadTune(
+            platform = EcuPlatform.MED17,
+            xdfSource = PrivateTestData.file("example/med17/404H/404H_normal.xdf"),
+            binSource = stock,
+            profileResource = "/profiles/MED17_162_RS3_TTRS_2_5T.mxtprofile.json",
+            xdfReady = { it.isNotEmpty() },
+            mapsReady = { it.isNotEmpty() }
+        )
+        val fixture = tune.fixture
+        val car = requireNotNull(draftCar).car
+        lateinit var vm: LdrpidViewModel
+        runReplayUiTest {
+            setFixtureContent {
+                val scoped = rememberLdrpidViewModel()
+                SideEffect { vm = scoped }
+            }
+
+            // Two logged duties well above 0% (72.5% and 85.0%), with no 0% run.
+            val log = File(fixture.root, "high-duty-only.csv").apply {
+                writeText(buildString {
+                    appendLine("DS1 firmware:test,MED17")
+                    appendLine("Time(s),Engine speed(nmot_w) (1/min),Throttle(wdkba) (%),Baro(pu_w) (hPa),WGDC(tvldste_w) (%),Manifold abs press(psrg_w) (hPa),Requested pressure(pvds_w) (hPa)")
+                    var t = 0
+                    for ((rpm, lowBoost, highBoost) in listOf(
+                        Triple(3000, 1900, 2250),
+                        Triple(4000, 2000, 2400),
+                        Triple(5000, 2050, 2500),
+                    )) {
+                        repeat(3) { appendLine("${t++},$rpm,95,1000,72.5,$lowBoost,$lowBoost") }
+                        repeat(3) { appendLine("${t++},$rpm,95,1000,85.0,$highBoost,$highBoost") }
+                    }
+                })
+            }
+            val imported = assertIs<ImportResult.Imported>(
+                fixture.logLibrary.import(requireNotNull(fixture.openCar), 0, listOf(log)).single()
+            ).log.file
+
+            runOnIdle {
+                vm.onToolLogsChanged("high-duty", listOf(imported), "R0", true, mapOf(imported to 0), setOf(0))
+            }
+            waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) {
+                val state = vm.uiState.value
+                !state.showProgress && state.proposal?.proposesKfldrl == true
+            }
+
+            val outcomes = requireNotNull(vm.uiState.value.proposal).measured.rowOutcomes
+            val computedRows = outcomes.indices.filter { !outcomes[it].isKept }
+            assertTrue(computedRows.size >= 3, "expected at least 3 computed rows, got $computedRows")
+
+            runOnIdle {
+                val target = fixture.binWriter.resolveWriteTarget()
+                vm.requestWrite(target)
+                assertNotNull(vm.uiState.value.pendingWrite, vm.uiState.value.writeOutcome.toString())
+                assertEquals(BinWriteOutcome.Success, vm.confirmWrite())
+            }
+            waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) {
+                vm.uiState.value.writeOutcome is BinWriteOutcome.Success
+            }
+
+            val written = requireNotNull(fixture.drafts.draftOf(car)).binFile.readBytes()
+            val cols = 12
+            val mainBase = 0x550A4
+            val twinBase = 0x55224
+            fun u16(at: Int) = (written[at].toInt() and 0xFF) or ((written[at + 1].toInt() and 0xFF) shl 8)
+            for (row in computedRows) {
+                val mainWord = u16(mainBase + row * cols * 2)
+                val twinWord = u16(twinBase + row * cols * 2)
+                assertEquals(0, mainWord, "KFLDRL row $row col 0 (0% duty) must store word 0")
+                assertEquals(0, twinWord, "KFLDRLAVS row $row col 0 (0% duty) must store word 0")
+            }
+        }
     }
 
     private fun assertRun(layout: Layout, original: ByteArray, actual: ByteArray, dutyWord: Int, minCutWord: Int) {
