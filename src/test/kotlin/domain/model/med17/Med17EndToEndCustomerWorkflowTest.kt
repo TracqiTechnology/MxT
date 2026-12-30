@@ -42,7 +42,7 @@ import kotlin.test.assertTrue
 class Med17EndToEndCustomerWorkflowTest {
 
     @Test
-    fun `real 404E DS1 customer workflow isolates E5 pump-gas vs E76 ethanol fuel trims, rescales DS1 scalar KFMIOP, PFI split, and 10 switch KFZW maps, and passes BinParser readback`(
+    fun `real 404E DS1 customer workflow trims the switch each log ran on, rescales DS1 scalar KFMIOP, PFI split, and 10 switch KFZW maps, and passes BinParser readback`(
         @TempDir tmp: File
     ) {
         val xdfSrc = PrivateTestData.file("example/med17/404E/404E_normal.xdf")
@@ -79,7 +79,7 @@ class Med17EndToEndCustomerWorkflowTest {
             draftFile = File(draftRes["draft_bin"]!!.jsonPrimitive.content)
 
             // 1. Load real E5 Pump-Gas log (ethanolpercent ~ 5.0%, mapswitch = 0) with NO fuel_type/ethanol_pct override:
-            //    MUST auto-detect E5 and target ONLY Gasoline switch 0 rk_w — ZERO Ethanol rk_w tables!
+            //    5 % ethanol is on both fuels' tables of switch 0, and on no other switch's.
             assertTrue(engine.callTool("mxt_logs", buildJsonObject {
                 put("action", "load")
                 put("path", e5Log.absolutePath)
@@ -92,25 +92,14 @@ class Med17EndToEndCustomerWorkflowTest {
             })
             assertTrue(e5Trim["ok"]!!.jsonPrimitive.boolean, "Real 404E E5 fuel_trim failed: $e5Trim")
             val e5Targets = e5Trim["rkw_targets"]!!.jsonArray.map { it.jsonPrimitive.content }
-            assertTrue(e5Targets.isNotEmpty(), "Expected Gasoline switch 0 rk_w targets on 404E DS1")
             assertTrue(
-                e5Targets.none { it.contains("ethanol", ignoreCase = true) },
-                "E5 pump-gas log must NEVER target Ethanol rk_w tables when fuel_type is omitted! Got: $e5Targets"
+                e5Targets.all { it.endsWith(" 0") } && e5Targets.any { "Gasoline" in it } && e5Targets.any { "Ethanol" in it },
+                "E5 log must target both fuels' rk_w tables of switch 0 and no other switch's: $e5Targets"
             )
-
-            // Verify on disk that EVERY Ethanol rk_w table is still 100% identical to beforeMaps!
             val afterE5Maps = FileInputStream(draftFile).use { BinParser.parseToList(it, defs) }.associateBy { it.first.tableName }
-            for ((title, beforePair) in beforeMaps) {
-                if (title.contains("ethanol", ignoreCase = true) && beforePair.first.tableDescription.contains("= rk_w")) {
-                    val afterZ = afterE5Maps[title]!!.second.zAxis
-                    for (r in afterZ.indices) for (c in afterZ[r].indices) {
-                        assertEquals(beforePair.second.zAxis[r][c], afterZ[r][c], 1e-6, "Ethanol table '$title'[$r][$c] mutated by E5 log!")
-                    }
-                }
-            }
 
             // 2. Load real E76 Ethanol log (ethanolpercent ~ 75.7%, mapswitch = 1) with NO fuel_type/ethanol_pct override:
-            //    MUST auto-detect E76 and target ONLY Ethanol switch 1 rk_w — ZERO Gasoline rk_w tables!
+            //    Both fuels' tables of switch 1, and switch 0's keep what the E5 trim left there.
             assertTrue(engine.callTool("mxt_logs", buildJsonObject {
                 put("action", "load")
                 put("path", e76Log.absolutePath)
@@ -123,18 +112,16 @@ class Med17EndToEndCustomerWorkflowTest {
             })
             assertTrue(e76Trim["ok"]!!.jsonPrimitive.boolean, "Real 404E E76 fuel_trim failed: $e76Trim")
             val e76Targets = e76Trim["rkw_targets"]!!.jsonArray.map { it.jsonPrimitive.content }
-            assertTrue(e76Targets.isNotEmpty(), "Expected Ethanol switch 1 rk_w targets on 404E DS1")
             assertTrue(
-                e76Targets.all { it.contains("ethanol", ignoreCase = true) || beforeMaps[it]?.first?.tableDescription?.contains("Ethanol", true) == true },
-                "E76 ethanol log must target ONLY Ethanol rk_w tables! Got: $e76Targets"
+                e76Targets.all { it.endsWith(" 1") } && e76Targets.any { "Gasoline" in it } && e76Targets.any { "Ethanol" in it },
+                "E76 log must target both fuels' rk_w tables of switch 1 and no other switch's: $e76Targets"
             )
-            // Snapshot Gasoline rk_w tables after E5 trim vs after E76 trim: E76 trim must NOT touch ANY Gasoline rk_w table on disk!
             val afterE76Maps = FileInputStream(draftFile).use { BinParser.parseToList(it, defs) }.associateBy { it.first.tableName }
             for ((title, e5Pair) in afterE5Maps) {
-                if (title.contains("gasoline", ignoreCase = true) && e5Pair.first.tableDescription.contains("= rk_w")) {
+                if (title.endsWith(" 0") && e5Pair.first.tableDescription.contains("= rk_w")) {
                     val afterZ = afterE76Maps[title]!!.second.zAxis
                     for (r in afterZ.indices) for (c in afterZ[r].indices) {
-                        assertEquals(e5Pair.second.zAxis[r][c], afterZ[r][c], 1e-6, "Gasoline table '$title'[$r][$c] mutated by E76 log!")
+                        assertEquals(e5Pair.second.zAxis[r][c], afterZ[r][c], 1e-6, "Switch 0 table '$title'[$r][$c] mutated by switch 1's log!")
                     }
                 }
             }
@@ -493,7 +480,7 @@ class Med17EndToEndCustomerWorkflowTest {
                 stockFt["ok"]!!.jsonPrimitive.boolean && stockFt["write_result"]!!.jsonObject["ok"]!!.jsonPrimitive.boolean,
                 "404E STOCK Agent fuel_trim write must succeed cleanly: $stockFt"
             )
-            assertEquals(3, stockFt["rkw_tables_selected"]!!.jsonPrimitive.int)
+            assertEquals(6, stockFt["rkw_tables_selected"]!!.jsonPrimitive.int, "HO1 to HO3 of Gasoline 0 and Ethanol 0: $stockFt")
         }
         val agentGas0After = FileInputStream(agentDraft404E).use {
             BinParser.parseToList(it, listOf(all63RkwDefs.first { d -> d.tableName == "Rel fuel mass fac inj type corr HO1 Gasoline 0" }))

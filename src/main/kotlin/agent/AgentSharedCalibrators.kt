@@ -19,6 +19,12 @@ import domain.model.kfmirl.KfmirlInverse
 import domain.model.kfzw.CamTiming
 import domain.model.kfzw.Kfzw
 import domain.model.kfzw.KfzwKnockOverlay
+import domain.model.kfzw.Me7IatKnockSplit
+import domain.model.kfzw.Med17StockIgnition
+import domain.model.kfzw.StockIgnitionMaps
+import domain.model.kfzw.StockKnock
+import domain.model.simulator.plant.EngineLogSample
+import domain.model.simulator.plant.PlantLogLoader
 import ecu.api.EcuPhysicsModel
 import ecu.api.MapWriteTargetPolicy
 import kotlinx.serialization.json.JsonObject
@@ -313,11 +319,47 @@ internal object AgentSharedCalibrators {
         val isCanonicalKfzwAlias = explicitMapName == null ||
             explicitMapName.equals("KFZW", ignoreCase = true) ||
             explicitMapName.equals("KFZW_MAIN", ignoreCase = true)
+        val applyKnock = args.bool("apply_knock_retard", default = false) && engine.loadedLogFiles.isNotEmpty()
+        val knockThreshold = args.dbl("knock_threshold_deg") ?: KfzwKnockOverlay.DEFAULT_KNOCK_THRESHOLD_DEG
+        val knockSafety = args.dbl("knock_safety_factor") ?: 1.0
+        val knockSamples by lazy { PlantLogLoader.loadFiles(engine.loadedLogFiles, engine.platform) }
+
+        // A stock file's knock goes where the Knock page puts it: the base maps of the state each row ran in.
+        if (applyKnock && !isKfzwop && isCanonicalKfzwAlias) {
+            Med17StockIgnition.discover(ecuModule.writeTargetPolicy, engine.mapList, engine.axisFamilies)?.let { stock ->
+                require(listOf("new_x_axis", "new_load_axis", "new_y_axis", "target_max_load", "target_max_rpm").all { args[it] == null } &&
+                    !args.bool("sync_x_from_kfmiop", default = false) && !args.bool("sync_y_from_kfmiop", default = false)) {
+                    "apply_knock_retard writes the stock base ignition maps on their own axes: change axes in a separate call."
+                }
+                return stockKnock(engine, stock, Med17StockIgnition.knock(stock, knockSamples, knockSafety, knockThreshold), apply, dryRun)
+            }
+        }
+        // A DS1 file's knock goes by map switch and ignition blend, as on the Knock page.
+        val ds1Knock: List<Pair<Pair<data.parser.xdf.TableDefinition, Map3d>, List<EngineLogSample>>> =
+            if (applyKnock && !isKfzwop && isCanonicalKfzwAlias &&
+                ecuModule.writeTargetPolicy.discoverTargets(MapWriteTargetPolicy.CalibrationMapFamily.KFZW_MAIN, engine.mapList).hasSwitchSlots
+            ) {
+                KfzwKnockOverlay.partitionDs1KnockTargets(
+                    ecuModule.writeTargetPolicy, engine.mapList, knockSamples,
+                    selectedSwitches = setOfNotNull(args.int("map_switch")),
+                )
+            } else emptyList()
+
         val targets: List<Pair<data.parser.xdf.TableDefinition, Map3d>> =
-            if (!isKfzwop && isCanonicalKfzwAlias && ecuModule.writeTargetPolicy.supportsMapSwitching) {
+            if (ds1Knock.isNotEmpty()) {
+                val asked = args.dbl("ethanol_pct") != null || args.str("fuel_type") != null
+                val banks = if (!asked) null else ecuModule.writeTargetPolicy.resolveActiveTargets(
+                    family = MapWriteTargetPolicy.CalibrationMapFamily.KFZW_MAIN,
+                    maps = engine.mapList,
+                    mapSwitch = args.int("map_switch"),
+                    ethanolPercent = args.dbl("ethanol_pct")
+                        ?: if (args.str("fuel_type").equals("GASOLINE", ignoreCase = true)) 0.0 else 100.0,
+                ).map { it.first.tableName.substringBeforeLast(' ').substringAfterLast(' ') }.toSet()
+                ds1Knock.map { it.first }.filter { banks == null || it.first.tableName.substringBeforeLast(' ').substringAfterLast(' ') in banks }
+            } else if (!isKfzwop && isCanonicalKfzwAlias && ecuModule.writeTargetPolicy.supportsMapSwitching) {
                 val fuelFilter = args.str("fuel_type")?.uppercase(Locale.ROOT)
                 val ethanolArg = args.dbl("ethanol_pct") ?: when (fuelFilter) {
-                    "ETHANOL" -> 85.0
+                    "ETHANOL" -> 100.0
                     "GASOLINE" -> 0.0
                     else -> null
                 }
@@ -350,9 +392,6 @@ internal object AgentSharedCalibrators {
         val targetMaxRpm = args.dbl("target_max_rpm")
         val syncX = args.bool("sync_x_from_kfmiop", default = false)
         val syncY = args.bool("sync_y_from_kfmiop", default = false)
-        val applyKnock = args.bool("apply_knock_retard", default = false) && engine.loadedLogFiles.isNotEmpty()
-        val knockThreshold = args.dbl("knock_threshold_deg") ?: 1.5
-        val knockSafety = args.dbl("knock_safety_factor") ?: 1.0
 
         // ADR 0003 / 0004 (#138): match KfzwViewModel refusal when KFMIOP is a heuristic-scanned legacy KP record.
         if (syncX || syncY) {
@@ -441,15 +480,18 @@ internal object AgentSharedCalibrators {
             }
             var targetKnockPulled = 0
             if (applyKnock) {
-                val overlay = KfzwKnockOverlay.analyzeFiles(
-                    files = engine.loadedLogFiles,
-                    platform = engine.platform,
+                val samples = ds1Knock.firstOrNull { it.first.first.zAxis.address == def.zAxis.address }?.second
+                    ?: Me7IatKnockSplit.knockPageSamples(
+                        knockSamples, ecuModule.workflow.capabilities.intakeTempWritesKfzwwlnm, engine.mapList, targets.first().second,
+                    )
+                val overlay = KfzwKnockOverlay.analyzeSamples(
+                    samples = samples,
                     targetMap = res,
                     knockThresholdDeg = knockThreshold,
                     safetyMarginFactor = knockSafety,
                     camSwitched = if (switchedTiming == null) null else def == switchedTiming.first,
                 )
-                res = KfzwKnockOverlay.applySafeKnockRetard(res, overlay)
+                res = KfzwKnockOverlay.applySafeKnockRetard(res, overlay, KfzwKnockOverlay.storable(def.zAxis, engine.binWriteGateway::storedValue))
                 targetKnockPulled = overlay.affectedCellCount
             }
             ComputedKfzwTarget(def, baseMap, res, axesChanged, loadAxisChanged, targetKnockPulled)
@@ -499,6 +541,36 @@ internal object AgentSharedCalibrators {
             put("max_delta_deg", num(delta.maxDelta, 2))
             writeRes?.let { put("write_result", it) }
             if (isKfzwop && apply && !dryRun && ecuModule.workflow.capabilities.hasTorqueMonitor) put("next", "Run torque_monitor: KFZW_UM has to follow KFZWOP and KFZWOP2.")
+        }
+    }
+
+    private fun stockKnock(
+        engine: MxTAgentEngine,
+        maps: StockIgnitionMaps,
+        knock: StockKnock,
+        apply: Boolean,
+        dryRun: Boolean,
+    ): JsonObject {
+        val changed = knock.targets.mapNotNull { target ->
+            val overlay = knock.overlays.getValue(target.definition.zAxis.address)
+            val pulled = KfzwKnockOverlay.applySafeKnockRetard(
+                target.map, overlay, KfzwKnockOverlay.storable(target.definition.zAxis, engine.binWriteGateway::storedValue),
+            )
+            if (pulled.zAxis.indices.all { pulled.zAxis[it].contentEquals(target.map.zAxis[it]) }) null
+            else target to (target.definition to pulled)
+        }
+        val writes = changed.map { it.second }
+        val listed = engine.mapList.mapTo(HashSet()) { it.first.zAxis.address }
+        val writeRes = if ((apply || dryRun) && writes.isNotEmpty()) {
+            engine.commitMultiTableBatch(writes + Med17StockIgnition.anchors(maps, listed, writes), dryRun = dryRun)
+        } else null
+        return okObj {
+            put("calculator", "kfzw")
+            putJsonArray("kfzw_targets") { changed.forEach { add(it.first.name) } }
+            put("knock_cells_pulled", changed.sumOf { knock.overlays.getValue(it.first.definition.zAxis.address).affectedCellCount })
+            knock.missingLine?.let { put("missing", it) }
+            knock.sharesLine?.let { put("shares", it) }
+            writeRes?.let { put("write_result", it) }
         }
     }
 

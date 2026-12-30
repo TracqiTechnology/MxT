@@ -11,6 +11,7 @@ import agent.AgentJson.okObj
 import agent.AgentJson.reqDbl
 import agent.AgentJson.reqStr
 import agent.AgentJson.str
+import data.contract.Med17LogFileContract.Header
 import data.parser.med17log.Med17LogParser
 import data.parser.xdf.TableDefinition
 import data.profile.ConfigurationProfile
@@ -25,6 +26,12 @@ import domain.model.fueltrim.FuelTrimSettings
 import domain.model.injector.InjectorScalingSolver
 import domain.model.injector.InjectorSpec
 import domain.model.krkte.KrkteCalculator
+import domain.model.med17.rows.BlendCurve
+import domain.model.med17.rows.BlendKind
+import domain.model.med17.rows.Ds1BlendCurves
+import domain.model.med17.rows.FuelWeights
+import domain.model.med17.rows.Med17LogRow
+import domain.model.med17.rows.Med17RowWeights
 import domain.model.med17.switches.Med17FuelBank
 import domain.model.pfi.FuelRailDiagnostics
 import domain.model.pfi.InjectionPressureContext
@@ -51,6 +58,7 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /**
@@ -82,7 +90,30 @@ internal object AgentMed17Calibrators {
     private enum class RequestedFuelKind(val defaultEthanolPct: Double) {
         GASOLINE(0.0),
         E85(85.0),
-        E100(100.0),
+        E100(100.0);
+
+        /** Which DS1 fuel tables naming the fuel asks for: its own, whatever the blend curve gives at its content. */
+        val bankEthanolPct: Double get() = if (this == GASOLINE) 0.0 else 100.0
+    }
+
+    /**
+     * The ethanol tables' share of the fuel blend over the rows a PFI share tune reads: at full throttle where the log
+     * has any, on [mapSwitch] where one is asked for. A row's share is its logged blend, else the file's [curve] at
+     * its ethanol content, else the content itself. Null when no row says.
+     */
+    private fun loggedEthanolShare(logData: Map<Header, List<Double>>, curve: BlendCurve?, mapSwitch: Int?): Double? {
+        val throttle = logData[Header.THROTTLE_PLATE_ANGLE_HEADER]
+        val rows = Med17LogRow.rows(logData).mapIndexed { i, row -> i to row }.filter { (_, row) ->
+            val logged = Med17RowWeights.mapSwitch(row)
+            mapSwitch == null || logged == null || logged == mapSwitch
+        }
+        val wide = rows.filter { (i, _) -> (throttle?.getOrNull(i) ?: Double.NaN) >= 80.0 }
+        val shares = wide.ifEmpty { rows }.mapNotNull { (_, row) ->
+            val weights = Med17RowWeights.fuelWeights(BlendKind.FUEL, row, curve)
+            if (weights.source != FuelWeights.Source.UNKNOWN) weights.ethanol
+            else row.ethanolPct.takeIf { it in 0.0..100.0 }?.let { it / 100.0 }
+        }
+        return shares.takeIf { it.isNotEmpty() }?.average()
     }
 
     private fun parseRequestedFuelKind(raw: String?): Result<RequestedFuelKind?> {
@@ -244,7 +275,7 @@ internal object AgentMed17Calibrators {
             return errorObj(it.message ?: "Invalid fuel_type")
         }
         val mapSwitchArg = args.int("map_switch") ?: activeSwitch?.index
-        val ethanolArg = args.dbl("ethanol_pct") ?: fuelKind?.defaultEthanolPct ?: autoEthanolPct
+        val ethanolArg = args.dbl("ethanol_pct") ?: fuelKind?.bankEthanolPct ?: autoEthanolPct
         val selectedRkw = policy.resolveActiveTargets(
             family = CalibrationMapFamily.RKW_TRIM,
             maps = engine.mapList,
@@ -627,7 +658,7 @@ internal object AgentMed17Calibrators {
                     PfiShareCalculator.extractLoggedEthanolPercent(it, targetMapSwitch = mapSwitchArg)
                 }
 
-                val ethanolArg = args.dbl("ethanol_pct") ?: fuelKind?.defaultEthanolPct ?: detectedEthanol
+                val explicitEthanol = args.dbl("ethanol_pct") ?: fuelKind?.bankEthanolPct
                 val explicitPortKrkte = args.dbl("krkte_pfi")
                 val explicitDirectKrkte = args.dbl("krkte_gdi")
                 val targetLambda = args.dbl("target_lambda") ?: 0.80
@@ -642,6 +673,17 @@ internal object AgentMed17Calibrators {
                     MapWriteTargetPolicy.CalibrationMapFamily.PFI_SHARE_WARM,
                     engine.mapList,
                 )
+                // Measured DI on-times are one fuel's, so a tune from the log goes to one bank: the larger share's.
+                val mainBankShare = if (isLogDriven && logData != null && pfiCatalog.hasSwitchSlots) {
+                    val curve = Ds1BlendCurves.from(engine.mapList)[BlendKind.FUEL]
+                    val share = if (explicitEthanol != null) {
+                        (curve?.blendAt(explicitEthanol)?.takeIf { it in 0.0..100.0 } ?: explicitEthanol) / 100.0
+                    } else {
+                        loggedEthanolShare(logData, curve, mapSwitchArg)
+                    }
+                    share?.takeIf { it > 0.0 && it < 1.0 }
+                } else null
+                val ethanolArg = mainBankShare?.let { if (it > 0.5) 100.0 else 0.0 } ?: explicitEthanol ?: detectedEthanol
                 val policyTargets = ecuModule.writeTargetPolicy.resolveActiveTargets(
                     family = MapWriteTargetPolicy.CalibrationMapFamily.PFI_SHARE_WARM,
                     maps = engine.mapList,
@@ -670,7 +712,7 @@ internal object AgentMed17Calibrators {
                     if (touchesGas && touchesEth) {
                         return errorObj(
                             "auto_tune_from_log requires a single fuel bank (pass fuel_type='GASOLINE' or 'ETHANOL', " +
-                                "or load a single-fuel log with <=20% or >=60% ethanol) so measured DI on-times from one fuel do not overwrite both DS1 fuel banks"
+                                "as these logs carry no ethanol content or fuel blend) so measured DI on-times from one fuel do not overwrite both DS1 fuel banks"
                         )
                     }
                 }
@@ -802,6 +844,14 @@ internal object AgentMed17Calibrators {
                     put("krkte_gdi", num(directKrkte, 5))
                     detectedSwitch?.let { put("detected_map_switch", it) }
                     detectedEthanol?.let { put("detected_ethanol_pct", num(it, 1)) }
+                    mainBankShare?.let { ethanol ->
+                        val taken = if (ethanol > 0.5) "ethanol" else "gasoline"
+                        val other = if (ethanol > 0.5) "GASOLINE" else "ETHANOL"
+                        val percent = ((if (ethanol > 0.5) ethanol else 1.0 - ethanol) * 100.0).roundToInt()
+                        put("fuel_bank", taken.uppercase(Locale.ROOT))
+                        put("fuel_bank_share_pct", percent)
+                        put("warning", "Tuned the $taken tables, $percent % of the fuel blend. fuel_type='$other' picks the other bank.")
+                    }
                     logDrivenPreview?.let { ld ->
                         put("measured_cells", ld.measuredCells)
                         put("over_target_cells", ld.overTargetCells)

@@ -1069,20 +1069,11 @@ class KfzwViewModel(
             ?: stockMaps?.maps?.firstOrNull { it.definition.zAxis.address == address }?.map
     }
 
-    /**
-     * The listed map that has to go unchanged into a write of [candidates] which holds only maps the definition in use
-     * does not list: a stock file takes those in one batch with a listed map of their axis family.
-     */
+    /** See [Med17StockIgnition.anchors]. */
     internal fun knockWriteAnchors(candidates: List<Pair<TableDefinition, Map3d>>): List<Pair<TableDefinition, Map3d>> {
-        val maps = stockMaps?.maps ?: return emptyList()
-        val tables = session.calibration.state.value.tables
-        val listed = tables.mapTo(HashSet()) { it.first.zAxis.address }
-        if (candidates.isEmpty() || candidates.any { it.first.zAxis.address in listed }) return emptyList()
-        val addresses = candidates.mapTo(HashSet()) { it.first.zAxis.address }
-        val states = maps.filter { it.definition.zAxis.address in addresses }.mapTo(HashSet()) { it.state }
-        return listOfNotNull(
-            maps.firstOrNull { it.state in states && it.definition.zAxis.address in listed }?.let { it.definition to it.map }
-        )
+        val maps = stockMaps ?: return emptyList()
+        val listed = session.calibration.state.value.tables.mapTo(HashSet()) { it.first.zAxis.address }
+        return Med17StockIgnition.anchors(maps, listed, candidates)
     }
 
     /** Whether an axis of [map] is not the [file]'s because KFMIOP's changes moved it, and not the tuner here. */

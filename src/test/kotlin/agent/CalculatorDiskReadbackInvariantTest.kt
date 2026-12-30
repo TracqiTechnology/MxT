@@ -393,12 +393,12 @@ class CalculatorDiskReadbackInvariantTest {
                 }
             )
         }
-        val e10Log = File(tmp, "e10_trim.csv").also { writeTrimLog(it, ethanolPct = 9.5, stftFactor = 1.08) }   // +8% trim on E10
-        val e75Log = File(tmp, "e75_trim.csv").also { writeTrimLog(it, ethanolPct = 75.0, stftFactor = 0.92) }  // -8% trim on E75
+        val e10Log = File(tmp, "e10_trim.csv").also { writeTrimLog(it, ethanolPct = 0.0, stftFactor = 1.08) }   // +8% trim on E0
+        val e75Log = File(tmp, "e75_trim.csv").also { writeTrimLog(it, ethanolPct = 100.0, stftFactor = 0.92) }  // -8% trim on E100
 
         val defs = FileInputStream(xdfFile).use { XdfParser.parseToList(it).second }
 
-        // 1. E10 log with NO fuel_type / ethanol_pct passed -> must update ONLY Gasoline bank, leaving Ethanol bank at 100.0%!
+        // 1. E0 log with NO fuel_type / ethanol_pct passed -> must update ONLY Gasoline bank, leaving Ethanol bank at 100.0%!
         MxTAgentEngine(File(tmp, "store_e10")).use { engine ->
             assertTrue(engine.callTool("mxt_load_ecu", buildJsonObject {
                 put("definition_path", xdfFile.absolutePath)
@@ -413,14 +413,14 @@ class CalculatorDiskReadbackInvariantTest {
                 put("calculator", "fuel_trim")
                 put("apply_to_draft", true)
             })
-            assertTrue(res["ok"]!!.jsonPrimitive.boolean, "E10 fuel_trim failed: $res")
+            assertTrue(res["ok"]!!.jsonPrimitive.boolean, "E0 fuel_trim failed: $res")
             assertEquals(listOf("Fueling map switch 0"), res["rkw_targets"]!!.jsonArray.map { it.jsonPrimitive.content })
         }
         val gasDisk = FileInputStream(gasDraft).use { BinParser.parseToList(it, defs) }.associateBy { it.first.tableName }
         assertTrue(gasDisk["Fueling map switch 0"]!!.second.zAxis[1][1] > 105.0, "Gasoline bank must receive +8% trim")
-        assertEquals(100.0, gasDisk["Fueling ethanol map switch 0"]!!.second.zAxis[1][1], 1e-4, "Ethanol bank must remain untouched at 100.0% on E10 log!")
+        assertEquals(100.0, gasDisk["Fueling ethanol map switch 0"]!!.second.zAxis[1][1], 1e-4, "Ethanol bank must remain untouched at 100.0% on an E0 log!")
 
-        // 2. E75 log with NO fuel_type / ethanol_pct passed -> must update ONLY Ethanol bank, leaving Gasoline bank at 100.0%!
+        // 2. E100 log with NO fuel_type / ethanol_pct passed -> must update ONLY Ethanol bank, leaving Gasoline bank at 100.0%!
         MxTAgentEngine(File(tmp, "store_e75")).use { engine ->
             assertTrue(engine.callTool("mxt_load_ecu", buildJsonObject {
                 put("definition_path", xdfFile.absolutePath)
@@ -435,12 +435,38 @@ class CalculatorDiskReadbackInvariantTest {
                 put("calculator", "fuel_trim")
                 put("apply_to_draft", true)
             })
-            assertTrue(res["ok"]!!.jsonPrimitive.boolean, "E75 fuel_trim failed: $res")
+            assertTrue(res["ok"]!!.jsonPrimitive.boolean, "E100 fuel_trim failed: $res")
             assertEquals(listOf("Fueling ethanol map switch 0"), res["rkw_targets"]!!.jsonArray.map { it.jsonPrimitive.content })
         }
         val ethDisk = FileInputStream(ethDraft).use { BinParser.parseToList(it, defs) }.associateBy { it.first.tableName }
         assertTrue(ethDisk["Fueling ethanol map switch 0"]!!.second.zAxis[1][1] < 95.0, "Ethanol bank must receive -8% trim")
-        assertEquals(100.0, ethDisk["Fueling map switch 0"]!!.second.zAxis[1][1], 1e-4, "Gasoline bank must remain untouched at 100.0% on E75 log!")
+        assertEquals(100.0, ethDisk["Fueling map switch 0"]!!.second.zAxis[1][1], 1e-4, "Gasoline bank must remain untouched at 100.0% on an E100 log!")
+
+        // 3. A blend is on both tables: pump gas at 9.5 % trims the gasoline and the ethanol bank.
+        val blendDraft = File(tmp, "blend_draft.bin")
+        val blendLog = File(tmp, "e10_trim.csv").also { writeTrimLog(it, ethanolPct = 9.5, stftFactor = 1.08) }
+        MxTAgentEngine(File(tmp, "store_blend")).use { engine ->
+            assertTrue(engine.callTool("mxt_load_ecu", buildJsonObject {
+                put("definition_path", xdfFile.absolutePath)
+                put("bin_path", binFile.absolutePath)
+                put("platform", "MED17")
+                put("create_draft", true)
+                put("draft_path", blendDraft.absolutePath)
+            })["ok"]!!.jsonPrimitive.boolean)
+            assertTrue(engine.callTool("mxt_logs", buildJsonObject { put("action", "load"); put("path", blendLog.absolutePath) })["ok"]!!.jsonPrimitive.boolean)
+            val res = engine.callTool("mxt_calibrate_med17", buildJsonObject {
+                put("calculator", "fuel_trim")
+                put("apply_to_draft", true)
+            })
+            assertEquals(
+                listOf("Fueling map switch 0", "Fueling ethanol map switch 0"),
+                res["rkw_targets"]!!.jsonArray.map { it.jsonPrimitive.content },
+                "$res",
+            )
+        }
+        val blendDisk = FileInputStream(blendDraft).use { BinParser.parseToList(it, defs) }.associateBy { it.first.tableName }
+        assertTrue(blendDisk["Fueling map switch 0"]!!.second.zAxis[1][1] > 105.0)
+        assertTrue(blendDisk["Fueling ethanol map switch 0"]!!.second.zAxis[1][1] > 105.0)
     }
 
     @Test
