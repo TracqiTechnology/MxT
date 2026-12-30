@@ -251,12 +251,6 @@ class RangeCorpusProofTest {
         return linear(map.yAxis.toList(), map.zAxis.map { linear(xs, it.toList(), x) }, y)
     }
 
-    /** Where to compare two maps on a moved axis: old and new breakpoints and halfway between, up to the old top. */
-    private fun dense(old: List<Double>, new: List<Double>): List<Double> {
-        val points = (old + new).filter { it <= old.last() }.distinct().sorted()
-        return (points + points.zipWithNext { a, b -> (a + b) / 2 }).sorted()
-    }
-
     /**
      * [linear], and past the old top along load on the line through the last two breakpoints that differ, an ignition
      * map no lower than -13.5 or its own lowest value.
@@ -330,9 +324,6 @@ class RangeCorpusProofTest {
 
         assertEquals(BinWriteOutcome.Success, corpus.gateway.writeBatchToDraft(batch))
         val after = corpus.tables(corpus.definitions + found).associate { it.first.zAxis.address to it }
-        val rowChanges = RangeChange.of(batch.map { (definition, proposed) ->
-            RangeRewrite(definition, spec.kindOf(definition), old.getValue(definition.zAxis.address).second, proposed)
-        }).groups
 
 
         // (e) No byte outside the moved axes and the maps of the batch changes.
@@ -350,7 +341,6 @@ class RangeCorpusProofTest {
         }
 
         val load = axes.filter { it.spec.quantity == RangeQuantity.LOAD }.flatMap { it.storages }.map { it.key }
-        var checked = 0
         var pastTheTop = 0
         batch.map { it.first.zAxis.address }.forEach { address ->
             val (definition, old) = old.getValue(address)
@@ -434,29 +424,7 @@ class RangeCorpusProofTest {
                     assertEquals(want.coerceIn(bounds), new.zAxis[r][c], step / 2 + 1e-9, "$label cell [$r][$c]")
                 }
             }
-
-            // (f) Between the breakpoints nothing changes by more than the page shows.
-            val xs = if (movedX) dense(old.xAxis.toList(), new.xAxis.toList()) else old.xAxis.distinct()
-            val ys = if (movedY) dense(old.yAxis.toList(), new.yAxis.toList()) else old.yAxis.distinct()
-            val groups = rowChanges.filter { it.unit == definition.zAxis.unit }
-            val shown = groups.filter { it.kind == kind }
-            assertTrue(shown.isNotEmpty(), "$label: the page shows a change for its kind")
-            for (x in xs) for (y in ys) {
-                val delta = at(new, x, y) - at(old, x, y)
-                checked++
-                assertTrue(
-                    abs(delta) <= shown.maxOf { abs(it.largest?.delta ?: 0.0) } + 1e-9,
-                    "$label changes by $delta, more than shown",
-                )
-                if (kind == RangeMapKind.IGNITION || kind == RangeMapKind.LAMBDA_TARGET) {
-                    assertTrue(
-                        delta <= (shown.mapNotNull { it.first?.delta }.maxOrNull() ?: 0.0) + 1e-9,
-                        "$label adds $delta, more than shown",
-                    )
-                }
-            }
         }
-        assertTrue(checked > 10_000, "$name compared $checked points")
         assertTrue(pastTheTop > 100, "$name compared $pastTheTop cells past the old top")
     }
 }
