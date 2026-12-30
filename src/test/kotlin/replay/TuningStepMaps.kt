@@ -65,14 +65,8 @@ internal object TuningStepMaps {
     }
 
     fun setupRows(step: CalibrationStepId, family: EcuPlatform): List<String> = when (step) {
-        // These rows include the primary writable maps. Other symbols may be aliases or accompanying maps.
-        INJECTORS -> when (family) {
-            EcuPlatform.MED17 -> listOf("KRKATE (Port)", "KRKATE (Direct)", "TVUB (Port)")
-            EcuPlatform.MOTRONIC -> listOf("FGAT0", "KHFM", "TVUB", "TEMIN")
-            else -> listOf("KRKTE", "TVUB", "TEMIN", "FKKVS")
-        }
-        TORQUE_TIMING -> listOf("KFMIOP", "KFMIRL", "KFZW")
-        BOOST_CONTROL -> listOf("KFLDRL", "KFLDIMX")
+        // The timing page may also discover family-specific companions with names found only in the file.
+        TORQUE_TIMING -> listOf("KFMIOP", "KFMIRL", "KFZWOP", "KFZW")
         else -> inventory(step, family).map { it.row }
     }
 }
