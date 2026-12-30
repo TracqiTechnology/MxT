@@ -3,6 +3,7 @@ package domain.model.simulator.checks
 import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
 import domain.model.me7.TorqueMonitor
+import domain.model.pedal.PedalSensorScaling
 import domain.model.simulator.plant.EcuCalibrationSnapshot.Companion.lookup1d
 import domain.model.simulator.plant.EcuCalibrationSnapshot.Companion.lookupByRpmAndSecondary
 import domain.model.simulator.plant.PullSimulationResult
@@ -25,8 +26,12 @@ class Me7TorqueMonitorCheck private constructor(
     private val requestOffset: Map3d?,
     private val optimumTiming: Map3d?,
     private val efficiency: Map3d?,
-    private val delaySec: Double?
+    private val delaySec: Double?,
+    scaling: PedalSensorScaling? = null
 ) {
+    private val validScaling = scaling?.takeIf {
+        it.voltsAtZero.isFinite() && it.voltsAtFull.isFinite() && it.voltsAtFull > it.voltsAtZero
+    }
     private val pedalSpeeds = TorqueMonitor.Speeds(pedal)
     private val sensorAxis = pedalSpeeds.others
     private val maxSensor = sensorAxis.max()
@@ -42,6 +47,7 @@ class Me7TorqueMonitorCheck private constructor(
         if (tolerance == null) add("KFMDZOF_UM")
         if (requestFilter == null) add("KFMIZUFIL")
         if (requestOffset == null) add("KFMIZUOF")
+        if (validScaling == null) add(MISSING_PEDAL_SCALING)
     }
 
     internal fun missingInputs(hasPulls: Boolean): List<String> =
@@ -50,26 +56,56 @@ class Me7TorqueMonitorCheck private constructor(
     fun staticPoints(): Sequence<Pair<Double, CheckLocation>> {
         val requestMap = driverRequest ?: return emptySequence()
         val loadMap = loadRequest ?: return emptySequence()
-        if (tolerance == null || maxSensor <= minSensor) return emptySequence()
+        if (tolerance == null) return emptySequence()
         val requestAxis = TorqueMonitor.Speeds(requestMap).others
         val filterAxis = requestFilter?.let { TorqueMonitor.Speeds(it).others }
         val maxEfficiency = efficiency?.zAxis?.flatMap { it.asList() }?.maxOrNull()?.coerceAtLeast(1.0) ?: 1.0
+        val scaling = validScaling
+        if (scaling == null) {
+            if (maxSensor <= minSensor) return emptySequence()
+            return sequence {
+                for (sensor in sensorAxis) {
+                    // Without a logged sensor fit, fall back to assuming the sensor axis spans 0..100 % pedal.
+                    val fraction = (sensor - minSensor) / (maxSensor - minSensor)
+                    for (rpm in pedalSpeeds.rpms) {
+                        val requested = lookupByRpmAndSecondary(requestMap, rpm, position(requestAxis, fraction))
+                        // %MDZUL: the level-1 request is capped before conversion to load (109187–109205).
+                        val filtered = if (requestFilter != null && filterAxis != null) {
+                            lookupByRpmAndSecondary(requestFilter, rpm, position(filterAxis, fraction))
+                        } else null
+                        val capped = if (filtered != null && requestOffset != null) {
+                            minOf(requested, filtered + lookupByRpmAndSecondary(requestOffset, rpm, filtered))
+                        } else requested
+                        val load = lookupByRpmAndSecondary(loadMap, rpm, capped)
+                        val torque = lookupByRpmAndSecondary(indicated, rpm, load) * maxEfficiency
+                        yield(torque - permitted(rpm, sensor) to CheckLocation(rpm, pedalPct = fraction * 100.0))
+                    }
+                }
+            }
+        }
+        val span = scaling.voltsAtFull - scaling.voltsAtZero
+        val voltages = buildList {
+            add(scaling.voltsAtZero)
+            add(scaling.voltsAtFull)
+            for (u in sensorAxis) if (u in scaling.voltsAtZero..scaling.voltsAtFull) add(u)
+            for (p in requestAxis) if (p in 0.0..100.0) add(scaling.voltsAtZero + (p / 100.0) * span)
+            if (filterAxis != null) {
+                for (p in filterAxis) if (p in 0.0..100.0) add(scaling.voltsAtZero + (p / 100.0) * span)
+            }
+        }.distinct().sorted()
         return sequence {
-            for (sensor in sensorAxis) {
-                // The sensor position and the driver-pedal position are assumed to share their calibrated span.
-                val fraction = (sensor - minSensor) / (maxSensor - minSensor)
+            for (sensor in voltages) {
+                val pedalPct = scaling.pedalAt(sensor)
                 for (rpm in pedalSpeeds.rpms) {
-                    val requested = lookupByRpmAndSecondary(requestMap, rpm, position(requestAxis, fraction))
+                    val requested = lookupByRpmAndSecondary(requestMap, rpm, pedalPct)
                     // %MDZUL: the level-1 request is capped before conversion to load (109187–109205).
-                    val filtered = if (requestFilter != null && filterAxis != null) {
-                        lookupByRpmAndSecondary(requestFilter, rpm, position(filterAxis, fraction))
-                    } else null
+                    val filtered = requestFilter?.let { lookupByRpmAndSecondary(it, rpm, pedalPct) }
                     val capped = if (filtered != null && requestOffset != null) {
                         minOf(requested, filtered + lookupByRpmAndSecondary(requestOffset, rpm, filtered))
                     } else requested
                     val load = lookupByRpmAndSecondary(loadMap, rpm, capped)
                     val torque = lookupByRpmAndSecondary(indicated, rpm, load) * maxEfficiency
-                    yield(torque - permitted(rpm, sensor) to CheckLocation(rpm, pedalPct = fraction * 100.0))
+                    yield(torque - permitted(rpm, sensor) to CheckLocation(rpm, pedalPct = pedalPct))
                 }
             }
         }
@@ -82,6 +118,7 @@ class Me7TorqueMonitorCheck private constructor(
 
     internal fun worstIn(case: ConditionCase, pull: PullSimulationResult): CheckResult? {
         if (tolerance == null) return null
+        val fullSensor = validScaling?.voltsAtFull ?: maxSensor
         var start: Double? = null
         var worstInStretch: Pair<Double, CheckLocation>? = null
         var worstOver: Pair<Double, CheckLocation>? = null
@@ -93,7 +130,7 @@ class Me7TorqueMonitorCheck private constructor(
                 val optimal = lookupByRpmAndSecondary(optimumTiming, step.rpm, step.rlEcuPct)
                 lookup1d(efficiency, optimal - timing) ?: 1.0
             } else 1.0
-            val margin = torque * weight - permitted(step.rpm, maxSensor)
+            val margin = torque * weight - permitted(step.rpm, fullSensor)
             if (!margin.isFinite()) continue
             val point = margin to CheckLocation(step.rpm, pedalPct = 100.0)
             if (margin > 0.0) {
@@ -122,7 +159,15 @@ class Me7TorqueMonitorCheck private constructor(
         CheckResult(CheckId.TORQUE_MONITOR, margin > 0.0, margin, case, location, missing)
 
     companion object {
-        fun fromMaps(tables: List<Pair<TableDefinition, Map3d>>): Me7TorqueMonitorCheck? {
+        const val MISSING_PEDAL_SCALING = "Pedal sensor scaling"
+
+        internal fun hasMonitorMaps(tables: List<Pair<TableDefinition, Map3d>>): Boolean =
+            TorqueMonitor.table(tables, "KFMI_UM") != null && TorqueMonitor.table(tables, "KFMPED_UM") != null
+
+        fun fromMaps(
+            tables: List<Pair<TableDefinition, Map3d>>,
+            scaling: PedalSensorScaling? = null
+        ): Me7TorqueMonitorCheck? {
             fun named(name: String): List<Pair<TableDefinition, Map3d>> {
                 val (exact, qualified) = tables.partition { it.first.tableName.trim().equals(name, ignoreCase = true) }
                 return exact + qualified.filter {
@@ -144,7 +189,7 @@ class Me7TorqueMonitorCheck private constructor(
 
             return Me7TorqueMonitorCheck(
                 indicated, pedal, grid("KFMDZOF_UM"), grid("KFPED", "KFPED_0_A", "KFPED_0"),
-                grid("KFMIRL"), grid("KFMIZUFIL"), grid("KFMIZUOF"), grid("KFZW_UM"), eta, delay
+                grid("KFMIRL"), grid("KFMIZUFIL"), grid("KFMIZUOF"), grid("KFZW_UM"), eta, delay, scaling
             )
         }
 
