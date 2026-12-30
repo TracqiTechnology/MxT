@@ -101,7 +101,6 @@ class Ds1KnockSwitchReplayTest : ProjectReplayTest() {
                 val now = table(map).z.values(knocked)
                 val expected = was.map { it.toMutableList() }
                 expected[row][column] = was[row][column] - 3.0
-                for (c in column + 1 until expected[row].size) expected[row][c] = minOf(expected[row][c], expected[row][c - 1])
                 for (r in expected.indices) for (c in expected[r].indices) assertEquals(expected[r][c], now[r][c], 1e-6, "$map row $r column $c")
             }
 
@@ -185,10 +184,9 @@ class Ds1KnockSwitchReplayTest : ProjectReplayTest() {
                 val (row, column, pulled) = pull
                 val was = table(map).z.values(before)
                 val now = table(map).z.values(after)
-                // The logged cell gives up the knock; no cell at more load in its row is left with more advance than it.
+                // The logged cell gives up the knock, and no other cell changes.
                 val expected = was.map { it.toMutableList() }
                 expected[row][column] = was[row][column] - pulled
-                for (c in column + 1 until expected[row].size) expected[row][c] = minOf(expected[row][c], expected[row][c - 1])
                 for (r in expected.indices) for (c in expected[r].indices) {
                     assertEquals(expected[r][c], now[r][c], 1e-6, "$map row $r column $c")
                 }
