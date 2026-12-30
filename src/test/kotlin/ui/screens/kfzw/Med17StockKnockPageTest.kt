@@ -1,12 +1,18 @@
 package ui.screens.kfzw
 
 import data.model.EcuPlatform
+import agent.MxTAgentEngine
 import data.project.CarContext
 import di.MxTKoin
 import domain.port.BinWriteOutcome
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.JsonObjectBuilder
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.koin.core.parameter.parametersOf
@@ -59,6 +65,10 @@ class Med17StockKnockPageTest {
         copiesOf(portInjection).forEach { put(it, List(16) { 18 }) }   // 13.5 degrees
     }
 
+    private fun stockTables() = table("IgCtl_agBasc_GM", referenceCams) +
+        table("IgCtl_agGDIOut_GM[0]", fullLoad) + table("IgCtl_agGDIOut2_GM[0]", fullLoadSpecialLift) +
+        table("IgCtl_agPFIOut_GM[0]", portInjection)
+
     /** Ten rows of 2 degrees of knock at full load, both cams at their target and the flap open. */
     private fun log(liftFlag: Int) = File(tmp, "lift$liftFlag.csv").apply {
         writeText(
@@ -72,13 +82,7 @@ class Med17StockKnockPageTest {
     private fun writeKnock(log: File): Map<Int, Int> {
         val before = bin()
         val stock = File(tmp, "stock.bin").apply { writeBytes(before) }
-        val xdf = File(tmp, "stock.xdf").apply {
-            writeText(
-                "<XDFFORMAT version=\"1.60\">" + table("IgCtl_agBasc_GM", referenceCams) +
-                    table("IgCtl_agGDIOut_GM[0]", fullLoad) + table("IgCtl_agGDIOut2_GM[0]", fullLoadSpecialLift) +
-                    table("IgCtl_agPFIOut_GM[0]", portInjection) + "</XDFFORMAT>"
-            )
-        }
+        val xdf = File(tmp, "stock.xdf").apply { writeText("<XDFFORMAT version=\"1.60\">${stockTables()}</XDFFORMAT>") }
         TestCarFixture.unconfined(File(tmp, "store")).use { fixture ->
             val opened = fixture.openCar(family = EcuPlatform.MED17, bin = stock, xdf = xdf, openDraft = true)
             fixture.awaitCalibrationState { state ->
@@ -115,4 +119,54 @@ class Med17StockKnockPageTest {
             writeKnock(log(liftFlag = 0)),
         )
     }
+
+    /** Opens the stock car, or one of the XDF [tables], on the agent with [log] loaded, applies the knock and returns the changed bytes. */
+    private fun agentKnock(log: File, tables: String? = null): Map<Int, Int> {
+        val before = bin()
+        val stock = File(tmp, "agent.bin").apply { writeBytes(before) }
+        val xdf = File(tmp, "agent.xdf").apply { writeText("<XDFFORMAT version=\"1.60\">${tables ?: stockTables()}</XDFFORMAT>") }
+        val draft = File(tmp, "agent_draft.bin")
+        MxTAgentEngine(File(tmp, "agent_store")).use { engine ->
+            fun call(tool: String, args: JsonObjectBuilder.() -> Unit) {
+                val result = engine.callTool(tool, buildJsonObject(args))
+                assertTrue(result["ok"]!!.jsonPrimitive.boolean, "$result")
+            }
+            call("mxt_load_ecu") {
+                put("platform", "MED17")
+                put("definition_path", xdf.absolutePath)
+                put("bin_path", stock.absolutePath)
+                put("create_draft", true)
+                put("draft_path", draft.absolutePath)
+            }
+            call("mxt_logs") { put("action", "load"); put("path", log.absolutePath) }
+            call("mxt_calibrate_med17") { put("calculator", "kfzw"); put("apply_knock_retard", true); put("apply_to_draft", true) }
+        }
+        val after = draft.readBytes()
+        return after.indices.filter { after[it] != before[it] }.associateWith { after[it].toInt() and 0xFF }
+    }
+
+    @Test
+    fun `the agent writes a stock file's knock into the same maps as the page`() {
+        assertEquals(
+            copiesOf(fullLoad).associate { it + cell to 14 } + copiesOf(portInjection).associate { it + cell to 16 },
+            agentKnock(log(liftFlag = 0)),
+        )
+    }
+
+    /** A DS1 file's switch tables go by the map switch and the ignition blend of the rows, not by every row of the log. */
+    @Test
+    fun `the agent writes DS1 knock into the table of the switch and fuel the rows ran on`() {
+        val name = "Ignition GDI ex cam control/std valve lift (MAIN)"
+        val tables = table("$name Gasoline 0", referenceCams) + table("$name Ethanol 0", fullLoad) +
+            table("$name Gasoline 1", fullLoadSpecialLift) + table("$name Ethanol 1", portInjection)
+        val log = File(tmp, "ds1.csv").apply {
+            writeText(
+                "Time(s),Engine speed(nmot_w)(1/min),Load(rl_w)(%),Knock(wkrv_0)(deg),Switch(mapswitch)(-),Ignition Blend(blendignition)(%)\n" +
+                    (0 until 10).joinToString("") { "${it / 10.0},5000,100,-2,1,100\n" }
+            )
+        }
+        // Ethanol 1 is at 13.5 degrees: 13.5 - 2.0 = 11.5 gives 12.0, 16 counts.
+        assertEquals(mapOf(portInjection + cell to 16), agentKnock(log, tables))
+    }
+
 }
