@@ -4,10 +4,13 @@ import data.logs.LogDetector
 import data.logs.LogKind
 import data.model.EcuPlatform
 import data.parser.bin.BinParser
+import data.parser.me7log.PedalSensorLogReader
 import data.parser.xdf.TableDefinition
 import data.project.MapAssignment
 import data.project.draft.changedMaps
 import domain.math.map.Map3d
+import domain.model.pedal.PedalSample
+import domain.model.pedal.PedalSensorScaling
 import domain.model.simulator.checks.ConditionChecks
 import domain.model.simulator.checks.ConditionChecksGateway
 import domain.model.simulator.checks.ConditionSweep
@@ -70,8 +73,11 @@ class PlantSimulationGateway : SimulationGateway, ConditionChecksGateway {
     ): ConditionChecks? {
         if (!isActive()) return null
         val prepared = prepare(request)
-        val monitor = if (EcuModules.forPlatform(request.platform).simulator is Me7TorqueMonitorSupport) {
-            Me7TorqueMonitorCheck.fromMaps(prepared.candidateMaps)
+        val monitor = if (
+            EcuModules.forPlatform(request.platform).simulator is Me7TorqueMonitorSupport &&
+            Me7TorqueMonitorCheck.hasMonitorMaps(prepared.candidateMaps)
+        ) {
+            Me7TorqueMonitorCheck.fromMaps(prepared.candidateMaps, pedalScalingFor(request))
         } else null
         return ConditionSweep.run(
             prepared.plant, prepared.candidate, gears, conditionsFor(prepared.plant, request), monitor, isActive
@@ -348,6 +354,22 @@ class PlantSimulationGateway : SimulationGateway, ConditionChecksGateway {
         widebandByLog.computeIfAbsent(Triple(log.file.absolutePath, log.file.lastModified(), log.file.length())) {
             Optional.ofNullable(WidebandLog.read(log.file))
         }.orElse(null)
+
+    private val pedalSamplesByLog = ConcurrentHashMap<Triple<String, Long, Long>, List<PedalSample>>()
+
+    private fun pedalSamplesIn(log: SimulationLogRef): List<PedalSample> =
+        pedalSamplesByLog.computeIfAbsent(Triple(log.file.absolutePath, log.file.lastModified(), log.file.length())) {
+            PedalSensorLogReader.read(log.file)
+        }
+
+    private fun pedalScalingFor(request: SimulationRunRequest): PedalSensorScaling? {
+        val logs = (
+            request.effectiveLogs +
+                if (request.useCarHistory) request.sameEcuLogsByRevision.values.flatten() else emptyList()
+            ).filterNot { it.isWideband() }.distinctBy { it.file.absolutePath }
+        if (logs.isEmpty()) return null
+        return PedalSensorScaling.fit(logs.map(::pedalSamplesIn))
+    }
 
     private data class LogKey(
         val path: String, val modified: Long, val length: Long, val platform: EcuPlatform, val hack5120: Boolean, val camAngleColumn: String,

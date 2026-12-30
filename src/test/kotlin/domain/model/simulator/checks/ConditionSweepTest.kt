@@ -1,5 +1,8 @@
 package domain.model.simulator.checks
 
+import data.adapter.PlantSimulationGateway
+import data.logs.LogKind
+import data.model.EcuPlatform
 import data.parser.bin.BinParser
 import domain.math.map.Map3d
 import domain.model.simulator.plant.ClosedLoopEngineSimulator
@@ -7,7 +10,11 @@ import domain.model.simulator.plant.EnginePlantCalibrator
 import domain.model.simulator.plant.KnockInput
 import domain.model.simulator.plant.PlantLogLoader
 import domain.model.simulator.plant.Stock551m
+import domain.port.SimulationBinChoice
+import domain.port.SimulationLogRef
+import domain.port.SimulationRunRequest
 import java.io.File
+import java.nio.file.Files
 import org.junit.jupiter.api.Test
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -201,5 +208,94 @@ class ConditionSweepTest {
             ConditionSweep.run(plant, Stock551m.snapshot, listOf(3), conditions = defaults.copy(ethanolPctOverride = 30.0))
         )
         assertTrue(KnockInput.ETHANOL in ethanol.results.single { it.id == CheckId.KNOCK }.heldAsLogged)
+    }
+
+    @Test
+    fun `ME7 torque monitor check fits pedal sensor scaling from logs and reports when scaling is missing`() {
+        val stockBytes = Stock551m.bin.readBytes()
+        fun scaleLoadCounts(bin: ByteArray, start: Int, count: Int) {
+            val data = ByteBuffer.wrap(bin).order(ByteOrder.LITTLE_ENDIAN)
+            for (index in 0 until count) {
+                val address = start + 2 * index
+                val scaled = ((data.getShort(address).toInt() and 0xffff) * 1.5).roundToInt()
+                data.putShort(address, scaled.toShort())
+            }
+        }
+        val laggingBytes = stockBytes.copyOf().also {
+            scaleLoadCounts(it, 0x162E8, 11)
+            scaleLoadCounts(it, 0x14BEE, 16 * 12)
+        }
+        val tempDir = Files.createTempDirectory("me7-pedal-scaling-test-").toFile()
+        try {
+            val laggingBin = File(tempDir, "lagging.bin").apply { writeBytes(laggingBytes) }
+            val laggingTables = laggingBytes.inputStream().use { BinParser.parseToList(it, Stock551m.definitions) }
+            val choice = SimulationBinChoice("lagging", "Lagging", laggingBin, hack5120 = false)
+            val gateway = PlantSimulationGateway()
+
+            fun request(logs: List<SimulationLogRef>, historyLogs: Map<Int, List<SimulationLogRef>> = emptyMap()) =
+                SimulationRunRequest(
+                    platform = EcuPlatform.ME7, hack5120 = false, hasOpenCar = true, openCarProfileName = null,
+                    allProfiles = emptyList(), primaryDisplacementLiters = 2.7, primaryNumCylinders = 6,
+                    activeBinFile = laggingBin, activeTables = laggingTables, activeDefinitions = Stock551m.definitions,
+                    baseChoice = choice, candidateChoice = choice, baseRevisionNumber = 1,
+                    effectiveLogs = logs, useCarHistory = historyLogs.isNotEmpty(), sameEcuLogsByRevision = historyLogs,
+                    baroOverrideMbar = null, iatOverrideC = null, injectorFlowRatio = 1.0,
+                    targetLoadOverridePct = null, gear = 3, ds1MapSwitchLabel = ""
+                )
+
+            // 1. Without pedal sensor logs, fallback matches HEAD's axis-span assumption and reports missing scaling.
+            val noLogs = assertNotNull(gateway.runChecks(request(emptyList()), listOf(3)) { true })
+            val fallback = noLogs.results.single { it.id == CheckId.TORQUE_MONITOR }
+            assertTrue("Pedal sensor scaling" in fallback.missing, "missing: ${fallback.missing}")
+            assertEquals(5800.0, fallback.where.rpm)
+            assertEquals(75.9036, assertNotNull(fallback.where.pedalPct), 0.001)
+            assertEquals(9.725, fallback.worstValue, 0.02)
+
+            // 2. With a real 551M log (wped_w + upwg1_w, ~0.840..3.557 V, voltsAtFull > maxSensor 2.461 V)
+            //    passed via car history, scaling is fitted, missing omits it, and 2.070 V maps to ~45.3% pedal
+            //    rather than 75.9%, shifting the static worst point off the fallback's 75.9036%.
+            val realLog = File("example/me7/logs/me7/log_typical_20200825_141742.csv")
+            val realRef = SimulationLogRef("real", "", 0, realLog, kind = LogKind.ME7LOGGER_CSV)
+            val withReal = assertNotNull(
+                gateway.runChecks(request(emptyList(), mapOf(0 to listOf(realRef))), listOf(3)) { true }
+            )
+            val realMonitor = withReal.results.single { it.id == CheckId.TORQUE_MONITOR }
+            assertFalse("Pedal sensor scaling" in realMonitor.missing, "missing: ${realMonitor.missing}")
+            assertTrue(
+                kotlin.math.abs(assertNotNull(realMonitor.where.pedalPct) - 75.9036) > 5.0,
+                "Expected real scaling (~0.840..3.557 V) to move worst pedal away from axis-span 75.9%: $realMonitor"
+            )
+
+            // 3. Synthetic log with voltsAtFull = 2.0 V (< maxSensor = 2.461 V) and voltsAtZero = 0.5 V:
+            //    at 100% pedal (2.0 V) KFMPED_UM is capped below its 2.461 V top row, raising violation margin
+            //    dramatically over the real 3.557 V log where full pedal saturates KFMPED_UM's top row.
+            val lowSpanLog = File(tempDir, "low_span.csv").apply {
+                val rows = buildList {
+                    add("TimeStamp,wped_w,upwg1_w")
+                    var t = 0.0
+                    for (pedal in listOf(10.0, 30.0, 50.0, 70.0, 90.0)) {
+                        val v = 0.5 + (pedal / 100.0) * 1.5
+                        repeat(20) {
+                            add("$t,$pedal,$v")
+                            t += 0.05
+                        }
+                    }
+                }
+                writeText(rows.joinToString("\n"))
+            }
+            val lowSpanRef = SimulationLogRef("low", "", 0, lowSpanLog, kind = LogKind.ME7LOGGER_CSV)
+            val withLowSpan = assertNotNull(
+                gateway.runChecks(request(emptyList(), mapOf(0 to listOf(lowSpanRef))), listOf(3)) { true }
+            )
+            val lowMonitor = withLowSpan.results.single { it.id == CheckId.TORQUE_MONITOR }
+            assertFalse("Pedal sensor scaling" in lowMonitor.missing, "missing: ${lowMonitor.missing}")
+            assertTrue(lowMonitor.fails, "low-span full pedal should exceed KFMPED_UM at 2.0 V: $lowMonitor")
+            assertTrue(
+                lowMonitor.worstValue > realMonitor.worstValue + 10.0,
+                "Expected voltsAtFull=2.0 V (${lowMonitor.worstValue}) to exceed 3.557 V (${realMonitor.worstValue}) by >10 pts"
+            )
+        } finally {
+            tempDir.deleteRecursively()
+        }
     }
 }

@@ -6,7 +6,18 @@ import domain.model.simulator.fuel.MafSensor
 import domain.model.simulator.plant.EcuCalibrationSnapshot
 import domain.model.simulator.plant.EngineLogSample
 import domain.model.simulator.plant.EnginePlantModel
+import domain.model.simulator.plant.KnockHistory
 import domain.model.simulator.plant.LoggedWotPull
+import kotlin.math.roundToInt
+
+/** The 500 rpm band index [KnockHistory] groups a pull's knock retard by. */
+internal fun speedBand(rpm: Double): Int = (rpm / KnockHistory.CELL_RPM).roundToInt()
+
+/** Peak logged knock retard per 500 rpm band in [pull]. */
+internal fun bandMaxRetard(pull: LoggedWotPull): Map<Int, Double> =
+    pull.samples.filter { it.knockLogged && it.maxKnockRetardDeg.isFinite() }
+        .groupBy { speedBand(it.rpm) }
+        .mapValues { (_, rows) -> rows.maxOf { it.maxKnockRetardDeg } }
 
 /** What the engine half works out at one log row; NaN where a command it depends on is not logged. */
 data class EngineReplayRow(
@@ -103,12 +114,13 @@ object EngineReplay {
     /** The pull's error per [EngineSignal.key]. */
     fun errors(pull: LoggedWotPull, rows: List<EngineReplayRow>): Map<String, Double> {
         val samples = pull.samples
+        val bandMax = bandMaxRetard(pull)
         fun logged(signal: EngineSignal, s: EngineLogSample): Double = when (signal) {
             EngineSignal.BOOST -> s.observed.prePressureMbar
             EngineSignal.LOAD -> s.actualLoadPct
             EngineSignal.AIRFLOW -> s.observed.airflowGs
             EngineSignal.LAMBDA -> s.actualLambda
-            EngineSignal.KNOCK_RETARD -> if (s.knockLogged) s.maxKnockRetardDeg else Double.NaN
+            EngineSignal.KNOCK_RETARD -> if (s.knockLogged) bandMax[speedBand(s.rpm)] ?: Double.NaN else Double.NaN
             EngineSignal.MAF_VOLTAGE -> s.mafVoltage
         }
         fun modelled(signal: EngineSignal, row: EngineReplayRow): Double = when (signal) {
