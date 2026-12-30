@@ -839,7 +839,8 @@ class FakeLogSessionRepository : LogSessionRepository {
         emptyMessage: String?,
         kfldimxXSlope: Double?,
         carIs5120: Boolean,
-        onProgress: (Int, Int) -> Unit
+        onProgress: (Int, Int) -> Unit,
+        minThrottleAngle: Double,
     ): EcuLogAdapter.ParsedLdrpidLogs {
         ldrpidParseCalls++
         ldrpidCarIs5120 = carIs5120

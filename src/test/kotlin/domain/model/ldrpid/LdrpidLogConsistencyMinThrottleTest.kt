@@ -55,21 +55,6 @@ class LdrpidLogConsistencyMinThrottleTest {
                 kfldimxXSlope: Double?,
                 carIs5120: Boolean,
                 onProgress: (Int, Int) -> Unit,
-            ): EcuLogAdapter.ParsedLdrpidLogs {
-                parseCount++
-                return realRepo.parseLdrpidLogs(
-                    ecuModule, files, label, emptyMessage, kfldimxXSlope, carIs5120, onProgress
-                )
-            }
-
-            override suspend fun parseLdrpidLogs(
-                ecuModule: EcuModule,
-                files: List<File>,
-                label: String,
-                emptyMessage: String?,
-                kfldimxXSlope: Double?,
-                carIs5120: Boolean,
-                onProgress: (Int, Int) -> Unit,
                 minThrottleAngle: Double,
             ): EcuLogAdapter.ParsedLdrpidLogs {
                 parseCount++

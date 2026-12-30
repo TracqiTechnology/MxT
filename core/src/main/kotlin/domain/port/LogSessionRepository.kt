@@ -172,21 +172,9 @@ interface LogSessionRepository {
         emptyMessage: String? = null,
         kfldimxXSlope: Double? = null,
         carIs5120: Boolean = false,
-        onProgress: (Int, Int) -> Unit = { _, _ -> }
-    ): EcuLogAdapter.ParsedLdrpidLogs
-
-    suspend fun parseLdrpidLogs(
-        ecuModule: EcuModule,
-        files: List<File>,
-        label: String,
-        emptyMessage: String? = null,
-        kfldimxXSlope: Double? = null,
-        carIs5120: Boolean = false,
         onProgress: (Int, Int) -> Unit = { _, _ -> },
-        minThrottleAngle: Double,
-    ): EcuLogAdapter.ParsedLdrpidLogs = parseLdrpidLogs(
-        ecuModule, files, label, emptyMessage, kfldimxXSlope, carIs5120, onProgress
-    )
+        minThrottleAngle: Double = 80.0,
+    ): EcuLogAdapter.ParsedLdrpidLogs
 
     suspend fun parseOptimizerLogs(
         ecuModule: EcuModule,

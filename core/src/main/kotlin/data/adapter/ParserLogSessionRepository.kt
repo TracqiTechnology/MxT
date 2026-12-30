@@ -411,18 +411,6 @@ class ParserLogSessionRepository(
         kfldimxXSlope: Double?,
         carIs5120: Boolean,
         onProgress: (Int, Int) -> Unit,
-    ): EcuLogAdapter.ParsedLdrpidLogs = parseLdrpidLogs(
-        ecuModule, files, label, emptyMessage, kfldimxXSlope, carIs5120, onProgress, minThrottleAngle = 80.0,
-    )
-
-    override suspend fun parseLdrpidLogs(
-        ecuModule: EcuModule,
-        files: List<File>,
-        label: String,
-        emptyMessage: String?,
-        kfldimxXSlope: Double?,
-        carIs5120: Boolean,
-        onProgress: (Int, Int) -> Unit,
         minThrottleAngle: Double,
     ): EcuLogAdapter.ParsedLdrpidLogs = withContext(dispatchers.io) {
         val adapter = ecuModule.logs

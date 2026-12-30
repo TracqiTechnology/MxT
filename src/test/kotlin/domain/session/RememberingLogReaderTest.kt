@@ -34,7 +34,7 @@ class RememberingLogReaderTest {
     private val parser = object : LogSessionRepository by FakeLogSessionRepository() {
         override suspend fun parseLdrpidLogs(
             ecuModule: EcuModule, files: List<File>, label: String, emptyMessage: String?,
-            kfldimxXSlope: Double?, carIs5120: Boolean, onProgress: (Int, Int) -> Unit,
+            kfldimxXSlope: Double?, carIs5120: Boolean, onProgress: (Int, Int) -> Unit, minThrottleAngle: Double,
         ): EcuLogAdapter.ParsedLdrpidLogs {
             parses += "ldrpid ${files.map { it.name }} $kfldimxXSlope $carIs5120"
             return EcuLogAdapter.ParsedLdrpidLogs(mapOf(Me7LogFileContract.Header.RPM_COLUMN_HEADER to listOf(3000.0)))
