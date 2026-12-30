@@ -1360,6 +1360,12 @@ private fun captureMed17Documentation(
         MxTApp(navState)
     }
 
+    captureScreenWithLogData("med17/intake_temp_med17.png", height = 2000) {
+        val navState = carNavState()
+        navState.openStep(CalibrationStepId.INTAKE_TEMP)
+        MxTApp(navState)
+    }
+
     // LDRPID with MED17 WOT logs (Linearization + PID gains)
     useLogs(Ldrpid.med17Logs)
     captureMed17BoostControl(includeViewports = false)

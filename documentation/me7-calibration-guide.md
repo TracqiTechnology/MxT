@@ -1142,8 +1142,14 @@ asking for less never raises it. A value typed in **Under knock** stays as typed
 **Most logged** is the highest boost any full-load sample reached near that engine speed.
 
 The **boost ceiling** `KFLDHBN` is a pressure ratio over engine speed and intake temperature: ratio times ambient
-pressure is the highest boost allowed. It starts from the file. MxT has no compressor maps and does not suggest
-a turbo's limit line. A request above the ceiling says so before the write.
+pressure is the highest boost allowed. It moves with the request. At each engine speed where `LDRXN` changes, a cell
+that holds less than the new request takes at sea level (1013 mbar) is raised to the first value it can store at or
+above that; every other cell keeps the file's value, and at altitude the ECU holds the same ratio. A cell you type
+stays as typed, and a request above the ceiling then says so before the write. A request that needs more than
+`KFLDHBN` can store is refused. MxT has no compressor maps and does not suggest a turbo's limit line.
+
+The whole page assumes the base boost ratio `KFVPLGU` is 1.0 everywhere, as Bosch ships it. A file where it is not,
+or cannot be read, is refused.
 
 The band writes every changed map to the draft in one batch. A load past the end of `KFMIOP`'s load axis
 (191 % on a stock M-box file; a rescaled definition takes more) or past what the map stores is refused with that

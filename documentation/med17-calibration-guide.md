@@ -110,6 +110,7 @@ By the groups and steps of the car's rail.
 8. [Corrections from WOT logs](#corrections-from-wot-logs-med17)
 9. Boost Request: [PLSOL (Pressure to Load Conversion)](#plsol-pressure-to-load-conversion)
 10. Boost Control: [LDRPID (Feed-Forward PID)](#ldrpid-feed-forward-pid)
+11. [Intake Temp](#intake-temp)
 
 ---
 
@@ -442,29 +443,34 @@ Despite the simplicity, this model is remarkably consistent with real-world resu
 
 You can edit barometric pressure, intake air temperature, and the pressure-to-load conversion to see how the ECU would respond to these parameters changing in the real world.
 
-#### Writing the boost limits (DS1)
+#### Writing the boost limits
 
-On a DS1 file, **Boost Request** writes the limits of each map switch. Pick the **Map switch**, then:
+**Boost Request** writes `KFVNTUXS`, the turbo's speed limit as a pressure ratio over engine speed and ambient
+pressure, and lifts what would cap it. On a DS1 file pick the **Map switch** first; a stock file has one table of
+each and no picker.
 
-- **Boost limit** (`KFVNTUXS`): type mbar absolute per engine speed. It is stored as a pressure ratio over every
-  ambient pressure column of that speed, for both fuels, from the ambient pressure on the page; a fuel that already
-  asks for exactly the typed boost keeps what it holds. The load row beside
-  it is `(boost - pbrints_w) * fupsrls_w`; without a `pbrints_w` no load is shown.
-- **Load limit** (`KFRLXTSRN`, % over engine speed and intake temperature): a typed cell goes to both fuels. Cells
-  below the load the boost takes are marked.
-- **Boost ceiling** (`PVDSRXABS`, mbar absolute): raised to the first value it can store when the request is above
-  it; a value you type stays.
+- **Boost** (mbar absolute, at least 1100): one number for the whole limit. The table is scaled by one factor so its
+  highest value at sea level (1013 mbar) is that boost, so its shape over engine speed and ambient pressure stays. A
+  cell you type in the ratio table afterwards stays as typed; the next boost scales it with the rest. Both fuels are
+  written. Where Ethanol would hold something else it is shown under Gasoline.
+- **Load limit** (`KFRLXTSRN`, % load over engine speed and intake temperature): where the logs' `pbrints_w` and
+  `fupsrls_w` say a changed engine speed needs more load than any temperature of that column allows, the table is
+  scaled up to that load plus 5 %. Without `pbrints_w` the limit is not checked, and the page says so.
+- **Compressor-outlet limit** (`KFVVTVATU`, a pressure ratio): where a changed engine speed needs a higher ratio
+  than its column holds, the table is scaled up to the requested ratio plus 0.2.
+- **Ceiling** (`PVDSRXABS`, mbar absolute): raised to the first value it can store when the boost is above it; a value
+  you type stays.
+
+A limit is only raised, never lowered, and a lift the table cannot store is refused. The band names each lift with
+its value before and after.
 
 The sensor limit is 100 mbar below the highest pressure the file's pressure sensors read. When a boost you change is
-above it at the ambient pressure on the page, the band says so and links to **Pressure Sensors**; you can still
-write. A ceiling you change is not compared. A file that does not say what its sensors read has no limit.
+above it, the band says so; you can still write. A file that does not say what its sensors read has no limit.
 
-**All 10 map switches** puts the picked switch's changed rows and cells on every switch. It is refused unless all
-twenty tables are there on the same axes. The band writes one batch to the draft. The compressor outlet temperature
-limit (`KFVVTVATU`) can still hold boost below these; MxT does not write it. A file without DS1 map switches
-cannot be written here; it keeps the calculator below.
+**All 10 map switches** puts the picked switch's changes on every switch. It is refused unless all the tables are
+there on the same axes. The band writes one batch to the draft.
 
-MED17's **Boost Request** page displays **mbar absolute** only (pills **Request**, **Airflow**, and **Horsepower**). It keeps **Boost for the load** (`psrs_w = rlsol / fupsrls_w + pbrints_w`) with a **Target Load (%)** calculator underneath. `fupsrls_w` defaults to **0.1037 %/hPa** when no log is loaded and is automatically extracted from WOT DS1 logs; `pbrints_w` defaults to **0.0 hPa** with a warning that the curve reads low until logged or entered by hand.
+MED17's **Boost Request** page displays **mbar absolute** only (pills **Request**, **Airflow**, and **Horsepower**). With a limit in the file, the chart over engine speed shows the sea-level request beside what the file asks for, and the **Airflow** and **Horsepower** pills read it. **Boost for the load** (`psrs_w = rlsol / fupsrls_w + pbrints_w`) stays for the logged points, with a **Target Load (%)** calculator underneath. `fupsrls_w` defaults to **0.1037 %/hPa** when no log is loaded and is automatically extracted from WOT DS1 logs; `pbrints_w` defaults to **0.0 hPa** with a warning that the curve reads low until logged or entered by hand.
 
 #### Log Overlay
 
@@ -546,6 +552,29 @@ One practical tip: at RPM ranges where the turbo can't produce enough boost to c
 #### Why LDRPID Matters on the 2.5T
 
 The 2.5T with aftermarket turbos is where LDRPID really earns its keep. The stock PID was linearized for a turbo that doesn't exist on your car anymore — the boost response is completely non-linear, the PID hunts and overshoots, and you're left chasing boost control issues across the entire RPM range. LDRPID rewrites the pre-control table from your actual logged data, giving the PID a known-good starting point at every RPM breakpoint. This alone can save you dozens of log-and-reflash iterations.
+
+---
+
+### Intake Temp
+
+**Boost → Intake Temp** holds what the engine does about intake air temperature. The chart shows the logged boost at
+full pedal against intake temperature. Below it, three tables, written together by one button that takes only the
+ones that changed:
+
+- **LDIATA** (% duty over intake temperature): worked out from the logs. Cold air makes more boost for the same duty,
+  in proportion to `sqrt(293.15 K / T)`. MxT takes the duty your logs held within 100 mbar of the request at full
+  pedal above 2500 rpm, as it would be at 20 °C, and takes that share off the cells below 20 °C, by at most 15 % duty.
+  Cells at 20 °C and above keep the file's values. Without such a log `LDIATA` stays. Every cell can be typed.
+- **I-limit by outside air** (`BstCtl_rIntglLimAmbT_M`, % duty over engine speed and outside temperature): the
+  file's, open to typing. MxT does not work it out from logs.
+- **Load limit** (`KFRLXTSRN`, % load over engine speed and manifold temperature): the file's, open to typing. It is
+  the only one of the three kept per map switch, so the **Map switch** picker sits on it. A typed cell goes to both
+  fuels; **All 10 map switches** puts it on every switch.
+
+A table the definition lacks is named and the others still work. Logs are pooled over revisions whose measured
+full-throttle boost agrees with the revision on the car.
+
+<img src="/documentation/images/med17/intake_temp_med17.png" alt="MED17 Intake Temp: logged boost over intake temperature, LDIATA, the I-limit by outside air and the load limit of a map switch" width="800">
 
 ---
 
