@@ -213,6 +213,10 @@ fun main() {
     Locale.setDefault(Locale.ENGLISH)
     outputRoot.mkdirs()
     startHangWatch()
+    if (System.getenv("MXT_SETUP_CHECK_DOCS_ONLY") == "1") {
+        captureSetupCheckDocumentation()
+        return
+    }
     if (System.getenv("MXT_PLATFORM_DOCS_ONLY") == "1") {
         capturePlatformDocumentation()
         return
@@ -542,6 +546,67 @@ private fun captureQuickCar() {
     writeImage("workflow/quick-car.png", data.bytes)
     scene.close()
     println(" done")
+}
+
+private fun captureSetupCheckDocumentation() {
+    data class SetupCar(val family: EcuPlatform, val bin: File, val xdf: File, val image: String)
+
+    val exampleDirectory = File(ProjectStore.appDataDir(), "docs-setup-med17-fixture").also { it.mkdirs() }
+    val med17Bin = File(exampleDirectory, "med17-example.bin").apply { writeBytes(ByteArray(4096)) }
+    val med17Xdf = File(exampleDirectory, "med17-example.xdf").apply {
+        val maps = listOf("KRKATEPFI", "KRKATE").mapIndexed { index, name ->
+            """
+            <XDFTABLE>
+                <title>$name</title>
+                <XDFAXIS id="z">
+                    <EMBEDDEDDATA mmedaddress="0x10${index * 2}" mmedelementsizebits="16" mmedrowcount="1" mmedcolcount="1"/>
+                    <MATH equation="X"><VAR id="X"/></MATH>
+                </XDFAXIS>
+            </XDFTABLE>
+            """.trimIndent()
+        }
+        writeText("<XDFFORMAT version=\"1.60\">\n${maps.joinToString("\n")}\n</XDFFORMAT>")
+    }
+    val cars = listOf(
+        SetupCar(EcuPlatform.ME7, File("binaries/me7/8D0907551M-0002.bin"), File("binaries/me7/8D0907551M-0002.xdf"), "configuration.png"),
+        SetupCar(EcuPlatform.MED17, med17Bin, med17Xdf, "med17/configuration_med17.png"),
+        SetupCar(EcuPlatform.MED9, File("example/med9/MED9_STOCK.bin"), File("example/med9/1K090711S.xdf"), "med9/configuration_med9.png"),
+        SetupCar(EcuPlatform.MOTRONIC, File("example/motronic/06A906018CG.bin"), File("example/motronic/06A906018CG.xdf"), "motronic/configuration_motronic.png"),
+    )
+    for ((family, bin, xdf, image) in cars) {
+        initProjectStore(File(ProjectStore.appDataDir(), "docs-setup-check-${family.name.lowercase()}"))
+        try {
+            openCarWithFiles(
+                ProjectMigration.CUSTOMER_NAME, "${family.displayName.substringBefore(' ')} example", family,
+                bin, xdf,
+            )
+            awaitParsed()
+            fun capture(name: String, width: Int, height: Int, focused: Boolean) {
+                captureInteractive(
+                    filename = name,
+                    width = width,
+                    height = height,
+                    readyTags = setOf("setup-car-name", "config-map-count"),
+                    interact = { scene, frame ->
+                        check(waitFor(timeoutMs = 30_000) {
+                            scene.render((frame[0]++) * 16_000_000L)
+                            val nodes = scene.taggedNodes()
+                            nodes["config-map-count"]?.nodeTexts()?.any { it.endsWith("read and written back") } == true ||
+                                "config-map-check-unavailable" in nodes
+                        }) { "Setup did not show the BIN check result for $family" }
+                        if (focused) scene.requestFocus("setup-car-name", frame)
+                    },
+                ) { MxTApp(NavigationState().also { it.navigateToCar(CarSection.Setup) }) }
+            }
+            capture(image, width = 1440, height = 1100, focused = false)
+            for ((width, height) in listOf(1100 to 800, 1440 to 960, 2000 to 1100)) {
+                capture("setup-layout/${family.name.lowercase()}-${width}x${height}-focus.png", width, height, focused = true)
+            }
+        } finally {
+            harnessController.closeCar()
+            harnessKoinApp.close()
+        }
+    }
 }
 
 /** Regenerate the guide images affected by file-driven platform selection. */

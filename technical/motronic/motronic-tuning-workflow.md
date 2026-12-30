@@ -23,7 +23,7 @@ MLHFM is not a tab. It is the first view of the MAF step.
 
 ## Setting up a Motronic car
 
-<img src="/documentation/images/motronic/configuration_motronic.png" alt="Setup on a Motronic car with the 1.8T AGU profile applied" width="800">
+<img src="/documentation/images/motronic/configuration_motronic.png" alt="Setup on the Motronic example with one map read and written back" width="800">
 
 MxT works per car. You start a car from its **stock BIN**; MxT keeps that file untouched, and every write goes to the car's draft revision (the write buttons read *Write … to R<n>*).
 

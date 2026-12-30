@@ -31,7 +31,7 @@ The labels on MED9: the KFVPDKSD tab reads **KFVPDKLD**, KFMIOP and KFMIRL keep 
 
 ## Setting up a MED9 car
 
-<img src="/documentation/images/med9/configuration_med9.png" alt="Setup on a MED9 car with the Golf V GTI profile applied" width="800">
+<img src="/documentation/images/med9/configuration_med9.png" alt="Setup on the MED9 example with eleven maps read and written back" width="800">
 
 MxT works per car. You start a car from its **stock BIN**; MxT keeps that file untouched, and every write goes to the car's draft revision (the write buttons read *Write … to R<n>*).
 
