@@ -257,6 +257,8 @@ class Med17LogParser(
         var rejectedRows = 0
         val errors = mutableListOf<String>()
         var headersFound = false
+        var closestHeader = emptyMap<H, Int>()
+        var fewestMissing = Int.MAX_VALUE
         var isLoggerExport = false
         val timeColumn = map[H.TIME_STAMP_COLUMN_HEADER]
         val firstRow = timeColumn?.size ?: 0
@@ -367,8 +369,13 @@ class Med17LogParser(
                         }
 
                         headersFound = headersFound(logType)
-                        if (headersFound) continue
-                        // If this line didn't produce headers, try next line
+                        if (!headersFound && columnIndices.isNotEmpty()) {
+                            val missing = missingHeaders(logType).size
+                            if (missing < fewestMissing) {
+                                closestHeader = columnIndices.toMap()
+                                fewestMissing = missing
+                            }
+                        }
                         continue
                     }
 
@@ -438,6 +445,11 @@ class Med17LogParser(
             for (i in firstRow until timeColumn.size) timeColumn[i] = timeColumn[i] * secondsPerUnit
         }
 
+        // Later data rows can have no recognizable headers. Diagnose the closest header we saw.
+        if (!headersFound && closestHeader.isNotEmpty()) {
+            columnIndices.clear()
+            columnIndices.putAll(closestHeader)
+        }
         val matched = columnIndices.keys.map { col(it) }.toSet()
         val missing = missingHeaders(logType)
         lastDiagnostics = ParseDiagnostics(

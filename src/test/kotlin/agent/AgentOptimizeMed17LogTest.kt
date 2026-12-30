@@ -98,8 +98,12 @@ class AgentOptimizeMed17LogTest {
         val both = optimize(dir, incomplete, psrgLog(dir))
         assertTrue(both.getValue("ok").jsonPrimitive.boolean, both.toString())
         assertEquals(2, both.getValue("wot_samples").jsonPrimitive.int, "only the complete log's rows are read")
+        val missingLoad = "Required optimizer headers were not found: rlsol_w or rlmds_w"
         val warnings = both.getValue("warnings").jsonArray.map { it.jsonPrimitive.content }
-        assertEquals(1, warnings.count { it.startsWith("Skipped ") && "${incomplete.name} (" in it && "rlsol_w" in it }, "$warnings")
+        assertEquals(
+            listOf("Skipped 1 incomplete log(s): ${incomplete.name} ($missingLoad)"),
+            warnings.filter { it.startsWith("Skipped ") },
+        )
 
         val completeCopy = psrgLog(dir, "revisions/R0/logs/pull.csv")
         val incompleteCopy = incomplete.copyTo(File(dir, "revisions/R1/logs/pull.csv"))
@@ -107,7 +111,7 @@ class AgentOptimizeMed17LogTest {
         assertTrue(duplicate.getValue("ok").jsonPrimitive.boolean, "$duplicate")
         assertEquals(2, duplicate.getValue("wot_samples").jsonPrimitive.int)
         val skipped = duplicate.getValue("warnings").jsonArray.map { it.jsonPrimitive.content }.single { it.startsWith("Skipped ") }
-        assertTrue("R1/pull.csv (" in skipped && "rlsol_w" in skipped, skipped)
+        assertEquals("Skipped 1 incomplete log(s): R1/pull.csv ($missingLoad)", skipped)
         assertFalse("R0/pull.csv" in skipped, skipped)
         assertFalse(dir.absolutePath in skipped, skipped)
     }
