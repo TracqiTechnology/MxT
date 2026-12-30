@@ -155,13 +155,52 @@ class LoadRequestCalculatorTest {
         assertNotNull(propose(boost(3000.0, 1300.0)).refusal)
     }
 
+    private fun ceilingColumn(proposal: LoadRequestProposal, rpm: Double): List<Double> =
+        proposal.ceiling!!.let { c -> c.ratios.map { it[c.table.rpm.indexOf(rpm)] } }
+
     @Test
-    fun `KFLDHBN names the engine speeds where it holds the request back`() {
-        // At 4000 rpm and 20 degrees the stored ratio is 1.9684: 1994 mbar at 1013, so 981 mbar of boost.
-        assertEquals(listOf(4000.0), propose(boost(4000.0, 987.0)).cappedRpm)
-        assertEquals(emptyList(), propose(boost(4000.0, 975.0)).cappedRpm)
-        // At 3000 rpm it is 2.25.
-        assertEquals(emptyList(), propose(boost(3000.0, 987.0)).cappedRpm)
+    fun `KFLDHBN is lifted to the ratio a new request needs at sea level wherever it holds less`() {
+        // At 4000 rpm and 20 degrees the stored ratio is 1.9684: 981 mbar of boost at 1013. 987 mbar asks for
+        // (1013 + 987) / 1013 = 1.9743; at 1/64 the first ratio at or above it is 127 counts, 1.984375.
+        val proposal = propose(boost(4000.0, 987.0))
+        val file = ceilingColumn(propose(LoadRequestEdits()), 4000.0)
+        val lifted = ceilingColumn(proposal, 4000.0)
+        assertEquals(file.map { maxOf(it, 1.984375) }, lifted)
+        assertTrue(file.any { it < 1.984375 }, "the stock column needs the lift: $file")
+        assertEquals(emptyList(), proposal.cappedRpm)
+        assertTrue("KFLDHBN" in proposal.writes.map { it.first.tableName })
+        // At 3000 rpm the file holds 2.25, more than 987 mbar needs: nothing is lowered or written there.
+        assertEquals(listOf("LDRXN_1_A", "LDRXNZK"), propose(boost(3000.0, 987.0)).writes.map { it.first.tableName })
+    }
+
+    @Test
+    fun `the lift writes only the deficient cells of the engine speed it is for`() {
+        val proposal = propose(boost(4000.0, 987.0))
+        val written = File.createTempFile("mxt-ceiling-", ".bin").apply { deleteOnExit() }
+        bin.copyTo(written, overwrite = true)
+        val ceiling = proposal.writes.single { it.first.tableName == "KFLDHBN" }
+        BinWriter.writeBatch(written, listOf(ceiling))
+        val address = ceiling.first.zAxis.address
+        val cells = ceiling.first.zAxis.rowCount * ceiling.first.zAxis.columnCount
+        val before = bin.readBytes()
+        val changed = (0 until cells).filter { before[address + it] != written.readBytes()[address + it] }
+        assertTrue(changed.isNotEmpty())
+        // 1.984375 x 64 = 127 counts.
+        changed.forEach { assertEquals(127, written.readBytes()[address + it].toInt() and 0xFF) }
+    }
+
+    @Test
+    fun `a lowered or unchanged request leaves KFLDHBN as the file has it`() {
+        assertEquals(emptyList(), propose(load(3000.0 to 100.0)).ceiling!!.changed.toList())
+        assertEquals(emptyList(), propose(LoadRequestEdits()).ceiling!!.changed.toList())
+        // A typed entry reset to nothing is the file again.
+        assertTrue(propose(LoadRequestEdits()).writes.isEmpty())
+    }
+
+    @Test
+    fun `KFLDHBN names the engine speeds where a ratio set by hand holds the request back`() {
+        val held = mapOf((0.0 to 4000.0) to 1.75, (20.25 to 4000.0) to 1.75)
+        assertEquals(listOf(4000.0), propose(boost(4000.0, 987.0).copy(ceiling = held)).cappedRpm)
     }
 
     @Test

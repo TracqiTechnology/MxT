@@ -20,6 +20,7 @@ import domain.model.boostrequest.RequestConditions
 import domain.model.boostrequest.Resolved
 import domain.model.boostrequest.ValueStorage
 import domain.model.boostrequest.valueOrNull
+import domain.model.ldrpid.BaseBoostRatio
 import domain.model.med17.highestSensorReadingMbar
 import domain.port.BinWriteOutcome
 import domain.port.CalibrationState
@@ -151,7 +152,8 @@ class BoostRequestEditor(
             ?: session.workspace.state.value.openDraft?.number?.let(::revLabel)
             ?: "file"
         val result = if (ds1) evaluateDs1(state, calibration, reading) else evaluateLoad(state, calibration, reading)
-        return result.copy(readLabel = readLabel, reading = reading)
+        val baseBoost = BaseBoostRatio.refusal(calibration.tables, calibration.allTableDefinitions)
+        return result.copy(readLabel = readLabel, reading = reading, refusal = baseBoost ?: result.refusal)
     }
 
     private fun source(calibration: CalibrationState, identity: String?) =
@@ -465,9 +467,25 @@ class BoostRequestEditor(
             now.writes == pending.writes &&
             messageOf(now) == pending.message
         if (!unchanged) return BinWriteStatus.Blocked("The request or the file changed. Check it and write again.")
+        baseBoostRefusal(target)?.let { return BinWriteStatus.Blocked(it) }
         return when (val outcome = session.binWriter.writeBatchToDraft(pending.writes, asked = pending.target)) {
             BinWriteOutcome.Success -> BinWriteStatus.Success
             is BinWriteOutcome.Error -> BinWriteStatus.Error(outcome.message)
+        }
+    }
+
+    /** KFVPLGU as the file the write would land in holds it: it may have changed since the page read the open one. */
+    private fun baseBoostRefusal(target: WriteTarget): String? {
+        val calibration = session.calibration.state.value
+        val definition = BaseBoostRatio.definitionIn(calibration.allTableDefinitions) ?: return null
+        val file = when (target) {
+            is WriteTarget.ToDraft -> target.draft.binFile
+            is WriteTarget.ToNewDraft -> session.workspace.state.value.revisions
+                .firstOrNull { it.number == target.parent }?.file ?: calibration.binFile
+            is WriteTarget.Refused -> null
+        } ?: calibration.binFile
+        return BaseBoostRatio.refusalForFile(file, listOf(definition)) { bin, definitions ->
+            session.calibration.readTablesFromBin(bin, definitions).getOrNull()
         }
     }
 
