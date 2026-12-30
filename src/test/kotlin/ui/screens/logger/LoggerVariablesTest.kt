@@ -116,17 +116,17 @@ class LoggerVariablesTest : ReplayTestBase() {
         assertEquals(emptySet(), openLoop - selected)
     }
 
-    // Verify-Guard: pins that a MED17 car keeps requested pressure and load selected
     @Test
     fun `a MED17 car logs the requested pressure and load for Boost Control`() {
         val car = data.project.Car("med17", "owner", "MED17", EcuPlatform.MED17, createdAt = "2026-12-01T00:00:00Z")
-        val asked = setOf("pssol_w", "rlsol_w")
+        // MED17's requested pressure before the throttle and requested load.
+        val asked = setOf("pvds_w", "rlsol_w")
 
         val both = LoggerStepVariables.forCar(car, listOf("nmot_w") + asked, domain.port.CalibrationState())
         assertEquals(emptySet(), asked - both.selected)
 
         val neither = LoggerStepVariables.forCar(car, listOf("nmot_w"), domain.port.CalibrationState())
-        assertTrue("Boost Control" to "pssol_w" in neither.missing, neither.missing.toString())
+        assertTrue("Boost Control" to "pvds_w" in neither.missing, neither.missing.toString())
         assertTrue("Boost Control" to "rlsol_w" in neither.missing, neither.missing.toString())
     }
 
