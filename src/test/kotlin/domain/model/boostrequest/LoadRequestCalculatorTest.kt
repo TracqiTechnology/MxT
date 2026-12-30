@@ -2,6 +2,7 @@ package domain.model.boostrequest
 
 import data.writer.BinWriter
 import data.model.EcuPlatform
+import domain.math.map.Map3d
 import support.PrivateTestData
 import java.io.File
 import kotlin.test.Test
@@ -195,6 +196,28 @@ class LoadRequestCalculatorTest {
         assertEquals(emptyList(), propose(LoadRequestEdits()).ceiling!!.changed.toList())
         // A typed entry reset to nothing is the file again.
         assertTrue(propose(LoadRequestEdits()).writes.isEmpty())
+    }
+
+    @Test
+    fun `a KFLDHBN short of the file's own request is left alone at engine speeds where LDRXN is unchanged`() {
+        // 1.25 is 80 counts at 1/64: 253 mbar of boost at 1013, far under what LDRXN's 137 % at 4000 rpm needs.
+        val short = tables.map { (definition, map) ->
+            if (definition.tableName != "KFLDHBN") return@map definition to map
+            val across = map.xAxis.any { it == 4000.0 }
+            definition to Map3d(map.xAxis, map.yAxis, Array(map.zAxis.size) { y ->
+                Array(map.zAxis[y].size) { x -> if ((if (across) map.xAxis[x] else map.yAxis[y]) == 4000.0) 1.25 else map.zAxis[y][x] }
+            })
+        }
+        val using = LoadRequestFile.resolve(EcuPlatform.ME7, short, emptyMap(), false)
+
+        val untouched = propose(LoadRequestEdits(), using)
+        assertEquals(setOf(1.25), ceilingColumn(untouched, 4000.0).toSet())
+        assertEquals(emptyList(), untouched.writes)
+
+        // LDRXN has its own point at 3500 rpm, so what KFLDHBN reads at 4000 rpm stays.
+        val raised = propose(load(3000.0 to 150.0), using)
+        assertEquals(setOf(1.25), ceilingColumn(raised, 4000.0).toSet())
+        assertEquals(listOf("LDRXN_1_A", "LDRXNZK"), names(raised))
     }
 
     @Test
