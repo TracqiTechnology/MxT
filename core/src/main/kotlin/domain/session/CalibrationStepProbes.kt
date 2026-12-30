@@ -58,14 +58,8 @@ internal fun calibrationStepProbes(
     }))
     add(throttleHandoffProbe())
     add(boostLinearizationProbe())
-    add(ownership(BOOST_CONTROL, "KFLDRL", listOf(KFLDRL)))
-    add(ownership(BOOST_CONTROL, "KFLDIMX", listOf(KFLDIMX)))
-    add(ownership(BOOST_CONTROL, "KFDPVDPU", emptyList(), "KFDPVDPU"))
-    add(ownership(BOOST_CONTROL, "KFLDRL low lift", emptyList(), "KFLDRLAVS"))
-    add(ownership(BOOST_CONTROL, "KFDLULS", emptyList(), "KFDLULS"))
-    add(ownership(BOOST_CONTROL, "Protection", emptyList(), "KLDLUL", "KFTVLDREW"))
     add(pidGainProbe())
-    add(ownership(BOOST_CONTROL, "Faults", emptyList(), "KFDLULS", "KLDLUL"))
+    add(ownership(BOOST_CONTROL, "Faults", emptyList(), "NDLDRAPU", "TDLDRA", "EDLDRP", "SDLDRL"))
     add(ownership(INTAKE_TEMP, null, listOf(KFLDRL), "KFTARX", "LDIATA", "KFLDRL", "FWFTBRTA"))
     workflow.range?.let { add(rangeProbe(it)) }
     workflow.settingsPages.forEach { page ->

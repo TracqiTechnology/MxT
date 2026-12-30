@@ -55,7 +55,7 @@ class PidGainsLogPickerReplayTest : ReplayTestBase() {
                 )
                 assertNull(textUnderTag("ldrpid-empty"), "PID gains has a selected pull")
 
-                press("ldrpid-view-${BoostControlView.MEASURED.ordinal}")
+                press("ldrpid-view-${BoostControlView.LINEARIZATION.ordinal}")
                 assertEquals("No logs selected", textUnderTag("ldrpid-empty"))
             }
         }
@@ -78,7 +78,7 @@ class PidGainsLogPickerReplayTest : ReplayTestBase() {
                 press("change-logs-apply")
                 assertEquals("3 logs · 3 revisions", textUnderTag("tool-logs-label"))
 
-                press("ldrpid-view-${BoostControlView.MEASURED.ordinal}")
+                press("ldrpid-view-${BoostControlView.LINEARIZATION.ordinal}")
                 summary("3 logs · 3 revisions")
                 press("ldrpid-view-${BoostControlView.PID_GAINS.ordinal}")
                 summary("3 logs · 3 revisions", exact = true)
@@ -123,7 +123,7 @@ class PidGainsLogPickerReplayTest : ReplayTestBase() {
                 press("change-logs-apply")
                 summary("1 log from Rev. 2", exact = true)
 
-                press("ldrpid-view-${BoostControlView.MEASURED.ordinal}")
+                press("ldrpid-view-${BoostControlView.LINEARIZATION.ordinal}")
                 summary("1 log from Rev. 2")
                 press("tool-logs-change")
                 press("change-logs-rev-check-2")

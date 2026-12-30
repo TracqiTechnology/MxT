@@ -25,6 +25,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
@@ -50,6 +51,7 @@ import support.TestCarFixture
 import support.runReplayUiTest
 import ui.components.LocalFileChooser
 import ui.screens.ldrpid.BoostMap
+import ui.screens.ldrpid.FixedDutyBandMode
 import ui.screens.ldrpid.FixedDutyMap
 import ui.screens.ldrpid.LdrpidScreen
 import ui.screens.ldrpid.LdrpidViewModel
@@ -93,12 +95,17 @@ class FixedDutyRunReplayTest : ReplayTestBase() {
                 }
             }
 
+            waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) {
+                onAllNodes(hasTestTag("ldrpid-fixed-duty-run-tick")).fetchSemanticsNodes().isNotEmpty()
+            }
+            assertEquals(FixedDutyBandMode.Finish, viewModel.uiState.value.bandMode)
+            onNodeWithTag("ldrpid-fixed-duty-run-tick").performClick()
             awaitAction("Write 0 % run to Rev. 1")
             onNodeWithTag("ldrpid-empty").assertTextEquals("No logs yet")
             capture("next-run-light")
             runOnIdle { viewModel.requestRunWrite(tune.fixture.binWriter.resolveWriteTarget(), duty = 10) }
-            assertEquals(BinWriteOutcome.Error("Write the 0 % baseline run first."), viewModel.uiState.value.writeOutcome)
-            awaitText("Write failed: Write the 0 % baseline run first.")
+            assertEquals(BinWriteOutcome.Error("With no logs, only a 0 % run is offered."), viewModel.uiState.value.writeOutcome)
+            awaitText("Write failed: With no logs, only a 0 % run is offered.")
             assertContentEquals(stock, tune.binFile.readBytes())
             writeRun(0, 1)
             capture("run-written-light")
@@ -113,13 +120,19 @@ class FixedDutyRunReplayTest : ReplayTestBase() {
             val parent = fixture.store.revisionBin(car.car.id, 1)
             assertNull(fixture.drafts.draftOf(car.car))
             val inherited = parent.readBytes()
-            val measured = FlowStop(BOOST_CONTROL, "Measured")
+            val measured = FlowStop(BOOST_CONTROL, "Linearization")
             val beforeScan = fixture.binWriter.commitCount.value
             assertEquals(StepStatus.READY, scanCar(fixture).stops[measured])
             assertEquals(beforeScan, fixture.binWriter.commitCount.value)
             assertContentEquals(inherited, parent.readBytes())
             // The baseline's 550 hPa at the one measured duty predicts 550 hPa at the next duty.
             // 550 over ambient - 100 over ambient + 150 margin = 600 hPa = 0x3c.
+            waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) {
+                !viewModel.uiState.value.showProgress && !viewModel.uiState.value.fixedDutyLoading &&
+                    viewModel.uiState.value.sweep.reach == 0
+            }
+            assertEquals(FixedDutyBandMode.Finish, viewModel.uiState.value.bandMode)
+            onNodeWithTag("ldrpid-fixed-duty-run-tick").performClick()
             try {
                 awaitAction("Write 10 % run to Rev. 2")
             } catch (e: androidx.compose.ui.test.ComposeTimeoutException) {
@@ -132,7 +145,7 @@ class FixedDutyRunReplayTest : ReplayTestBase() {
                 )
             }
             runOnIdle { viewModel.requestRunWrite(tune.fixture.binWriter.resolveWriteTarget(), duty = 15) }
-            val gapReason = "A run may be at most 10 % above the 0 % already measured."
+            val gapReason = "A run may be at most 10 % above the 0 % already logged."
             assertEquals(BinWriteOutcome.Error(gapReason), viewModel.uiState.value.writeOutcome)
             awaitText("Write failed: $gapReason")
             assertContentEquals(inherited, parent.readBytes())
@@ -165,6 +178,7 @@ class FixedDutyRunReplayTest : ReplayTestBase() {
             assertEquals(StepWrite.Refused("Rev. 2 holds a 10 % run."), runOnIdle { viewModel.stepWrite() })
             assertContentEquals(runBytes, runParent.readBytes())
 
+            onNodeWithTag("ldrpid-fixed-duty-run-tick").performClick()
             writeRun(20, 3)
             val discarded = assertNotNull(fixture.drafts.draftOf(car.car))
             // 600 + (600 − 550) predicts 650 hPa at 20 %. With 100 hPa requested and a
@@ -173,13 +187,8 @@ class FixedDutyRunReplayTest : ReplayTestBase() {
             assertNotNull(fixture.drafts.discard(car.car))
             assertNull(fixture.drafts.draftOf(car.car))
             assertContentEquals(runBytes, runParent.readBytes())
-            waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) {
-                onAllNodes(hasTestTag("ldrpid-use-these-logs")).fetchSemanticsNodes().isNotEmpty()
-            }
-            onNodeWithTag("ldrpid-use-these-logs").performClick()
             awaitAction("Write 3 maps to Rev. 3")
-            onNodeWithText("KFDLULS").performClick()
-            onNodeWithTag("ldrpid-kfdluls-calculated-root").assertIsDisplayed()
+            onNodeWithTag("ldrpid-kfdluls-calculated-root").performScrollTo().assertIsDisplayed()
             capture("kfdluls-dark")
             onNodeWithText("Write 3 maps to Rev. 3").performClick()
             val changedBatch = runOnIdle {
@@ -219,6 +228,10 @@ class FixedDutyRunReplayTest : ReplayTestBase() {
                 SideEffect { vm = scoped }
                 MxTTheme(false) { Surface(Modifier.fillMaxSize()) { LdrpidScreen(viewModel = scoped) } }
             }
+            waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) {
+                onAllNodes(hasTestTag("ldrpid-fixed-duty-run-tick")).fetchSemanticsNodes().isNotEmpty()
+            }
+            onNodeWithTag("ldrpid-fixed-duty-run-tick").performClick()
             awaitAction("Write 0 % run to Rev. 1")
             onNodeWithText("Write 0 % run to Rev. 1").performClick()
             assertTrue(vm.uiState.value.pendingSweepWrite != null, "Baseline write refused: ${vm.uiState.value.writeOutcome}")
@@ -261,6 +274,10 @@ class FixedDutyRunReplayTest : ReplayTestBase() {
         lateinit var vm: LdrpidViewModel
         runReplayUiTest(size = Size(1100f, 800f)) {
             setFixtureContent { boostControl { vm = it } }
+            waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) {
+                !vm.uiState.value.showProgress && !vm.uiState.value.fixedDutyLoading && vm.uiState.value.sweep.reach == 10
+            }
+            onNodeWithTag("ldrpid-fixed-duty-run-tick").performClick()
             awaitAction("Write 20 % run to Rev. 2")
             val product = Map3d(assertNotNull(vm.uiState.value.fixedDuty?.current?.cut).table.second)
             runOnIdle {
@@ -271,7 +288,6 @@ class FixedDutyRunReplayTest : ReplayTestBase() {
                 val zero = measuredTable.xAxis.indexOf(0.0)
                 measuredTable.zAxis[row][zero] = 9.0
                 vm.recomputeFromNonLinear(measuredTable)
-                vm.useTheseLogs()
                 vm.stepDuty(-5)
                 vm.requestRunWrite(fixture.binWriter.resolveWriteTarget(), duty = 10)
             }
@@ -285,7 +301,7 @@ class FixedDutyRunReplayTest : ReplayTestBase() {
             assertEquals(product, vm.uiState.value.sweepEdits[FixedDutyMap.CUT])
             val reloaded = vm.uiState.value
             assertEquals(false, reloaded.sweepTicks[FixedDutyMap.CUT])
-            assertEquals(true, reloaded.useTheseLogs)
+            assertEquals(false, reloaded.fixedDutyRun)
             assertNull(reloaded.chosenDuty, "Writing a run clears the chosen duty")
             val measuredTable = assertNotNull(reloaded.nonLinearMap)
             assertEquals(9.0, measuredTable.zAxis[measuredTable.yAxis.indexOf(3000.0)][measuredTable.xAxis.indexOf(0.0)], 1e-9)
@@ -324,6 +340,10 @@ class FixedDutyRunReplayTest : ReplayTestBase() {
         lateinit var vm: LdrpidViewModel
         runReplayUiTest(size = Size(1100f, 800f)) {
             setFixtureContent { boostControl { vm = it } }
+            waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) {
+                onAllNodes(hasTestTag("ldrpid-fixed-duty-run-tick")).fetchSemanticsNodes().isNotEmpty()
+            }
+            onNodeWithTag("ldrpid-fixed-duty-run-tick").performClick()
             awaitAction("Write 0 % run to Rev. 1")
             onNodeWithText("Write 0 % run to Rev. 1").performClick()
             waitForIdle()
@@ -354,6 +374,10 @@ class FixedDutyRunReplayTest : ReplayTestBase() {
         lateinit var vm: LdrpidViewModel
         runReplayUiTest(size = Size(1100f, 800f)) {
             setFixtureContent { boostControl { vm = it } }
+            waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) {
+                onAllNodes(hasTestTag("ldrpid-fixed-duty-run-tick")).fetchSemanticsNodes().isNotEmpty()
+            }
+            onNodeWithTag("ldrpid-fixed-duty-run-tick").performClick()
             awaitAction("Write 0 % run to Rev. 1")
             val asked = fixture.binWriter.resolveWriteTarget()
             if (openDraft) assertIs<WriteTarget.ToDraft>(asked) else assertIs<WriteTarget.ToNewDraft>(asked)
@@ -375,6 +399,69 @@ class FixedDutyRunReplayTest : ReplayTestBase() {
             assertEquals(BinWriteOutcome.Error(WriteTarget.DRAFT_CHANGED), vm.uiState.value.writeOutcome)
             assertEquals(commits, fixture.binWriter.commitCount.value)
             assertContentEquals(bytes, replacement.binFile.readBytes())
+        }
+    }
+
+    @Test
+    fun `ordinary logs without a zero percent run allow highest plus ten and restore pre-run threshold`() {
+        val tune = loadMe7()
+        val fixture = tune.fixture
+        val car = assertNotNull(draftCar).car
+        val stock = tune.binFile.readBytes()
+        val cutRange = 0x19905 until 0x19945
+        val log30 = log(tune, "pull30.csv", 30.0, 1700)
+        val log40 = log(tune, "pull40.csv", 40.0, 1900)
+        val ids = listOf(log30, log40).map { csv ->
+            assertIs<ImportResult.Imported>(fixture.logLibrary.import(assertNotNull(fixture.openCar), 0, listOf(csv)).single()).log.id
+        }
+        fixture.logLibrary.setChoice(car.id, LogTool.LDRPID.key, ToolLogChoice(0, ids.toSet()))
+
+        lateinit var vm: LdrpidViewModel
+        runReplayUiTest(size = Size(1100f, 800f)) {
+            setFixtureContent { boostControl { vm = it } }
+            waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) {
+                !vm.uiState.value.showProgress && !vm.uiState.value.fixedDutyLoading &&
+                    vm.uiState.value.sweep.highestLogged == 40
+            }
+            assertEquals(-1, vm.uiState.value.sweep.reach)
+            assertEquals(FixedDutyBandMode.Finish, vm.uiState.value.bandMode)
+            // Finishing without a 0 % run writes KFLDRL and KFLDIMX only; KFDLULS is untouched.
+            awaitAction("Write 2 maps to Rev. 1")
+
+            // Turning on Fixed-duty run allows 50 % (40 + 10) without a 0 % baseline and refuses 55 %.
+            onNodeWithTag("ldrpid-fixed-duty-run-tick").performClick()
+            assertEquals(50, vm.uiState.value.sweep.hi)
+            runOnIdle { vm.requestRunWrite(fixture.binWriter.resolveWriteTarget(), duty = 55) }
+            assertEquals(
+                BinWriteOutcome.Error("A run may be at most 10 % above the 40 % already logged."),
+                vm.uiState.value.writeOutcome
+            )
+            runOnIdle { vm.requestRunWrite(fixture.binWriter.resolveWriteTarget(), duty = 50) }
+            assertNotNull(vm.uiState.value.pendingSweepWrite, vm.uiState.value.writeOutcome.toString())
+            onNodeWithText("Yes").performClick()
+            awaitText("Finish Rev. 1")
+            // 50 % run raises KFDLULS over stock.
+            assertTrue(
+                cutRange.any { tune.binFile.readBytes()[it] != stock[it] },
+                "50 % run must raise KFDLULS for safety"
+            )
+            fixture.drafts.finish(car, "Fifty percent run")
+            val runDraft = fixture.drafts.create(car, fromParent = 1)
+            waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) {
+                !vm.uiState.value.showProgress && !vm.uiState.value.fixedDutyLoading &&
+                    vm.uiState.value.fixedDuty?.revision == runDraft.number
+            }
+            // Finishing without a 0 % run restores pre-run stock KFDLULS bytes exactly.
+            awaitAction("Write 3 maps to Rev. 2")
+            onNodeWithText("Write 3 maps to Rev. 2").performClick()
+            onNode(hasText("Yes") or hasText("Write anyway")).performClick()
+            waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) { vm.uiState.value.writeOutcome is BinWriteOutcome.Success }
+            val finishedBytes = runDraft.binFile.readBytes()
+            assertContentEquals(
+                stock.copyOfRange(cutRange.first, cutRange.last + 1),
+                finishedBytes.copyOfRange(cutRange.first, cutRange.last + 1),
+                "Without a 0 % run, KFDLULS must return to the pre-run file's exact bytes"
+            )
         }
     }
 

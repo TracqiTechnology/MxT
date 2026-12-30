@@ -375,7 +375,7 @@ class CarFlowServiceTest {
         )
         val stops = listOf(
             FlowStop(MAF, "MLHFM"),
-            FlowStop(TORQUE_TIMING, "Knock"), FlowStop(BOOST_CONTROL, "Measured"),
+            FlowStop(TORQUE_TIMING, "Knock"), FlowStop(BOOST_CONTROL, "Linearization"),
         )
         val (scope, session) = MxTKoin.openCarScope(fixture.koin, CarContext.forCar(car))
         val reads = CopyOnWriteArrayList<String>()
@@ -473,7 +473,7 @@ class CarFlowServiceTest {
             "kfzw" to listOf(cleanKnock, activeKnock),
             "ldrpid" to listOf(partThrottle, overshoot),
         )
-        val stops = listOf(FlowStop(TORQUE_TIMING, "Knock"), FlowStop(BOOST_CONTROL, "Measured"))
+        val stops = listOf(FlowStop(TORQUE_TIMING, "Knock"), FlowStop(BOOST_CONTROL, "Linearization"))
         val (scope, session) = MxTKoin.openCarScope(fixture.koin, CarContext.forCar(car))
         val service = CarFlowService(
             session, fixture.controller, fixture.drafts, fixture.logLibrary,

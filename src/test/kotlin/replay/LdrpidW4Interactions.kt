@@ -163,11 +163,7 @@ object LdrpidW4Interactions {
         !hasText("% run", substring = true) and hasAnyAncestor(hasTestTag("ldrpid-write-band"))
 
     fun ComposeUiTest.useExistingBoostLogs() {
-        val use = onAllNodes(hasTestTag("ldrpid-use-these-logs"))
-        if (use.fetchSemanticsNodes().isNotEmpty()) {
-            use[0].performClick()
-            waitForIdle()
-        }
+        // Default band is Finish; no button click needed unless fixed-duty run was ticked on.
     }
 
     /** Waits until the write band offers [map] from the logs; without fixed-duty runs that is behind "Use these logs". */
@@ -213,12 +209,13 @@ object LdrpidW4Interactions {
     }
 
     /**
-     * Writes [map] alone, confirms with "Yes" and returns what the band then says. The clock is held so the success
-     * line cannot time out before it is read.
+     * Writes [map] alone, or with its low-valve-lift [copy], confirms with "Yes" and returns what the band then says. The clock is held so the
+     * success line cannot time out before it is read.
      */
-    fun ComposeUiTest.write(map: String): String {
+    fun ComposeUiTest.write(map: String, copy: String? = null): String {
         pressWrite(map)
-        onNodeWithText("Are you sure you want to write $map to the binary?").assertExists()
+        val named = listOfNotNull(map, copy).joinToString(" and ")
+        onNodeWithText("Are you sure you want to write $named to the binary?").assertExists()
         mainClock.autoAdvance = false
         try {
             onNodeWithText("Yes").performClick()

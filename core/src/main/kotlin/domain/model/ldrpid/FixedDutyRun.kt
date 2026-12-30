@@ -1,7 +1,9 @@
 package domain.model.ldrpid
 
+import data.parser.xdf.AxisDefinition
 import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
+import domain.math.storedAtOrBelow
 import kotlin.math.abs
 
 object FixedDutyRun {
@@ -25,14 +27,18 @@ object FixedDutyRun {
         sweep: FixedDutySweep.State,
         maps: BoostRunMaps,
         cutChange: () -> CutChange? = { null },
+        storedValue: (AxisDefinition, Double) -> Double = { _, value -> value },
         validate: (List<Pair<TableDefinition, Map3d>>) -> String?
     ): RunPlan {
         if (duty !in 0..95 || duty % FixedDutySweep.DUTY_STEP != 0) {
             return RunPlan.Refused("Choose a run duty from 0 % to 95 % in steps of 5 %.")
         }
-        if (duty > 0 && sweep.reach < 0) return RunPlan.Refused("Write the 0 % baseline run first.")
-        if (duty > sweep.reach + FixedDutySweep.MAX_RUN_GAP) {
-            return RunPlan.Refused("A run may be at most 10 % above the ${sweep.reach} % already measured.")
+        val limit = if (sweep.highestLogged < 0) 0 else minOf(95, sweep.highestLogged + FixedDutySweep.MAX_RUN_GAP)
+        if (duty > limit) {
+            return RunPlan.Refused(
+                if (sweep.highestLogged < 0) "With no logs, only a 0 % run is offered."
+                else "A run may be at most 10 % above the ${sweep.highestLogged} % already logged."
+            )
         }
 
         // ME7 Funktionsrahmen 144717–144726; MED17 Funktionsrahmen 111355–111367.
@@ -50,9 +56,12 @@ object FixedDutyRun {
 
         val cut = if (duty > 0 && maps.cut != null) cutChange() else null
         val batch = buildList {
-            add(maps.kfldrl.first to BoostControlProposal.heldRun(maps.kfldrl.second, duty.toDouble()))
+            val mainAxis = maps.kfldrl.first.zAxis
+            val mainDuty = storedAtOrBelow(mainAxis, duty.toDouble()) { storedValue(mainAxis, it) }
+            add(maps.kfldrl.first to BoostControlProposal.heldRun(maps.kfldrl.second, mainDuty))
             maps.kfldrlLowLift?.let { (definition, original) ->
-                add(definition to BoostControlProposal.heldRun(original, duty.toDouble()))
+                val twinDuty = storedAtOrBelow(definition.zAxis, duty.toDouble()) { storedValue(definition.zAxis, it) }
+                add(definition to BoostControlProposal.heldRun(original, twinDuty))
             }
             if (cut != null) add(requireNotNull(maps.cut).table.first to cut.table)
         }

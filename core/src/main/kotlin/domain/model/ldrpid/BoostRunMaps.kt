@@ -12,9 +12,9 @@ data class BoostRunMaps(
     val kfldrl: Pair<TableDefinition, Map3d>,
     val cut: CutMap?,
     val kfldrlLowLift: Pair<TableDefinition, Map3d>?,
+    val kfldimxLowLift: Pair<TableDefinition, Map3d>?,
     val baseBoost: Pair<TableDefinition, Map3d>?,
     val baseBoostFactor: Pair<TableDefinition, Map3d>?,
-    val fallbackDuty: Pair<TableDefinition, Map3d>?,
     val cwmdapp: Pair<TableDefinition, Map3d>?,
     val tvldmx: Pair<TableDefinition, Map3d>?,
     val unreadableRunScalars: Set<String> = emptySet(),
@@ -29,7 +29,7 @@ data class BoostRunMaps(
 
     data class CutMap(val symbol: String, val table: Pair<TableDefinition, Map3d>, val kind: CutKind)
 
-    val missingCutName: String get() = if (baseBoost != null || fallbackDuty != null) "KLDLUL" else "KFDLULS"
+    val missingCutName: String get() = if (baseBoost != null) "KLDLUL" else "KFDLULS"
 
     companion object {
         fun resolve(
@@ -80,7 +80,7 @@ data class BoostRunMaps(
             }
             val steadyGains = oscillationSpec?.let { SteadyGainMaps.resolve(tables, hack5120, it) }
             return BoostRunMaps(
-                kfldrl, cut, find("KFLDRLAVS"), find("KFDPVDPU"), find("KLFKTAVV"), find("KFTVLDREW"),
+                kfldrl, cut, find("KFLDRLAVS"), find("KFLDIAVSMX"), find("KFDPVDPU"), find("KLFKTAVV"),
                 cwmdapp, tvldmx, unreadableRunScalars, steadyGains
             )
         }

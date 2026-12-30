@@ -100,7 +100,7 @@ class OnCarCorrectionStatusReplayTest : ReplayTestBase() {
             assertIs<ImportResult.Imported>(fixture.logLibrary.import(car.car, 0, listOf(overshoot(car.root))).single())
             val nav = NavigationState()
             val history = fixture.koin.get<CarFlowHistory>()
-            val measured = FlowStop(BOOST_CONTROL, "Measured")
+            val measured = FlowStop(BOOST_CONTROL, "Linearization")
             runReplayUiTest(size = Size(1440f, 900f)) {
                 showCarApp(FakeFileChooser(), nav, fixture = fixture)
                 runOnUiThread { assertTrue(nav.openStep(BOOST_CONTROL)) }
@@ -122,7 +122,7 @@ class OnCarCorrectionStatusReplayTest : ReplayTestBase() {
                 waitUntil("a settled scan offers the measured write", timeoutMillis = 30_000) {
                     history.scans.value.currentFlow(updated)?.stops?.get(measured) == StepStatus.READY
                 }
-                assertEquals("Ready to write", markUnderTag("ldrpid-view-${BoostControlView.MEASURED.ordinal}"))
+                assertEquals("Ready to write", markUnderTag("ldrpid-view-${BoostControlView.LINEARIZATION.ordinal}"))
             }
         }
     }

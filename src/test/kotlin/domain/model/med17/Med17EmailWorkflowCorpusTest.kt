@@ -32,6 +32,7 @@ import support.RequiresPrivateTestData
 import java.io.File
 import java.io.FileInputStream
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -422,8 +423,14 @@ class Med17EmailWorkflowCorpusTest {
                 assertTrue(optStock.wotEntries.size >= 70, "${f.name}: WOT entries")
                 assertTrue(optStock.pulls.isNotEmpty(), "${f.name}: segmented pulls")
                 val pidOpt = optStock.pidOptimization
-                assertNotNull(pidOpt, "${f.name}: PID gain optimizer result")
-                assertTrue(pidOpt.hasAnySuggestion, "${f.name}: PID gain suggestion")
+                assertNotNull(pidOpt, "log[$idx]: PID gain optimizer result")
+                if (idx == 4) {
+                    // Duty sits on the I-limit across the pull: limit rows are counted and no gain is raised.
+                    assertTrue(pidOpt.atIlimitCount > 0, "log[$idx]: I-limit rows must be counted")
+                    assertFalse(pidOpt.hasAnySuggestion, "log[$idx]: I-limit guard withholds gain raises")
+                } else {
+                    assertTrue(pidOpt.hasAnySuggestion, "log[$idx]: PID gain suggestion")
+                }
                 // Atomic Z-only write of KFLDRQ0/1/2 + KFLDRL + KFLDIMX onto real 404E BIN
                 val tmpBin = PrivateTestData.file("example/med17/404E/MED17_1_62_STOCK.bin").copyTo(File(dir, "boost_$idx.bin"))
                 val pidWrites = buildList {

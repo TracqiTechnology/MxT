@@ -124,9 +124,16 @@ internal fun ComposeUiTest.openView(label: String) {
     } else {
         !hasAnyAncestor(hasTestTag("project-rail"))
     }
-    val named = scope and hasText(label) and hasClickAction()
-    val page = scope and SemanticsMatcher("a page with $label on it") { node ->
-        node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { " / " in it.text && label in it.text.split(" / ") }
+    val legacyBoostLinearization = setOf(
+        "Measured", "KFLDRL", "KFLDIMX", "KFDLULS", "KFDPVDPU", "KFLDRL low lift", "Protection"
+    )
+    val effectiveLabel = if (label in legacyBoostLinearization &&
+        onAllNodes(scope and hasText(label) and hasClickAction()).fetchSemanticsNodes().isEmpty() &&
+        onAllNodes(scope and hasText("Linearization") and hasClickAction()).fetchSemanticsNodes().isNotEmpty()
+    ) "Linearization" else label
+    val named = scope and hasText(effectiveLabel) and hasClickAction()
+    val page = scope and SemanticsMatcher("a page with $effectiveLabel on it") { node ->
+        node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { " / " in it.text && effectiveLabel in it.text.split(" / ") }
     } and hasClickAction()
     fun count(tab: SemanticsMatcher) = onAllNodes(tab).fetchSemanticsNodes().size
     fun open(tab: SemanticsMatcher, index: Int) {

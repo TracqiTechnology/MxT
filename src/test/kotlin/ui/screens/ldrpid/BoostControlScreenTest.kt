@@ -97,10 +97,14 @@ class BoostControlScreenTest : Med17ScreenTestBase() {
         onNodeWithTag("ldrpid-heatmap-row-0").assertIsSelected()
         onNodeWithTag("ldrpid-heatmap-row-$row").assertIsNotSelected()
 
-        pressEnterOn("ldrpid-view-1")
-        onNodeWithTag("ldrpid-view-1").assertIsSelected()
+        // KFLDRL and KFLDIMX live directly on Linearization (view 0).
         onNodeWithTag("ldrpid-kfldrl-original-cell-0-0").assertExists()
         onNodeWithTag("ldrpid-kfldrl-calculated-cell-0-0").assertExists()
+
+        // View 1 is PID gains, picked via keyboard.
+        pressEnterOn("ldrpid-view-1")
+        onNodeWithTag("ldrpid-view-1").assertIsSelected()
+        onNodeWithTag("ldrpid-pid-write-band").assertExists()
     }
 
     @Test
@@ -110,7 +114,7 @@ class BoostControlScreenTest : Med17ScreenTestBase() {
 
         pick("ldrpid-heatmap-row-${row + 1}")
 
-        assertEquals(2, count("Measured"), "the view's pill, and the legend of what was measured")
+        assertEquals(1, count("Measured"), "the legend of what was measured")
         assertEquals(0, count("Linear"))
     }
 
@@ -160,26 +164,11 @@ class BoostControlScreenTest : Med17ScreenTestBase() {
     }
 
     @Test
-    fun `tracking signs the error and writes nothing`() = runComposeUiTest {
-        open()
-
-        pick("ldrpid-view-3")
-
-        // Logged boost is 1300 plus ten times the duty, over a request of 1900: its mean against 900 over ambient.
-        val duties = selectedMap(CalibrationMapSlot.KFLDRL)!!.second.xAxis.filter { it > 0.0 && it <= 95.0 }
-        val error = duties.map { (1300 + it * 10).toInt() - 1900 }.average()
-        val shown = "%.0f".format(java.util.Locale.ROOT, error).let { if (error > 0) "+$it" else it }
-        onNodeWithTag("ldrpid-tracking-error-$rpm").assertTextEquals(shown)
-        onNodeWithTag("ldrpid-diagnostic-$rpm-samples").assertTextEquals("${duties.size * 6}")
-        onNodeWithTag("ldrpid-write-band").assertDoesNotExist()
-    }
-
-    @Test
     fun `both maps are written in one batch, and an unticked map is left alone`() {
         val before = tempBinFile.readBytes()
         runComposeUiTest {
             open()
-            onNodeWithTag("ldrpid-use-these-logs").performClick()
+            onNodeWithTag("ldrpid-fixed-duty-run-tick").assertIsOff()
             onNodeWithText("KFLDRL · KFLDIMX").assertExists()
 
             onNodeWithTag("ldrpid-write-kfldimx-tick").performClick()
@@ -211,6 +200,7 @@ class BoostControlScreenTest : Med17ScreenTestBase() {
         val before = tempBinFile.readBytes()
         runComposeUiTest {
             open()
+            pick("ldrpid-options-toggle")
             onNodeWithTag("ldrpid-kfldimx-steady-duty").assertIsOff().assertIsEnabled()
 
             onNodeWithTag("ldrpid-kfldimx-steady-duty").performClick()
@@ -246,15 +236,15 @@ class BoostControlScreenTest : Med17ScreenTestBase() {
     fun `PID gains shows the gain the file has, or says which map it is missing`() = runComposeUiTest {
         open()
 
-        pick("ldrpid-view-4")
+        pick("ldrpid-view-1")
 
-        onNodeWithTag("ldrpid-pid-gain-picker").assertExists()
         val gain = listOf(CalibrationMapSlot.KFLDRQ0, CalibrationMapSlot.KFLDRQ1, CalibrationMapSlot.KFLDRQ2)
             .firstOrNull { selectedMap(it) != null }
         if (gain == null) {
             onNodeWithText("KFLDRQ2 is not in this definition").assertExists()
         } else {
             waitUntil(timeoutMillis = 30_000) { onAllNodesWithTag("ldrpid-pid-chart").fetchSemanticsNodes().isNotEmpty() }
+            onNodeWithTag("ldrpid-tracking-errors").assertExists()
         }
         onNodeWithTag("ldrpid-pid-write-band").assertExists()
     }
@@ -263,14 +253,11 @@ class BoostControlScreenTest : Med17ScreenTestBase() {
     fun `at 1100 by 800 in the light theme the write button stays on the page in every writing view`() =
         runDesktopComposeUiTest(width = 1100, height = 800) {
             open(darkTheme = false)
-            onNodeWithTag("ldrpid-use-these-logs").performClick()
-            for (view in 0..2) {
-                pick("ldrpid-view-$view")
-                val button = onNodeWithText("Write 2 maps to Rev. 1")
-                button.assertIsDisplayed()
-                val bounds = button.fetchSemanticsNode().boundsInRoot
-                assertTrue(bounds.right <= 1100f && bounds.bottom <= 800f, "view $view: the button is drawn at $bounds")
-            }
+            pick("ldrpid-view-0")
+            val button = onNodeWithText("Write 2 maps to Rev. 1")
+            button.assertIsDisplayed()
+            val bounds = button.fetchSemanticsNode().boundsInRoot
+            assertTrue(bounds.right <= 1100f && bounds.bottom <= 800f, "Linearization: the button is drawn at $bounds")
         }
 
     @Test

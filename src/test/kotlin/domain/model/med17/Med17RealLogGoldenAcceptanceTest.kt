@@ -384,7 +384,9 @@ class Med17RealLogGoldenAcceptanceTest {
 
     private fun JsonObject.matrix(name: String): Array<DoubleArray> =
         getValue(name).jsonArray.map { row ->
-            row.jsonArray.map { it.jsonPrimitive.double }.toDoubleArray()
+            row.jsonArray.map { cell ->
+                if (cell is JsonNull) Double.NaN else cell.jsonPrimitive.double
+            }.toDoubleArray()
         }.toTypedArray()
 
     private fun JsonObject.intMatrix(name: String): Array<IntArray> =
@@ -473,7 +475,11 @@ class Med17RealLogGoldenAcceptanceTest {
     }
 
     private fun assertClose(expected: Double, actual: Double, context: String) {
-        assertEquals(expected, actual, 1e-6, context)
+        if (expected.isNaN()) {
+            assertTrue(actual.isNaN(), "$context: expected NaN (empty outside span), got $actual")
+        } else {
+            assertEquals(expected, actual, 1e-6, context)
+        }
     }
 
     private fun sha256(file: File): String {

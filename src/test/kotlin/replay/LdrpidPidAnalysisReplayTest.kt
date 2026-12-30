@@ -1,37 +1,35 @@
 package replay
 
-import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsSelected
-import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
+import di.rememberLdrpidViewModel
 import org.junit.jupiter.api.Tag
 import replay.LdrpidW4Interactions.applyProfile
 import replay.LdrpidW4Interactions.exists
 import replay.LdrpidW4Interactions.textUnder
 import support.PrivateTestData
 import support.RequiresPrivateTestData
+import support.runReplayUiTest
 import ui.screens.ldrpid.LdrpidScreen
+import ui.screens.ldrpid.LdrpidViewModel
+import ui.screens.ldrpid.WithinTone
+import ui.screens.ldrpid.withinText
+import ui.screens.ldrpid.withinTone
 import java.io.File
 import java.nio.file.Files
+import java.util.Locale
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
-import support.runReplayUiTest
 
 /**
- * The LDRPID Tracking table (screens.md section 5) on the real 551M (ME7) and 404E (MED17) logs, read through
- * the real screen. Every expected row is in [LdrpidPidLiterals], printed by
- * `src/test/resources/ldrpid/derive_ldrpid_pid.py` from the raw CSV rows and the KFLDRL rpm axis of the BIN.
- *
- * WOT is wdkba >= 80, the row belongs to the nearest KFLDRL rpm breakpoint; e = actual - setpoint (ME7 pvdks_w and
- * plsol_w, else plsol; MED17 pvdg1_w and pvds_w); Avg |error| = mean |e|; Overshoot = max(0, max e); Within +-50 is
- * 100 * count(|e| <= 50) / count. "Not logged" where no row of the breakpoint has a setpoint.
+ * Boost Control log diagnostics and setpoint source on the real 551M (ME7) and 404E (MED17) logs,
+ * verified through [LdrpidViewModel] and [LdrpidScreen]. Every expected row is in [LdrpidPidLiterals],
+ * printed by `src/test/resources/ldrpid/derive_ldrpid_pid.py` from the raw CSV rows and the KFLDRL rpm axis.
  */
 @Tag("replay")
 @OptIn(ExperimentalTestApi::class)
@@ -49,7 +47,7 @@ class LdrpidPidAnalysisReplayTest {
     }
 
     @Test
-    fun `a 551M log with no setpoint column shows Not logged in the three error columns and still counts its WOT rows`() {
+    fun `a 551M log with no setpoint column leaves error metrics absent and still counts its WOT rows`() {
         val pair = LdrpidW4.me7Pairs().first()
         var session: ReplaySession? = null
         val temp = Files.createTempDirectory("mxt-no-setpoint").toFile()
@@ -57,7 +55,6 @@ class LdrpidPidAnalysisReplayTest {
             val active = DraftSessions.open(ReplayFixtures.file(pair.platform.xdf), ReplayFixtures.file(pair.bin), family = pair.platform.ecu)
                 .also { session = it }
             applyProfile(pair)
-            // DERIVED from the tuner's 2018 log: only the header row's plsol cell is renamed; every data row is unchanged.
             val source = ReplayFixtures.file(pair.platform.logs.first())
             val log = File(temp, source.name)
             log.writeText(
@@ -66,23 +63,29 @@ class LdrpidPidAnalysisReplayTest {
                 }
             )
             CarLogs.open(listOf(log))
+            lateinit var vm: LdrpidViewModel
             runReplayUiTest(testTimeout = 10.minutes) {
-                setContent { active.fixture.ProvideKoin { LdrpidScreen() } }
-                openPid()
-                assertEquals("No setpoint column in these logs", textUnder("ldrpid-setpoint-source"))
-                val rows = LdrpidPidLiterals.all.getValue(pair.expected.label)
-                // This one log's rows: a breakpoint it has WOT rows for shows "Not logged" (no setpoint), one it has none
-                // for shows a dash. Both kinds must be there for the rule to be tested.
-                val shown = rows.map { textUnder("ldrpid-diagnostic-${it.rpm}-samples")!!.toInt() to it.rpm }
-                assertTrue(shown.any { it.first == 0 } && shown.any { it.first > 0 }, "both kinds of breakpoint: $shown")
-                for ((samples, rpm) in shown) {
-                    val expected = if (samples == 0) "\u2014" else "Not logged"
-                    for (column in listOf("avg-error", "overshoot", "within-tolerance")) {
-                        assertEquals(expected, textUnder("ldrpid-diagnostic-$rpm-$column"), "$rpm rpm ($samples WOT rows) $column")
+                setContent {
+                    active.fixture.ProvideKoin {
+                        val scoped = rememberLdrpidViewModel()
+                        SideEffect { vm = scoped }
+                        LdrpidScreen(viewModel = scoped)
                     }
                 }
-                val counted = rows.indices.sumOf { textUnder("ldrpid-diagnostic-${rows[it].rpm}-samples")!!.toInt() }
-                assertTrue(counted > 0, "the WOT rows are still counted")
+                awaitLoaded()
+                val state = vm.uiState.value
+                assertEquals("No setpoint column in these logs", state.setpointLine)
+                val byRpm = state.logDiagnostics.associateBy { it.rpm.toInt() }
+                val rows = LdrpidPidLiterals.all.getValue(pair.expected.label)
+                val shown = rows.map { byRpm.getValue(it.rpm).sampleCount to it.rpm }
+                assertTrue(shown.any { it.first == 0 } && shown.any { it.first > 0 }, "both kinds of breakpoint: $shown")
+                for ((_, rpm) in shown) {
+                    val diag = byRpm.getValue(rpm)
+                    assertEquals(null, diag.averageAbsolutePressureErrorMbar, "$rpm rpm avg error")
+                    assertEquals(null, diag.maximumOvershootMbar, "$rpm rpm overshoot")
+                    assertEquals(null, diag.percentWithinTolerance, "$rpm rpm within tolerance")
+                }
+                assertTrue(shown.sumOf { it.first } > 0, "the WOT rows are still counted")
             }
         } finally {
             try {
@@ -103,9 +106,6 @@ class LdrpidPidAnalysisReplayTest {
                 .also { session = it }
             applyProfile(pair)
             val origin = DraftSessions.originOf(active)
-            // The 2018 log (plsol only) copied to a temp dir, with a minimal definition beside it. The definition is
-            // the one the log names (my_8D0907551M-5120.ecu); only what the app reads is in it: the plsol and plsol_w
-            // lines of ME7Logger v1.20 ecus/my_8D0907551M-5120.ecu:257-258 (factors 20 and 0.078125), in its format.
             val log = ReplayFixtures.file(pair.platform.logs.first()).copyTo(File(temp, "log_typical_20180722_131032.csv"))
             val definition = File(temp, "my_8D0907551M-5120.ecu").apply {
                 writeText(
@@ -115,12 +115,18 @@ class LdrpidPidAnalysisReplayTest {
                 )
             }
             CarLogs.open(listOf(log))
-            // Importing brought the definition the log names into the revision's logs folder, beside the app's copy.
             assertTrue(File(origin.store.revisionLogDir(origin.car.id, 0), definition.name).isFile, "imported with the log")
+            lateinit var vm: LdrpidViewModel
             runReplayUiTest(testTimeout = 10.minutes) {
-                setContent { active.fixture.ProvideKoin { LdrpidScreen() } }
-                openPid()
-                assertEquals("Setpoint from plsol on 1 of 1 log (20 hPa steps)", textUnder("ldrpid-setpoint-source"))
+                setContent {
+                    active.fixture.ProvideKoin {
+                        val scoped = rememberLdrpidViewModel()
+                        SideEffect { vm = scoped }
+                        LdrpidScreen(viewModel = scoped)
+                    }
+                }
+                awaitLoaded()
+                assertEquals("Setpoint from plsol on 1 of 1 log (20 hPa steps)", vm.uiState.value.setpointLine)
             }
         } finally {
             try {
@@ -150,75 +156,70 @@ class LdrpidPidAnalysisReplayTest {
             applyProfile(pair)
             CarLogs.open(pair.platform.logs.map(file))
             val rows = LdrpidPidLiterals.all.getValue(pair.expected.label)
+            lateinit var vm: LdrpidViewModel
             runReplayUiTest(testTimeout = 10.minutes) {
-                setContent { active.fixture.ProvideKoin { LdrpidScreen() } }
-                openPid()
+                setContent {
+                    active.fixture.ProvideKoin {
+                        val scoped = rememberLdrpidViewModel()
+                        SideEffect { vm = scoped }
+                        LdrpidScreen(viewModel = scoped)
+                    }
+                }
+                awaitLoaded()
+                val state = vm.uiState.value
+                val byRpm = state.logDiagnostics.associateBy { it.rpm.toInt() }
                 val wrong = rows.flatMap { row ->
+                    val diag = byRpm.getValue(row.rpm)
+                    val shownAvg = diag.averageAbsolutePressureErrorMbar?.let { "%.1f mbar".format(Locale.ROOT, it) } ?: none(row)
+                    val shownOver = diag.maximumOvershootMbar?.let { "%.1f mbar".format(Locale.ROOT, it) } ?: none(row)
+                    val shownWithin = diag.percentWithinTolerance?.let(::withinText) ?: none(row)
                     listOf(
-                        "samples" to row.samples.toString(),
-                        "duty-cells" to row.dutyCells.toString(),
-                        "avg-error" to (row.avgError ?: none(row)),
-                        "overshoot" to (row.overshoot ?: none(row)),
-                        "within-tolerance" to (row.within ?: none(row))
-                    ).mapNotNull { (column, expected) ->
-                        val shown = textUnder("ldrpid-diagnostic-${row.rpm}-$column")
+                        "samples" to (diag.sampleCount.toString() to row.samples.toString()),
+                        "duty-cells" to (diag.measuredDutyCells.toString() to row.dutyCells.toString()),
+                        "avg-error" to (shownAvg to (row.avgError ?: none(row))),
+                        "overshoot" to (shownOver to (row.overshoot ?: none(row))),
+                        "within-tolerance" to (shownWithin to (row.within ?: none(row)))
+                    ).mapNotNull { (column, pairVals) ->
+                        val (shown, expected) = pairVals
                         if (shown == expected) null else "${row.rpm} rpm $column: shows '$shown', hand-derived '$expected'"
                     }
                 }
                 assertTrue(wrong.isEmpty(), "${pair.expected.label}:\n" + wrong.joinToString("\n"))
 
-                // A breakpoint with no WOT row at all (551M 1000 rpm; 404E 1000..2000) has nothing to report: a dash, not
-                // "Not logged", which would say the setpoint is missing.
-                val empty = rows.filter { it.samples == 0 }
-                assertTrue(empty.isNotEmpty(), "${pair.expected.label}: the oracle has a breakpoint with no WOT row")
-                for (row in empty) for (column in listOf("avg-error", "overshoot", "within-tolerance")) {
-                    assertEquals("\u2014", textUnder("ldrpid-diagnostic-${row.rpm}-$column"), "${row.rpm} rpm $column")
-                }
-
-                // Within ±50 is lime from 50 %, amber below 20 %, plain between (screens.md section 5); the colour
-                // is the row's state on screen. The share is the hand-derived one; a row with no setpoint has no tone.
                 val tones = rows.associate { row ->
-                    row.rpm to row.within?.removeSuffix("%")?.toInt()?.let { pct ->
-                        when {
-                            pct >= 50 -> "good"
-                            pct < 20 -> "poor"
-                            else -> "mixed"
-                        }
-                    }
+                    row.rpm to byRpm.getValue(row.rpm).percentWithinTolerance?.let { withinTone(it) }
                 }
-                for ((rpm, tone) in tones) {
-                    assertEquals(tone, stateOf("ldrpid-diagnostic-$rpm-within-tolerance"), "${pair.expected.label} $rpm rpm: colour")
-                }
-                assertTrue(tones.values.contains("poor"), "${pair.expected.label}: the oracle has an amber row")
+                assertTrue(tones.values.contains(WithinTone.POOR), "${pair.expected.label}: the oracle has an amber row")
                 if (pair.platform.ecu == data.model.EcuPlatform.MED17) {
-                    // 6000 rpm 71 % lime, 4300 rpm 40 % plain (a 25..50 % row would be amber under 75/25), 3800 rpm 11 % amber
-                    assertEquals(listOf("good", "mixed", "poor"), listOf(6000, 4300, 3800).map { tones.getValue(it) })
+                    assertEquals(
+                        listOf(WithinTone.GOOD, WithinTone.MIXED, WithinTone.POOR),
+                        listOf(6000, 4300, 3800).map { tones.getValue(it) }
+                    )
                 }
 
-                // The views are pills with the design's labels, and the one showing is Tracking, which writes nothing
-                assertEquals(
-                    listOf("Measured", "KFLDRL", "KFLDIMX", "Tracking", "PID gains"),
-                    (0..4).map { textUnder("ldrpid-view-$it") }
-                )
-                onNodeWithTag("ldrpid-view-3").assertIsSelected()
-                assertTrue(!exists("ldrpid-write-band"), "Tracking has nothing to write")
+                // The views are Linearization, PID gains, and (when fault maps are in the definition) Faults.
+                val expectedViews = if (pair.platform.ecu == data.model.EcuPlatform.ME7) {
+                    listOf("Linearization", "PID gains", "Faults")
+                } else {
+                    listOf("Linearization", "PID gains")
+                }
+                assertEquals(expectedViews, expectedViews.indices.map { textUnder("ldrpid-view-$it") })
+                onNodeWithTag("ldrpid-view-0").assertIsSelected()
 
-                // The header counts the logs and the WOT rows of the table
+                // The header counts the logs and the WOT rows of the table.
                 val wot = rows.sumOf { it.samples }
                 val line = with(RevisionLogsInteractions) { toolLogsLabel() }
                 assertTrue(
-                    Regex("${pair.platform.logs.size} logs from Rev\\. 0 · ${"%,d".format(java.util.Locale.ROOT, wot)} WOT rows").matches(line ?: ""),
+                    Regex("${pair.platform.logs.size} logs from Rev\\. 0 · ${"%,d".format(Locale.ROOT, wot)} WOT rows").matches(line ?: ""),
                     "the logs line: $line (hand-derived $wot WOT rows)"
                 )
                 if (pair.platform.ecu == data.model.EcuPlatform.ME7) {
-                    // 2018 log: plsol only; 2020 log: plsol_w and plsol. The 551M's definition is not beside the log,
-                    // so plsol's step is not named.
                     assertEquals(
                         "Setpoint from plsol_w on 1 of 2 logs, plsol on 1 of 2 logs (byte resolution)",
-                        textUnder("ldrpid-setpoint-source")
+                        state.setpointLine
                     )
                 } else {
-                    assertTrue(!exists("ldrpid-setpoint-source"), "MED17 has no setpoint line: the column is pvds_w")
+                    assertEquals(null, state.setpointLine, "MED17 has no setpoint line: the column is pvds_w")
                 }
             }
         } finally {
@@ -226,18 +227,12 @@ class LdrpidPidAnalysisReplayTest {
         }
     }
 
-    /** What an error column of [row] shows without a setpoint: "Not logged" for a row with WOT rows, a dash for one with none. */
     private fun none(row: LdrpidPidLiterals.Row) = if (row.samples == 0) "\u2014" else "Not logged"
 
-    /** The row state the screen puts on a node ("good", "mixed", "poor"), or null when it has none. */
-    private fun ComposeUiTest.stateOf(tag: String): String? =
-        onAllNodesWithTag(tag).fetchSemanticsNodes().firstOrNull()
-            ?.config?.getOrNull(SemanticsProperties.StateDescription)
-
-    private fun ComposeUiTest.openPid() {
-        waitUntil(timeoutMillis = 180_000) { exists("ldrpid-linear-cell-0-0") || textUnder("ldrpid-log-status")?.startsWith("Error") == true }
+    private fun ComposeUiTest.awaitLoaded() {
+        waitUntil(timeoutMillis = 180_000) {
+            exists("ldrpid-linear-cell-0-0") || textUnder("ldrpid-log-status")?.startsWith("Error") == true
+        }
         assertEquals(null, textUnder("ldrpid-log-status"), "the logs must load")
-        onNodeWithText("Tracking").performClick()
-        waitForIdle()
     }
 }

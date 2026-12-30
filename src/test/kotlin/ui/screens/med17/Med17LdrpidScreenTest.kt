@@ -54,9 +54,8 @@ class Med17LdrpidScreenTest : Med17ScreenTestBase() {
         }
 
         waitUntil(timeoutMillis = 10_000) {
-            onAllNodesWithTag("ldrpid-use-these-logs").fetchSemanticsNodes().isNotEmpty()
+            onAllNodesWithText("KFLDRL · KFLDIMX").fetchSemanticsNodes().isNotEmpty()
         }
-        onNodeWithTag("ldrpid-use-these-logs").performClick()
         onNodeWithText("KFLDRL · KFLDIMX").assertExists()
         onNodeWithText("Write 2 maps to Rev. 1").assertDoesNotExist()
     }
@@ -68,9 +67,8 @@ class Med17LdrpidScreenTest : Med17ScreenTestBase() {
         }
 
         waitUntil(timeoutMillis = 10_000) {
-            onAllNodesWithTag("ldrpid-use-these-logs").fetchSemanticsNodes().isNotEmpty()
+            onAllNodesWithText("KFLDRL · KFLDIMX").fetchSemanticsNodes().isNotEmpty()
         }
-        onNodeWithTag("ldrpid-use-these-logs").performClick()
         onNodeWithText("Write 2 maps to Rev. 1").assertDoesNotExist()
         onAllNodesWithText("Are you sure you want to write", substring = true).assertCountEquals(0)
     }
@@ -105,7 +103,8 @@ class Med17LdrpidScreenTest : Med17ScreenTestBase() {
             ui.screens.ldrpid.LdrpidScreen()
         }
 
-        onNodeWithText("Measured").assertExists()
+        onNodeWithText("Linearization").assertExists()
+        onNodeWithText("PID gains").assertExists()
         assertTrue(
             onAllNodesWithText("KFLDRL", substring = true).fetchSemanticsNodes().isNotEmpty()
         )
@@ -148,8 +147,11 @@ class Med17LdrpidScreenTest : Med17ScreenTestBase() {
             assertTrue(imported.all { it is ImportResult.Imported }, "Expected WOT log import to succeed: $imported")
 
             runComposeUiTest {
+                lateinit var vm: ui.screens.ldrpid.LdrpidViewModel
                 setFixtureContent {
-                    ui.screens.ldrpid.LdrpidScreen()
+                    val scoped = di.rememberLdrpidViewModel()
+                    androidx.compose.runtime.SideEffect { vm = scoped }
+                    ui.screens.ldrpid.LdrpidScreen(viewModel = scoped)
                 }
 
                 waitUntil(timeoutMillis = 10_000) {
@@ -158,23 +160,16 @@ class Med17LdrpidScreenTest : Med17ScreenTestBase() {
                 }
                 onNodeWithTag("ldrpid-nonlinear-cell-$row-$col")
                     .assertTextEquals("14.5")
-                onNodeWithTag("ldrpid-use-these-logs").performClick()
                 // This single measured cell supplies diagnostics but no writable map.
                 onNodeWithText("Write 2 maps to Rev. 1").assertDoesNotExist()
 
-                onNodeWithText("Tracking").performClick()
-                waitForIdle()
                 val rpm = kfldrl.yAxis[row].toInt()
-                onNodeWithTag("ldrpid-diagnostic-$rpm-samples")
-                    .assertTextEquals("10")
-                onNodeWithTag("ldrpid-diagnostic-$rpm-duty-cells")
-                    .assertTextEquals("1")
-                onNodeWithTag("ldrpid-diagnostic-$rpm-avg-error")
-                    .assertTextEquals("100.0 mbar")
-                onNodeWithTag("ldrpid-diagnostic-$rpm-overshoot")
-                    .assertTextEquals("100.0 mbar")
-                onNodeWithTag("ldrpid-diagnostic-$rpm-within-tolerance")
-                    .assertTextEquals("0%")
+                val diag = vm.uiState.value.logDiagnostics.first { it.rpm.toInt() == rpm }
+                assertEquals(10, diag.sampleCount)
+                assertEquals(1, diag.measuredDutyCells)
+                assertEquals(100.0, diag.averageAbsolutePressureErrorMbar!!, 0.1)
+                assertEquals(100.0, diag.maximumOvershootMbar!!, 0.1)
+                assertEquals(0.0, diag.percentWithinTolerance!!, 0.1)
             }
         } finally {
             logDir.deleteRecursively()

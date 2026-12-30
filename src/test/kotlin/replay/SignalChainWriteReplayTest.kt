@@ -420,7 +420,7 @@ class SignalChainWriteReplayTest {
     fun `a cell typed on Boost Control is what the chain writes`() {
         val cell = "ldrpid-kfldrl-calculated-cell-12-5"
         val type: (App) -> Unit = { app ->
-            app.boost.selectView(BoostControlView.KFLDRL)
+            app.boost.selectView(BoostControlView.LINEARIZATION)
             app.ui.waitUntil(timeoutMillis = 60_000) {
                 app.ui.onAllNodes(hasTestTag(cell)).fetchSemanticsNodes().isNotEmpty()
             }

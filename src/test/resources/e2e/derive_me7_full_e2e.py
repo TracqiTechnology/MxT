@@ -27,6 +27,7 @@ from collections import Counter
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "openloop"))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "ldrpid"))
 from open_loop_pairing import measured_pulls
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -190,30 +191,58 @@ def main():
     print(f"[Step 3] OL MLHFM sha256={sha256(bytes(img[0x14254:0x14254 + 1024]))}")
     print(f"         OL spots (100,250,300,350,400,450): {[(i, mlhfm_stock_raw[i], mlhfm_ol_raw[i]) for i in (100,250,300,350,400,450)]}")
 
+    # ── Step 11: the KFLDIMX x-axis LDRPID writes, with boost at 20 C (the page's default) ──
+    # derive_ldrpid_w4.py holds the axis rule. Here each row's boost over ambient is brought to 20 C by the
+    # Kelvin ratio of ME7's mass-flow law, sqrt(tnorm / tans), and LDIATA is read at 20 C to match.
+    import derive_ldrpid_w4 as w4
+    as_logged = w4.me7_samples
+
+    def at_20c(path):
+        for number, wdkba, nmot, pvd, pus, duty, req, plsolr, plgru, tans, *rest in as_logged(path):
+            boost = (pvd - pus) / math.sqrt(293.15 / (tans + 273.15))
+            yield (number, wdkba, nmot, pus + boost, pus, duty, req, plsolr, plgru, 20.0, *rest)
+
+    w4.me7_samples = at_20c
+    # The session types 31.62 psi at 5000 rpm and 80 %. At 20 C that row holds 31.92 and 31.94 psi at less duty, so it still
+    # does not rise and keeps the BIN's values: the edit moves nothing here.
+    stock_pair = (*next(p for p in w4.pairs() if p[0] == "551M stock")[:4], [])
+    _, _, blocks = w4.derive(stock_pair, lambda name: w4.ROOT / name)
+    w4.me7_samples = as_logged
+    ldrpid_imx_x_words = [int(w) for w in re.findall(r"\d+", dict(blocks)["newImxX"][-1])]
+    print(f"\n[Step 11] LDRPID's new KFLDIMX x-axis, boost at 20 C: {ldrpid_imx_x_words}")
+
     # ── Step 12: Optimizer KFLDIMX chained AFTER LDRPID writes KFLDIMX x-axis ──
-    # After LDRPID writes KFLDIMX (with Edit(12,8,"31.62")), KFLDIMX x-axis @ 0x12B26 holds:
-    #   [6400, 9142, 11885, 14628, 17371, 20114, 22857, 25600] * 0.039063 hPa
     imx_y = [u16(img, 0x12AE2 + 2 * i) * 0.25 for i in range(16)]
-    ldrpid_imx_x_words = [6400, 9143, 11886, 14629, 17371, 20114, 22857, 25600]
     ldrpid_imx_x = [w * 0.039063 for w in ldrpid_imx_x_words]
+    # What the ECU adds to KFLDIMX itself comes off each logged duty: KFLDIOPU at pus_w and LDIATA at tans (no KFLDIWL
+    # or KFLDIBS in this definition, and these logs hold no ldimxr_w). The steady duty is read as logged, not at 20 C.
+    doc = w4.XdfDocument(XDF_PATH)
+    kfldiopu = w4.read_table_2d(doc.find_symbol_table("KFLDIOPU", 2), bytes(img), orient_rpm_on_y=True)
+    ldiata = w4.read_table_1d(doc.find_symbol_table("LDIATA", 1), bytes(img))
+    half = max(kfldiopu[0]) < 650.0
+    assert doc.find_symbol_table("KFLDIWL", 2) is None and doc.find_symbol_table("KFLDIBS", 2) is None
 
     wot_rows = []
     for lp in WOT_LOGS:
         c = parse_me7_csv(lp)
+        assert "ldimxr_w" not in c
         has_plsolr = "plsolr_w" in c
         for i in range(len(c["nmot"])):
             if c["wdkba"][i] >= 80.0:
                 plsolr = c["plsolr_w"][i] if has_plsolr else (c["pssol_w"][i] - c["pus_w"][i])
-                wot_rows.append((c["nmot"][i], c["pssol_w"][i], c["pvdks_w"][i], c["pus_w"][i], c["ldtvm"][i], plsolr))
+                added = (w4.lookup_2d(*kfldiopu, c["pus_w"][i] * (0.5 if half else 1.0), c["nmot"][i])
+                         + w4.lookup_1d(*ldiata, c["tans"][i]))
+                net = min(max(c["ldtvm"][i] - added, 0.0), 100.0)
+                wot_rows.append((c["nmot"][i], c["pssol_w"][i], c["pvdks_w"][i], c["pus_w"][i], net, plsolr))
     tracking = [r for r in wot_rows if abs(r[1] - r[2]) <= 50.0 and r[2] > r[3]]
 
     cell_duties = {}
-    for rpm, pssol, pvdks, pus, wgdc, plsolr in tracking:
+    for rpm, pssol, pvdks, pus, net, plsolr in tracking:
         ri = insert_index(imx_y, rpm)
         ci = insert_index(ldrpid_imx_x, plsolr)
-        cell_duties.setdefault((ri, ci), []).append(wgdc)
+        cell_duties.setdefault((ri, ci), []).append(net)
 
-    print("\n[Step 12] ME7 Optimizer KFLDIMX cells ON LDRPID's new x-axis (overhead 8%):")
+    print("\n[Step 12] ME7 Optimizer KFLDIMX cells ON LDRPID's new x-axis (overhead 8%, the ECU's corrections off):")
     for (ri, ci), duties in sorted(cell_duties.items()):
         mx = max(duties)
         mn = sum(duties) / len(duties)
