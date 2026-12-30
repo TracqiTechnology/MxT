@@ -126,6 +126,7 @@ import org.koin.core.parameter.parametersOf
 import org.koin.dsl.module
 import org.koin.dsl.onClose
 import ui.screens.torquetiming.TorqueTimingViewModel
+import ui.screens.torquetiming.pedal.PedalViewModel
 import ui.screens.configuration.ConfigurationViewModel
 import ui.screens.dualinjection.DualInjectionViewModel
 import ui.screens.fueling.FuelingViewModel
@@ -1507,6 +1508,9 @@ fun fakeMxTModule(
                 kfzw = KfzwViewModel(session = session),
                 ownsChildren = true,
             )
+        } onClose { it?.close() }
+        scoped { (carContext: CarContext) ->
+            PedalViewModel(session = get { parametersOf(carContext) }, projects = get(), logs = get())
         } onClose { it?.close() }
         factory { (carContext: CarContext) ->
             MlhfmViewModel(session = get { parametersOf(carContext) })

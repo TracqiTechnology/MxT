@@ -58,7 +58,7 @@ internal fun TorqueTimingMapContent(
         TorqueTimingPill.KFZW -> !state.kfzwState.kfzwMapConfigured &&
             (!state.kfzwState.useMultiSwitchMode || state.kfzwState.switchMaps.none { it.second != null })
         TorqueTimingPill.KFZW2 -> state.kfzwState.switched == null
-        TorqueTimingPill.KNOCK, TorqueTimingPill.TORQUE_MONITOR -> false
+        TorqueTimingPill.KNOCK, TorqueTimingPill.TORQUE_MONITOR, TorqueTimingPill.PEDAL -> false
     }
 
     Plate(
@@ -167,7 +167,7 @@ internal fun TorqueTimingMapContent(
                     TorqueTimingPill.KFZWOP2 -> KfzwopPillContent(state, vm, switched = true)
                     TorqueTimingPill.KFZW -> KfzwPillContent(state, vm, switched = false)
                     TorqueTimingPill.KFZW2 -> KfzwPillContent(state, vm, switched = true)
-                    TorqueTimingPill.KNOCK, TorqueTimingPill.TORQUE_MONITOR -> Unit
+                    TorqueTimingPill.KNOCK, TorqueTimingPill.TORQUE_MONITOR, TorqueTimingPill.PEDAL -> Unit
                 }
             }
             if (state.activePill == TorqueTimingPill.KFMIOP) TorqueMonitorTables(state, vm)
@@ -472,7 +472,7 @@ private fun TorqueTimingUiState.activeDefinitionName(): String? = when (activePi
         if (kfzwState.useMultiSwitchMode) kfzwState.switchMaps.getOrNull(kfzwState.activeSwitchIndex)?.second?.first?.tableName
         else kfzwState.kfzwPair?.first?.tableName
     TorqueTimingPill.KFZW2 -> kfzwState.switched?.definition?.tableName
-    TorqueTimingPill.KNOCK, TorqueTimingPill.TORQUE_MONITOR -> null
+    TorqueTimingPill.KNOCK, TorqueTimingPill.TORQUE_MONITOR, TorqueTimingPill.PEDAL -> null
 }
 
 @Composable

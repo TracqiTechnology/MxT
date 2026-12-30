@@ -88,6 +88,8 @@ interface EcuMapCatalog {
         val kfvvtvatu: Map3d? = null,
         val pvdsrxabs: Double? = null,
         val mdnorm: Double? = null,
+        /** MED17's driver pedal map for a full-throttle pull, in Nm by pedal position and engine speed. */
+        val fullPedalMap: Map3d? = null,
         val ds1BoostTarget: Map3d? = null,
         val imxAmbOffset: Map3d? = null,
         val ldrq0dy: Map3d? = null,

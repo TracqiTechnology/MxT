@@ -59,6 +59,7 @@ import ui.screens.plotter.LogPlotterViewModel
 import ui.screens.plsol.PlsolViewModel
 import ui.screens.simulator.SimulatorViewModel
 import ui.screens.torquetiming.TorqueTimingViewModel
+import ui.screens.torquetiming.pedal.PedalViewModel
 import ui.screens.vemodel.VeModelViewModel
 import ui.screens.wdkugdn.WdkugdnViewModel
 import ui.screens.displacement.DisplacementViewModel
@@ -244,6 +245,10 @@ fun rememberKfzwViewModel(): KfzwViewModel =
 @Composable
 fun rememberTorqueTimingViewModel(): TorqueTimingViewModel =
     rememberCarScopedViewModel("standalone-torquetiming", closeOnDispose = false)
+
+@Composable
+fun rememberPedalViewModel(): PedalViewModel =
+    rememberCarScopedViewModel("standalone-pedal", closeOnDispose = false)
 
 @Composable
 fun rememberKrkteViewModel(): KrkteViewModel =

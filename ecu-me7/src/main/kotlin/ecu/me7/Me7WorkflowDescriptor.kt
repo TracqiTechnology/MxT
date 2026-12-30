@@ -60,6 +60,7 @@ object Me7WorkflowDescriptor : EcuWorkflowDescriptor {
         intakeTempWritesKfzwwlnm = true,
         hasFkkvsTab = true,
         hasTorqueMonitor = true,
+        hasPedalMaps = true,
         scalesTorqueReference = true,
         hasCamSwitchedTiming = true,
         supportsOptimizer = true,

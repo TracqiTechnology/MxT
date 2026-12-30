@@ -18,6 +18,7 @@ import domain.model.me7.MonitorTable
 import domain.model.me7.TorqueMonitor
 import domain.model.me7.TorqueReference
 import domain.model.me7.shownMapSensorRange
+import domain.model.pedal.PedalTables
 import domain.model.med17.torque.Med17TorqueMonitorSource
 import domain.model.med17.torque.Med17TorquePlanner
 import domain.model.range.RangeAxes
@@ -69,6 +70,7 @@ enum class TorqueTimingPill {
     KFZWOP2,
     KFZW,
     KFZW2,
+    PEDAL,
     KNOCK,
     TORQUE_MONITOR,
 }
@@ -169,6 +171,7 @@ data class TorqueTimingUiState(
         TorqueTimingPill.KFZWOP2 -> "KFZWOP2"
         TorqueTimingPill.KFZW -> "KFZW"
         TorqueTimingPill.KFZW2 -> "KFZW2"
+        TorqueTimingPill.PEDAL -> "Pedal"
         TorqueTimingPill.KNOCK -> "Knock"
         TorqueTimingPill.TORQUE_MONITOR -> "Torque Monitor"
     }
@@ -1720,6 +1723,7 @@ class TorqueTimingViewModel(
             if (caps.hasCamSwitchedTiming && opSt.switched != null) add(TorqueTimingPill.KFZWOP2)
             add(TorqueTimingPill.KFZW)
             if (caps.hasCamSwitchedTiming && zwSt.switched != null) add(TorqueTimingPill.KFZW2)
+            if (caps.hasPedalMaps && PedalTables.find(cal.tables) != null) add(TorqueTimingPill.PEDAL)
             if (supportsKnockLog) add(TorqueTimingPill.KNOCK)
         }
 
@@ -1852,6 +1856,7 @@ class TorqueTimingViewModel(
         TorqueTimingPill.KFZWOP2 -> "KFZWOP2"
         TorqueTimingPill.KFZW -> "KFZW"
         TorqueTimingPill.KFZW2 -> "KFZW2"
+        TorqueTimingPill.PEDAL -> "Pedal"
         TorqueTimingPill.KNOCK -> "Ignition"
         TorqueTimingPill.TORQUE_MONITOR -> "Torque Monitor"
     }
