@@ -908,7 +908,8 @@ fun ToolLogsBar(logs: ToolLogs, modifier: Modifier = Modifier, facts: String? = 
 
 /**
  * Imports [files] into R[revision]. In a custom selection, same-ECU imports follow the page's per-log exclusions as
- * they are analysed. A single-log tool keeps its pick because a second id would leave it reading none.
+ * they are analysed. A single-log tool keeps its pick because a second id would leave it reading none, and so does a
+ * tool that reads the open revision alone when the files went to another one.
  */
 internal fun importInto(
     logs: ToolLogs,
@@ -919,6 +920,7 @@ internal fun importInto(
     val results = logLibrary.import(logs.car, revision, files)
     val added = results.importedFor(logs.car)
     if (logs.single || added.isEmpty()) return results
+    if (logs.scope == LogScope.THIS_REVISION && revision != logs.choiceRevision) return results
     // Each name's pick takes the import on its own: a name without one reads the default logs, which the import
     // joins by itself, and another name's narrower pick must not take its place.
     for (key in listOf(logs.choiceKey) + logs.mirrorKeys) {

@@ -1137,6 +1137,31 @@ class ToolLogsScopeAndDialogTest {
         }
     }
 
+    @Test
+    fun `logs filed into a newer revision do not join a pick on the older one a page has open`(@TempDir dir: File) {
+        TestCarFixture(File(dir, "project")).use { fixture ->
+            val bin = File("example/me7/bin/8D0907551M-0002.bin")
+            val id = fixture.openCar(bin = bin, xdf = File("example/me7/xdf/8D0907551M-20190711.xdf")).car.id
+            fixture.store.setOnTheCar(id, 0)
+            fixture.store.importRevision(id, bin, "Stage 1", null, onTheCar = false, parent = 0)
+            fixture.store.setActiveRevision(id, 0)
+            fun car() = fixture.store.cars.value.single { it.id == id }
+            val tool = LogTool.SIMULATOR
+            val lib = fixture.logLibrary
+            val logs = listOf("20180722_131032", "20190714_085416", "20200829_210803")
+                .map { File("example/me7/logs/me7/log_typical_$it.csv") }
+            val picked = lib.import(car(), 0, logs.take(2)).map { assertIs<ImportResult.Imported>(it).log }.first()
+            lib.setChoice(id, tool.key, CarLogLibraryRepository.ToolLogChoice(0, setOf(picked.id), openRevision = 0))
+            val shown = resolveToolLogs(car(), tool, lib)
+            assertEquals(1, shown.importRevision, "Rev. 1 waits for its first log")
+
+            assertIs<ImportResult.Imported>(importInto(shown, 1, logs.takeLast(1), lib).single())
+
+            assertEquals(1, lib.count(id, 1))
+            assertEquals(listOf(picked.id), resolveToolLogs(car(), tool, lib).logs.map { it.id })
+        }
+    }
+
     private fun assertImportsIntoCustomPicks(inDialog: Boolean, dir: File) {
         val bin = File("example/me7/bin/8D0907551M-0002.bin")
         val xdf = File("example/me7/xdf/8D0907551M-20190711.xdf")
