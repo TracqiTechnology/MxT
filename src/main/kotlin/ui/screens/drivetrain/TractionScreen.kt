@@ -38,8 +38,8 @@ import kotlin.math.abs
 
 /**
  * Traction control (`CWMSRCAN`, `KLDMASRL`, `NASNOTKL`) and left-foot braking (`NWPMBBR`, `VWPMBBR`).
- * ASR Off is omitted because `NASNOTKL` cannot exceed 2550 rpm; existing Off in a file is detected, warned,
- * and can be restored back to On or Ignition only.
+ * The write band warns about lost automatic shift torque reduction before writing ASR Off.
+ * An open Off file keeps its warning and can restore the stall guard from history or manual values.
  */
 @Composable
 fun TractionScreen() {
@@ -60,6 +60,11 @@ fun TractionScreen() {
         tag = "traction-page",
         onWrite = { viewModel.write(state.target) },
         values = view?.let(::bandValues).orEmpty(),
+        warning = {
+            if (view != null && view.plan.asr == AsrMode.OFF && view.plan.file.asr != AsrMode.OFF) {
+                GearboxWarning("Automatic gearbox loses shift torque reduction")
+            }
+        },
     ) {
         if (view == null) return@SettingsPageScaffold
         val plan = view.plan
@@ -74,7 +79,7 @@ fun TractionScreen() {
                             TqSegmented(
                                 options = Traction.offeredAsr(plan.file.asr, view.present),
                                 selected = plan.asr,
-                                onSelect = viewModel::asr,
+                                onSelect = { if (it != plan.asr) viewModel.asr(it) },
                                 label = { mode ->
                                     when (mode) {
                                         AsrMode.ON -> "On"
@@ -94,6 +99,11 @@ fun TractionScreen() {
                             )
                         }
                     } else {
+                        if (plan.file.asr == AsrMode.OFF) {
+                            SettingsRow("Traction control (ASR)") {
+                                Text("Off", style = TqTheme.typography.labelMedium, color = TqTheme.colors.text)
+                            }
+                        }
                         Text(
                             "CWMSRCAN is not in this definition",
                             style = TqTheme.typography.bodySmall,
@@ -137,7 +147,10 @@ fun TractionScreen() {
         )
 
         if (plan.file.asr == AsrMode.OFF) {
-            GearboxWarning()
+            GearboxWarning(
+                "ASR Off also stops the gearbox asking for less torque on a shift",
+                Modifier.testTag("asr-off-warning"),
+            )
         }
 
         val kldMap = plan.kldmasrl
@@ -157,7 +170,7 @@ fun TractionScreen() {
         val nasMap = plan.nasnotkl
         if (plan.needsManualNasnotkl && nasMap != null) {
             ManualCurvePlate(
-                title = "NASNOTKL · rpm over °C (max 2550 rpm)",
+                title = "NASNOTKL · rpm over °C",
                 map = nasMap,
                 fileMap = view.fileNasnotkl,
                 prefix = "nasnotkl",
@@ -219,15 +232,15 @@ private fun ManualCurvePlate(
 }
 
 @Composable
-private fun GearboxWarning() {
+private fun GearboxWarning(message: String, modifier: Modifier = Modifier) {
     Row(
-        modifier = Modifier.testTag("asr-off-warning"),
+        modifier = modifier,
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(MxtDimens.space2),
     ) {
         StatusDot(StatusKind.Warn)
         Text(
-            "ASR Off also stops the gearbox asking for less torque on a shift",
+            message,
             style = TqTheme.typography.bodySmall,
             color = TqTheme.colors.text2,
         )

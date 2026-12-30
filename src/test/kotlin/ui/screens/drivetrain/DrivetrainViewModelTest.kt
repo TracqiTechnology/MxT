@@ -471,7 +471,66 @@ class DrivetrainViewModelTest {
     }
 
     @Test
-    fun `Traction with existing ASR Off in Rev 0 requires manual NASNOTKL within 2550 rpm`() {
+    fun `Traction restores each curve from its nearest compatible untopped ancestor`() = withCar {
+        val carId = context.carId!!
+        fun open(number: Int) {
+            fixture.controller.openRevision(number)
+            val file = fixture.store.revisionBin(carId, number)
+            session.calibration.state.await { it.mapSource == file && !it.isRereadPending }
+        }
+
+        val first = traction()
+        first.ready()
+        first.asr(AsrMode.IGNITION_ONLY)
+        write(first)
+        fixture.drafts.finish(draftCar, "Ignition only")
+        open(1)
+
+        val second = traction()
+        second.ready()
+        second.msr(false)
+        write(second)
+        fixture.drafts.finish(draftCar, "MSR off")
+        open(2)
+
+        val third = traction()
+        third.ready()
+        third.msr(true)
+        write(third)
+
+        // Model an external edit to the draft before it becomes the next read-only revision.
+        val externallyEdited = draft().binFile
+        externallyEdited.writeBytes(externallyEdited.readBytes().apply { fill(0xFF.toByte(), 0x19C14, 0x19C18) })
+        fixture.drafts.finish(draftCar, "Imported Off")
+
+        // Rev. 1's newer NASNOTKL has the stock axis. Rev. 2's untopped curve has a different axis.
+        // Both still have topped KLDMASRL, which has to come separately from Rev. 0.
+        val r1 = fixture.store.revisionBin(carId, 1)
+        assertTrue(r1.setWritable(true))
+        r1.writeBytes(r1.readBytes().apply { byteArrayOf(0x41, 0x7D, 0x18, 0x17).copyInto(this, 0x19C14) })
+        val r2 = fixture.store.revisionBin(carId, 2)
+        assertTrue(r2.setWritable(true))
+        r2.writeBytes(r2.readBytes().apply { this[0x19C10] = (this[0x19C10] + 1).toByte() })
+        val r3 = fixture.store.revisionBin(carId, 3)
+        open(3)
+
+        val page = traction()
+        val view = page.ready().view!!
+        assertEquals(AsrMode.OFF, view.plan.file.asr)
+        assertEquals(1, view.restore.nasnotklFrom)
+        assertEquals(0, view.restore.kldmasrlFrom)
+        val before = r3.readBytes()
+        page.asr(AsrMode.ON)
+        write(page)
+        assertEquals(
+            expect(before, 0x11585 to "02", 0x1158E to "00 00 00 00 00", 0x19C14 to "41 7D 18 17"),
+            changes(before, draft().binFile.readBytes()),
+        )
+        assertEquals(AsrMode.ON, page.state.value.view!!.plan.file.asr)
+    }
+
+    @Test
+    fun `Traction with existing ASR Off requires complete manual curves and stores encodable NASNOTKL rpm`() {
         val offStock = stockBytes.copyOf().apply {
             this[0x11585] = 0x06.toByte()
             fill(0xFF.toByte(), 0x1158E, 0x11593)
@@ -484,25 +543,42 @@ class DrivetrainViewModelTest {
 
             page.asr(AsrMode.ON)
             val missing = page.state.await { it.reason != null }
-            assertTrue("KLDMASRL" in missing.reason!! && "NASNOTKL" in missing.reason!!, missing.reason)
+            val missingPlan = missing.view!!.plan
+            assertEquals(listOf("KLDMASRL", "NASNOTKL"), missingPlan.missingRestores)
+            assertTrue(missingPlan.needsManualKldmasrl && missingPlan.needsManualNasnotkl)
+            assertTrue(missingPlan.values.isEmpty())
             assertFalse(missing.canWrite)
 
             page.kldmasrl((0..4).associateWith { 0.0 })
-            page.nasnotkl(mapOf(0 to 2560.0, 1 to 1040.0, 2 to 960.0, 3 to 920.0)) // 2560 > 2550 rpm limit!
-            val overBound = page.state.await { it.reason != null && "2550" in it.reason!! }
-            assertFalse(overBound.canWrite)
+            page.nasnotkl(mapOf(0 to 2600.0, 1 to 5000.0, 2 to 960.0))
+            val partial = page.state.await {
+                it.view?.plan?.missingRestores == listOf("NASNOTKL") && it.edits.nasnotkl.size == 3
+            }
+            assertFalse(partial.canWrite)
+            assertTrue(partial.view!!.plan.values.isEmpty())
+            assertNull(fixture.drafts.draftOf(draftCar))
 
-            page.nasnotkl(mapOf(0 to 2520.0, 1 to 1040.0, 2 to 960.0, 3 to 920.0))
+            page.nasnotkl(mapOf(3 to 10240.0))
+            val invalid = page.state.await {
+                it.reason?.contains("NASNOTKL:") == true && it.edits.nasnotkl[3] == 10240.0
+            }
+            assertFalse(invalid.canWrite)
+            assertNull(fixture.drafts.draftOf(draftCar))
+
+            page.nasnotkl(mapOf(3 to 920.0))
+            val complete = page.state.await { it.edits.nasnotkl[3] == 920.0 && (it.canWrite || it.reason?.contains("2550 rpm limit") == true) }
+            assertNull(complete.reason)
             write(page)
             assertEquals(
-                expect(offStock, 0x11585 to "02", 0x1158E to "00 00 00 00 00", 0x19C14 to "3F 1A 18 17"),
+                expect(offStock, 0x11585 to "02", 0x1158E to "00 00 00 00 00", 0x19C14 to "41 7D 18 17"),
                 changes(offStock, draft().binFile.readBytes()),
             )
+            assertEquals(AsrMode.ON, page.state.value.view!!.plan.file.asr)
         }
     }
 
     @Test
-    fun `ASR Off picked while the write that turns ASR on is running leaves the page on what was written`() {
+    fun `ASR Off picked while turning ASR On stays pending after the On write`() {
         val offStock = stockBytes.copyOf().apply {
             this[0x11585] = 0x06.toByte()
             fill(0xFF.toByte(), 0x1158E, 0x11593)
@@ -514,22 +590,72 @@ class DrivetrainViewModelTest {
             page.asr(AsrMode.ON)
             page.kldmasrl((0..4).associateWith { 0.0 })
             page.nasnotkl(mapOf(0 to 2520.0, 1 to 1040.0, 2 to 960.0, 3 to 920.0))
-            page.state.await { it.canWrite }
+            val ready = page.state.await { it.canWrite }
+            val commits = session.binWriter.commitCount.value
 
-            var picked = false
             val clicker = CoroutineScope(Dispatchers.Unconfined).launch {
                 page.state.first { it.busy }
-                picked = true
                 page.asr(AsrMode.OFF)
             }
-            write(page)
+            page.write(ready.target)
+            session.calibration.state.await {
+                val written = fixture.drafts.draftOf(draftCar)?.binFile
+                written != null && it.mapSource == written && !it.isRereadPending
+            }
+            val reread = page.state.await { !it.busy && !it.loading && it.view?.plan?.file?.asr == AsrMode.ON }
             clicker.cancel()
 
-            assertTrue(picked, "Off was never picked during the write")
-            val after = page.state.value
-            assertEquals(AsrMode.ON, after.view!!.plan.file.asr)
-            assertEquals(AsrMode.ON, after.view!!.plan.asr)
-            assertNull(after.reason)
+            assertEquals(commits + 1, session.binWriter.commitCount.value)
+            assertEquals(AsrMode.ON, reread.view!!.plan.file.asr)
+            assertEquals(AsrMode.OFF, reread.view!!.plan.asr)
+            val validated = page.state.await { it.canWrite || it.reason != null }
+            assertNull(validated.reason)
+            assertTrue(validated.canWrite)
+            assertEquals(listOf("CWMSRCAN", "KLDMASRL", "NASNOTKL"), validated.changes)
+            assertEquals(
+                expect(offStock, 0x11585 to "02", 0x1158E to "00 00 00 00 00", 0x19C14 to "3F 1A 18 17"),
+                changes(offStock, draft().binFile.readBytes()),
+            )
+        }
+    }
+
+    @Test
+    fun `reread drops unavailable Ignition only`() {
+        val ignitionStock = stockBytes.copyOf().apply { this[0x11585] = 0x06.toByte() }
+        val title = "<title>KLDMASRL</title>"
+        val definition = xdf2017Source.readText(Charsets.ISO_8859_1)
+        assertEquals(2, definition.split(title).size)
+        val withoutCurve = File(root, "no-kldmasrl.xdf").apply {
+            writeText(definition.replace(title, "<title>UNUSED</title>"), Charsets.ISO_8859_1)
+        }
+        withCar(bytes = ignitionStock, xdfSource = withoutCurve) {
+            val page = traction()
+            assertEquals(AsrMode.IGNITION_ONLY, page.ready().view!!.plan.file.asr)
+            page.asr(AsrMode.ON)
+            val ready = page.state.await { it.canWrite }
+            val commits = session.binWriter.commitCount.value
+
+            val clicker = CoroutineScope(Dispatchers.Unconfined).launch {
+                page.state.first { it.busy }
+                page.asr(AsrMode.IGNITION_ONLY)
+            }
+            page.write(ready.target)
+            session.calibration.state.await {
+                val written = fixture.drafts.draftOf(draftCar)?.binFile
+                written != null && it.mapSource == written && !it.isRereadPending
+            }
+            val reread = page.state.await {
+                !it.busy && !it.loading && it.view?.plan?.file?.asr == AsrMode.ON && it.changes.isEmpty()
+            }
+            clicker.cancel()
+
+            assertEquals(commits + 1, session.binWriter.commitCount.value)
+            assertEquals(AsrMode.ON, reread.view!!.plan.asr)
+            assertNull(reread.edits.asr)
+            assertTrue(reread.changes.isEmpty())
+            assertNull(reread.reason)
+            assertFalse(reread.canWrite)
+            assertEquals(mapOf(0x11585 to "02"), changes(ignitionStock, draft().binFile.readBytes()))
         }
     }
 }

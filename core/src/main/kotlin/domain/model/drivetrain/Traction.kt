@@ -2,7 +2,6 @@ package domain.model.drivetrain
 
 import data.parser.xdf.AxisDefinition
 import domain.math.map.Map3d
-import domain.model.CalibrationDefaults
 import domain.model.me7settings.Me7Settings
 import domain.model.me7settings.SettingsSnapshot
 import domain.port.BinWriteGateway
@@ -14,9 +13,9 @@ import kotlin.math.roundToInt
 /**
  * Traction control (ASR) mode.
  *
- * [OFF] is read-only: MxT detects an existing ASR Off state (where `NASNOTKL` already sits above the
- * documented 2550 rpm ceiling in ME7 Funktionsrahmen me7/me7-raw.txt:108640) and allows restoring back
- * to [ON] or [IGNITION_ONLY], but never writes [OFF] itself.
+ * [OFF] deliberately uses the active definition's maximum for the `NASNOTKL` stall guard.
+ * Bosch specifies a 2550 rpm ceiling without giving a reason. Below the threshold the ECU blocks
+ * ASR and gearbox torque reductions, so the page warns about lost shift torque reduction before writing.
  */
 enum class AsrMode {
     ON,
@@ -31,7 +30,7 @@ data class TractionFileState(
     val msrOn: Boolean,
     val leftFootBraking: Boolean,
     val kldmasrlTopped: Boolean,
-    val nasnotklAboveBound: Boolean,
+    val nasnotklTopped: Boolean,
     val nwpmbbrTopped: Boolean,
     val vwpmbbrTopped: Boolean,
 )
@@ -88,9 +87,11 @@ data class TractionPlan(
  * - `CWMSRCAN` bit 0 set disables MSR (`B_msrdis`, ME7 Funktionsrahmen me7/me7-raw.txt:280394-280402).
  * - `CWMSRCAN` bit 2 set selects `KLDMASRL` on the ASR throttle path (me7/me7-raw.txt:280295-280309).
  * - `CWMSRCAN` bit 1 and unrelated high bits are preserved untouched (me7/me7-raw.txt:279879-279883).
- * - `NASNOTKL` has a documented 2550 rpm ceiling (me7/me7-raw.txt:108640) and also blocks gearbox shift
- *   torque reductions (me7/me7-raw.txt:108592-108593). MxT therefore never writes ASR Off and rejects any
- *   `NASNOTKL` value above 2550 rpm both before and after encoding.
+ * - ASR Off sets bit 2 and tops both curves using the active definition. Bosch specifies a 2550 rpm
+ *   ceiling for `NASNOTKL` without giving a reason (me7/me7-raw.txt:108640). Off deliberately uses the
+ *   definition maximum to suppress ASR torque reduction. The stall guard also blocks gearbox torque
+ *   requests below the threshold on both ignition and charge paths, including shift torque reduction
+ *   and gearbox protection (me7/me7-raw.txt:107685-107687,108592-108593).
  * - Left-foot braking tops `NWPMBBR` and `VWPMBBR` (effect depends on `SY_PBRPW = 1`, me7/me7-raw.txt:99708-99713).
  */
 object Traction {
@@ -99,6 +100,8 @@ object Traction {
     const val NASNOTKL = "NASNOTKL"
     const val NWPMBBR = "NWPMBBR"
     const val VWPMBBR = "VWPMBBR"
+
+    private val offMaps = listOf(CWMSRCAN, KLDMASRL, NASNOTKL)
 
     private const val BIT_MSR_DISABLE = 0
     private const val BIT_ASR_THROTTLE_RESERVE = 2
@@ -118,15 +121,15 @@ object Traction {
         return abs(gateway.storedValue(axis, value) - maxStored) <= TOLERANCE
     }
 
-    fun isNasnotklAboveBound(map: Map3d): Boolean =
-        curveCells(map).any { !it.isFinite() || it > CalibrationDefaults.NASNOTKL_MAX_RPM + TOLERANCE }
-
-    /** True when [candidate] matches [current]'s shape and axes so it can safely restore without moving an axis. */
-    fun curveMatchesShapeAndAxes(candidate: Map3d, current: Map3d): Boolean =
-        candidate.zAxis.size == current.zAxis.size &&
-            candidate.zAxis.indices.all { candidate.zAxis[it].size == current.zAxis[it].size } &&
-            candidate.xAxis.contentEquals(current.xAxis) &&
-            candidate.yAxis.contentEquals(current.yAxis)
+    /** A restore source matches the current shape and axes, has finite cells, and is untopped. */
+    fun canRestoreCurve(candidate: Map3d, current: Map3d, axis: AxisDefinition, gateway: BinWriteGateway): Boolean {
+        if (candidate.zAxis.size != current.zAxis.size ||
+            candidate.zAxis.indices.any { candidate.zAxis[it].size != current.zAxis[it].size } ||
+            !candidate.xAxis.contentEquals(current.xAxis) || !candidate.yAxis.contentEquals(current.yAxis)
+        ) return false
+        val cells = curveCells(candidate)
+        return cells.isNotEmpty() && cells.all(Double::isFinite) && !isCurveTopped(candidate, axis, gateway)
+    }
 
     fun state(snapshot: SettingsSnapshot, gateway: BinWriteGateway): TractionFileState {
         val cwRaw = snapshot.value(CWMSRCAN)
@@ -136,12 +139,12 @@ object Traction {
         val kldmasrlTopped = snapshot.tables[KLDMASRL]?.let { (def, map) ->
             isCurveTopped(map, def.zAxis, gateway)
         } ?: false
-        val nasnotklAboveBound = snapshot.tables[NASNOTKL]?.let { (_, map) ->
-            isNasnotklAboveBound(map)
+        val nasnotklTopped = snapshot.tables[NASNOTKL]?.let { (def, map) ->
+            isCurveTopped(map, def.zAxis, gateway)
         } ?: false
 
         val asr = when {
-            nasnotklAboveBound -> AsrMode.OFF
+            nasnotklTopped -> AsrMode.OFF
             cwByte != null && (cwByte and (1 shl BIT_ASR_THROTTLE_RESERVE)) != 0 -> AsrMode.IGNITION_ONLY
             else -> AsrMode.ON
         }
@@ -166,18 +169,19 @@ object Traction {
             msrOn = msrOn,
             leftFootBraking = lfb,
             kldmasrlTopped = kldmasrlTopped,
-            nasnotklAboveBound = nasnotklAboveBound,
+            nasnotklTopped = nasnotklTopped,
             nwpmbbrTopped = nwTopped,
             vwpmbbrTopped = vwTopped,
         )
     }
 
-    /**
-     * The ASR states the page offers. Ignition only needs [KLDMASRL] at its top, so a definition without that curve
-     * leaves it out; the state the file is in is always listed.
-     */
+    /** Modes supported by the definition, plus the mode already read from the file. */
     fun offeredAsr(file: AsrMode, present: Set<String>): List<AsrMode> = AsrMode.entries.filter { mode ->
-        mode == file || mode == AsrMode.ON || mode == AsrMode.IGNITION_ONLY && KLDMASRL in present
+        mode == file || when (mode) {
+            AsrMode.ON -> true
+            AsrMode.IGNITION_ONLY -> KLDMASRL in present
+            AsrMode.OFF -> present.containsAll(offMaps)
+        }
     }
 
     fun plan(
@@ -188,6 +192,7 @@ object Traction {
     ): TractionPlan {
         val file = state(snapshot, gateway)
         val requestedAsr = edits.asr ?: file.asr
+        val asrChanged = requestedAsr != file.asr
         val msrOn = edits.msrOn ?: file.msrOn
         val lfb = edits.leftFootBraking ?: file.leftFootBraking
 
@@ -195,44 +200,46 @@ object Traction {
         val missingRestores = mutableListOf<String>()
         val refusals = mutableListOf<String>()
 
-        if (requestedAsr == AsrMode.OFF && file.asr != AsrMode.OFF) {
-            refusals += "ASR Off is unavailable because $NASNOTKL must not exceed ${CalibrationDefaults.NASNOTKL_MAX_RPM.toInt()} rpm"
+        val requiredAsrMaps = when {
+            asrChanged && requestedAsr == AsrMode.OFF -> offMaps
+            asrChanged && requestedAsr == AsrMode.IGNITION_ONLY -> listOf(CWMSRCAN, KLDMASRL)
+            edits.asr != null || edits.msrOn != null -> listOf(CWMSRCAN)
+            else -> emptyList()
+        }
+        val missingAsrMap = requiredAsrMaps.firstOrNull { name ->
+            if (name == CWMSRCAN) file.cwmsrcan == null else name !in snapshot.tables
+        }
+        if (missingAsrMap != null) refusals += "$missingAsrMap is not in this definition"
+
+        fun topCurve(name: String): Map3d? {
+            val (definition, curve) = snapshot.tables.getValue(name)
+            val top = gateway.encodableRange(definition.zAxis)?.endInclusive?.takeIf(Double::isFinite)
+            if (top == null) {
+                refusals += "$name: cannot determine maximum encodable value"
+                return null
+            }
+            return withCurveCells(curve, List(curveCells(curve).size) { top }).also { values[name] = it }
         }
 
-        // Compose CWMSRCAN on the file's identity byte, preserving bit 1 and unrelated high bits.
+        // Compose CWMSRCAN on the file's byte. An existing Off file can have bit 2 clear.
         val proposedCw = file.cwmsrcan?.let { base ->
-            var next = Me7Settings.withBit(base, BIT_MSR_DISABLE, !msrOn)
-            next = when (requestedAsr) {
-                AsrMode.ON -> Me7Settings.withBit(next, BIT_ASR_THROTTLE_RESERVE, false)
-                AsrMode.IGNITION_ONLY -> Me7Settings.withBit(next, BIT_ASR_THROTTLE_RESERVE, true)
-                AsrMode.OFF -> next
-            }
+            val msrByte = Me7Settings.withBit(base, BIT_MSR_DISABLE, !msrOn)
+            val next = if (asrChanged) {
+                Me7Settings.withBit(msrByte, BIT_ASR_THROTTLE_RESERVE, requestedAsr != AsrMode.ON)
+            } else msrByte
             values[CWMSRCAN] = scalar(next.toDouble())
             next
         }
-        if (file.cwmsrcan == null && (edits.msrOn != null || edits.asr != null)) {
-            refusals += "$CWMSRCAN is not in this definition"
-        }
 
-        // KLDMASRL: topped for Ignition only; restored when returning to On if currently topped.
-        var proposedKldmasrl: Map3d? = snapshot.tables[KLDMASRL]?.second
-        var needsManualKldmasrl = false
+        // Both Off and Ignition only use the topped ASR throttle reserve.
         val kldPair = snapshot.tables[KLDMASRL]
-        if (requestedAsr == AsrMode.IGNITION_ONLY && file.asr != AsrMode.IGNITION_ONLY) {
-            if (kldPair == null) {
-                refusals += "$KLDMASRL is not in this definition"
-            } else {
-                val top = gateway.encodableRange(kldPair.first.zAxis)?.endInclusive
-                if (top == null) {
-                    refusals += "$KLDMASRL: cannot determine maximum encodable value"
-                } else {
-                    proposedKldmasrl = withCurveCells(kldPair.second, List(curveCells(kldPair.second).size) { top })
-                    values[KLDMASRL] = proposedKldmasrl
-                }
-            }
-        } else if (requestedAsr == AsrMode.ON && file.asr != AsrMode.ON && file.kldmasrlTopped && kldPair != null) {
+        var proposedKldmasrl = kldPair?.second
+        var needsManualKldmasrl = false
+        if (asrChanged && requestedAsr != AsrMode.ON && missingAsrMap == null) {
+            proposedKldmasrl = topCurve(KLDMASRL) ?: proposedKldmasrl
+        } else if (asrChanged && requestedAsr == AsrMode.ON && file.kldmasrlTopped && kldPair != null) {
             val baseCurve = restore.kldmasrl?.takeIf {
-                curveMatchesShapeAndAxes(it, kldPair.second) && !isCurveTopped(it, kldPair.first.zAxis, gateway)
+                canRestoreCurve(it, kldPair.second, kldPair.first.zAxis, gateway)
             }
             val baseCells = baseCurve?.let(::curveCells)
             val count = curveCells(kldPair.second).size
@@ -252,13 +259,15 @@ object Traction {
             }
         }
 
-        // NASNOTKL: never raised to Off; when file is already Off and switching to On or Ignition only, restore within 2550 rpm.
-        var proposedNasnotkl: Map3d? = snapshot.tables[NASNOTKL]?.second
-        var needsManualNasnotkl = false
+        // Leaving Off restores the stall guard for either destination.
         val nasPair = snapshot.tables[NASNOTKL]
-        if (file.nasnotklAboveBound && requestedAsr != AsrMode.OFF && nasPair != null) {
+        var proposedNasnotkl = nasPair?.second
+        var needsManualNasnotkl = false
+        if (asrChanged && requestedAsr == AsrMode.OFF && missingAsrMap == null) {
+            proposedNasnotkl = topCurve(NASNOTKL) ?: proposedNasnotkl
+        } else if (file.nasnotklTopped && requestedAsr != AsrMode.OFF && nasPair != null) {
             val baseCurve = restore.nasnotkl?.takeIf {
-                curveMatchesShapeAndAxes(it, nasPair.second) && !isNasnotklAboveBound(it)
+                canRestoreCurve(it, nasPair.second, nasPair.first.zAxis, gateway)
             }
             val baseCells = baseCurve?.let(::curveCells)
             val count = curveCells(nasPair.second).size
@@ -269,14 +278,9 @@ object Traction {
                 proposedNasnotkl = withCurveCells(nasPair.second, preview)
             } else {
                 val merged = List(count) { i -> edits.nasnotkl[i] ?: baseCells!![i] }
-                val boundError = validateNasnotklCells(merged, nasPair.first.zAxis, gateway)
-                if (boundError != null) {
-                    refusals += boundError
-                    proposedNasnotkl = withCurveCells(nasPair.second, merged)
-                } else {
-                    proposedNasnotkl = withCurveCells(nasPair.second, merged)
-                    values[NASNOTKL] = proposedNasnotkl
-                }
+                val invalidCells = validateNasnotklCells(merged, nasPair.first.zAxis, gateway)
+                proposedNasnotkl = withCurveCells(nasPair.second, merged)
+                if (invalidCells != null) refusals += invalidCells else values[NASNOTKL] = proposedNasnotkl
             }
         }
 
@@ -369,20 +373,13 @@ object Traction {
         )
     }
 
-    /** Rejects `NASNOTKL` values above the documented 2550 rpm bound both before and after encoding. */
+    /** Rejects nonfinite values and rpm outside the active definition's encodable range. */
     fun validateNasnotklCells(cells: List<Double>, axis: AxisDefinition, gateway: BinWriteGateway): String? {
         val range = gateway.encodableRange(axis)
         for (value in cells) {
             if (!value.isFinite()) return "$NASNOTKL: enter a finite number"
-            if (value > CalibrationDefaults.NASNOTKL_MAX_RPM + TOLERANCE) {
-                return "$NASNOTKL: ${shown(value)} rpm exceeds the ${CalibrationDefaults.NASNOTKL_MAX_RPM.toInt()} rpm limit"
-            }
             if (range != null && (value < range.start - TOLERANCE || value > range.endInclusive + TOLERANCE)) {
                 return "$NASNOTKL: ${shown(value)} is outside ${shown(range.start)} to ${shown(range.endInclusive)}"
-            }
-            val encoded = gateway.storedValue(axis, value)
-            if (encoded > CalibrationDefaults.NASNOTKL_MAX_RPM + TOLERANCE) {
-                return "$NASNOTKL: ${shown(value)} rpm encodes to ${shown(encoded)} rpm, above the ${CalibrationDefaults.NASNOTKL_MAX_RPM.toInt()} rpm limit"
             }
         }
         return null
