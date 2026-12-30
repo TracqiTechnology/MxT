@@ -9,6 +9,7 @@ import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.PRESSURE_SENSORS
 
 internal fun mapSensorProbe() = StepProbe(
     FlowStop(MAP_SENSOR),
+    missingMapNames = listOf(StepMapName("DSLGRAD"), StepMapName("DSLOFS")),
     maps = { inputs ->
         val (gradient, offset) = MapSensorWizard.resolveDslDefinitions(inputs.tables)
         listOfNotNull(gradient?.first, offset?.first)

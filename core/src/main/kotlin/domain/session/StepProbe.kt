@@ -89,6 +89,8 @@ class StepInputs internal constructor(
 /** The maps a page can use, and whether it also names a map it cannot use. */
 data class StepMapAvailability(val maps: List<TableDefinition>, val holdsUnusable: Boolean = false)
 
+data class StepMapName(val label: String, val slot: CalibrationMapSlot? = null)
+
 /**
  * One stop's owned maps and its calculation. The preparation reads inputs and constructs the
  * cache key. The calculation runs only on a cache miss and must not publish shared page state.
@@ -101,4 +103,6 @@ data class StepProbe(
     /** False for probes that do not establish whether the step needs a definition map. */
     val requiresMap: Boolean = false,
     val inspectMaps: (StepInputs) -> StepMapAvailability = { StepMapAvailability(maps(it)) },
+    /** Page names for the maps when the whole step is absent from the definition. */
+    val missingMapNames: List<StepMapName> = emptyList(),
 )

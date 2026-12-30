@@ -36,7 +36,7 @@ suspend fun checkCarMaps(
     writer: BinWriteGateway,
 ): CarCheckResult = checkCarSteps(bin, listOf(definitions.toList()), writer)
 
-/** Try the whole set first. Localize a refusal by step, then by map. */
+/** Try the whole set first. Localize a refusal by step, then split refused batches. */
 suspend fun checkCarSteps(
     bin: File,
     steps: List<List<TableDefinition>>,
@@ -47,6 +47,9 @@ suspend fun checkCarSteps(
     return try {
         val original = bin.readBytes()
         val values = BinParser.parseToList(ByteArrayInputStream(original), definitions)
+        if (values.all { (_, map) -> map.zAxis.isEmpty() }) {
+            return CarCheckResult.Unavailable("No maps could be read from this BIN and definition.")
+        }
         val maps = definitions.zip(values).toMap()
         val copy = Files.createTempFile(CAR_CHECK_TEMP_PREFIX, ".bin")
         try {
@@ -75,20 +78,27 @@ suspend fun checkCarSteps(
             } catch (_: IllegalArgumentException) {
                 false
             }
+            suspend fun checkBatch(owned: List<TableDefinition>, alreadyRefused: Boolean = false) {
+                when {
+                    owned.isEmpty() -> Unit
+                    owned.size == 1 -> writeOne(owned.single())
+                    !alreadyRefused && tryBatch(owned) -> Unit
+                    else -> {
+                        val midpoint = owned.size / 2
+                        checkBatch(owned.subList(0, midpoint))
+                        checkBatch(owned.subList(midpoint, owned.size))
+                    }
+                }
+            }
             if (definitions.size == 1) {
                 writeOne(definitions.single())
             } else if (!tryBatch(definitions)) {
                 for (step in steps) {
                     val missing = step.distinct().filterNot(results::containsKey)
-                    if (missing.size > 1 && missing != definitions && tryBatch(missing)) continue
-                    for (definition in missing) writeOne(definition)
+                    checkBatch(missing, alreadyRefused = missing == definitions)
                 }
             }
-            if (results.values.all { it is MapWriteBack.Failed }) {
-                CarCheckResult.Unavailable("No maps could be read and written back for this BIN and definition.")
-            } else {
-                CarCheckResult.Checked(results)
-            }
+            CarCheckResult.Checked(results)
         } finally {
             Files.deleteIfExists(copy)
         }

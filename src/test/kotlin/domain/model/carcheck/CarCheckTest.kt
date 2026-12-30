@@ -11,6 +11,7 @@ import org.junit.jupiter.api.io.TempDir
 import replay.RawXdf
 import support.TestCarFixture
 import java.io.File
+import java.io.RandomAccessFile
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -84,6 +85,51 @@ class CarCheckTest {
             } finally {
                 observable.removeWriteCommitListener(listener)
             }
+        }
+    }
+
+    @Test
+    fun `the only map's refusal remains a per-map result`() = runBlocking {
+        val xdf = File(dir, "only-map.xdf").apply {
+            val equation = Regex("""(id="z".*?<MATH equation=")[^"]*""", RegexOption.DOT_MATCHES_ALL)
+            val original = stockXdf.readText()
+            assertTrue(equation.containsMatchIn(original))
+            writeText(equation.replace(original) { it.groupValues[1] + "Math.sqrt(X)" })
+        }
+        TestCarFixture(File(dir, "store")).use { fixture ->
+            fixture.openCar(EcuPlatform.MOTRONIC, stockBin, xdf)
+            val definition = fixture.tables.single().first
+            val result = assertIs<CarCheckResult.Checked>(checkCarMaps(stockBin, listOf(definition), fixture.binWriter))
+            assertEquals(0, result.writtenBack)
+            val refusal = assertIs<MapWriteBack.Failed>(result.maps.values.single()).reason
+            assertTrue(refusal.startsWith("Refusing to write 'MLHFM'"), refusal)
+            assertTrue(refusal.contains("non-linear or non-invertible"), refusal)
+        }
+    }
+
+    @Test
+    fun `a changed map byte in the verified copy is reported as a failure`() = runBlocking {
+        TestCarFixture(File(dir, "store")).use { fixture ->
+            fixture.openCar(EcuPlatform.MOTRONIC, stockBin, stockXdf)
+            val definition = fixture.tables.single().first
+            val original = stockBin.readBytes()
+            val raw = RawXdf(stockXdf).tables.single()
+            val delegate = fixture.binWriter
+            val writer = object : BinWriteGateway by delegate {
+                override fun writeBatchToCheckCopy(file: File, writes: List<Pair<TableDefinition, Map3d>>) {
+                    delegate.writeBatchToCheckCopy(file, writes)
+                    RandomAccessFile(file, "rw").use { copy ->
+                        val offset = checkNotNull(raw.z.address).toLong()
+                        copy.seek(offset)
+                        val firstByte = copy.readUnsignedByte()
+                        copy.seek(offset)
+                        copy.write(firstByte xor 1)
+                    }
+                }
+            }
+            val checked = assertIs<CarCheckResult.Checked>(checkCarMaps(stockBin, listOf(definition), writer))
+            assertEquals(MapWriteBack.Failed("bytes changed"), checked.maps[definition])
+            assertContentEquals(original, stockBin.readBytes())
         }
     }
 

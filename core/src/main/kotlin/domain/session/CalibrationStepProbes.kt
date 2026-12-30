@@ -4,11 +4,12 @@ import domain.model.boostrequest.Ds1LimitFile
 import domain.model.boostrequest.LoadRequestFile
 import domain.model.boostrequest.Resolved
 import domain.model.boostrequest.valueOrNull
-import domain.model.med17.torque.Med17TorqueMaps
+import domain.model.displacement.DisplacementCalculation
 import domain.model.injector.InjectorTables
-import domain.model.me7settings.Me7Settings
 import domain.model.krkte.InjectorConsumption
 import domain.model.krkte.KrkteCalculator
+import domain.model.me7settings.Me7Settings
+import domain.model.med17.torque.Med17TorqueMaps
 import domain.port.CalibrationMapSlot
 import domain.port.CalibrationMapSlot.*
 import ecu.api.EcuWorkflowDescriptor
@@ -27,9 +28,11 @@ internal fun calibrationStepProbes(
     }
 
     if (workflow.capabilities.hasDualInjection) {
-        addMapped(injectorProbe("Port Injector", KRKTE_PFI, CalibrationMapFamily.KRKATE_PFI))
-        addMapped(injectorProbe("Direct Injector", KRKTE_GDI, CalibrationMapFamily.KRKATE_GDI))
-        addMapped(injectorDeadTimeProbe())
+        addMapped(injectorProbe("Port Injector", KRKTE_PFI, CalibrationMapFamily.KRKATE_PFI)
+            .copy(missingMapNames = listOf(StepMapName("KRKATE_PFI", KRKTE_PFI))))
+        addMapped(injectorProbe("Direct Injector", KRKTE_GDI, CalibrationMapFamily.KRKATE_GDI)
+            .copy(missingMapNames = listOf(StepMapName("KRKATE", KRKTE_GDI))))
+        addMapped(injectorDeadTimeProbe().copy(missingMapNames = listOf(StepMapName(TVUB_PFI.name, TVUB_PFI))))
         addMapped(pfiShareProbe())
     } else {
         if (workflow.capabilities.usesFgat0InsteadOfKrkte) {
@@ -39,18 +42,21 @@ internal fun calibrationStepProbes(
         }
         addMapped(injectorOwnership("TVUB", listOf("TVUB", "TVUBAT")))
         addMapped(injectorOwnership("TEMIN", listOf("TEMIN"), companions = listOf("TEMINVA")))
-        addMapped(injectorOwnership("FKKVS", listOf("FKKVS")))
+        val fkkvs = injectorOwnership("FKKVS", listOf("FKKVS"))
+        addMapped(if (workflow.capabilities.hasFkkvsTab) fkkvs else fkkvs.copy(missingMapNames = emptyList()))
     }
     if (workflow.capabilities.hasMlhfmTable) {
-        addMapped(mafProbe(mafTyped))
+        val names = listOf(StepMapName(MLHFM.name, MLHFM)) +
+            if (workflow.capabilities.has5120Hack) mafTables(emptyList()).missing.map(::StepMapName) else emptyList()
+        addMapped(mafProbe(mafTyped).copy(missingMapNames = names))
     }
     lambdaTargetProbe(workflow)?.let(::addMapped)
     addMapped(fuelTrimProbe())
     addMapped(mapSensorProbe())
     addMapped(pressureSensorsProbe())
-    addMapped(veModelProbe())
-    addMapped(alphaNProbe())
-    addMapped(displacementProbe())
+    addMapped(veModelProbe().copy(missingMapNames = listOf(KFURL, KFPRG, KFPBRK).map { StepMapName(it.name, it) }))
+    addMapped(alphaNProbe().copy(missingMapNames = listOf(StepMapName(workflow.nomenclature.wdkugdnLabel, WDKUGDN))))
+    addMapped(displacementProbe().copy(missingMapNames = DisplacementCalculation.names.map(::StepMapName)))
     addMapped(torqueTimingProbe(workflow))
     addMapped(ownership(TORQUE_TIMING, "KFMIRL", listOf(KFMIRL)))
     if (workflow.platform != data.model.EcuPlatform.MED17) {
@@ -68,9 +74,16 @@ internal fun calibrationStepProbes(
         FlowStop(BOOST_REQUEST),
         maps = { boostRequestMaps(it).maps },
         inspectMaps = ::boostRequestMaps,
+        missingMapNames = if (workflow.capabilities.hasDs1FlexMapSwitch) {
+            listOf(Ds1LimitFile.BOOST, Ds1LimitFile.LOAD, Ds1LimitFile.COMPRESSOR, Ds1LimitFile.CEILING).map(::StepMapName)
+        } else {
+            listOf(StepMapName("LDRXN"), StepMapName("LDRXNZK"), StepMapName(KFLDHBN.name, KFLDHBN))
+        },
     ))
-    addMapped(throttleHandoffProbe())
-    addMapped(boostLinearizationProbe())
+    addMapped(throttleHandoffProbe().copy(
+        missingMapNames = listOf(StepMapName(workflow.nomenclature.kfvpdksdLabel, KFVPDKSD)),
+    ))
+    addMapped(boostLinearizationProbe().copy(missingMapNames = listOf(KFLDRL, KFLDIMX).map { StepMapName(it.name, it) }))
     addMapped(pidGainProbe())
     addMapped(ownership(BOOST_CONTROL, "Faults", emptyList(), "NDLDRAPU", "TDLDRA", "EDLDRP", "SDLDRL"))
     addMapped(StepProbe(FlowStop(INTAKE_TEMP), { inputs ->
@@ -81,9 +94,11 @@ internal fun calibrationStepProbes(
             Ds1LimitFile.resolve(inputs.tables).load.values.map { it.definition }
     }))
     workflow.settingsPages.forEach { page ->
-        val probe = StepProbe(FlowStop(page.step), maps = { inputs ->
-            Me7Settings.resolve(inputs.calibration.definitionsInBin, page).values.toList()
-        })
+        val probe = StepProbe(
+            FlowStop(page.step),
+            maps = { inputs -> Me7Settings.resolve(inputs.calibration.definitionsInBin, page).values.toList() },
+            missingMapNames = page.names.map(::StepMapName),
+        )
         // Wheel, gear and traction settings remain usable as car hardware settings without these constants.
         when (page.step) {
             WHEELS_GEARS, TRACTION -> add(probe)
@@ -129,6 +144,7 @@ private fun boostRequestMaps(inputs: StepInputs): StepMapAvailability {
 
 private fun krkteProbe(view: String) = StepProbe(
     stop = FlowStop(INJECTORS, view),
+    missingMapNames = listOf(StepMapName(view, KRKTE)),
     maps = { inputs ->
         listOfNotNull(
             (inputs.map(KRKTE) ?: InjectorTables.find(inputs.tables, "KRKTE", "KRKATE"))?.first,
@@ -163,6 +179,7 @@ private fun injectorOwnership(view: String, symbols: List<String>, companions: L
         companions.mapNotNull { InjectorTables.find(inputs.tables, it)?.first }
     },
     offered = { InjectorTables.find(it.tables, *symbols.toTypedArray()) != null },
+    missingMapNames = listOf(StepMapName(view)),
 )
 
 internal fun ownership(
@@ -170,9 +187,11 @@ internal fun ownership(
     view: String?,
     slots: List<CalibrationMapSlot>,
     vararg symbols: String,
-) = StepProbe(FlowStop(step, view), { inputs ->
-    slots.mapNotNull { inputs.map(it)?.first } + inputs.definitionsNamed(*symbols)
-})
+) = StepProbe(
+    FlowStop(step, view),
+    maps = { inputs -> slots.mapNotNull { inputs.map(it)?.first } + inputs.definitionsNamed(*symbols) },
+    missingMapNames = slots.map { StepMapName(it.name, it) } + symbols.map(::StepMapName),
+)
 
 private fun StepInputs.definitionsNamed(vararg symbols: String) = tables.map { it.first }.filter { def ->
     val title = def.tableName.trim().uppercase(Locale.ROOT)

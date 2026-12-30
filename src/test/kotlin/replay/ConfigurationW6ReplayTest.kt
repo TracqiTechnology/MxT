@@ -241,13 +241,13 @@ class ConfigurationW6ReplayTest : ReplayTestBase() {
                     assertKfzwRow(plan.row, plan.unit)
                     assertUnresolvedReasons(plan.reason, plan.missingSwitchMaps)
                 }
-                assertCheckedCount()
+                assertCheckedCount(pair.publicSetupCount())
                 assertMapList(pair, plan)
                 plan.pick?.let {
                     pickKfzw(it, unitOf(plan))
                     // The switch maps are still not set.
                     assertUnresolvedReasons(null, plan.missingSwitchMaps)
-                    assertCheckedCount()
+                    assertCheckedCount(pair.publicSetupCount())
                 }
                 configured = textsByTag(ROW_NAME)
                 assertReadings(pair, plan, opened, kfzw)
@@ -512,18 +512,20 @@ class ConfigurationW6ReplayTest : ReplayTestBase() {
         assertEquals(unit, tagText("config-map-row-unit-KFZW"), "the KFZW row's unit")
     }
 
-    private fun ComposeUiTest.assertCheckedCount() {
-        val counts = Regex("""(\d+) of (\d+) read and written back""")
+    private fun BinPair.publicSetupCount(): String? = when (xdfPath) {
+        "example/motronic/06A906018CG.xdf" -> "1 of 6 read and written back"
+        "example/med9/1K090711S.xdf" -> "11 of 20 read and written back"
+        else -> null
+    }
+
+    private fun ComposeUiTest.assertCheckedCount(expected: String? = null) {
         fun unavailable() = onAllNodes(hasTestTag("config-map-check-unavailable")).fetchSemanticsNodes().isNotEmpty()
-        waitFor(30_000) { counts.matches(tagText("config-map-count")) || unavailable() }
+        assertTrue(waitFor(30_000) {
+            tagText("config-map-count").endsWith(" read and written back") || unavailable()
+        }, "Setup did not show the write-back result")
         val text = tagText("config-map-count")
-        val matched = counts.matchEntire(text)
-        if (matched != null) {
-            val (written, total) = matched.destructured
-            assertTrue(written.toInt() in 0..total.toInt())
-        } else {
-            assertTrue(unavailable())
-        }
+        if (expected != null) assertEquals(expected, text)
+        if (!unavailable()) assertSetupCountMatchesRows()
     }
 
     /**

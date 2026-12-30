@@ -592,7 +592,7 @@ private fun captureSetupCheckDocumentation() {
                 profileName = Car.NO_PROFILE.takeIf { syntheticMed17 },
             )
             awaitParsed()
-            fun capture(name: String, width: Int, height: Int, focused: Boolean) {
+            fun capture(name: String, width: Int, height: Int, focused: Boolean, scrollToMaps: Boolean = false) {
                 captureInteractive(
                     filename = name,
                     width = width,
@@ -604,7 +604,7 @@ private fun captureSetupCheckDocumentation() {
                             val nodes = scene.taggedNodes()
                             val count = nodes["config-map-count"]?.nodeTexts().orEmpty()
                             if (syntheticMed17) {
-                                "2 of 2 read and written back" in count &&
+                                count.any { it.startsWith("2 of ") && it.endsWith("read and written back") } &&
                                     "KRKATEPFI" in nodes["config-map-row-name-KRKATE (Port)"]?.nodeTexts().orEmpty() &&
                                     "KRKATE" in nodes["config-map-row-name-KRKATE (Direct)"]?.nodeTexts().orEmpty()
                             } else {
@@ -612,10 +612,17 @@ private fun captureSetupCheckDocumentation() {
                             }
                         }) { "Setup did not show the BIN check result for $family" }
                         if (focused) scene.requestFocus("setup-car-name", frame)
+                        if (scrollToMaps) {
+                            val plate = scene.taggedNodes().getValue("config-maps-in-definition")
+                            val scroll = generateSequence(plate.parent) { it.parent }
+                                .firstNotNullOf { it.config.getOrNull(SemanticsActions.ScrollBy)?.action }
+                            check(scroll(0f, (plate.positionInRoot.y - 48f).coerceAtLeast(0f)))
+                            renderFor(scene, 600) { frame[0]++ }
+                        }
                     },
                 ) { MxTApp(NavigationState().also { it.navigateToCar(CarSection.Setup) }) }
             }
-            capture(image, width = 1440, height = 1100, focused = false)
+            capture(image, width = 1440, height = 1100, focused = false, scrollToMaps = family == EcuPlatform.MED9)
             for ((width, height) in listOf(1100 to 800, 1440 to 960, 2000 to 1100)) {
                 capture("setup-layout/${family.name.lowercase()}-${width}x${height}-focus.png", width, height, focused = true)
             }

@@ -18,6 +18,7 @@ import domain.port.BinWriteGateway
 import domain.port.CalibrationState
 import domain.port.ProjectWorkspaceState
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -31,12 +32,15 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.logging.Level
+import java.util.logging.Logger
 
 @ConsistentCopyVisibility
 data class CarCheckState internal constructor(
     val missingSteps: Set<CalibrationStepId> = emptySet(),
     val failedSteps: Set<CalibrationStepId> = emptySet(),
     val mapsByStep: Map<CalibrationStepId, List<TableDefinition>> = emptyMap(),
+    val missingMapsByStep: Map<CalibrationStepId, List<StepMapName>> = emptyMap(),
     val result: CarCheckResult? = null,
     internal val source: CarCheckSource?,
 ) {
@@ -98,8 +102,22 @@ class CarCheckService(
                 .map { input -> input.request(carId) }
                 .distinctUntilChangedBy { it?.key }
                 .collectLatest { request ->
-                    if (request == null) _state.value = CarCheckState()
-                    else scan(request)
+                    if (request == null) {
+                        _state.value = CarCheckState()
+                    } else {
+                        try {
+                            scan(request)
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (failure: Exception) {
+                            currentCoroutineContext().ensureActive()
+                            logger.log(Level.FINE, "Calibration check could not complete", failure)
+                            _state.value = CarCheckState(
+                                result = CarCheckResult.Unavailable("The BIN and definition could not be checked."),
+                                source = request.key.source,
+                            )
+                        }
+                    }
                 }
         }
     }
@@ -194,33 +212,46 @@ class CarCheckService(
         val mapDependent = declared.filter { (step, owners) ->
             owners.isNotEmpty() && owners.all { it.requiresMap } && availability.getValue(step).none { it.holdsUnusable }
         }.keys
-        val previousChecked = previous?.result as? CarCheckResult.Checked
+        val offered = maps.filterKeys { workflow.offersStep(it, inputs.tables) }
+        val targets = offered.values.toList()
+        val previousChecked = (previous?.result as? CarCheckResult.Checked)
+            ?.takeIf { it.maps.keys == targets.flatten().toSet() }
+        val missingSteps = mapDependent.filterTo(linkedSetOf()) { maps.getValue(it).isEmpty() }
         val beforeCheck = CarCheckState(
-            missingSteps = mapDependent.filterTo(linkedSetOf()) { maps.getValue(it).isEmpty() },
+            missingSteps = if (previousChecked?.allMapsFailed == true) emptySet() else missingSteps,
             failedSteps = failedSteps(mapDependent, maps, previousChecked),
             mapsByStep = maps,
-            result = previous?.result,
+            missingMapsByStep = missingSteps.filter { it in offered }.associateWith { step ->
+                declared.getValue(step).flatMap { it.missingMapNames }.distinct()
+            },
+            result = previousChecked,
             source = source,
         )
         _state.value = beforeCheck
-        val targets = maps.filterKeys { workflow.offersStep(it, inputs.tables) }.values.toList()
-        val result = previousChecked?.takeIf { it.maps.keys == targets.flatten().toSet() }
-            ?: writeBack(bin, targets, session.binWriter)
+        val result = previousChecked ?: writeBack(bin, targets, session.binWriter)
         currentCoroutineContext().ensureActive()
+        val checked = result as? CarCheckResult.Checked
         _state.value = beforeCheck.copy(
-            missingSteps = if (result is CarCheckResult.Unavailable) emptySet() else beforeCheck.missingSteps,
-            failedSteps = failedSteps(mapDependent, maps, result as? CarCheckResult.Checked),
+            missingSteps = if (checked == null || checked.allMapsFailed) emptySet() else missingSteps,
+            failedSteps = failedSteps(mapDependent, maps, checked),
             result = result,
         )
     }
+
+    private val CarCheckResult.Checked.allMapsFailed: Boolean
+        get() = maps.isNotEmpty() && writtenBack == 0
 
     private fun failedSteps(
         mapDependent: Set<CalibrationStepId>,
         maps: Map<CalibrationStepId, List<TableDefinition>>,
         checked: CarCheckResult.Checked?,
     ): Set<CalibrationStepId> =
-        if (checked == null) emptySet() else mapDependent.filterTo(linkedSetOf()) { step ->
+        if (checked == null || checked.allMapsFailed) emptySet() else mapDependent.filterTo(linkedSetOf()) { step ->
             val owned = maps.getValue(step)
             owned.isNotEmpty() && owned.all { checked.maps[it] is MapWriteBack.Failed }
         }
+
+    private companion object {
+        val logger: Logger = Logger.getLogger(CarCheckService::class.java.name)
+    }
 }

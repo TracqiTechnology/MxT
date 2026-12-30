@@ -36,6 +36,7 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.io.TempDir
 import replay.BinPair
@@ -53,6 +54,7 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlin.time.TimeSource
@@ -164,6 +166,47 @@ class CarCheckServiceTest {
     }
 
     @Test
+    fun `an unexpected check error warns and the next definition still gets checked`() {
+        val bin = File("example/motronic/06A906018CG.bin").copyTo(File(root, "source.bin"))
+        val source = File("example/motronic/06A906018CG.xdf").copyTo(File(root, "source.xdf"))
+        val replacement = source.copyTo(File(root, "replacement.xdf"))
+        TestCarFixture(File(root, "store")).use { app ->
+            val opened = app.openCar(EcuPlatform.MOTRONIC, bin, source)
+            val (scope, session) = MxTKoin.openCarScope(app.koin, CarContext.forCar(opened.car))
+            val attempted = CompletableDeferred<Unit>()
+            try {
+                var fail = true
+                val check = CarCheckService(session, app.controller, writeBack = { file, steps, writer ->
+                    if (fail) {
+                        fail = false
+                        attempted.complete(Unit)
+                        error("Unexpected check error")
+                    }
+                    checkCarSteps(file, steps, writer)
+                })
+                check.start()
+                val failed = runBlocking {
+                    withTimeout(30_000) { attempted.await() }
+                    withTimeoutOrNull(5_000) { check.state.first { it.result != null } }
+                }
+                val warning = assertIs<CarCheckResult.Unavailable>(assertNotNull(failed).result)
+                assertEquals("The BIN and definition could not be checked.", warning.reason)
+                assertEquals(emptySet(), failed.missingSteps)
+                assertEquals(emptySet(), failed.failedSteps)
+
+                val entry = app.controller.addDefinition(opened.car.id, CarDefinitions(xdf = replacement.path))
+                app.controller.useDefinition(entry.id)
+                val checked = runBlocking {
+                    withTimeout(30_000) { check.state.first { it.result is CarCheckResult.Checked } }
+                }
+                assertEquals(1, assertIs<CarCheckResult.Checked>(checked.result).writtenBack)
+            } finally {
+                scope.close()
+            }
+        }
+    }
+
+    @Test
     fun `public definitions offer the same pages before Setup and after applying the profile`() {
         val copies = listOf(
             BinPair("ME7", "ME7 example XDF copy", "example/me7/8D0907551M-20190711/8D0907551M-20190711.xdf", "example/me7/bin/8D0907551M-0002.bin"),
@@ -243,13 +286,22 @@ class CarCheckServiceTest {
             val opened = app.openCar(EcuPlatform.MED17, stock, xdf)
             val (scope, session) = MxTKoin.openCarScope(app.koin, CarContext.forCar(opened.car))
             try {
-                val check = CarCheckService(session, app.controller, writeBack = { bin, steps, writer ->
+                val ownership = CompletableDeferred<List<List<TableDefinition>>>()
+                val check = CarCheckService(session, app.controller, writeBack = { _, steps, _ ->
+                    ownership.complete(steps)
+                    CarCheckResult.Checked(emptyMap())
+                })
+                check.start()
+                val steps = runBlocking { withTimeout(30_000) { ownership.await() } }
+                runBlocking {
+                    val bin = stock
+                    val writer = session.binWriter
                     val all = steps.flatten().distinct()
                     assertTrue(all.size > 1, "The widest definition must give the check more than one page map")
                     val singled = all.first()
                     val startSingle = TimeSource.Monotonic.markNow()
                     val one = checkCarMaps(bin, listOf(singled), writer)
-                    println("Private write back MED17: ${app.tables.size} parsed tables, one map ${startSingle.elapsedNow()}")
+                    println("Private write back MED17: one map ${startSingle.elapsedNow()}")
                     assertEquals(1, (one as? CarCheckResult.Checked)?.writtenBack)
 
                     val startAll = TimeSource.Monotonic.markNow()
@@ -266,10 +318,25 @@ class CarCheckServiceTest {
                     println("Private write back MED17: one deliberate refusal, ${rejected.writtenBack}/${rejected.maps.size} maps in ${startRefused.elapsedNow()}")
                     assertTrue(rejected.maps[malformed] is MapWriteBack.Failed)
                     assertTrue(passed.maps - singled == rejected.maps - malformed, "One refusal changed another map's result")
-                    checked
-                })
-                check.start()
-                awaitResult(check)
+
+                    val refusedInEveryStep = steps.mapNotNull { it.firstOrNull() }.distinct().associateWith {
+                        it.copy(zAxis = it.zAxis.copy(equation = "0 * X"))
+                    }
+                    val worstCase = steps.map { step -> step.map { refusedInEveryStep[it] ?: it } }
+                    var individualWrites = 0
+                    val countedWriter = object : BinWriteGateway by writer {
+                        override fun writeBatchToCheckCopy(file: File, writes: List<Pair<TableDefinition, Map3d>>) {
+                            if (writes.size == 1) individualWrites++
+                            writer.writeBatchToCheckCopy(file, writes)
+                        }
+                    }
+                    val startWorstCase = TimeSource.Monotonic.markNow()
+                    val slow = assertIs<CarCheckResult.Checked>(checkCarSteps(bin, worstCase, countedWriter))
+                    println("Private write back MED17: a refusal in every populated step, ${slow.writtenBack}/${slow.maps.size} maps in ${startWorstCase.elapsedNow()}")
+                    assertTrue(refusedInEveryStep.values.all { slow.maps[it] is MapWriteBack.Failed })
+                    assertTrue(passed.maps - refusedInEveryStep.keys == slow.maps - refusedInEveryStep.values.toSet())
+                    assertTrue(individualWrites < all.size, "A refused step must still batch maps that can be checked together")
+                }
                 Unit
             } finally {
                 scope.close()

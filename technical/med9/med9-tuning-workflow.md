@@ -31,7 +31,7 @@ The labels on MED9: the KFVPDKSD tab reads **KFVPDKLD**, KFMIOP and KFMIRL keep 
 
 ## Setting up a MED9 car
 
-<img src="/documentation/images/med9/configuration_med9.png" alt="Setup on the MED9 example with eleven maps read and written back" width="800">
+<img src="/documentation/images/med9/configuration_med9.png" alt="MED9 Setup shows 11 of 20 maps read and written back, with the three VE maps marked Not found" width="800">
 
 MxT works per car. You start a car from its **stock BIN**; MxT keeps that file untouched, and every write goes to the car's draft revision (the write buttons read *Write … to R<n>*).
 
@@ -47,7 +47,7 @@ MxT works per car. You start a car from its **stock BIN**; MxT keeps that file u
 
    The profile also carries a `KFLDHBN` entry. MxT has no slot for it and ignores it.
 
-**Maps in the definition** reports the read-and-write-back check on a temporary BIN copy and lists writer refusals. Calibration shows steps with at least one usable map.
+**Maps in the definition** counts missing maps and writer refusals in the total. Missing maps from a hidden step appear by name. When every checked map fails, Setup shows the refusals and the rail keeps the steps available.
 
 Pick the definition for **every** slot yourself when the XDF holds several tables with different units for one map. Setup is also where the log column names are edited (see [Logs](#logs)).
 

@@ -181,6 +181,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
                         exists("config-map-check-unavailable") ||
                             exists("config-map-count") && text("config-map-count").endsWith(" read and written back")
                     }
+                    if (!exists("config-map-check-unavailable")) assertSetupCountMatchesRows()
                     val fixture = projectFixture!!
                     if (halved && fixture.calibration.state.value.platformPair.binary == domain.model.platform.CalibrationPlatform.CANNOT_TELL) {
                         // A timing-only definition has no pressure-map evidence. Exercise legacy revision fallback.

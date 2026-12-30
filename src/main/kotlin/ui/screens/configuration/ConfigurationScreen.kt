@@ -28,9 +28,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import data.contract.Me7LogFileContract
 import data.model.EcuPlatform
-import data.parser.xdf.TableDefinition
 import domain.model.carcheck.CarCheckResult
 import domain.model.carcheck.MapWriteBack
+import domain.port.CalibrationMapSlot
+import domain.session.CarCheckState
+import domain.session.StepMapName
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 import ui.navigation.LocalCarCheck
 import ui.navigation.label
@@ -113,7 +115,8 @@ fun ConfigurationScreen(
         vm.setPlatform(platform)
     }
     val state by vm.uiState.collectAsState()
-    val check = LocalCarCheck.current.result
+    val check = LocalCarCheck.current
+    val unavailableCheck = check.result as? CarCheckResult.Unavailable
     val scrollState = rememberScrollState()
     val fileChooser = LocalFileChooser.current
     val uiPrefs = rememberUiPreferences()
@@ -281,8 +284,8 @@ fun ConfigurationScreen(
                 MapsInDefinitionPlate(state = state, vm = vm, check = check)
 
                 ProfilesPlate(state = state, vm = vm)
-            } else if (check is CarCheckResult.Unavailable) {
-                ReasonText(check.reason, Modifier.testTag("config-map-check-unavailable"))
+            } else if (unavailableCheck != null) {
+                ReasonText(unavailableCheck.reason, Modifier.testTag("config-map-check-unavailable"))
             }
 
             // Also for a WinOLS export alone, which the plates above do not count as loaded.
@@ -980,14 +983,28 @@ private fun NotOnFamilyPlate(family: EcuPlatform, steps: List<CalibrationStepId>
 private fun MapsInDefinitionPlate(
     state: ConfigurationUiState,
     vm: ConfigurationViewModel,
-    check: CarCheckResult?,
+    check: CarCheckState,
 ) {
     val colors = TqTheme.colors
     val type = TqTheme.typography
-    val checked = check as? CarCheckResult.Checked
-    fun failed(definition: TableDefinition?) = (checked?.maps?.get(definition) as? MapWriteBack.Failed)?.reason
+    val checked = check.result as? CarCheckResult.Checked
+    val remainingFailures = checked?.maps.orEmpty().mapNotNull { (definition, result) ->
+        (result as? MapWriteBack.Failed)?.let { definition to it.reason }
+    }.toMap().toMutableMap()
+    val showKfurl = state.kfurlTables.size > 1
+    val existingSlots = state.mapRows.mapNotNull { CalibrationMapSlot.fromStorageKey(it.slotId) }.toSet() +
+        listOfNotNull(CalibrationMapSlot.KFURL.takeIf { showKfurl })
+    val existingNames = state.mapRows.flatMap { row ->
+        listOf(row.title) + CalibrationMapSlot.fromStorageKey(row.slotId)?.profileKeys.orEmpty()
+    } + checked?.maps.orEmpty().keys.map { it.tableName } + state.settingsNotFound.map { it.first }
+    val missingNames = if (checked == null) emptyList() else check.missingMapsByStep.flatMap { (step, names) ->
+        names.ifEmpty { listOf(StepMapName(step.label)) }
+    }.filterNot { name -> name.slot in existingSlots || existingNames.any { it.equals(name.label, ignoreCase = true) } }
+        .map { it.label }.distinct()
+    val missingCount = state.mapRows.count { !it.isConfigured } +
+        (if (showKfurl && state.kfurlSelectedDefinition == null) 1 else 0) + missingNames.size
 
-    Plate(modifier = Modifier.fillMaxWidth()) {
+    Plate(modifier = Modifier.fillMaxWidth().testTag("config-maps-in-definition")) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -999,7 +1016,7 @@ private fun MapsInDefinitionPlate(
                 color = colors.text,
             )
             Text(
-                text = checked?.let { "${it.writtenBack} of ${it.maps.size} read and written back" }.orEmpty(),
+                text = checked?.let { "${it.writtenBack} of ${it.maps.size + missingCount} read and written back" }.orEmpty(),
                 style = type.monoNumbers,
                 color = colors.text3,
                 modifier = Modifier.testTag("config-map-count"),
@@ -1008,12 +1025,14 @@ private fun MapsInDefinitionPlate(
 
         state.mapRows.forEachIndexed { idx, row ->
             if (idx > 0) TqTableRowDivider()
+            val failure = row.selectedDefinition?.let(remainingFailures::remove)
             MapDefinitionRow(
                 title = row.title,
                 isConfigured = row.isConfigured,
                 selectedName = row.selectedName,
                 selectedUnit = row.selectedUnit,
-                reason = failed(row.selectedDefinition) ?: row.missingReason,
+                reason = failure ?: row.missingReason,
+                writeBackFailed = failure != null,
                 onSelect = { vm.openMapPicker(row.slotId) },
             )
             if (row.isKfzwPrimary && state.missingKfzwSwitchReason != null) {
@@ -1024,32 +1043,41 @@ private fun MapsInDefinitionPlate(
             }
         }
 
-        if (state.kfurlTables.size > 1) {
+        if (showKfurl) {
             if (state.mapRows.isNotEmpty()) TqTableRowDivider()
+            val failure = state.kfurlSelectedDefinition?.let(remainingFailures::remove)
             MapDefinitionRow(
                 title = "KFURL",
                 isConfigured = state.kfurlSelectedDefinition != null,
                 selectedName = state.kfurlSelectedDefinition?.tableName ?: "Not found",
                 selectedUnit = state.kfurlSelectedDefinition?.zAxis?.unit ?: "-",
-                reason = failed(state.kfurlSelectedDefinition) ?: state.kfurlMissingReason,
+                reason = failure ?: state.kfurlMissingReason,
+                writeBackFailed = failure != null,
                 onSelect = vm::openKfurlPicker,
             )
         }
-        val shown = state.mapRows.mapNotNull { it.selectedDefinition } + listOfNotNull(state.kfurlSelectedDefinition)
-        checked?.maps?.forEach { (definition, result) ->
-            if (result is MapWriteBack.Failed && definition !in shown) {
-                TqTableRowDivider()
+        var hasRows = state.mapRows.isNotEmpty() || showKfurl
+        missingNames.forEach { name ->
+            if (hasRows) TqTableRowDivider()
+            MapDefinitionRow(name, isConfigured = false, selectedName = "Not found", selectedUnit = "", reason = null)
+            hasRows = true
+        }
+        remainingFailures.forEach { (definition, reason) ->
+            if (hasRows) TqTableRowDivider()
+            Column(Modifier.fillMaxWidth().testTag("config-map-check-failed")) {
                 Text(
                     definition.tableName,
                     style = type.labelMedium,
                     color = colors.text,
                     modifier = Modifier.padding(vertical = MxtDimens.space2),
                 )
-                ReasonText(result.reason, Modifier.testTag("config-map-check-reason"))
+                ReasonText(reason, Modifier.testTag("config-map-check-reason"))
             }
+            hasRows = true
         }
-        if (check is CarCheckResult.Unavailable) {
-            ReasonText(check.reason, Modifier.testTag("config-map-check-unavailable"))
+        val unavailable = check.result as? CarCheckResult.Unavailable
+        if (unavailable != null) {
+            ReasonText(unavailable.reason, Modifier.testTag("config-map-check-unavailable"))
         }
     }
 
@@ -1083,11 +1111,14 @@ private fun MapDefinitionRow(
     selectedName: String,
     selectedUnit: String,
     reason: String?,
-    onSelect: () -> Unit,
+    writeBackFailed: Boolean = false,
+    onSelect: (() -> Unit)? = null,
 ) {
     val colors = TqTheme.colors
     val type = TqTheme.typography
-    Column(modifier = Modifier.fillMaxWidth()) {
+    Column(modifier = Modifier.fillMaxWidth().then(
+        if (writeBackFailed) Modifier.testTag("config-map-check-failed") else Modifier,
+    )) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1100,8 +1131,8 @@ private fun MapDefinitionRow(
                 text = title,
                 style = type.labelMedium,
                 color = colors.text,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+                maxLines = if (onSelect == null) Int.MAX_VALUE else 1,
+                overflow = if (onSelect == null) TextOverflow.Clip else TextOverflow.Ellipsis,
                 modifier = Modifier.width(136.dp),
             )
             Row(
@@ -1121,7 +1152,7 @@ private fun MapDefinitionRow(
                     modifier = Modifier.testTag("config-map-row-name-$title"),
                 )
             }
-            Text(
+            if (onSelect != null) Text(
                 text = selectedUnit,
                 style = type.monoNumbers,
                 color = colors.text3,
@@ -1129,13 +1160,13 @@ private fun MapDefinitionRow(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.width(68.dp).testTag("config-map-row-unit-$title"),
             )
-            if (isConfigured) {
+            if (onSelect != null && isConfigured) {
                 TqQuietLink(
                     text = "Change",
                     onClick = onSelect,
                     modifier = Modifier.testTag("config-map-select-$title"),
                 )
-            } else {
+            } else if (onSelect != null) {
                 TqLink(
                     text = "Choose",
                     onClick = onSelect,
