@@ -30,29 +30,41 @@ data class NativeBinChecksumStatus(
     val finishValidSentence: String,
     val finishInvalidSentence: String,
     val finishUnsupportedSentence: String,
+    /** Set when part of the file could not be checked, whatever [allValid] says of the rest. */
+    val monitoringWarning: String? = null,
 ) {
     companion object {
-        fun fromMe7(report: Me7Checksum.Me7ChecksumReport): NativeBinChecksumStatus =
-            NativeBinChecksumStatus(
+        fun fromMe7(report: Me7Checksum.Me7ChecksumReport): NativeBinChecksumStatus {
+            val warning = report.monitoringWarning
+            val skipped = if (warning != null) " · monitoring block unreadable, checksum skipped" else ""
+            val validBlocks = buildString {
+                append("(")
+                if (report.romsysBlocks.isNotEmpty()) append("${report.romsysBlocks.size} ROMSYS, ")
+                append("${report.crcBlocks.size} CRC32, Main ROM, ")
+                append("${report.monitoringMultipointBlocks.size + report.multipointBlocks.size} Multipoint).")
+            }
+            return NativeBinChecksumStatus(
                 familyLabel = "ME7",
                 supported = report.supported,
                 allValid = report.allValid,
                 totalBlocks = report.totalBlocks,
                 invalidBlocks = report.invalidBlocks,
                 unsupportedReason = report.unsupportedReason,
-                bannerValidTooltip = buildString {
-                    append("ME7 checksums valid (")
-                    if (report.romsysBlocks.isNotEmpty()) append("${report.romsysBlocks.size} ROMSYS, ")
-                    append("${report.crcBlocks.size} CRC32, Main ROM, ")
-                    append("${report.monitoringMultipointBlocks.size + report.multipointBlocks.size} Multipoint).")
+                bannerValidTooltip = if (warning == null) {
+                    "ME7 checksums valid $validBlocks"
+                } else {
+                    "$warning Other ME7 checksums valid $validBlocks"
                 },
-                bannerInvalidTooltip = "ME7 checksums need update (${report.invalidBlocks}/${report.totalBlocks} blocks invalid). Click Fix or write a map to recalculate.",
+                bannerInvalidTooltip = "ME7 checksums need update (${report.invalidBlocks}/${report.totalBlocks} blocks invalid). Click Fix or write a map to recalculate." +
+                    warning?.let { " $it" }.orEmpty(),
                 bannerUnsupportedSentence = "Checksums not updated · run ME7Sum before flashing",
                 bannerUnsupportedTooltip = "ME7 checksums NOT auto-updated: ${report.unsupportedReason ?: "unsupported ROM layout"}. Run ME7Sum before flashing.",
-                finishValidSentence = "ME7 checksums valid (${report.totalBlocks}/${report.totalBlocks} blocks verified)",
-                finishInvalidSentence = "ME7 checksums invalid (${report.invalidBlocks}/${report.totalBlocks} blocks need fixing before flashing)",
+                finishValidSentence = "ME7 checksums valid (${report.totalBlocks}/${report.totalBlocks} blocks verified)$skipped",
+                finishInvalidSentence = "ME7 checksums invalid (${report.invalidBlocks}/${report.totalBlocks} blocks need fixing before flashing)$skipped",
                 finishUnsupportedSentence = "ME7 checksums NOT auto-updated: ${report.unsupportedReason ?: "unsupported ROM layout"}. Run ME7Sum before flashing.",
+                monitoringWarning = warning,
             )
+        }
 
         fun fromMed17(report: Med17Checksum.Med17ChecksumReport): NativeBinChecksumStatus {
             val cvnSuffix = report.cvnHex?.let { " · CVN $it" }.orEmpty()
