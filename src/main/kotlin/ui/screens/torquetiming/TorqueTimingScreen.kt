@@ -650,7 +650,7 @@ private fun TargetFieldRow(
             onValueChange = onValueChange,
             enabled = enabled,
             singleLine = true,
-            modifier = Modifier.width(MxtDimens.sizeInputSm * 3).testTag(tag),
+            modifier = Modifier.width(MxtDimens.sizeInputSm * 3).testTag(tag).semantics { contentDescription = label },
         )
         Text(
             text = unit,

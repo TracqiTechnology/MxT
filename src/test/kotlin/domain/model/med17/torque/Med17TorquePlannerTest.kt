@@ -1,13 +1,20 @@
 package domain.model.med17.torque
 
+import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
+import domain.model.platform.CalibrationPlatform
+import domain.model.platform.PlatformPair
 import domain.model.range.RangeSyntheticBin
+import domain.model.sharedaxis.AxisFamilies
+import domain.model.sharedaxis.DefinitionTables
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 
 class Med17TorquePlannerTest {
     private val bin = RangeSyntheticBin()
@@ -44,15 +51,43 @@ class Med17TorquePlannerTest {
         request("AccPed_trqEngClthPrtLim", 0x320, 500, 500)
         val limit = bin.map("KLMDMXNMOTVS[2]", 0x330, pedal, rpm, listOf(listOf(60, 110), listOf(95, 100)))
         bin.map("KFMDMAXNMOTVSS", 0x340, pedal, rpm, listOf(listOf(100, 120), listOf(100, 100)))
+        val anotherLimit = bin.map("KFMDMAXNMOTVSS[1]", 0x350, pedal, rpm, listOf(listOf(70, 105), listOf(100, 100)))
         val plan = Med17TorquePlanner.followers(bin.tables(), null, 470.0, true, 590.0, 100.0, false, null, gateway)
         assertEquals(setOf(first.tableName, second.tableName), plan.pedals.map { it.first.tableName }.toSet())
         assertEquals(TorqueChange(420.0, 496.0), plan.fullPedal)
         assertArrayEquals(arrayOf(0.0, 448.0), plan.pedals.single { it.first == first }.second.zAxis.first())
-        assertEquals(listOf(limit), plan.limits.map { it.first })
-        assertArrayEquals(arrayOf(100.0, 110.0), plan.limits.single().second.zAxis.first())
+        assertEquals(listOf(limit, anotherLimit), plan.limits.map { it.first })
+        assertArrayEquals(arrayOf(100.0, 110.0), plan.limits.first().second.zAxis.first())
+        assertArrayEquals(arrayOf(100.0, 105.0), plan.limits.last().second.zAxis.first())
         assertEquals(listOf(590.0, 590.0, 590.0), plan.normalization.map { it.second.zAxis.single().single() })
         val lowered = Med17TorquePlanner.followers(bin.tables(), null, 350.0, true, 440.0, 100.0, false, null, gateway)
-        assertEquals(listOf(limit), lowered.limits.map { it.first })
+        assertEquals(listOf(limit, anotherLimit), lowered.limits.map { it.first })
+    }
+
+    @Test
+    fun `a matching companion definition can supply the monitor map on an active shared axis`() {
+        val driver = request("AccPed_trqEng1_MAP", 0x300, 380, 400)
+        val optimum = bin.map("KFMIW_UM", 0x320, monitorRpm, monitorLoad, listOf(listOf(20, 25), listOf(80, 90)))
+        val shared = bin.map("KFZWW_UM", 0x340, monitorRpm, monitorLoad, listOf(listOf(30, 28), listOf(24, 22)))
+        val all = bin.calibration()
+        val other = DefinitionTables("companion", "companion.xdf", all.tables)
+        val stock = PlatformPair(CalibrationPlatform.STOCK, CalibrationPlatform.STOCK)
+        val withoutSharedAxis = all.tables.filter { it.first == driver }
+        val withSharedAxis = all.tables.filter { it.first == driver || it.first == shared }
+        fun setup(active: List<Pair<TableDefinition, Map3d>>, platform: PlatformPair = stock) = all.copy(
+            tables = active, tableDefinitions = active.map { it.first }, platformPair = platform,
+            axisFamilies = AxisFamilies(active, others = listOf(other)),
+        )
+
+        val anchored = Med17TorqueMonitorSource.find(setup(withSharedAxis))
+        assertEquals(optimum, assertNotNull(anchored.extraSource).first)
+        assertEquals(setOf(optimum, shared), anchored.families.on(monitorLoad).maps.map { it.definition }.toSet())
+        assertNull(Med17TorqueMonitorSource.find(setup(withoutSharedAxis)).optimum)
+
+        val ds1 = stock.copy(binary = CalibrationPlatform.MED17_DS1)
+        val alternate = Med17TorqueMonitorSource.find(setup(withoutSharedAxis, ds1))
+        assertEquals(optimum, assertNotNull(alternate.optimum).first)
+        assertEquals(setOf(optimum, shared), alternate.families.on(monitorLoad).maps.map { it.definition }.toSet())
     }
 
     @Test

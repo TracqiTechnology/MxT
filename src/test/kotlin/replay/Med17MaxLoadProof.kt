@@ -121,10 +121,28 @@ internal fun RawXdf.assertMed17MaxLoadWrite(before: ByteArray, after: ByteArray,
     }
 
     val written = SweepOracles.nonChecksumChangedOffsets(before, after)
-    val regions = (listOf(iop, irl) + med17TorqueFollowers())
+    val followers = med17TorqueFollowers()
+    val limitSymbol = Regex("""\b(?:KLMDMXNMOT(?:VS)?|KFMDMAXNMOT(?:S|VS|VSS)|KFMDRLMXNMOT)\b""")
+    val limits = followers.filter { limitSymbol.containsMatchIn(it.name) || limitSymbol.containsMatchIn(it.description) }
+    val topTorque = irl.otherAxis(after).values(after).flatten().last()
+    val writtenLimits = limits.mapIndexedNotNull { index, limit ->
+        val cells = limit.z
+        val source = cells.values(before).flatten()
+        val result = cells.values(after).flatten()
+        val step = cells.oneCount(before)
+        val zero = cells.value(0.0)
+        val storedFloor = cells.value(ceil((topTorque - zero) / step - 1e-8))
+        for (cell in source.indices) {
+            val expected = if (source[cell] < topTorque - 1e-9) storedFloor else source[cell]
+            assertTrue(abs(result[cell] - expected) <= step * 1e-5, "torque limit $index, cell $cell")
+        }
+        cells.bytes?.takeIf { source.any { it < topTorque - 1e-9 } }
+    }
+    val regions = (listOf(iop, irl) + (followers - limits.toSet()))
         .flatMap { listOfNotNull(it.x?.bytes, it.y?.bytes, it.z.bytes) }
+    val allowed = regions + writtenLimits
     assertTrue(written.isNotEmpty())
-    assertEquals(emptyList(), written.filter { byte -> regions.none { byte in it } }.take(8), "bytes outside the torque batch")
+    assertEquals(emptyList(), written.filter { byte -> allowed.none { byte in it } }.take(8), "bytes outside the torque batch")
 }
 
 /** Exercise Max Load independently of the optional axis and monitor followers in other replay steps. */

@@ -64,7 +64,7 @@ class Med17KfmiopScreenTest : Med17ScreenTestBase() {
     @Test
     fun kfmiopScreenShowsMaxLoadWithoutPressureOrMdnormFields() = runComposeUiTest {
         setFixtureContent { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFMIOP) }
-        onNodeWithTag("med17-max-load").assertExists().assertIsEnabled()
+        onNodeWithTag("med17-max-load").assertIsEnabled().assertContentDescriptionEquals("Max Load")
         listOf("kfmiop-target-map-pressure", "kfmiop-target-boost-pressure", "kfmiop-target-mdnorm", "kfmiop-mdnorm-autofit")
             .forEach { onNodeWithTag(it).assertDoesNotExist() }
     }

@@ -34,6 +34,7 @@ import data.project.revLabel
 import domain.math.map.Map3d
 import domain.model.logplotter.VehicleDynoProfile
 import domain.model.me7.Hack5120Mode
+import domain.model.range.RangeMapKind
 import domain.model.simulator.plant.EcuCalibrationSnapshot
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -697,6 +698,22 @@ internal object AgentProjectService {
     private fun readAxisFamilies(engine: MxTAgentEngine, bytes: ByteArray) {
         val car = engine.loadedCar()
         val platform = engine.resolvedPlatform
+        if (car == null && engine.platform == EcuPlatform.MED17) {
+            val module = engine.ecuModule
+            val workflow = module.workflow
+            val active = engine.definitionsInBin
+            val binary = platform?.effectiveMed17Binary ?: engine.binaryPlatform
+            engine.axisFamilies = AxisFamilies(
+                inUse = engine.mapList,
+                bytes = bytes,
+                hasUnlistedCopies = workflow.unlistedCopiesOf ?: { false },
+                isIgnition = { workflow.range?.kindOf?.invoke(it) == RangeMapKind.IGNITION },
+                refusal = { definition ->
+                    module.calibrationStrategies?.platformWriteRefusal(binary, active + definition, listOf(definition))
+                },
+            )
+            return
+        }
         val foreign = if (car == null || platform?.effectiveMed17Binary != CalibrationPlatform.MED17_DS1) emptySet()
             else ProjectPlatforms.foreignSwitchDefinitions(car, engine.activeBinFile)
         engine.axisFamilies = if (car == null || platform == null) AxisFamilies.NONE

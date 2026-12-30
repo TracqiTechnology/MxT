@@ -79,4 +79,19 @@ class Med17TorqueControlsTest {
         assertEquals(listOf(1000.0, 2000.0, 3000.0), off.ignitionRow(first, RangeQuantity.RPM))
         assertEquals(fileLoad, off.ignitionRow(first, RangeQuantity.LOAD))
     }
+
+    @Test
+    fun `lambda extends with its tick while a typed ignition breakpoint keeps the ignition load row`() {
+        val edits = Med17TorqueEdits()
+        val typedRpm = listOf(1000.0, 2200.0, 3000.0)
+        edits.type(RangeStorageKey(rpm), typedRpm)
+        edits.toggle(Med17TorqueTick.LAMBDA, true)
+
+        val choice = edits.controls(cal, spec, 120.0, 160.0, false, null, bin.gateway())
+        assertEquals(
+            mapOf(RangeStorageKey(rpm) to typedRpm, RangeStorageKey(lambda) to listOf(20.0, 40.0, 60.0, 120.0, 140.0, 160.0)),
+            choice.axes.replacements,
+        )
+        assertEquals(setOf(first, target), choice.axes.anchors.map { it.first }.toSet())
+    }
 }

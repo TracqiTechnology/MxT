@@ -1,5 +1,6 @@
 package ui.screens.torquetiming
 
+import agent.MxTAgentEngine
 import data.model.EcuPlatform
 import data.project.CarContext
 import di.MxTKoin
@@ -11,6 +12,11 @@ import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.TORQUE_TIMING
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -25,8 +31,11 @@ import support.RequiresPrivateTestData
 import support.TestCarFixture
 import ui.screens.torquetiming.med17.Med17TorqueTick
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import kotlin.math.abs
 import kotlin.math.floor
+import kotlin.math.roundToInt
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -39,6 +48,7 @@ class Med17TorqueWriteTest {
     private val cases = BinSweepPairs.all.filter { it.platform == "MED17" }
     private val stock = cases.first { it.quick }
     private val ds1 = cases.first { it.xdfPath == stock.xdfPath && "OTS" in it.label }
+    private val stockFull by lazy { RealCars.corpus.single { RealCars.isBig(it) && it.label.substringBefore(",") == stock.label } }
 
     @Test
     fun `stock and DS1 on their DS1 definitions open with no write or monitor tick`(@TempDir dir: File) {
@@ -70,6 +80,7 @@ class Med17TorqueWriteTest {
             assertTrue(state.batchSummary.canWrite, state.batchSummary.refusal)
             assertTrue(state.batchSummary.labels.containsAll(listOf("KFMIOP", "KFMIRL", "MDNORM × 3", "Pedal maps × 10")))
             assertEquals(true, state.med17?.monitor)
+            assertTrue("KFMIW_UM" in assertNotNull(state.med17?.followers).missing, "the absent monitor optimum is named")
 
             vm.setMed17TorqueTick(Med17TorqueTick.MONITOR, false)
             val unticked = assertNotNull(vm.uiState.value.med17?.followers)
@@ -142,7 +153,7 @@ class Med17TorqueWriteTest {
     @Test
     @Tag("internal-fixture")
     fun `monitor written later matches the single write and follows the stored torque surface`(@TempDir dir: File) {
-        val full = RealCars.corpus.single { RealCars.isBig(it) && it.label.substringBefore(",") == stock.label }
+        val full = stockFull
         val raw = RawXdf(PrivateTestData.file(full.xdfPath))
         val torque = raw.bosch("KFMIOP")
         val optimum = raw.bosch("KFMIW_UM")
@@ -207,6 +218,91 @@ class Med17TorqueWriteTest {
                 "optimum ignition fails held-edge resampling")
         }
         assertTrue(load.last() > oldTop)
+    }
+
+    @Test
+    @Tag("internal-fixture")
+    fun `a shorter monitor load axis alone does not offer the monitor tick and lower MDNORM turns it on`(@TempDir dir: File) {
+        val full = stockFull
+        val raw = RawXdf(PrivateTestData.file(full.xdfPath))
+        val before = PrivateTestData.file(full.binPath).readBytes()
+        val iop = raw.bosch("KFMIOP")
+        val fileTop = iop.otherAxis(before).values(before).flatten().last()
+        val monitorLoad = raw.bosch("KFMIW_UM").otherAxis(before)
+        val old = monitorLoad.values(before).flatten()
+        val shortened = before.copyOf()
+        val range = assertNotNull(monitorLoad.bytes)
+        assertEquals(16, monitorLoad.bits)
+        val buffer = ByteBuffer.wrap(shortened).order(if (monitorLoad.lowFirst) ByteOrder.LITTLE_ENDIAN else ByteOrder.BIG_ENDIAN)
+        val step = monitorLoad.oneCount(before)
+        val factor = fileTop * 0.9 / old.last()
+        for ((column, point) in old.withIndex()) {
+            val count = ((point * factor - monitorLoad.value(0.0)) / step).roundToInt()
+            buffer.putShort(range.first + 2 * column, count.toShort())
+        }
+        assertTrue(monitorLoad.values(shortened).flatten().last() < fileTop)
+
+        withPage(dir, full, sourceBytes = shortened) { fixture, vm, _, bin ->
+            assertNull(vm.uiState.value.med17?.monitor, "the monitor still has the file normalization")
+            vm.updateMed17MaxLoad(targetFor(raw, shortened, 0.85).toString())
+            val state = assertNotNull(vm.uiState.value.med17)
+            assertEquals(true, state.monitor)
+            val maximum = assertNotNull(state.followers?.monitorMaximum)
+            assertTrue(maximum.after < maximum.before, "lowered normalization reduces the monitor maximum")
+            val image = write(fixture, vm, bin)
+            val normalization = raw.bosch("MDNORM").z
+            val ratio = normalization.values(image).single().single() / normalization.values(shortened).single().single()
+            assertScaled(raw.bosch("MoX_trqEngAPPMax_C"), shortened, image, ratio)
+            assertNull(vm.uiState.value.med17?.monitor, "the tick returns to its default after written normalization")
+        }
+    }
+
+    @Test
+    @Tag("internal-fixture")
+    fun `the desktop and agent write the same stock Max Load batch with every follower enabled`(@TempDir dir: File) {
+        val full = stockFull
+        val definition = PrivateTestData.file(full.xdfPath)
+        val source = PrivateTestData.file(full.binPath)
+        val raw = RawXdf(definition)
+        val original = source.readBytes()
+        val target = targetFor(raw, original, 1.20)
+        val desktop = withPage(File(dir, "desktop"), full) { fixture, vm, _, bin ->
+            vm.updateMed17MaxLoad(target.toString())
+            Med17TorqueTick.entries.forEach { vm.setMed17TorqueTick(it, true) }
+            val state = assertNotNull(vm.uiState.value.med17)
+            val followers = assertNotNull(state.followers)
+            assertTrue(followers.pedals.isNotEmpty() && followers.limits.isNotEmpty() && followers.monitor.isNotEmpty())
+            assertTrue(state.axes.rows.ignitionLoad.any { it.key in state.axes.replacements })
+            assertTrue(state.axes.rows.lambdaLoad.any { it.key in state.axes.replacements })
+            write(fixture, vm, bin)
+        }
+        val headless = MxTAgentEngine(File(dir, "agent")).use { engine ->
+            val load = engine.callTool("mxt_load_ecu", buildJsonObject {
+                put("platform", "MED17")
+                put("definition_path", definition.absolutePath)
+                put("bin_path", source.absolutePath)
+                put("create_draft", true)
+                put("draft_path", File(dir, "agent-draft.bin").absolutePath)
+            })
+            assertEquals(true, load["ok"]?.jsonPrimitive?.boolean)
+            val result = engine.callTool("mxt_calibrate_med17", buildJsonObject {
+                put("calculator", "kfmiop")
+                put("target_max_load", target)
+                put("include_ignition", true)
+                put("include_lambda_target", true)
+                put("include_monitor", true)
+                put("apply_to_draft", true)
+            })
+            assertEquals(true, result["write_result"]?.jsonObject?.get("ok")?.jsonPrimitive?.boolean, "the agent writes its batch")
+            assertNotNull(engine.writableDraftBin()).readBytes()
+        }
+        assertTrue(source.readBytes().contentEquals(original), "both writes leave the source intact")
+        assertEquals(desktop.size, headless.size, "the two drafts have the same size")
+        val different = desktop.indices.filter { desktop[it] != headless[it] }
+        val affectedRegions = raw.tables.flatMap { table ->
+            listOfNotNull(table.x?.bytes, table.y?.bytes, table.z.bytes)
+        }.distinct().filter { region -> different.any { it in region } }
+        assertTrue(different.isEmpty(), "the desktop and agent batches differ at ${different.size} bytes in ${affectedRegions.map { it.first.toString(16) }}")
     }
 
     @Test
