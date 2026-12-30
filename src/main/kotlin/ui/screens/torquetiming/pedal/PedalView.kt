@@ -30,6 +30,7 @@ import domain.math.map.Map3d
 import domain.port.BinWriteOutcome
 import java.util.Locale
 import kotlinx.coroutines.delay
+import ui.components.TypedCellActions
 import ui.components.ChartSeries
 import ui.components.LineChart
 import ui.components.MapTable
@@ -202,6 +203,8 @@ private fun PedalTable(state: PedalUiState, map: PedalMapState, index: Int, vm: 
     Plate(modifier.testTag("pedal-table-$index")) {
         Kicker(map.label) {
             if (map.calculated) Text("Calculated", style = TqTheme.typography.bodySmall, color = TqTheme.colors.text3)
+            val address = map.definition.zAxis.address
+            TypedCellActions(map.typed.size, "pedal-map-$index", { vm.resetMap(address) }.takeIf { map.typed.isNotEmpty() })
         }
         MapTable(
             map = shown,

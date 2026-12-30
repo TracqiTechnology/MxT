@@ -2,12 +2,16 @@ package ui.screens.torquetiming
 
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onNodeWithTag
 import data.model.EcuPlatform
 import data.project.Car
 import data.project.CarContext
 import di.MxTKoin
+import domain.math.map.Map3d
 import domain.port.BinWriteGateway
 import domain.port.BinWriteOutcome
 import domain.session.CarFlowService
@@ -118,6 +122,41 @@ class PedalTabTest {
         }
         assertTrue(held >= 10, "only $held of ${pairs.size} hold KFPED")
     }
+
+    @Test
+    fun `a pedal table counts its cells typed by hand and takes them back`(@TempDir dir: File) =
+        onCar(EcuPlatform.ME7, xdf, bin, dir) { fixture, _, pedal, _ ->
+            runDesktopComposeUiTest(width = 1440, height = 900) {
+                setContent {
+                    fixture.ProvideKoin {
+                        MxTTheme {
+                            di.ProvideCarScope(CarContext.forCar(checkNotNull(fixture.openCar)), "pedal-typed") {
+                                TorqueTimingScreen(navState = null, initialPill = TorqueTimingPill.PEDAL, pedalViewModel = pedal)
+                            }
+                        }
+                    }
+                }
+                waitUntil(timeoutMillis = 20_000) { onAllNodes(hasTestTag("pedal-view")).fetchSemanticsNodes().isNotEmpty() }
+                onNodeWithTag("pedal-map-0-by-hand").assertDoesNotExist()
+                val opened = pedal.uiState.value.maps.single()
+                val address = opened.definition.zAxis.address
+                fun cell(value: Double) = Map3d(opened.shown).also { it.zAxis[9][7] = value }
+
+                pedal.editMap(address, cell(opened.shown.zAxis[9][7] - 6.0))
+                waitForIdle()
+                onNodeWithTag("pedal-map-0-by-hand").assertTextEquals("1 by hand")
+                onNodeWithTag("pedal-map-0-reset").performScrollTo().performClick()
+                waitForIdle()
+                onNodeWithTag("pedal-map-0-by-hand").assertDoesNotExist()
+                assertTrue(!pedal.uiState.value.canWrite && !pedal.uiState.value.edited)
+
+                // Typed back to what it was, a cell is not counted.
+                pedal.editMap(address, cell(opened.shown.zAxis[9][7] - 6.0))
+                pedal.editMap(address, cell(opened.shown.zAxis[9][7]))
+                waitForIdle()
+                onNodeWithTag("pedal-map-0-by-hand").assertDoesNotExist()
+            }
+        }
 
     @Test
     fun `typing leaves the step dark and a written pedal map shows it done`(@TempDir dir: File) =

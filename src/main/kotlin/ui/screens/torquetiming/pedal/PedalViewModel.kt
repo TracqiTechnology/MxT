@@ -159,6 +159,9 @@ class PedalViewModel(
         }
     }
 
+    /** Takes back what was typed over the map at [address]. The knobs stay. */
+    fun resetMap(address: Int) = change { typed.remove(address) }
+
     /**
      * A number the line at that speed cannot be moved to is not taken, and neither is an emptied field: the speed
      * stands at the file's line again.
@@ -609,7 +612,11 @@ class PedalViewModel(
         val line = grid.rpm.indices.mapNotNullTo(HashSet()) { r ->
             PedalShape.firstAsking(grid.curve(r), need(grid.rpm[r]))?.let { grid.tableCell(r, it) }
         }
-        val cells = typed[definition.zAxis.address].orEmpty().keys.mapTo(HashSet()) { grid.tableCell(it.first, it.second) }
+        // A cell typed to what the calculation gives anyway is not one typed by hand.
+        val calculated = PedalGrid(stored(definition, shaped))
+        val cells = typed[definition.zAxis.address].orEmpty().filter { (cell, value) ->
+            abs(writer.storedValue(definition.zAxis, value) - calculated.value(cell.first, cell.second)) > 1e-6
+        }.keys.mapTo(HashSet()) { grid.tableCell(it.first, it.second) }
         return PedalMapState(
             definition = definition,
             label = definition.tableName,

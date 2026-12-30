@@ -972,7 +972,7 @@ The **Pedal** tab holds KFPED, the pedal map in percent torque by pedal position
 - **Boost from** sets, per engine speed, the pedal position at which KFPED first asks for as much torque as the engine makes without boost (from KFMIOP, KFMIRL and LDRXN). The curve below and above that point is stretched to meet it.
 - **Response** bends the curve below that line: above 0 brings torque in earlier in the pedal travel, below 0 later.
 
-Both ends of every curve stay as they are, and so do the columns below 1250 rpm. **Reset** takes back what you typed.
+Both ends of every curve stay as they are, and so do the columns below 1250 rpm. A Boost from outside the pedal axis, or an emptied field, leaves that speed at the file's line. The table counts the cells typed by hand and its **Reset** takes them back; the **Reset** beside the knobs takes back everything.
 
 The band counts where the change runs into another map: KFPEDR or KFPEDL no longer below KFPED, KFMIZUFIL capping the new request, and the torque monitor not raised. Counts are measured against the car's first revision. None of them stops the write.
 

@@ -351,7 +351,7 @@ The **Pedal** tab lists every driver pedal map the definition holds, in Nm, with
 - **Response** bends the curve below that line: above 0 brings torque in earlier, below 0 later.
 - **Full pedal** sets the top of each curve as a percentage of `MDNORM`, stretching only what is above the line.
 
-**Applies to** chooses the maps the knobs move. Engine speeds below 1250 rpm stay as they are.
+**Applies to** chooses the maps the knobs move. Engine speeds below 1250 rpm stay as they are. Boost from moves every map's line by the same ratio; where that would put a line past the end of the pedal, the map keeps its line and the band counts the point. Each table counts the cells typed by hand and can reset them; maps that share a title carry their Bosch name.
 
 The **Torque Monitor** tick comes on when a change asks for more torque than before. It raises `MoX_trqEngAPP_MAP` and every `MoF_trqEngAPP` variant the definition holds to at least what the driver maps ask, and both full-pedal maxima when the raise passes them. Nothing is lowered. The monitor's last pedal point, just short of 100 %, is compared with what the driver maps ask at 100 %, so a change under full pedal leaves the maxima alone. The band also counts points where sport mode, by its factor or the full-pedal maximum, still holds the monitor below the new request.
 
