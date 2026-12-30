@@ -8,13 +8,17 @@ import data.adapter.FileBinWriteGateway
 import data.adapter.PlantSimulationGateway
 import data.contract.LogHeaderConfig
 import data.contract.Me7LogFileContract
+import data.logs.RevisionLogAnalyzer
 import data.logs.RevisionLogStore
 import data.model.EcuPlatform
 import data.parser.csv.WithheldCsvMap
 import data.parser.me7log.Me7LogParser
 import data.parser.med17log.Med17LogParser
 import data.parser.xdf.TableDefinition
+import data.project.Car
 import data.project.CarDefinitions
+import data.project.DefinitionEntry
+import data.project.MapAssignment
 import data.project.ProjectStore
 import data.project.ResolvedProjectPlatform
 import data.project.draft.Draft
@@ -93,11 +97,24 @@ class MxTAgentEngine(
             activeCarIdFlow.value = value
         }
 
-    internal fun activeCar(): data.project.Car? =
+    internal fun activeCar(): Car? =
         activeCarId?.let { id -> store.cars.value.firstOrNull { it.id == id } }
 
+    /** A finished revision can use another definition and its own assignments. Drafts use the car's Setup. */
+    private fun otherRevisionDefinition(car: Car): DefinitionEntry? =
+        activeRevisionNumber?.takeIf { activeDraft == null }?.let(car::definitionFor)
+            ?.takeIf { it.definitions.normalized() != car.definitions.normalized() }
+
+    internal fun mapAssignments(): Map<String, MapAssignment> {
+        val car = activeCar() ?: return emptyMap()
+        return otherRevisionDefinition(car)?.maps ?: car.setup.maps
+    }
+
+    internal fun openedDefinitions(car: Car): CarDefinitions =
+        otherRevisionDefinition(car)?.definitions ?: car.definitions
+
     /** The open car with [read], the definition its open BIN was read with, for every question about that BIN. */
-    internal fun loadedCar(read: CarDefinitions? = loadedCarDefinitions): data.project.Car? =
+    internal fun loadedCar(read: CarDefinitions? = loadedCarDefinitions): Car? =
         activeCar()?.let { car -> read?.let { car.copy(definitions = it) } ?: car }
     internal var activeRevisionNumber: Int? = null
     internal var activeDraft: Draft? = null
@@ -181,6 +198,7 @@ class MxTAgentEngine(
 
     /** As the Simulate page's: it keeps what it has read of the logs from one `mxt_simulate` to the next. */
     internal val simulationGateway = PlantSimulationGateway()
+    internal val simulationLogAnalyzer by lazy { RevisionLogAnalyzer() }
 
     /** The session was told which ECU logs to read, as ticking them on the page does; else a car's own are picked. */
     internal var logsPicked = false

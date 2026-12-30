@@ -1,6 +1,9 @@
 package data.parser.med17log
 
+import data.contract.LogHeaderConfig
 import data.contract.Med17LogFileContract.Header as H
+import data.model.EcuPlatform
+import ecu.registry.EcuModules
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import kotlin.test.*
@@ -127,6 +130,39 @@ class Med17LogParserTest {
         } finally {
             file.delete()
         }
+    }
+
+    @Test
+    fun `closest incomplete header reports only the missing PLSOL column`(@TempDir dir: File) {
+        val header = "Time(s),Load(rl_w) (%),Pressure(psrg_w) (hPa),Throttle(wdkba) (%)"
+        val complete = File(dir, "complete.csv").apply {
+            writeText("DS1 firmware:test,MED17\n$header,Baro(pu_w) (hPa)\n0.0,150,1500,95,1000\n0.1,160,1580,94,1010\n")
+        }
+        val read = parser.parseLogFile(Med17LogParser.LogType.PLSOL, complete)
+        assertEquals(listOf(150.0, 160.0), read[H.ENGINE_LOAD_HEADER])
+        assertEquals(listOf(1000.0, 1010.0), read[H.BAROMETRIC_PRESSURE_HEADER])
+
+        val incomplete = File(dir, "incomplete.csv").apply {
+            writeText("DS1 firmware:test,MED17\nTime(s),Load(rl_w) (%)\n$header\n0.0,150,1500,95\n0.1,160,1580,94\n")
+        }
+        val error = assertFailsWith<IllegalArgumentException> {
+            parser.parseLogFile(Med17LogParser.LogType.PLSOL, incomplete)
+        }
+        val missingBaro = "Required plsol headers were not found: pu_w"
+        assertEquals(missingBaro, error.message)
+        val diagnostics = assertNotNull(parser.lastDiagnostics)
+        assertEquals(setOf("pu_w"), diagnostics.missingHeaders)
+        assertEquals(setOf("TIME", "rl_w", "psrg_w", "wdkba"), diagnostics.matchedHeaders)
+        assertEquals(0, diagnostics.acceptedRows)
+
+        val pageRead = EcuModules.forPlatform(EcuPlatform.MED17).logs.parsePlsolLogs(
+            files = listOf(incomplete),
+            label = incomplete.name,
+            carIs5120 = false,
+            onProgress = { _, _ -> },
+            headers = LogHeaderConfig.DEFAULT,
+        )
+        assertEquals("No usable log data in incomplete.csv: incomplete.csv: $missingBaro", pageRead.problem)
     }
 
     @Test

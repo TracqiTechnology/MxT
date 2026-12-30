@@ -86,11 +86,19 @@ fun defaultSimulationLogs(
     byRevision: Map<Int, List<SimulationLogRef>>,
     open: List<SimulationLogRef>,
     baseRevision: Int?
+): List<SimulationLogRef> = defaultSimulationLogs(byRevision, baseRevision) { open }
+
+/** Resolve the open revision's automatic picks only when the base revision has no ECU logs. */
+fun defaultSimulationLogs(
+    byRevision: Map<Int, List<SimulationLogRef>>,
+    baseRevision: Int?,
+    pickOpenLogs: () -> List<SimulationLogRef>,
 ): List<SimulationLogRef> {
     fun List<SimulationLogRef>.orNone() = takeIf { logs -> logs.any { it.kind != LogKind.WIDEBAND_CSV } }.orEmpty()
     val fromBase = baseRevision?.let { byRevision[it] }.orEmpty().orNone()
     if (fromBase.isNotEmpty()) return fromBase
-    if (open.orNone().isNotEmpty()) return open
+    val open = pickOpenLogs().orNone()
+    if (open.isNotEmpty()) return open
 
     val candidates = byRevision.entries.mapNotNull { (rev, list) -> list.orNone().takeIf { it.isNotEmpty() }?.let { rev to it } }
     val prior = baseRevision?.let { base -> candidates.filter { it.first <= base }.maxByOrNull { it.first } }

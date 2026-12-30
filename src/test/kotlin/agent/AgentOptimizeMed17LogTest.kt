@@ -7,6 +7,7 @@ import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.double
 import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.io.TempDir
@@ -23,11 +24,14 @@ class AgentOptimizeMed17LogTest {
         "Pres intake manifold abs(psrg_w) (hPa),Pres tgt before throt(pvds_w) (hPa),Pres atmo(pu_w) (hPa),WGDC(tvldste_w) (%)"
 
     private fun log(dir: File, name: String, header: String, vararg rows: String) =
-        File(dir, name).apply { writeText("DS1 firmware:test,MED17\n$header\n${rows.joinToString("\n")}\n") }
+        File(dir, name).apply {
+            parentFile.mkdirs()
+            writeText("DS1 firmware:test,MED17\n$header\n${rows.joinToString("\n")}\n")
+        }
 
     /** Two full-throttle rows without pvdg1_w: the manifold pressure is 29.5 and 14.75 hPa short of the target. */
-    private fun psrgLog(dir: File) = log(
-        dir, "manifold_pressure_only.csv", columns,
+    private fun psrgLog(dir: File, name: String = "manifold_pressure_only.csv") = log(
+        dir, name, columns,
         "0.0,3600,99.0,180.0,185.0,2210.5,2240.0,1005.0,62.0",
         "0.1,4200,99.0,192.0,195.0,2315.25,2330.0,1005.0,66.0",
     )
@@ -94,5 +98,21 @@ class AgentOptimizeMed17LogTest {
         val both = optimize(dir, incomplete, psrgLog(dir))
         assertTrue(both.getValue("ok").jsonPrimitive.boolean, both.toString())
         assertEquals(2, both.getValue("wot_samples").jsonPrimitive.int, "only the complete log's rows are read")
+        val missingLoad = "Required optimizer headers were not found: rlsol_w or rlmds_w"
+        val warnings = both.getValue("warnings").jsonArray.map { it.jsonPrimitive.content }
+        assertEquals(
+            listOf("Skipped 1 incomplete log(s): ${incomplete.name} ($missingLoad)"),
+            warnings.filter { it.startsWith("Skipped ") },
+        )
+
+        val completeCopy = psrgLog(dir, "revisions/R0/logs/pull.csv")
+        val incompleteCopy = incomplete.copyTo(File(dir, "revisions/R1/logs/pull.csv"))
+        val duplicate = optimize(dir, completeCopy, incompleteCopy)
+        assertTrue(duplicate.getValue("ok").jsonPrimitive.boolean, "$duplicate")
+        assertEquals(2, duplicate.getValue("wot_samples").jsonPrimitive.int)
+        val skipped = duplicate.getValue("warnings").jsonArray.map { it.jsonPrimitive.content }.single { it.startsWith("Skipped ") }
+        assertEquals("Skipped 1 incomplete log(s): R1/pull.csv ($missingLoad)", skipped)
+        assertFalse("R0/pull.csv" in skipped, skipped)
+        assertFalse(dir.absolutePath in skipped, skipped)
     }
 }

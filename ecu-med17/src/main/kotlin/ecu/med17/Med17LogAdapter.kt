@@ -4,6 +4,7 @@ import data.contract.LogHeaderConfig
 import data.contract.Me7LogFileContract
 import data.contract.Med17LogFileContract
 import data.logs.LogKind
+import data.logs.optimizerLogLabels
 import data.parser.med17log.Med17LogAdapter as LegacyMed17LogAdapter
 import data.parser.med17log.Med17LogParser
 import domain.math.map.Map3d
@@ -77,19 +78,19 @@ object Med17LogAdapter : EcuLogAdapter {
 
         val mergedValues: Map<Me7LogFileContract.Header, List<Double>> = try {
             val validFiles = mutableListOf<File>()
-            val skipped = mutableListOf<Pair<String, String>>()
+            val skipped = mutableListOf<Pair<File, String>>()
             for (file in files) {
                 try {
                     Med17LogParser(headers.med17).parseLogFile(Med17LogParser.LogType.OPTIMIZER, file)
                     validFiles.add(file)
                 } catch (e: Exception) {
-                    skipped.add(file.name to (e.message ?: e::class.simpleName ?: "unreadable"))
+                    skipped.add(file to (e.message ?: e::class.simpleName ?: "unreadable"))
                 }
             }
             if (validFiles.isEmpty()) {
                 fatal = true
                 problem = "No usable log data in $label: " +
-                    skipped.joinToString("; ") { "${it.first}: ${it.second}" }
+                    skipped.joinToString("; ") { (file, reason) -> "${file.name}: $reason" }
                 emptyMap()
             } else {
                 val med17Parser = Med17LogParser(headers.med17)
@@ -100,8 +101,11 @@ object Med17LogAdapter : EcuLogAdapter {
                 rawMed17Values = med17Values
                 rememberOptimizerIlimit(med17Values, med17Parser.ilimitChannels)
                 if (skipped.isNotEmpty()) {
+                    val labels = optimizerLogLabels(files)
                     problem = "Skipped ${skipped.size} incomplete log(s): " +
-                        skipped.joinToString("; ") { "${it.first} (${it.second})" }
+                        skipped.joinToString("; ") { (file, reason) ->
+                            "${labels.getValue(file)} (${reason.replace(file.absolutePath, file.name)})"
+                        }
                 }
                 LegacyMed17LogAdapter.toMe7OptimizerFormat(med17Values)
             }

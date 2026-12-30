@@ -61,6 +61,7 @@ internal object AgentOptimizerRunner {
         val draft = engine.activeDraft?.takeIf { it.binFile == engine.activeBinFile }
         val number = draft?.number ?: engine.activeRevisionNumber ?: return null
         val byNumber = car.revisions.associateBy { it.number }
+        val openDefinitions = engine.openedDefinitions(car).normalized()
         val oscillationSpec = ecu.registry.EcuModules.forPlatform(engine.platform).workflow.oscillationRun
         val maps = BoostRunMaps.resolve(engine.mapList, kfldrl, engine.hack5120, oscillationSpec = oscillationSpec)
         val definitions = (listOfNotNull(maps.kfldrl.first, maps.cut?.table?.first) +
@@ -71,7 +72,7 @@ internal object AgentOptimizerRunner {
             draft = draft != null,
             read = { parent ->
                 val metadata = byNumber[parent] ?: return@resolve null
-                if (car.definitionFor(parent)?.definitions?.normalized() != car.definitions.normalized()) return@resolve null
+                if (car.definitionFor(parent)?.definitions?.normalized() != openDefinitions) return@resolve null
                 val file = engine.store.revisionBin(car.id, parent)
                 val tables = runCatching { file.inputStream().use { BinParser.parseToList(it, definitions) } }.getOrNull()
                     ?: return@resolve null
@@ -141,7 +142,7 @@ internal object AgentOptimizerRunner {
             kfldrq1Pair = rawKfldrq1Pair,
             kfldrq2Pair = rawKfldrq2Pair,
             hack5120 = effectiveHack5120,
-            selectedMaps = engine.activeCar()?.setup?.maps.orEmpty(),
+            selectedMaps = engine.mapAssignments(),
             autoDetect5120FromBin = false,
             kfldrlPair = kfldrlPair,
         )
@@ -194,7 +195,7 @@ internal object AgentOptimizerRunner {
                 val maxFileRequestMbar = FileBoostRequest.maxRelativeMbar(
                     platform = engine.platform,
                     tables = engine.mapList,
-                    selectedMaps = engine.activeCar()?.setup?.maps.orEmpty(),
+                    selectedMaps = engine.mapAssignments(),
                     hack5120 = engine.hack5120,
                     pressureUnit = pressureUnit,
                 )
@@ -374,7 +375,9 @@ internal object AgentOptimizerRunner {
                 "WARNING: Nothing is proposed for KFLDRL and KFLDIMX: no rpm row of these logs could be linearized. " +
                     "kfldimx_from_steady_duty takes KFLDIMX from the steady duty instead."
             ).takeIf { result.kfldrlRefusal == OptimizerBoostMaps.NO_LINEARIZABLE_ROW }.orEmpty()
-            put("warnings", JsonArray((result.warnings + boostWarnings + axisWarnings + listOfNotNull(boostRunWarning)).distinct().map { JsonPrimitive(it) }))
+            val logWarning = parsedLogs.warning?.takeIf { it.isNotBlank() }
+            val warnings = result.warnings + boostWarnings + axisWarnings + listOfNotNull(boostRunWarning, logWarning)
+            put("warnings", JsonArray(warnings.distinct().map { JsonPrimitive(it) }))
             writeRes?.let { put("write_result", it) }
         }
     }
