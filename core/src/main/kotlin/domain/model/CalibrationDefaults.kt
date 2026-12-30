@@ -139,4 +139,8 @@ object CalibrationDefaults {
 
     /** Tip-in (mine): the boost is no longer waited for after this long, seconds. */
     const val TIP_IN_GIVE_UP_SECONDS = 6.0
+
+    /** Knock (the designer's): the intake air, °C, at which the level of ME7 knock that stays in KFZW is read. */
+    const val ME7_KNOCK_REFERENCE_IAT_MIN_C = 20.0
+    const val ME7_KNOCK_REFERENCE_IAT_MAX_C = 30.0
 }

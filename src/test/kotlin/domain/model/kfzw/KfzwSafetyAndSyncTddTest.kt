@@ -50,11 +50,10 @@ class KfzwSafetyAndSyncTddTest {
     }
 
     @Test
-    fun `ME7 knock retard clamps unlogged higher-load boost columns monotonically`() {
+    fun `ME7 knock retard lowers only the cells the logs show knock in`() {
         // Real ME7 layout: load on X (12 cols), RPM on Y (3 rows).
-        // Knock at 161.7% and 194.6% pulls timing down to 3.0° / 1.5°; unlogged 226.4% (started at 10.5°)
-        // must clamp to exact 1.5°, while 258.2% (already more retarded at 0.75°) must stay exact 0.75°
-        // (never advance!). Knock at 81.6% (< 100% monotonicMinLoadPct) on 2000 RPM must NOT cascade.
+        // Knock at 161.7% and 194.6% pulls those cells to 3.0° / 1.5°. No row ran at 226.4% or 258.2%, so both
+        // keep the file's value, as does every other cell without knock.
         val loadAxis = arrayOf(9.75, 21.0, 33.4, 49.8, 65.2, 81.6, 98.0, 129.9, 161.7, 194.6, 226.4, 258.2)
         val rpmAxis = arrayOf(2000.0, 5000.0, 6000.0)
         val z = arrayOf(
@@ -75,20 +74,19 @@ class KfzwSafetyAndSyncTddTest {
         // Pulled boost cells
         assertEquals(3.0, updated.zAxis[1][8], 1e-6, "5000 RPM @ 161.7% should pull by 7.5° to 3.0°")
         assertEquals(1.5, updated.zAxis[1][9], 1e-6, "5000 RPM @ 194.6% should pull by 9.0° to 1.5°")
-        // Unlogged higher-load boost column clamps to exact 1.5°, and already-lower 0.75° never advances
-        assertEquals(1.5, updated.zAxis[1][10], 1e-6, "Unlogged 226.4% cell must clamp to exact 1.5°")
-        assertEquals(0.75, updated.zAxis[1][11], 1e-6, "Already-retarded 258.2% cell (0.75°) must not advance")
-        // Knock below 100% load pulls that cell only, without cascading to higher loads
+        assertEquals(10.5, updated.zAxis[1][10], 1e-6, "Unlogged 226.4% cell keeps the file's value")
+        assertEquals(0.75, updated.zAxis[1][11], 1e-6, "Unlogged 258.2% cell keeps the file's value")
+        // Knock pulls its own cell only
         assertEquals(13.0, updated.zAxis[0][5], 1e-6, "2000 RPM @ 81.6% should pull by 3.0° to 13.0°")
-        assertEquals(18.0, updated.zAxis[0][6], 1e-6, "Knock below 100% load must not cascade to 98.0%")
-        assertEquals(17.25, updated.zAxis[0][7], 1e-6, "Knock below 100% load must not cascade to 129.9%")
+        assertEquals(18.0, updated.zAxis[0][6], 1e-6, "Knock must not carry over to 98.0%")
+        assertEquals(17.25, updated.zAxis[0][7], 1e-6, "Knock must not carry over to 129.9%")
         // Clean RPM rows and lower-load columns remain untouched
         assertEquals(12.0, updated.zAxis[2][11], 1e-6, "Clean 6000 RPM row must remain unchanged")
         assertEquals(11.25, updated.zAxis[1][7], 1e-6, "Lower load 129.9% cell before knock must remain unchanged")
     }
 
     @Test
-    fun `MED17 transposed knock retard clamps unlogged higher-load boost rows monotonically`() {
+    fun `MED17 transposed knock retard lowers only the logged cell`() {
         // MED17 layout: RPM on X (3 cols), Load on Y (5 rows).
         val rpmAxis = arrayOf(2000.0, 4500.0, 6000.0)
         val loadAxis = arrayOf(40.0, 100.0, 160.0, 220.0, 260.0)
@@ -107,8 +105,8 @@ class KfzwSafetyAndSyncTddTest {
         val updated = KfzwKnockOverlay.applySafeKnockRetard(kfzw, overlay)
 
         assertEquals(4.5, updated.zAxis[2][1], 1e-6, "4500 RPM @ 160% should pull to exact 4.5°")
-        assertEquals(4.5, updated.zAxis[3][1], 1e-6, "4500 RPM @ 220% must clamp to exact 4.5°")
-        assertEquals(3.75, updated.zAxis[4][1], 1e-6, "Already-retarded 260% row (3.75°) must not advance")
+        assertEquals(11.25, updated.zAxis[3][1], 1e-6, "Unlogged 220% cell keeps the file's value")
+        assertEquals(3.75, updated.zAxis[4][1], 1e-6, "Unlogged 260% row keeps the file's value")
         assertEquals(18.0, updated.zAxis[1][1], 1e-6, "Lower 100% load row before knock must stay unchanged")
         assertEquals(11.25, updated.zAxis[4][2], 1e-6, "Clean 6000 RPM column must remain unchanged")
     }

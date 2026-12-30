@@ -156,13 +156,17 @@ class TimingPageViewModelTest {
     }
 
     @Test
-    fun `typed timing stays when a draft of the same revision is opened`(@TempDir tmp: File) =
+    fun `typed timing stays when the open revision is read again and goes when another one opens`(@TempDir tmp: File) =
         page(tmp, CalibrationMapSlot.KFZW, EcuPlatform.ME7, table("KFZW", atRest, 0x120), kfmiop) { ttVm ->
             val vm = ttVm.kfzw!!
+            val calculated = vm.uiState.value.outputKfzw.cells()[0][0]
             vm.updateSingleCalculated(vm.uiState.value.calculated!!.typed(0, 0, 30.0))
-            val draft = File(tmp, "r2.bin").apply { writeBytes(ByteArray(64)) }
-            cal.updateState { it.copy(binFile = draft, mapSource = draft) }
+            cal.updateState { it.copy(tables = it.tables.toList()) }
             assertEquals(30.0, vm.uiState.value.outputKfzw.cells()[0][0])
+
+            val other = File(tmp, "r2.bin").apply { writeBytes(ByteArray(64)) }
+            cal.updateState { it.copy(binFile = other, mapSource = other) }
+            assertEquals(calculated, vm.uiState.value.outputKfzw.cells()[0][0], "the same maps, in another revision")
         }
 
     @Test
@@ -278,8 +282,8 @@ class TimingPageViewModelTest {
         // Knock at 80 % load: nearest 100 % on the file's axis (column 1), nearest 50 % on the one written (column 0).
         val log = File(tmp, "ds1.csv").apply {
             writeText(
-                "Time(s),Engine speed(nmot_w)(1/min),Load(rl_w)(%),Knock(wkrv_0)(deg),Switch(mapswitch)(-),Ethanol(ethanolpercent)(%)\n" +
-                    (0 until 10).joinToString("") { "${it / 10.0},5000,80,-3,0,10\n" }
+                "Time(s),Engine speed(nmot_w)(1/min),Load(rl_w)(%),Knock(wkrv_0)(deg),Switch(mapswitch)(-),Ethanol(ethanolpercent)(%),Ignition Blend(blendignition)(%)\n" +
+                    (0 until 10).joinToString("") { "${it / 10.0},5000,80,-3,0,10,0\n" }
             )
         }
         vm.refreshKnockOverlay(listOf(log))
@@ -298,8 +302,8 @@ class TimingPageViewModelTest {
     /** A pull at 5000 rpm and 100 % load with 3 degrees of knock, run on map switch position [switch]. */
     private fun ds1Pull(tmp: File, switch: Int) = File(tmp, "switch$switch.csv").apply {
         writeText(
-            "Time(s),Engine speed(nmot_w)(1/min),Load(rl_w)(%),Knock(wkrv_0)(deg),Switch(mapswitch)(-),Ethanol(ethanolpercent)(%)\n" +
-                (0 until 10).joinToString("") { "${it / 10.0},5000,100,-3,$switch,10\n" }
+            "Time(s),Engine speed(nmot_w)(1/min),Load(rl_w)(%),Knock(wkrv_0)(deg),Switch(mapswitch)(-),Ethanol(ethanolpercent)(%),Ignition Blend(blendignition)(%)\n" +
+                (0 until 10).joinToString("") { "${it / 10.0},5000,100,-3,$switch,10,0\n" }
         )
     }
 
@@ -510,11 +514,14 @@ class TimingPageViewModelTest {
             assertEquals(listOf(50.0, 150.0, 300.0), vm.uiState.value.switchOutputs.values.single().second.xAxis.toList())
         }
 
-    /** A pull of knock at 5000 rpm and 100 % load on map switch [positions], on a blend of [ethanol] %. */
+    /**
+     * A pull of knock at 5000 rpm and 100 % load on map switch [positions], on [ethanol] % ethanol with the ignition
+     * blend all on the ethanol table from 60 % up and all on the gasoline table below it.
+     */
     private fun ds1Blend(tmp: File, ethanol: Int, vararg positions: Int) = File(tmp, "e$ethanol-${positions.joinToString("-")}.csv").apply {
         writeText(
-            "Time(s),Engine speed(nmot_w)(1/min),Load(rl_w)(%),Knock(wkrv_0)(deg),Switch(mapswitch)(-),Ethanol(ethanolpercent)(%)\n" +
-                positions.joinToString("") { switch -> (0 until 10).joinToString("") { "${it / 10.0},5000,100,-3,$switch,$ethanol\n" } }
+            "Time(s),Engine speed(nmot_w)(1/min),Load(rl_w)(%),Knock(wkrv_0)(deg),Switch(mapswitch)(-),Ethanol(ethanolpercent)(%),Ignition Blend(blendignition)(%)\n" +
+                positions.joinToString("") { switch -> (0 until 10).joinToString("") { "${it / 10.0},5000,100,-3,$switch,$ethanol,${if (ethanol >= 60) 100 else 0}\n" } }
         )
     }
 
@@ -539,9 +546,9 @@ class TimingPageViewModelTest {
     /** Pulls at 5000 rpm and 100 % load: 3 degrees of knock on switch [knocking], none on [quiet]. */
     private fun ds1KnockAndQuiet(tmp: File, knocking: Int, quiet: Int) = File(tmp, "knock$knocking-quiet$quiet.csv").apply {
         writeText(
-            "Time(s),Engine speed(nmot_w)(1/min),Load(rl_w)(%),Knock(wkrv_0)(deg),Switch(mapswitch)(-),Ethanol(ethanolpercent)(%)\n" +
+            "Time(s),Engine speed(nmot_w)(1/min),Load(rl_w)(%),Knock(wkrv_0)(deg),Switch(mapswitch)(-),Ethanol(ethanolpercent)(%),Ignition Blend(blendignition)(%)\n" +
                 listOf(knocking to -3, quiet to 0).joinToString("") { (switch, knock) ->
-                    (0 until 10).joinToString("") { "${it / 10.0},5000,100,$knock,$switch,10\n" }
+                    (0 until 10).joinToString("") { "${it / 10.0},5000,100,$knock,$switch,10,0\n" }
                 }
         )
     }
@@ -588,8 +595,8 @@ class TimingPageViewModelTest {
     /** A pull of knock run on each of the map switch [positions]. */
     private fun ds1Pulls(tmp: File, vararg positions: Int) = File(tmp, "switches${positions.joinToString("-")}.csv").apply {
         writeText(
-            "Time(s),Engine speed(nmot_w)(1/min),Load(rl_w)(%),Knock(wkrv_0)(deg),Switch(mapswitch)(-),Ethanol(ethanolpercent)(%)\n" +
-                positions.joinToString("") { switch -> (0 until 10).joinToString("") { "${it / 10.0},5000,100,-3,$switch,10\n" } }
+            "Time(s),Engine speed(nmot_w)(1/min),Load(rl_w)(%),Knock(wkrv_0)(deg),Switch(mapswitch)(-),Ethanol(ethanolpercent)(%),Ignition Blend(blendignition)(%)\n" +
+                positions.joinToString("") { switch -> (0 until 10).joinToString("") { "${it / 10.0},5000,100,-3,$switch,10,0\n" } }
         )
     }
 

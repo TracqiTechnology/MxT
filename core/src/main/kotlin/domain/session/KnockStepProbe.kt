@@ -1,8 +1,14 @@
 package domain.session
 
+import data.parser.xdf.TableDefinition
 import data.project.draft.WriteTarget
+import domain.math.map.Map3d
 import domain.model.kfzw.CamTiming
 import domain.model.kfzw.KfzwKnockOverlay
+import domain.model.kfzw.KfzwKnockOverlayResult
+import domain.model.kfzw.Me7IatKnockSplit
+import domain.model.kfzw.Med17StockIgnition
+import domain.model.kfzw.StockIgnitionMaps
 import domain.model.simulator.plant.PlantLogLoader
 import domain.port.CalibrationMapSlot.KFMIOP
 import domain.port.CalibrationMapSlot.KFZW
@@ -16,7 +22,12 @@ internal fun knockProbe() = StepProbe(
     prepare = ::prepareKnock,
 )
 
+/** The stock base ignition maps, on a definition that holds them: the Knock page's own search. */
+private fun StepInputs.stockIgnition(): StockIgnitionMaps? =
+    Med17StockIgnition.discover(session.ecuModule.writeTargetPolicy, tables, calibration.axisFamilies)
+
 private fun StepInputs.knockTargets(): List<FlowTable> {
+    stockIgnition()?.let { stock -> return stock.maps.map { it.definition to it.map } }
     val primary = map(KFZW)
     val module = session.ecuModule
     val capabilities = module.workflow.capabilities
@@ -34,8 +45,9 @@ private fun StepInputs.knockTargets(): List<FlowTable> {
 }
 
 private fun prepareKnock(inputs: StepInputs): StepProposal? {
+    val stock = inputs.stockIgnition()
     val maps = inputs.knockTargets()
-    if (maps.isEmpty() || inputs.map(KFMIOP) == null) return null
+    if (maps.isEmpty() || (stock == null && inputs.map(KFMIOP) == null)) return null
     val logs = inputs.logs("kfzw")
     if (logs.pending || logs.logs.isEmpty()) return null
     val target = when (val target = inputs.target) {
@@ -61,7 +73,16 @@ private fun prepareKnock(inputs: StepInputs): StepProposal? {
         } ?: return@StepProposal null
         val onRevision = originals.associate { it.first.zAxis.address to it.second }
         val files = logs.logs.map(FlowLog::file)
-        val writes = if (useDs1) {
+        fun pulled(definition: TableDefinition, map: Map3d, overlay: KfzwKnockOverlayResult) =
+            KfzwKnockOverlay.applySafeKnockRetard(map, overlay, KfzwKnockOverlay.storable(definition.zAxis, session.binWriter::storedValue))
+        val writes = if (stock != null) {
+            val samples = withContext(session.dispatchers.io) { PlantLogLoader.loadFiles(files, inputs.car.family) }
+            val before = StockIgnitionMaps(
+                stock.maps.map { it.copy(map = onRevision[it.definition.zAxis.address] ?: it.map) }, stock.missingCopies
+            )
+            val knock = Med17StockIgnition.knock(before, samples)
+            knock.targets.map { it.definition to pulled(it.definition, it.map, knock.overlays.getValue(it.definition.zAxis.address)) }
+        } else if (useDs1) {
             val samples = withContext(session.dispatchers.io) { PlantLogLoader.loadFiles(files, inputs.car.family) }
             val direction = KfzwKnockOverlay.analyzeDs1KnockSamples(
                 policy = module.writeTargetPolicy,
@@ -72,16 +93,22 @@ private fun prepareKnock(inputs: StepInputs): StepProposal? {
                 val before = onRevision[def.zAxis.address] ?: return@mapNotNull null
                 val overlay = direction[def.zAxis.address]?.takeIf { it.isOn(before) && it.affectedCellCount > 0 }
                     ?: return@mapNotNull null
-                def to KfzwKnockOverlay.applySafeKnockRetard(before, overlay)
+                def to pulled(def, before, overlay)
             }
         } else {
             val before = originals.firstOrNull()?.second ?: return@StepProposal null
             val switched = originals.getOrNull(1)?.second
-            val overlays = inputs.logReader.analyzeKfzwKnockFiles(files, inputs.car.family, before, switched, 1.0)
-                ?: return@StepProposal null
+            val splits = Me7IatKnockSplit.applies(module.workflow.capabilities.intakeTempWritesKfzwwlnm, inputs.tables)
+            val overlays = if (splits) {
+                val samples = withContext(session.dispatchers.io) { PlantLogLoader.loadFiles(files, inputs.car.family) }
+                KfzwKnockOverlay.analyzeBoth(Me7IatKnockSplit.split(samples, before).baseSamples, before, switched, 1.0)
+            } else {
+                inputs.logReader.analyzeKfzwKnockFiles(files, inputs.car.family, before, switched, 1.0)
+                    ?: return@StepProposal null
+            }
             listOf(overlays.atRest, overlays.switched).mapIndexedNotNull { index, overlay ->
                 if (overlay == null || overlay.affectedCellCount == 0) null else originals.getOrNull(index)?.let {
-                    it.first to KfzwKnockOverlay.applySafeKnockRetard(it.second, overlay)
+                    it.first to pulled(it.first, it.second, overlay)
                 }
             }
         }

@@ -828,7 +828,7 @@ class TorqueTimingViewModel(
         val zwVm = kfzw ?: return
         val cal = session.calibration.state.value
         val candidates = zwVm.knockWriteCandidates().filter { (def, map) ->
-            val current = findTableInBin(cal.tables, def)
+            val current = zwVm.knockFileMap(def)
             current != null && differsFromBin(def, map, current)
         }
         if (candidates.isEmpty() || knockRefusal(candidates) != null) return
@@ -837,14 +837,17 @@ class TorqueTimingViewModel(
             tableDefinitions = cal.definitionsInBin,
             tables = cal.tables,
             binFile = cal.binFile,
-            writes = candidates,
+            writes = candidates + zwVm.knockWriteAnchors(candidates),
             families = cal.axisFamilies,
             along = RangeAxes.quantities(workflow.range, cal.definitionsInBin, cal.tables),
             checkBatch = { file, batch -> session.binWriter.checkBatch(file, batch) },
         )
         val labels = formatKnockTargetLabels(candidates)
         val title = writeTarget.writeQuestion(if (candidates.size == 1) labels.single() else "${candidates.size} maps")
-        val note = if (zwVm.uiState.value.switched != null && !zwVm.uiState.value.knockHasCamFactor) {
+        val stock = zwVm.uiState.value.stockKnock
+        val note = if (stock != null) {
+            stock.sharesLine
+        } else if (zwVm.uiState.value.switched != null && !zwVm.uiState.value.knockHasCamFactor) {
             "No fnwue in the logs: their knock counts for KFZW and KFZW2."
         } else borrowedKnockNote(candidates)
         val pending = TorqueTimingPendingWrite(
@@ -1717,8 +1720,11 @@ class TorqueTimingViewModel(
         return if (m != null) "KFZW ${m.groupValues[1]} ${m.groupValues[2]}" else tableName.trim().substringBefore(" (")
     }
 
-    private fun formatKnockTargetLabels(targets: List<Pair<TableDefinition, Map3d>>): List<String> =
-        targets.map { (def, _) -> knockLabel(def) }.distinct()
+    private fun formatKnockTargetLabels(targets: List<Pair<TableDefinition, Map3d>>): List<String> {
+        // A stock map found in the file has its listed map's title; its name tells the copy apart.
+        val stock = kfzw?.uiState?.value?.stockKnock?.maps?.maps.orEmpty().associate { it.definition.zAxis.address to it.name }
+        return targets.map { (def, _) -> stock[def.zAxis.address] ?: knockLabel(def) }.distinct()
+    }
 
     private fun knockLabel(definition: TableDefinition): String =
         if (definition.tableName.contains("Gasoline", ignoreCase = true) || definition.tableName.contains("Ethanol", ignoreCase = true)) {
@@ -1729,6 +1735,7 @@ class TorqueTimingViewModel(
 
     /** Each map the logs' knock was read against, with what was read: what the Knock pill shows before it writes. */
     private fun knockReadings(state: KfzwUiState): List<Pair<String, KfzwKnockOverlayResult>> = when {
+        state.stockKnock != null -> state.stockKnock.targets.map { it.name to state.stockKnock.overlays.getValue(it.definition.zAxis.address) }
         state.isDs1MapSwitch && state.useMultiSwitchMode && state.ds1KnockOverlays.isNotEmpty() ->
             state.switchOutputs.values.mapNotNull { (definition, map) ->
                 state.ds1KnockOverlays[definition.zAxis.address]?.takeIf { it.isOn(map) }?.let { knockLabel(definition) to it }
@@ -1844,6 +1851,7 @@ class TorqueTimingViewModel(
             zwSt.knockOverlay?.let { add(it) }
             zwSt.switched?.knock?.let { add(it) }
             addAll(zwSt.ds1KnockOverlays.values)
+            zwSt.stockKnock?.let { addAll(it.overlays.values) }
         }
         val largestKnockPull = knockOverlays
             .flatMap { ov -> ov.cells.flatMap { row -> row.asList() } }
@@ -1853,7 +1861,7 @@ class TorqueTimingViewModel(
             "Written from these logs. Newer logs can pull again."
         } else if (zwSt.switched != null && !zwSt.knockHasCamFactor && zwSt.knockIsRead) {
             "No fnwue in the logs: their knock counts for KFZW and KFZW2."
-        } else null
+        } else zwSt.stockKnock?.sharesLine
         val knockRefusal = knockRefusal(knockCandidates)
         val readings = knockReadings(zwSt)
         val knockGrids = readings
