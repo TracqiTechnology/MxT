@@ -222,8 +222,13 @@ class LogOracle(private val proof: TuneProof, private val logs: List<File>, priv
         assertTrue(checked > 0, "$who: no KFLDIMX cell could be checked against the logs")
     }
 
-    /** The rows on which boost was within 50 hPa of the request: what the duty that holds a request is read from. */
-    private val steady by lazy { rows.filter { it.steadyDuty != null && it.request != null && abs(it.request - (it.pressure - it.ambient)) <= 50 * pressureUnit && it.pressure > it.ambient } }
+    // ME7's boost controller works on plsol - pvdkds, never on pssol_w (derive_ldrpid_pid.py has the same rule).
+    private val me7 = proof.pair.platform == "ME7"
+    private fun setpoint(row: Row) = if (me7) row.setpoint else row.askedPressure
+    private fun boostAsked(row: Row) = if (me7) row.loggedRequest ?: row.setpoint?.let { it - row.ambient } else row.request
+
+    /** The rows on which boost was within 30 hPa of the request, the MAP tolerance Setup has on a new car (#664): what the duty that holds a request is read from. */
+    private val steady by lazy { rows.filter { it.steadyDuty != null && boostAsked(it) != null && setpoint(it) != null && abs(setpoint(it)!! - it.pressure) <= 30 * pressureUnit && it.pressure > it.ambient } }
 
     /**
      * Whether the logs say what duty [asked] mbar of boost takes at this speed: they held a request that low, or more duty gave more boost from there up.
@@ -232,25 +237,26 @@ class LogOracle(private val proof: TuneProof, private val logs: List<File>, priv
     fun reaches(imx: RawXdf.Table, drl: RawXdf.Table, bin: ByteArray, rpm: Double, asked: Double): Boolean {
         val speeds = Upright(imx, bin).rpm; val r = nearest(speeds, rpm)
         val cells = measured(speeds, Upright(drl, bin).x)
-        return steady.any { nearest(speeds, it.rpm) == r && it.request!! <= (asked + 50) * pressureUnit } ||
+        return steady.any { nearest(speeds, it.rpm) == r && boostAsked(it)!! <= (asked + 50) * pressureUnit } ||
             rising(cells, r) && cells.filterKeys { it.first == r }.values.min() <= asked * pressureUnit
     }
 
     /**
      * the written KFLDIMX: where the logs held a boost request steadily, the highest duty that held it plus 8 %,
      * its margin on screen. With [throughKfldrl] that is the controller's own duty, which KFLDRL turns into the logged
-     * one. What the ECU adds to KFLDIMX itself comes off each row first: [added]. [stock] is the file the logs were recorded with. Returns how many cells the
-     * logs reach.
+     * one. What the ECU adds to KFLDIMX itself comes off each row first: [added]. It adds that in front of KFLDRL, so without [throughKfldrl] it
+     * comes off through KFLDRL's line ([less], #651). [stock] is the file the logs were recorded with. Returns how many cells the logs reach.
      */
     fun steadyDuty(imx: RawXdf.Table, drl: RawXdf.Table, before: ByteArray, after: ByteArray, stock: ByteArray, throughKfldrl: Boolean): Int {
         val new = Upright(imx, after); val old = Upright(imx, before); val line = Upright(drl, before)
         var checked = 0
-        for ((cell, samples) in steady.groupBy { nearest(old.rpm, it.rpm) to nearest(old.x, it.request!!) }) {
+        for ((cell, samples) in steady.groupBy { nearest(old.rpm, it.rpm) to nearest(old.x, boostAsked(it)!!) }) {
             val (r, c) = cell
             val asked = samples.map { s ->
                 val row = line.z[nearest(line.rpm, s.rpm)]
-                val duty = if (!throughKfldrl) s.steadyDuty!! else back(row, line.x, s.steadyDuty!!)
-                if (duty.isNaN()) duty else (duty - added(s, before, stock, imx)).coerceIn(0.0, 100.0)
+                val terms = added(s, before, stock, imx)
+                val duty = if (throughKfldrl) back(row, line.x, s.steadyDuty!!) - terms else less(row, line.x, s.steadyDuty!!, terms)
+                if (duty.isNaN()) duty else duty.coerceIn(0.0, 100.0)
             }
             if (asked.any { it.isNaN() }) continue
             val want = minOf(asked.max() * 1.08, 100.0)
@@ -443,11 +449,6 @@ class LogOracle(private val proof: TuneProof, private val logs: List<File>, priv
         /** Equal breakpoints are one column. */
         fun column(c: Int) = old.x.indexOf(old.x[c])
         fun anchored(r: Int, c: Int) = old.x[c] <= 0.5 && old.z[r][c] <= 0.5
-
-        // ME7's boost controller works on plsol - pvdkds, never on pssol_w (derive_ldrpid_pid.py has the same rule).
-        private val me7 = proof.pair.platform == "ME7"
-        private fun setpoint(row: Row) = if (me7) row.setpoint else row.askedPressure
-        private fun boostAsked(row: Row) = if (me7) row.loggedRequest ?: row.setpoint?.let { it - row.ambient } else row.request
 
         private fun validIntake(value: Double?) = value != null && value.isFinite() && value > -273.15
 
@@ -643,6 +644,25 @@ class LogOracle(private val proof: TuneProof, private val logs: List<File>, priv
         /** The controller duty that KFLDRL's [row] turns into [duty]; NaN where the row falls, or holds that value over a stretch, so that no single one does. */
         private fun back(row: List<Double>, x: List<Double>, duty: Double): Double =
             if (row.zipWithNext().any { (a, b) -> b < a } || row.count { it == duty } > 1 || duty >= row.last() && row.count { it == row.last() } > 1 || duty <= row.first() && row.count { it == row.first() } > 1) Double.NaN else at(row, x, duty)
+
+        /**
+         * The logged [duty] without the [terms] the ECU adds in front of KFLDRL: back through its [row] to the controller's duty, the terms off, and forward
+         * again. Past the ends a percent stays a percent, so that a straight KFLDRL gives plain subtraction. NaN where [back] has no single answer.
+         */
+        private fun less(row: List<Double>, x: List<Double>, duty: Double, terms: Double): Double {
+            if (terms == 0.0) return duty
+            val controller = when {
+                duty < row.first() -> x.first() + duty - row.first()
+                duty > row.last() -> x.last() + duty - row.last()
+                else -> back(row, x, duty)
+            } - terms
+            return when {
+                controller.isNaN() -> controller
+                controller < x.first() -> row.first() + controller - x.first()
+                controller > x.last() -> row.last() + controller - x.last()
+                else -> at(x, row, controller)
+            }
+        }
 
         fun at(xs: List<Double>, ys: List<Double>, x: Double): Double {
             if (x <= xs.first()) return ys.first()
