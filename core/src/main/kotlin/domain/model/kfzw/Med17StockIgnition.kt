@@ -62,7 +62,7 @@ data class StockKnock(
 
 /**
  * The base ignition maps of a stock MED17 file (%ZWGRU): one for each corner of intake and exhaust cam at reference or
- * target, each again for the closed charge-motion flap, and all of it a second time for the special exhaust valve lift.
+ * target, each again for the closed charge-motion flap, and all of it a second time for the second exhaust valve lift.
  * Maps with both cams at reference or both at target exist once per injection mode; both at target with the flap open
  * also three times, for the sales markets.
  *

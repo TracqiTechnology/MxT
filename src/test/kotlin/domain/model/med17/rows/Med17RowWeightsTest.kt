@@ -102,7 +102,7 @@ class Med17RowWeightsTest {
 
     @Test
     fun `a stock row is shared between the maps its factors lie between`() {
-        val row = Med17LogRow(intakeCamFactor = 0.25, exhaustCamFactor = 1.0, flapFactor = 0.0, valveLiftState = 0.0)
+        val row = Med17LogRow(intakeCamFactor = 0.25, exhaustCamFactor = 1.0, flapFactor = 0.0, valveLiftState = 64.0)
 
         assertEquals(16, shares(row).size)
         assertEquals(
@@ -116,15 +116,23 @@ class Med17RowWeightsTest {
 
     @Test
     fun `the closed flap and the second lift have maps of their own`() {
-        // The ECU logs the set valve-lift bit as 64.
-        val row = Med17LogRow(intakeCamFactor = 0.0, exhaustCamFactor = 0.0, flapFactor = 1.0, valveLiftState = 64.0)
+        // %ZWGRU reads the second-lift maps only while the valve-lift bit is clear (Abbildungen 7050 and 7057).
+        val row = Med17LogRow(intakeCamFactor = 0.0, exhaustCamFactor = 0.0, flapFactor = 1.0, valveLiftState = 0.0)
 
         assertEquals(mapOf(map(flap = FlapPosition.CLOSED, lift = ValveLift.SECOND) to 1.0), counted(row))
     }
 
     @Test
+    fun `a set valve lift bit is the first lift`() {
+        // The ECU logs the set bit as 64.
+        val row = Med17LogRow(intakeCamFactor = 0.0, exhaustCamFactor = 0.0, flapFactor = 0.0, valveLiftState = 64.0)
+
+        assertEquals(mapOf(map() to 1.0), counted(row))
+    }
+
+    @Test
     fun `a factor the log cannot give leaves both of its maps in full`() {
-        val row = Med17LogRow(intakeCamFactor = 0.25, exhaustCamFactor = 0.0, valveLiftState = 0.0)
+        val row = Med17LogRow(intakeCamFactor = 0.25, exhaustCamFactor = 0.0, valveLiftState = 64.0)
 
         assertEquals(
             mapOf(
@@ -141,7 +149,7 @@ class Med17RowWeightsTest {
 
     @Test
     fun `the shares of a fully known row add up to one`() {
-        val row = Med17LogRow(intakeCamFactor = 0.3, exhaustCamFactor = 0.6, flapFactor = 0.8, valveLiftState = 0.0)
+        val row = Med17LogRow(intakeCamFactor = 0.3, exhaustCamFactor = 0.6, flapFactor = 0.8, valveLiftState = 64.0)
 
         assertEquals(1.0, shares(row).values.sum(), 1e-9)
     }

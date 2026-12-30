@@ -29,7 +29,7 @@ class Med17StockIgnitionCorpusTest {
 
     private val module = EcuModules.forPlatform(EcuPlatform.MED17)
 
-    private class Found(val all: Int, val fullLoadFirstLift: Int, val fullLoadSpecialLift: Int, val states: Int)
+    private class Found(val all: Int, val fullLoadFirstLift: Int, val fullLoadSecondLift: Int, val states: Int)
 
     private fun found(variant: String, listed: (TableDefinition) -> Boolean = { true }): Pair<Found, StockIgnitionMaps> {
         val xdf = File(System.getProperty("mxt.internal.fixtures"), "med17/Big XDF/${variant}_big.xdf")
@@ -51,7 +51,7 @@ class Med17StockIgnitionCorpusTest {
         val (found, _) = found(variant)
         assertEquals(16, found.states, "$variant cam, flap and lift states")
         assertEquals(fullLoad, found.fullLoadFirstLift, "$variant full load, first lift")
-        assertEquals(fullLoad, found.fullLoadSpecialLift, "$variant full load, special lift")
+        assertEquals(fullLoad, found.fullLoadSecondLift, "$variant full load, second lift")
         assertEquals(all, found.all, "$variant maps")
     }
 

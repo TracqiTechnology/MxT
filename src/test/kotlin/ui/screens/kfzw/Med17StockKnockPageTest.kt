@@ -35,7 +35,7 @@ class Med17StockKnockPageTest {
 
     private val referenceCams = 0x200
     private val fullLoad = 0x300
-    private val fullLoadSpecialLift = 0x400
+    private val fullLoadSecondLift = 0x400
     private val portInjection = 0x500
 
     private fun copiesOf(map: Int) = listOf(map, map + 0x20, map + 0x40)
@@ -61,12 +61,12 @@ class Med17StockKnockPageTest {
         put(0x120, listOf(2000, 5000))
         put(referenceCams, List(16) { 24 })
         copiesOf(fullLoad).forEach { put(it, List(16) { 16 }) }        // 12.0 degrees
-        copiesOf(fullLoadSpecialLift).forEach { put(it, List(16) { 20 }) } // 15.0 degrees
+        copiesOf(fullLoadSecondLift).forEach { put(it, List(16) { 20 }) } // 15.0 degrees
         copiesOf(portInjection).forEach { put(it, List(16) { 18 }) }   // 13.5 degrees
     }
 
     private fun stockTables() = table("IgCtl_agBasc_GM", referenceCams) +
-        table("IgCtl_agGDIOut_GM[0]", fullLoad) + table("IgCtl_agGDIOut2_GM[0]", fullLoadSpecialLift) +
+        table("IgCtl_agGDIOut_GM[0]", fullLoad) + table("IgCtl_agGDIOut2_GM[0]", fullLoadSecondLift) +
         table("IgCtl_agPFIOut_GM[0]", portInjection)
 
     /** Ten rows of 2 degrees of knock at full load, both cams at their target and the flap open. */
@@ -105,18 +105,20 @@ class Med17StockKnockPageTest {
         }
     }
 
+    // %ZWGRU adds the Out2 maps only while Ign_bVlvLExNxtIAs is clear; with the bit set the Out maps are read
+    // (Funktionsrahmen MED17.1.62 Abbildungen 7050 and 7057).
     @Test
-    fun `knock with the special lift flag set goes into the special lift maps and all their market copies`() {
+    fun `knock with the lift flag clear goes into the second lift maps and all their market copies`() {
         // 15.0 - 2.0 = 13.0 degrees; the lowest the map holds at or above that is 13.5, 18 counts.
-        assertEquals(copiesOf(fullLoadSpecialLift).associate { it + cell to 18 }, writeKnock(log(liftFlag = 1)))
+        assertEquals(copiesOf(fullLoadSecondLift).associate { it + cell to 18 }, writeKnock(log(liftFlag = 0)))
     }
 
     @Test
-    fun `knock with the special lift flag clear goes into the first lift maps of every injection mode and market`() {
-        // 12.0 - 2.0 = 10.0 gives 10.5, 14 counts; 13.5 - 2.0 = 11.5 gives 12.0, 16 counts.
+    fun `knock with the lift flag set goes into the first lift maps of every injection mode and market`() {
+        // 12.0 - 2.0 = 10.0 gives 10.5, 14 counts; 13.5 - 2.0 = 11.5 gives 12.0, 16 counts. The ECU logs the set bit as 64.
         assertEquals(
             copiesOf(fullLoad).associate { it + cell to 14 } + copiesOf(portInjection).associate { it + cell to 16 },
-            writeKnock(log(liftFlag = 0)),
+            writeKnock(log(liftFlag = 64)),
         )
     }
 
@@ -149,7 +151,7 @@ class Med17StockKnockPageTest {
     fun `the agent writes a stock file's knock into the same maps as the page`() {
         assertEquals(
             copiesOf(fullLoad).associate { it + cell to 14 } + copiesOf(portInjection).associate { it + cell to 16 },
-            agentKnock(log(liftFlag = 0)),
+            agentKnock(log(liftFlag = 64)),
         )
     }
 
@@ -158,7 +160,7 @@ class Med17StockKnockPageTest {
     fun `the agent writes DS1 knock into the table of the switch and fuel the rows ran on`() {
         val name = "Ignition GDI ex cam control/std valve lift (MAIN)"
         val tables = table("$name Gasoline 0", referenceCams) + table("$name Ethanol 0", fullLoad) +
-            table("$name Gasoline 1", fullLoadSpecialLift) + table("$name Ethanol 1", portInjection)
+            table("$name Gasoline 1", fullLoadSecondLift) + table("$name Ethanol 1", portInjection)
         val log = File(tmp, "ds1.csv").apply {
             writeText(
                 "Time(s),Engine speed(nmot_w)(1/min),Load(rl_w)(%),Knock(wkrv_0)(deg),Switch(mapswitch)(-),Ignition Blend(blendignition)(%)\n" +

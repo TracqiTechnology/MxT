@@ -347,7 +347,7 @@ Use **KFZW** to review or edit the selected ignition map. On a DS1 definition, t
 
 **Knock** lowers timing only in the cells the logs show knock in (0.75° or more), at the nearest rpm and load breakpoint, by no more than the largest retard logged there (times 1.25 if picked). Where a map cannot store that exactly, the cell keeps the next value with less retard.
 
-On a stock file the maps are found by name, without assigning them: the base ignition maps for both cam positions, the charge-motion flap open and closed, and both exhaust valve lifts. A row counts in full for every map the ECU was reading, from `fwnwe`, `fwnwa`, `flb_w` and `Ign_bVlvLExNxtIAs`. A set lift flag means the special-lift maps, at full load too. Where a log lacks one of these, it counts for both sides, and the band says which was missing.
+On a stock file the maps are found by name, without assigning them: the base ignition maps for both cam positions, the charge-motion flap open and closed, and both exhaust valve lifts. A row counts in full for every map the ECU was reading, from `fwnwe`, `fwnwa`, `flb_w` and `Ign_bVlvLExNxtIAs`. For the valve lift, a set `Ign_bVlvLExNxtIAs` means the default maps (`Out`, `Basc`, `KFZW2`, `KFZWOUT`) and a clear one the others (`Out2`, `Bas2`, `KFZW210`, `KFZWOUT10`). Where a log lacks one of these, it counts for both sides, and the band says which was missing.
 
 * Maps with both cams at reference or both at target exist once for each injection mode, and each copy of an active state takes the same change.
 * With both cams at target and the flap open there are also three market maps. A market copy the definition does not list is written only if the file holds it byte for byte like the listed map; otherwise it is left alone and counted.
