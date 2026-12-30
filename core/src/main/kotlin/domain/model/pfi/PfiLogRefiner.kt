@@ -108,28 +108,50 @@ internal object PfiLogRefiner {
     }
 
     /** Choose standard (20–200%) or extended high-boost (20–360%) load bins based on logged peak load. */
-    fun selectLoadBinsForLog(logData: Map<Header, List<Double>>): DoubleArray {
-        val maxLoad = logData[Header.ENGINE_LOAD_HEADER]
-            ?.asSequence()
-            ?.filter { it.isFinite() && it > 0.0 }
-            ?.maxOrNull() ?: 0.0
+    fun selectLoadBinsForLog(
+        logData: Map<Header, List<Double>>,
+        rowSwitches: Set<Int>? = null,
+    ): DoubleArray {
+        val loadCol = logData[Header.ENGINE_LOAD_HEADER] ?: return PfiShareCalculator.DEFAULT_2D_LOAD_BINS
+        val logRows = if (rowSwitches != null) Med17LogRow.rows(logData) else null
+        var maxLoad = 0.0
+        for (i in loadCol.indices) {
+            if (rowSwitches != null) {
+                val sw = logRows?.getOrNull(i)?.let(Med17RowWeights::mapSwitch)
+                if (sw != null && sw !in rowSwitches) continue
+            }
+            val v = loadCol[i]
+            if (v.isFinite() && v > maxLoad) maxLoad = v
+        }
         return if (maxLoad > 210.0) PfiShareCalculator.EXTENDED_2D_LOAD_BINS else PfiShareCalculator.DEFAULT_2D_LOAD_BINS
     }
 
     /**
      * Resolve E0 Gasoline & E100 Ethanol `KRKATE` (DI) and `KRKATEPFI` (PFI) from the loaded
      * MED17 BIN and blend them according to the DS1 log's active `mapswitch` and `ethanolpercent`.
+     *
+     * [namedPortKrkate] and [namedDirectKrkate] are the values of the maps the Injectors page writes. They stand
+     * for a constant the file holds once, for every switch; a title is searched for only without them.
      */
     fun resolveBinKrkateContext(
         maps: List<Pair<TableDefinition, Map3d>>,
         logData: Map<Header, List<Double>>? = null,
         minThrottlePercent: Double = 80.0,
-        selectedSwitch: Int? = null
+        selectedSwitch: Int? = null,
+        rowSwitches: Set<Int>? = null,
+        namedPortKrkate: Double? = null,
+        namedDirectKrkate: Double? = null,
     ): BinKrkateContext? {
         if (maps.isEmpty()) return null
 
         val mapSw = logData?.let { extractLoggedMapSwitch(it, minThrottlePercent) }
-        val ethPct = logData?.let { extractLoggedEthanolPercent(it, minThrottlePercent, targetMapSwitch = mapSw) }
+        val ethPct = logData?.let {
+            if (rowSwitches != null) {
+                extractLoggedEthanolPercent(it, minThrottlePercent, rowSwitches = rowSwitches)
+            } else {
+                extractLoggedEthanolPercent(it, minThrottlePercent, targetMapSwitch = mapSw)
+            }
+        }
         val ethFrac = ((ethPct ?: 0.0) / 100.0).coerceIn(0.0, 1.0)
 
         val mapByAddr = maps.associateBy { it.first.zAxis.address }
@@ -150,6 +172,8 @@ internal object PfiLogRefiner {
         }
 
         fun findNativeScalar(isGdi: Boolean): Double? {
+            val named = if (isGdi) namedDirectKrkate else namedPortKrkate
+            if (named != null && named.isFinite() && named > 0.0) return named
             val found = maps.firstOrNull { (def, m) ->
                 if (def.zAxis.rowCount > 1 || def.zAxis.columnCount > 1) return@firstOrNull false
                 val text = "${def.tableDescription} ${def.tableName}"
@@ -221,15 +245,22 @@ internal object PfiLogRefiner {
     fun extractLoggedEthanolPercent(
         logData: Map<Header, List<Double>>,
         minThrottlePercent: Double = 80.0,
-        targetMapSwitch: Int? = null
+        targetMapSwitch: Int? = null,
+        rowSwitches: Set<Int>? = null,
     ): Double? {
         val ethCol = logData[Header.ETHANOL_CONTENT_HEADER] ?: return null
         val wdkCol = logData[Header.THROTTLE_PLATE_ANGLE_HEADER]
         val msCol = logData[Header.MAP_SWITCH_HEADER]
+        val logRows = if (rowSwitches != null) Med17LogRow.rows(logData) else null
         val wotVals = mutableListOf<Double>()
         val allVals = mutableListOf<Double>()
         for (i in ethCol.indices) {
-            if (!rowMatchesMapSwitch(msCol, i, targetMapSwitch)) continue
+            if (rowSwitches != null) {
+                val sw = logRows?.getOrNull(i)?.let(Med17RowWeights::mapSwitch)
+                if (sw != null && sw !in rowSwitches) continue
+            } else if (!rowMatchesMapSwitch(msCol, i, targetMapSwitch)) {
+                continue
+            }
             val v = ethCol[i]
             if (!v.isFinite() || v !in 0.0..100.0) continue
             allVals.add(v)
@@ -298,7 +329,10 @@ internal object PfiLogRefiner {
         targetFuelBank: Med17FuelBank? = null,
         fuelBlendCurve: BlendCurve? = null,
         gdiGasKrkate: Double? = null,
-        gdiEthKrkate: Double? = null
+        gdiEthKrkate: Double? = null,
+        rowSwitches: Set<Int>? = null,
+        gdiGasKrkateBySwitch: Map<Int, Double> = emptyMap(),
+        gdiEthKrkateBySwitch: Map<Int, Double> = emptyMap(),
     ): LogDrivenPfiTuneResult {
         val baseline = PfiShareCalculator.reverseCalculate(
             targetDiOnTimeMs = targetDiOnTimeMs,
@@ -327,9 +361,12 @@ internal object PfiLogRefiner {
 
         val rowCount = minOf(rpmCol.size, loadCol.size, pfiCol.size, diCol.size)
         fun rowMatchesSwitch(i: Int): Boolean {
-            if (targetMapSwitch == null) return true
             val rowSw = logRows.getOrNull(i)?.let(Med17RowWeights::mapSwitch) ?: return true
-            return rowSw == targetMapSwitch
+            return when {
+                rowSwitches != null -> rowSw in rowSwitches
+                targetMapSwitch != null -> rowSw == targetMapSwitch
+                else -> true
+            }
         }
         val hasWot = wdkCol != null && (0 until minOf(rowCount, wdkCol.size)).any { i ->
             rowMatchesSwitch(i) &&
@@ -341,6 +378,14 @@ internal object PfiLogRefiner {
         val weights = Array(rpmBins.size) { DoubleArray(loadBins.size) }
         val counts = Array(rpmBins.size) { IntArray(loadBins.size) }
         var maxLoggedDi = 0.0
+
+        val gdiGasA = gdiGasKrkate?.takeIf { it.isFinite() && it > 0.0 }
+        val gdiEthA = gdiEthKrkate?.takeIf { it.isFinite() && it > 0.0 }
+        val gdiTarget = when (targetFuelBank) {
+            Med17FuelBank.GASOLINE -> gdiGasA
+            Med17FuelBank.ETHANOL -> gdiEthA
+            null -> null
+        }
 
         for (i in 0 until rowCount) {
             if (!rowMatchesSwitch(i)) continue
@@ -369,16 +414,29 @@ internal object PfiLogRefiner {
             }
             if (fuelW <= 0.0) continue
 
-            val fuelScale = if (
-                targetFuelBank != null &&
-                fw != null &&
-                fw.source != FuelWeights.Source.UNKNOWN &&
-                gdiGasKrkate != null && gdiGasKrkate > 0.0 &&
-                gdiEthKrkate != null && gdiEthKrkate > 0.0
-            ) {
-                val gdiTarget = if (targetFuelBank == Med17FuelBank.GASOLINE) gdiGasKrkate else gdiEthKrkate
-                val blendedGdi = fw.gasoline * gdiGasKrkate + fw.ethanol * gdiEthKrkate
-                if (blendedGdi > 0.0) gdiTarget / blendedGdi else 1.0
+            val rowSw = row?.let(Med17RowWeights::mapSwitch)
+            val gdiGasB = if (rowSw != null) {
+                gdiGasKrkateBySwitch[rowSw]?.takeIf { it.isFinite() && it > 0.0 } ?: gdiGasA
+            } else {
+                gdiGasA
+            }
+            val gdiEthB = if (rowSw != null) {
+                gdiEthKrkateBySwitch[rowSw]?.takeIf { it.isFinite() && it > 0.0 } ?: gdiEthA
+            } else {
+                gdiEthA
+            }
+            val fuelScale = if (targetFuelBank != null && fw != null && gdiTarget != null) {
+                if (fw.source != FuelWeights.Source.UNKNOWN) {
+                    if (gdiGasB != null && gdiEthB != null) {
+                        val blendedGdiB = fw.gasoline * gdiGasB + fw.ethanol * gdiEthB
+                        if (blendedGdiB > 0.0) gdiTarget / blendedGdiB else 1.0
+                    } else {
+                        1.0
+                    }
+                } else {
+                    val gdiBankB = if (targetFuelBank == Med17FuelBank.GASOLINE) gdiGasB else gdiEthB
+                    if (gdiBankB != null && gdiBankB > 0.0) gdiTarget / gdiBankB else 1.0
+                }
             } else {
                 1.0
             }
@@ -477,7 +535,12 @@ internal object PfiLogRefiner {
             measuredCells = measuredCells,
             overTargetCells = overTargetCells,
             maxLoggedDiMs = maxLoggedDi,
-            ethanolPercent = extractLoggedEthanolPercent(logData, minThrottlePercent, targetMapSwitch = effectiveMapSwitch),
+            ethanolPercent = extractLoggedEthanolPercent(
+                logData,
+                minThrottlePercent,
+                targetMapSwitch = if (rowSwitches == null) effectiveMapSwitch else null,
+                rowSwitches = rowSwitches,
+            ),
             mapSwitch = effectiveMapSwitch
         )
     }
