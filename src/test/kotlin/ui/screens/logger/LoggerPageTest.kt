@@ -116,6 +116,7 @@ class LoggerPageTest : ReplayTestBase() {
                 awaitText("logger-logs-go-to", "Rev. 1 · Second tune")
                 assertTrue(car.revision(1).onTheCar)
                 assertEquals(LocalDate.now().toString(), car.revision(1).flashedOn)
+                assertTrue(!tagExists("logger-revision-row-1"), "the menu closes once a revision is chosen")
             }
         }
     }

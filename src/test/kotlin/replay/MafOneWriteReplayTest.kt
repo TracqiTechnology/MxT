@@ -228,8 +228,9 @@ class MafOneWriteReplayTest : ReplayTestBase() {
                 !it.isReading && it.mapSource == car.fixture.store.revisionBin(car.id, 0)
             }
             MafPublicCar.setHousingOnCar(car, 85.0)
+            // The log on Rev. 1 marked it on the car, and a pick belongs to the revision on the car.
             for (loop in listOf("closed-loop", "open-loop")) {
-                car.fixture.logLibrary.setChoice(car.id, loop, ToolLogChoice(0, setOf(old.id, later.id)))
+                car.fixture.logLibrary.setChoice(car.id, loop, ToolLogChoice(1, setOf(old.id, later.id)))
             }
 
             MafPublicCar.Page(car).use { page ->

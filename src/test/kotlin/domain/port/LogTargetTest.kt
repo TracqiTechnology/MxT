@@ -70,6 +70,22 @@ class LogTargetTest {
     }
 
     @Test
+    fun `a car saved before this sends new logs to its newest finished revision while that has none`(@TempDir root: File) {
+        fun revision(number: Int, onTheCar: Boolean) = """{"number":$number,"name":"Tune $number","binFileName":"R$number.bin",""" +
+            """"sourceFileName":"tune$number.bin","onTheCar":$onTheCar,"createdAt":"2026-01-0${number + 1}T00:00:00Z"}"""
+        File(root, "cars/saved-car").apply { mkdirs() }.resolve("car.json").writeText(
+            """{"id":"saved-car","customerId":"unfiled","name":"S4","family":"ME7","createdAt":"2026-01-01T00:00:00Z",""" +
+                """"revisions":[${revision(0, false)},${revision(1, true)},${revision(2, false)}]}""",
+        )
+
+        val opened = ProjectStore(root).cars.value.single()
+
+        assertEquals(2, target(opened, logsOn(1)))
+        assertEquals(1, target(opened, logsOn(1, 2)))
+        assertEquals(listOf(1), opened.revisions.filter { it.onTheCar }.map { it.number }, "opening marks nothing")
+    }
+
+    @Test
     fun `the car card waits where the next log goes, while that has none`() {
         fun waiting(car: Car, listing: CarLogListing) = CarCardMetadata.read(car, DraftState.None, listing).waitingRevision
 

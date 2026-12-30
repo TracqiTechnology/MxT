@@ -31,6 +31,17 @@ class ProjectStoreTest {
         File(dir, name).also { f -> f.writeBytes(ByteArray(size) { ((it * 31 + seed) and 0xFF).toByte() }) }
 
     @Test
+    fun `a car file with a key this version does not know still opens`() {
+        val root = Files.createTempDirectory("mxt-newer-car").toFile()
+        File(root, "cars/newer-car").apply { mkdirs() }.resolve("car.json").writeText(
+            """{"id":"newer-car","customerId":"unfiled","name":"S4","family":"ME7","createdAt":"2026-01-01T00:00:00Z",""" +
+                """"aFieldOfALaterVersion":3}""",
+        )
+
+        assertEquals("S4", ProjectStore(root).cars.value.single().name)
+    }
+
+    @Test
     fun `legacy strategy assignments and draft without a definition ID reopen`() {
         val root = tempDir()
         val source = tempDir()
