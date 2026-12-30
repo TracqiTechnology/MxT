@@ -120,13 +120,13 @@ class SignalChainLinkReplayTest {
     fun `each link on the 404E opens its view and keeps what was typed there`() {
         val pair = OptimizerW9.med17Pairs.first()
         session(pair, pair.logs.map { PrivateTestData.file(it) }, PrivateTestData::file) {
-            val target = "kfmiop-target-boost-pressure"
+            val target = "med17-max-load"
             openStep(TORQUE_TIMING)
-            type(target, "1900")
-            pick("torque-timing-pill-kfzwop")
+            type(target, "190")
+            pick("torque-timing-pill-kfzw")
             followLink("sc-link-TORQUE")
             onNodeWithTag("torque-timing-pill-kfmiop").assertIsSelected()
-            assertEquals("1900", text(target), "the typed target")
+            assertEquals("190", text(target), "the typed target")
 
             openStep(BOOST_CONTROL)
             pick("ldrpid-view-1")

@@ -71,9 +71,8 @@ class ReplayKfzwSwitchMapsPromptTest : Med17RealWiringTestBase() {
     }
 
     private fun ComposeUiTest.requestSwitchWrite(targetMaxLoad: String) {
-        onNodeWithTag("kfzw-switch-target-max-load").performTextReplacement(targetMaxLoad)
-        waitForIdle()
-        assertEquals("Write 2 maps to Rev. 1", pageWriteLabel(), "the two switch maps are what is written")
+        replay.ComposeInteractions.run { editCell("kfzw-switch-x_cell_0_15", targetMaxLoad) }
+        assertEquals("Write 88 maps to Rev. 1", pageWriteLabel(), "the typed load row takes every map on the axis along")
         clickPageWrite()
         waitForIdle()
     }
@@ -90,7 +89,7 @@ class ReplayKfzwSwitchMapsPromptTest : Med17RealWiringTestBase() {
         val definition = RawXdf(PrivateTestData.file(RealWiringTestBase.MED17_XDF))
         val consumers = definition.tables.filter { it.x?.address?.toLong() == axisAddr }.distinctBy { it.z.address }
         val otherMaps = (consumers + unlistedCopies(definition, consumers.filter { it.isIgnitionAngle }, stockBinCopy.readBytes()))
-            .filterNot { it.name == switch0 || it.name == switch1 }
+            .filterNot { it.name == switch0 }
         val expectedList = otherMaps.groupBy { it.name }.flatMap { (name, maps) ->
             if (maps.size == 1) listOf(name) else maps.map { "$name (z 0x${it.z.address!!.toString(16)})" }
         }
@@ -109,11 +108,12 @@ class ReplayKfzwSwitchMapsPromptTest : Med17RealWiringTestBase() {
             onNodeWithTag("shared-axis-warning").assertExists()
             val warning = nodeText("shared-axis-warning")
             val count = Regex("by (\\d+) other").find(warning)?.groupValues?.get(1)?.toInt() ?: 0
-            assertEquals(64, count, "66 consumers of 0x9D98D6 minus the 2 written; prompt said: $warning")
+            assertEquals(65, count, "66 consumers of 0x9D98D6 minus the map on screen; prompt said: $warning")
             val listed = nodeText("shared-axis-affected-list").split("•").map { it.trim() }.filter { it.isNotEmpty() }
             assertEquals(expectedList.sorted(), listed.sorted(), "one line per physical map, including the unlisted copies")
             assertTrue(listed.any { it.substringBefore(" (z 0x") == sibling }, "prompt must list the Ethanol 0 switch map")
-            assertTrue(switch0 !in listed && switch1 !in listed, "maps already in the batch are not listed")
+            assertTrue(switch0 !in listed, "the map on screen is not listed")
+            assertTrue(switch1 in listed, "the other switch map follows the typed row and is listed with the sharers")
 
             onNodeWithText("No").performClick()
             waitForIdle()

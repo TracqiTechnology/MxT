@@ -116,9 +116,9 @@ class PlsolMed17PbrintsReplayTest : ReplayTestBase() {
             val curves = requestedCurves()
 
             // Leaving the screen and coming back keeps the inputs and the curve.
-            openStep(CalibrationStepId.TORQUE_TIMING, "KFZWOP")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
             openStep(CalibrationStepId.BOOST_REQUEST)
-            for (value in listOf("1005.0", "24.0", "0.1050", "40.0")) assertTrue(holds(value), "back from KFZWOP: $value")
+            for (value in listOf("1005.0", "24.0", "0.1050", "40.0")) assertTrue(holds(value), "back from KFZW: $value")
             assertEquals(curves, requestedCurves(), "the curve after navigating away and back")
 
             // A typed pbrints_w moves the whole curve by the same hPa (no scaling term on it): 40 -> 60 adds 20.
@@ -159,7 +159,7 @@ class PlsolMed17PbrintsReplayTest : ReplayTestBase() {
             waitForIdle()
             assertEquals("pbrints_w entered by hand: using 340.0 hPa", textUnderTag("plsol-pbrints-chart-note"))
 
-            openStep(CalibrationStepId.TORQUE_TIMING, "KFZWOP")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
             openStep(CalibrationStepId.BOOST_REQUEST)
             assertTrue(waitFor(30_000) { chartSeries().size == 2 }, "the logged series never came back")
             waitForIdle()
@@ -186,7 +186,7 @@ class PlsolMed17PbrintsReplayTest : ReplayTestBase() {
                     waitForIdle()
                     assertEquals("pbrints_w entered by hand: using 340.0 hPa", textUnderTag("plsol-pbrints-note"))
 
-                    openStep(CalibrationStepId.TORQUE_TIMING, "KFZWOP")
+                    openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
                     openStep(CalibrationStepId.BOOST_REQUEST)
                     waitForIdle()
                     assertTrue(holds("340.0"), "the typed pbrints_w is kept")
@@ -229,7 +229,7 @@ class PlsolMed17PbrintsReplayTest : ReplayTestBase() {
                         "Typing 0 marks pbrints_w as entered by hand"
                     )
 
-                    openStep(CalibrationStepId.TORQUE_TIMING, "KFZWOP")
+                    openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
                     openStep(CalibrationStepId.BOOST_REQUEST)
                     waitForIdle()
                     assertEquals(

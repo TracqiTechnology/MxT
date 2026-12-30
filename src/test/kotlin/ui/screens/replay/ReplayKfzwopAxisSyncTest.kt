@@ -1,5 +1,7 @@
 package ui.screens.replay
 
+import replay.typeMed17MaxLoad
+import support.RealWiringTestBase
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.semantics.SemanticsProperties
 import replay.pageWriteLabel
@@ -32,31 +34,25 @@ import kotlin.test.assertTrue
 import support.runReplayUiTest
 
 /**
- * Bug #15 / B2 + B4 (404E): the MED17 KFZW/KFZWOP screens must no longer take
- * KFMIOP's 14-point load axis.
+ * Bug #15 / B2 (404E): the MED17 KFZW screen must not take KFMIOP's 14-point load axis.
  *
- * B2: with the KFMIOP 5200 mbar workflow active, the load-axis sync banner is
- * reference-only (no Apply), and writing KFZWOP/KFZW leaves the shared axis
- * storage byte-identical to stock (KFZWOP: 12x2 bytes of SRLOPUW raw
- * 0x9B5260, shared by 18 XDF tables; KFZW: 16x2 bytes raw 0x9D98D6, shared
- * by 68). Expected stock bytes are read from the untouched stock copy.
- *
- * B4: the RPM-axis sync keeps offering Apply where the breakpoint counts match
- * (16 == 16); the subsequent write first lists the maps sharing that RPM axis,
- * then succeeds with the applied value on disk.
+ * After a raised Max Load the MED17 KFZW screen offers no Apply (it has no sync banner: the page's one write takes the
+ * ignition axis along by its tick), and writing a KFZW cell leaves the shared axis storage byte-identical to stock
+ * (KFZWOP: 12x2 bytes of SRLOPUW raw 0x9B5260, shared by 18 XDF tables; KFZW: 16x2 bytes raw 0x9D98D6, shared by
+ * 68). Expected stock bytes are read from the untouched stock copy.
  */
 @OptIn(ExperimentalTestApi::class)
 @Tag("replay")
 class ReplayKfzwopAxisSyncTest : Med17RealWiringTestBase() {
 
     @Test
-    fun med17LoadAxisSyncIsReferenceOnlyAndWritePreservesSharedAxes() {
-        val kfzwopDef = parsedMap(KFZWOP_TITLE)!!.first
+    fun med17KfzwIsNotOfferedKfmiopsLoadAxisAndItsWritePreservesSharedAxes() {
         val kfzwDef = parsedMap(KFZW_TITLE)!!.first
-        val kfzwopAxisAddr = kfzwopDef.xAxis!!.address.toLong()
         val kfzwAxisAddr = kfzwDef.xAxis!!.address.toLong()
-        val stockKfzwopAxis = readBinBytes(stockBinCopy, kfzwopAxisAddr, 12 * 2)
         val stockKfzwAxis = readBinBytes(stockBinCopy, kfzwAxisAddr, 16 * 2)
+        val kfzwopAxisAddr = parsedMap(KFZWOP_TITLE)!!.first.xAxis!!.address.toLong()
+        val stockKfzwopAxis = readBinBytes(stockBinCopy, kfzwopAxisAddr, 12 * 2)
+        val stockLoad = parsedMap(KFMIOP_TITLE)!!.second.xAxis.last()
 
         runReplayUiTest {
             var screen by mutableStateOf(0)
@@ -64,69 +60,42 @@ class ReplayKfzwopAxisSyncTest : Med17RealWiringTestBase() {
                 di.ProvideCarScope(ui.navigation.currentCarContext(), scopeKey = "test-car") {
                     ui.screens.torquetiming.TorqueTimingScreen(
                         navState = null,
-                        initialPill = when (screen) {
-                            0 -> ui.screens.torquetiming.TorqueTimingPill.KFMIOP
-                            1 -> ui.screens.torquetiming.TorqueTimingPill.KFZWOP
-                            else -> ui.screens.torquetiming.TorqueTimingPill.KFZW
-                        }
+                        initialPill = if (screen == 0) ui.screens.torquetiming.TorqueTimingPill.KFMIOP
+                        else ui.screens.torquetiming.TorqueTimingPill.KFZW
                     )
                 }
             }
-            // Drive the KFMIOP 5200 workflow so the 14-pt load axis is emitted.
-            typeKfmiopTargetBoost("5200")
+            waitForIdle()
+            typeMed17MaxLoad(stockLoad * 1.10, ignition = false, monitor = false)
+            waitForIdle()
 
-            // KFZWOP: banner is reference-only, Apply does not exist.
             screen = 1
             waitForIdle()
-            // By banner and button text first, so older code fails on the
-            // offered Apply and not on a newer tag.
-            assertEquals(1, textsContaining("KFMIOP load axis was recalculated.").size, "premise: load-axis banner shown")
-            assertEquals(
-                textsContaining("KFMIOP RPM axis was edited.").size,
-                onAllNodes(hasText("Apply to KFZWOP") and hasClickAction()).fetchSemanticsNodes().size,
-                "the MED17 load-axis banner must be reference only: " +
-                    "the only 'Apply to KFZWOP' allowed is the RPM banner's"
-            )
-            onNodeWithTag("kfzwop-sync-x-reference", useUnmergedTree = true).assertExists()
-            onNodeWithTag("kfzwop-sync-x-apply", useUnmergedTree = true).assertDoesNotExist()
-
-            // KFZW: same reference-only banner. Checked before any write —
-            // a write invalidates the scoped sync value by design.
-            screen = 2
-            waitForIdle()
-            onNodeWithTag("kfzw-sync-x-reference", useUnmergedTree = true).assertExists()
+            onNodeWithTag("kfzw-sync-x-reference", useUnmergedTree = true).assertDoesNotExist()
             onNodeWithTag("kfzw-sync-x-apply", useUnmergedTree = true).assertDoesNotExist()
 
-            // Write KFZWOP — should succeed without touching the shared axis.
-            screen = 1
-            waitForIdle()
-            // The 5200 target is in the page's one write, and torque cannot encode it: KFZWOP is written by itself
-            // once the target is taken back, with one cell typed.
+            // Take the Max Load back and write one typed cell: the axis the maps share stays.
             screen = 0
             waitForIdle()
             onNodeWithText("Reset Target").performScrollTo().performClick()
             screen = 1
             waitForIdle()
             onNodeWithTag("torque-timing-map-plate").performScrollTo()
-            val cell = "kfzwop-calculated-cell-0-0"
+            val cell = "kfzw-calculated-cell-0-0"
             val typed = onNodeWithTag(cell).fetchSemanticsNode().config[SemanticsProperties.Text].joinToString("") { it.text }.toDouble() - 0.75
             editCell(cell, "%.2f".format(java.util.Locale.ROOT, typed))
-            assertEquals("Write KFZWOP to Rev. 1", pageWriteLabel())
+            assertEquals("Write KFZW to Rev. 1", pageWriteLabel())
             pageWriteButton().performClick()
             waitForIdle()
             onNodeWithTag("write-confirm-yes").performClick()
             waitForIdle()
-            assertTrue(
-                pageStatus().contains("Written successfully"),
-                "KFZWOP write must succeed, got: ${pageStatus()}"
-            )
+            assertTrue(pageStatus().contains("Written successfully"), "KFZW write must succeed, got: ${pageStatus()}")
         }
 
-        // The 12-point SRLOPUW axis and the 16-point KFZW axis are untouched.
         assertContentEquals(
             stockKfzwopAxis.toList(),
             readBinBytes(tempBinFile, kfzwopAxisAddr, 12 * 2).toList(),
-            "KFZWOP write must leave the shared SRLOPUW axis byte-identical to stock"
+            "the write must leave the shared SRLOPUW axis byte-identical to stock"
         )
         assertContentEquals(
             stockKfzwAxis.toList(),
@@ -134,11 +103,27 @@ class ReplayKfzwopAxisSyncTest : Med17RealWiringTestBase() {
             "KFZW shared axis must stay byte-identical to stock"
         )
     }
+}
+
+/**
+ * The offer to take KFMIOP's RPM breakpoints for KFZWOP, on MED9, where KFZWOP stands on axis storage of its own
+ * (1K090711S.xdf: KFZWOP's RPM axis at 0x1CA902, KFMIOP's at 0x1CD672; both 16 breakpoints). The MED17 page has no KFZWOP.
+ */
+@OptIn(ExperimentalTestApi::class)
+@Tag("replay")
+class ReplayMed9KfzwopAxisSyncTest : RealWiringTestBase(
+    data.model.EcuPlatform.MED9,
+    "example/med9/1K090711S.xdf",
+    "example/med9/MED9_STOCK.bin",
+    "/profiles/MED9_Golf_GTI_2_0_TFSI.mxtprofile.json",
+    probeTable = "Optimal Ignition Angle (KFZWOP)",
+) {
 
     @Test
     fun rpmAxisSyncStillAppliesWhereLengthsMatch() {
-        // 404E: KFMIOP and KFZWOP both have 16 RPM breakpoints (KFZW has 20,
-        // so its RPM banner is reference-only by design).
+        val zwopRpm = replay.RawXdf(xdfFile).tables.first { "(KFZWOP)" in it.name }.y!!
+        val stockRpm = zwopRpm.values(stockBinCopy.readBytes()).flatten()
+        val wanted = stockRpm.last() + 200.0
         runReplayUiTest {
             var screen by mutableStateOf(0)
             setFixtureContent {
@@ -160,7 +145,7 @@ class ReplayKfzwopAxisSyncTest : Med17RealWiringTestBase() {
             // The KFMIOP screen also has the two pressure text fields; the
             // axis editor is the focused one.
             val editor = hasSetTextAction() and androidx.compose.ui.test.isFocused()
-            onNode(editor).performTextReplacement("7200")
+            onNode(editor).performTextReplacement("%.0f".format(java.util.Locale.ROOT, wanted))
             onNode(editor).performKeyInput { pressKey(Key.Enter) }
             waitForIdle()
             mainClock.advanceTimeBy(300)
@@ -182,7 +167,7 @@ class ReplayKfzwopAxisSyncTest : Med17RealWiringTestBase() {
             // The applied axis is shared storage: before it is written, the
             // user must be shown another map that reads it. (Writing the applied
             // value alone already worked on older code; doing it unasked is the bug.)
-            val sharer = "Opt model ref ignition of exh cam in data input pos HOM"
+            val sharer = "(KFZWOP2)"
             assertTrue(
                 textsContaining(sharer).isNotEmpty(),
                 "before writing the shared RPM axis, the prompt must list '$sharer'"
@@ -190,14 +175,10 @@ class ReplayKfzwopAxisSyncTest : Med17RealWiringTestBase() {
             onNode((hasText("Yes") or hasText("Write anyway")) and hasClickAction()).performClick()
             waitForIdle()
 
-            // On disk: the RPM axis (16-bit LE, eq X*0.25) ends at the applied
-            // 7200 rpm -> raw 28800.
-            val axis = java.nio.ByteBuffer
-                .wrap(readBinBytes(tempBinFile, parsedMap(KFZWOP_TITLE)!!.first.yAxis!!.address.toLong(), 16 * 2))
-                .order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            // On disk: KFZWOP's RPM axis ends at the applied breakpoint.
             assertEquals(
-                28800, (0 until 16).map { java.lang.Short.toUnsignedInt(axis.short) }.last(),
-                "the applied 7200 rpm breakpoint must be on disk"
+                wanted, zwopRpm.values(tempBinFile.readBytes()).flatten().last(), zwopRpm.oneCount(stockBinCopy.readBytes()) / 2 + 1e-6,
+                "the applied rpm breakpoint must be on disk"
             )
             assertTrue(
                 pageStatus().contains("Written successfully"),

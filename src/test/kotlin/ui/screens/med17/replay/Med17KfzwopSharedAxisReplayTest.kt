@@ -1,18 +1,12 @@
 package ui.screens.med17.replay
 
-import androidx.compose.ui.input.key.Key
+import replay.pickAxisRescalerMap
+import support.textsContaining
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertTextEquals
-import androidx.compose.ui.test.hasSetTextAction
-import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performKeyInput
-import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performTextReplacement
-import androidx.compose.ui.test.pressKey
 import data.model.EcuPlatform
 import data.parser.xdf.TableDefinition
 import data.writer.BinWriter
@@ -28,7 +22,6 @@ import kotlin.test.fail
 import support.PrivateTestData
 import support.RequiresPrivateTestData
 import support.SharedAxisResampleOracle
-import androidx.compose.ui.test.onNodeWithText
 import ui.screens.torquetiming.TorqueTimingScreen
 import ui.screens.me7.replay.Me7ReplayWorkspace
 import org.junit.jupiter.api.Tag
@@ -147,23 +140,16 @@ class Med17KfzwopSharedAxisReplayTest : ReplayTestBase() {
         )
 
         runReplayUiTest {
-            setContent { workspace.fixture.ProvideKoin { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFZWOP) } }
+            setContent { workspace.fixture.ProvideKoin { ui.screens.axisrescaler.AxisRescalerPage(ui.navigation.NavigationState()) } }
             waitForIdle()
-            val last = onNodeWithTag("kfzwop-output-x_cell_0_${COLS - 1}")
-            last.performScrollTo()
-            last.performClick()
-            last.performClick()
-            val editor = onNode(hasSetTextAction() and isFocused())
-            editor.performTextReplacement("210")
-            editor.performKeyInput { pressKey(Key.Enter) }
-            waitForIdle()
+            pickAxisRescalerMap(KFZWOP_NAME)
+            replay.ComposeInteractions.run { editCell("axis-output-x_cell_0_${COLS - 1}", "210") }
 
-            onNodeWithText("Write", substring = true).performClick()
-            waitForIdle()
-            val listed = nodeText("shared-axis-affected-list").split("•").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
-            for (d in family) assertTrue(d.tableName in listed, "'${d.tableName}' listed by the KFZWOP write dialog: $listed")
-            onNodeWithTag("write-confirm-yes").performClick()
-            waitForIdle()
+            assertTrue(
+                textsContaining("axes and ${family.size + 1} maps").isNotEmpty(),
+                "the band counts KFZWOP and the ${family.size} maps on its load axis",
+            )
+            replay.ComposeInteractions.run { clickBandWrite("axis-write-band") }
         }
 
         workspace.awaitMapList(what = "re-parse with the new 404E load axis") { maps ->
@@ -228,10 +214,11 @@ class Med17KfzwopSharedAxisReplayTest : ReplayTestBase() {
 
         // Reopen the screen after the app's own re-parse: it shows the resampled values.
         runReplayUiTest {
-            setContent { workspace.fixture.ProvideKoin { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFZWOP) } }
+            setContent { workspace.fixture.ProvideKoin { ui.screens.axisrescaler.AxisRescalerPage(ui.navigation.NavigationState()) } }
             waitForIdle()
-            onNodeWithTag("kfzwop-calculated-cell-0-${COLS - 1}").assertTextEquals(ROW0_LAST_DISPLAY)
-            onNodeWithTag("kfzwop-calculated-cell-15-${COLS - 1}").assertTextEquals(ROW15_LAST_DISPLAY)
+            pickAxisRescalerMap(KFZWOP_NAME)
+            onNodeWithTag("axis-output-map-cell-0-${COLS - 1}").assertTextEquals(ROW0_LAST_DISPLAY)
+            onNodeWithTag("axis-output-map-cell-15-${COLS - 1}").assertTextEquals(ROW15_LAST_DISPLAY)
         }
     }
 }
