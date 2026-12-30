@@ -2,6 +2,7 @@ package data.parser.med17log
 
 import data.contract.Med17LogFileContract
 import data.contract.Med17LogFileContract.Header as H
+import data.logger.LoggedFlagColumn
 import data.logger.detectCsvDelimiter
 import data.logger.parseLogDouble
 import domain.model.fueltrim.FuelTrimAnalyzer
@@ -263,6 +264,7 @@ class Med17LogParser(
         val rawTimes = mutableListOf<Double>()
         // What each row channel reads at the tick being parsed. This file's own: nothing comes from an earlier one.
         val rowValues = mutableMapOf<H, Double>()
+        val liftFlag = LoggedFlagColumn()
 
         try {
             file.bufferedReader(Charsets.ISO_8859_1).use { reader ->
@@ -395,6 +397,7 @@ class Med17LogParser(
                     rawTimes.add(rawTime)
                     // Before the row is chosen: a channel sampled on a tick that is dropped still counts.
                     takeRowChannels(record, rowValues)
+                    rowValues[H.VALVE_LIFT_STATE_HEADER]?.let(liftFlag::sample)
 
                     // Parse data rows
                     attemptedRows++
@@ -431,6 +434,14 @@ class Med17LogParser(
                 errors = listOf(e.message ?: "CSV read error")
             )
             throw IllegalArgumentException("Could not read log file '${file.name}'", e)
+        }
+
+        // A one-bit flag has at most one nonzero value. An unmasked byte cannot tell us which lift ran.
+        if (liftFlag.isWholeByte) {
+            for (header in listOf(H.VALVE_LIFT_STATE_HEADER, H.ROW_VALVE_LIFT_STATE_HEADER)) {
+                val column = map[header] ?: continue
+                for (i in firstRow until column.size) column[i] = Double.NaN
+            }
         }
 
         val secondsPerUnit = Ds1TimeColumn.secondsPerUnit(rawTimes)

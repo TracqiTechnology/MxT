@@ -104,7 +104,7 @@ class Med17SparseRowTest {
         Triple("fwnwe", 0.25 to 0.125, Med17LogRow::intakeCamFactor),
         Triple("fwnwa", 0.5 to 0.375, Med17LogRow::exhaustCamFactor),
         Triple("flb_w", 0.75 to 0.625, Med17LogRow::flapFactor),
-        Triple("Ign_bVlvLExNxtIAs", 1.0 to 64.0, Med17LogRow::valveLiftState)
+        Triple("Ign_bVlvLExNxtIAs", 64.0 to 0.0, Med17LogRow::valveLiftState)
     )
 
     /** Each channel's first sample, a blank tick, an unreadable tick, a blank one and its second sample. */
