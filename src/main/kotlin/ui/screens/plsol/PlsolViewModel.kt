@@ -8,6 +8,7 @@ import domain.model.plsol.Plsol
 import domain.model.plsol.PlsolRpmCalculator
 import domain.model.plsol.RpmBoostRequestCurve
 import domain.model.boostrequest.CurveProposal
+import domain.model.displacement.DisplacementCalculation
 import domain.model.load.EngineLoad
 import domain.port.PlsolSettings
 import domain.session.CarSession
@@ -431,6 +432,10 @@ class PlsolViewModel(
         val currentPrefs = session.settings.plsolSettings.value
         val parsed = value.parseDecimalOrNull()?.takeIf { it > 0.0 }
         val nextPrefs = if (parsed != null) {
+            // The file's injector constants are still for the displacement it had: keep it before it is replaced.
+            DisplacementCalculation.rememberBeforeChange(
+                session.calibration.state.value, session.settings, parsed, session.binWriter
+            )
             currentPrefs.copy(displacement = parsed).also { session.settings.savePlsolSettings(it) }
         } else currentPrefs
         _uiState.update { state ->
