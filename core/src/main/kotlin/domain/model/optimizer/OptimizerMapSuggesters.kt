@@ -53,6 +53,8 @@ internal object OptimizerMapSuggesters {
      * - The cells fit the rows in the least squares. Each is held to the file's value as strongly as the rows
      *   scatter, so that noise cannot throw a cell few rows read. An interval missed by more than its rows
      *   scatter names the speed.
+     * - A cell that no row on its request reads, and the others with less than one row in all, moves at most 15 %
+     *   from the file's value unless the order of duties takes it further.
      * - The `0% -> 0%` spring anchor stays, equal breakpoints hold one value, and no duty falls along a
      *   speed the logs reach. Cells the logs do not reach keep the file's values where that allows.
      */

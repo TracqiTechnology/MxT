@@ -399,6 +399,38 @@ class OptimizerFeedForwardKfldrlTest {
         assertEquals(0, delta.sampleCounts[0].sum())
     }
 
+    private fun twoSpeeds(at4000: Array<Double>, at5000: Array<Double>) = Map3d(arrayOf(0.0, 20.0, 40.0), arrayOf(4000.0, 5000.0), arrayOf(at4000, at5000))
+
+    /** Spool-up at 4100 rpm: 92 % duty and still 150 hPa short, so 0.04 x 150 = 6 % more is wanted, 98 %. */
+    private fun spoolUp(rows: Int) = held(4100.0, 20.0, 92.0, rows).map { it.copy(requestedMap = 3000.0, actualMap = 2850.0) }
+
+    /**
+     * Seven rows off their request read 4000 rpm by 0.9 and 5000 rpm by 0.1: 6.3 rows and 0.7 of one. With 4000 rpm at
+     * 100 % the reading still lacks (98 - 0.9 x 100) / 0.1 = 80 % at 5000 rpm, 40 more than the file has there. Such rows
+     * only give a direction, so what less than one of them reads moves 15 % at most: 40 + 15 = 55. The 40 %
+     * column, which nothing reads and 55 does not push, keeps the file's 60.
+     */
+    @Test
+    fun `a cell that less than one row reads, none of them on its request, stays within 15 percent of the file's`() {
+        val file = twoSpeeds(arrayOf(0.0, 40.0, 60.0), arrayOf(0.0, 40.0, 60.0))
+        val delta = OptimizerCalculator.suggestKfldrlFeedForwardDelta(spoolUp(7), file, dutyIsHundredthOfRequest())
+
+        assertNull(delta.refusal)
+        assertEquals(listOf(0.0, 100.0, 100.0), delta.suggested.zAxis[0].map { Math.round(it * 1e4) / 1e4 })
+        assertEquals(listOf(0.0, 55.0, 60.0), delta.suggested.zAxis[1].map { Math.round(it * 1e4) / 1e4 })
+    }
+
+    /** The same cell beside a column that twenty rows held at 30 %: the duty may not fall, so 30 % is all it can have, 25 under the 55. */
+    @Test
+    fun `the order of duties goes before the 15 percent a thin cell may move`() {
+        val file = twoSpeeds(arrayOf(0.0, 40.0, 60.0), arrayOf(0.0, 40.0, 60.0))
+        val rows = spoolUp(7) + held(5000.0, 40.0, 30.0, 20)
+        val row = OptimizerCalculator.suggestKfldrlFeedForwardDelta(rows, file, dutyIsHundredthOfRequest()).suggested.zAxis[1]
+
+        assertEquals(row[2], row[1], 1e-6)
+        assertEquals(30.0, row[2], 1.0)
+    }
+
     /** More duty asked for never gives less: 60 % at 40 % and 30 % at 80 % cannot both be read. */
     @Test
     fun `logs that contradict each other are fitted and the speed named, not refused`() {
