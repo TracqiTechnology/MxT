@@ -1822,7 +1822,22 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
                     "MED17 detune must lower the decoded full-pedal request over the logged pull")
             }
             if (!proof.changesBoost) { // the definition holds none of the maps the simulator takes boost and load from
-                assertEquals(before, after, 1e-9, "$name: $what with the same boost maps")
+                if (listOf("KFPBRK", "KFURL", "KFPRG").none { "$it (Optimizer)" in proof.maps }) {
+                    assertEquals(before, after, 1e-9, "$name: $what with the same boost maps")
+                    return
+                }
+                // VE Model wrote the ECU's filling maps. A file that counts less filling per hPa needs more pressure for the
+                // same load request, and the engine, which has not changed, makes more load and power from it.
+                val (url, prg) = offeredTable("kfurl") to offeredTable("kfprg")
+                val brk = proof.xdf.tables.firstOrNull { it.name == "KFPBRK" }
+                val finished = bin()
+                val more = speeds.map { rpm ->
+                    fun needs(file: ByteArray) = oracle.pressureFor(url, prg, brk, file, rpm, request.at(rpm))
+                    needs(finished) - needs(this@Drive.stock)
+                }.average()
+                assertTrue(more != 0.0, "$name: VE Model wrote filling maps that need the same pressure over the pull")
+                assertTrue((after / before - 1) * (if (more > 0) 1 else -1) > 0.005,
+                    "$name: $what must go ${if (more > 0) "up" else "down"} with the written filling maps by more than 0.5 %: $before -> $after")
                 return
             }
             // Where an ME7 car's turbo makes more than the tune asks for with the wastegate open (0 % duty), no BIN brings boost to its

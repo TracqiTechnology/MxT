@@ -297,9 +297,9 @@ class EcuModuleArchitectureTest {
                 "$platform LAMBDA_TARGET availability"
             )
             assertEquals(
-                module.optimizer.hasStaticVeTab,
+                platform == EcuPlatform.ME7 || platform == EcuPlatform.MED9,
                 CalibrationStepId.VE_MODEL in allSteps,
-                "VE_MODEL parity with optimizer.hasStaticVeTab for $platform"
+                "$platform VE_MODEL availability"
             )
             for (group in groups) {
                 for (step in group.steps) {

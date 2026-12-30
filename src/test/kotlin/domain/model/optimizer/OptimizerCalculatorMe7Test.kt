@@ -305,6 +305,5 @@ class OptimizerCalculatorMe7Test {
             .wotEntries.first()
         assertEquals(1880.0, first.rpm, 1e-9)
         assertEquals(60.0, first.actualLoad, 1e-9)
-        assertEquals(60.1875, first.engineLoadRlW, 1e-9)
     }
 }

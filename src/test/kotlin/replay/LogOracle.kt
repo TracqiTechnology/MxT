@@ -268,6 +268,16 @@ class LogOracle(private val proof: TuneProof, private val logs: List<File>, priv
     /** The load a row is meant to reach, and whether torque is what keeps it from a lower ask. */
 
     /**
+     * The pressure [bin]'s filling maps need for [load] at [rpm], in the definition's own units:
+     * (load / KFURL + KFPRG) / KFPBRK, with KFPBRK 1 where the definition has none. Only for which way a write moved it.
+     */
+    fun pressureFor(url: RawXdf.Table, prg: RawXdf.Table, brk: RawXdf.Table?, bin: ByteArray, rpm: Double, load: Double): Double {
+        fun first(t: RawXdf.Table) = Upright(t, bin).let { u -> at(u.rpm, u.z.map { it[0] }, rpm) }
+        val brake = brk?.let { t -> Upright(t, bin).let { u -> at(u.rpm, u.z.map { at(u.x, it, load) }, rpm) } } ?: 1.0
+        return (load / first(url) + first(prg)) / brake
+    }
+
+    /**
      * KFPBRK corrects the filling model: rl = (KFPBRK * pvdks - KFPRG * pu / 1013) * KFURL * ftbr, with
      * ftbr = 273 / (273 + T) * (tans + 673.425) / 731.334 and T = tans + 0.02 * (96 - tans) (BGSRM).
      * A speed's row moves by the logged load over the model's, averaged over the rows within 200 rpm whose pressure is

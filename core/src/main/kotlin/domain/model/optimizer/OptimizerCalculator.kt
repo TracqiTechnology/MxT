@@ -91,10 +91,6 @@ object OptimizerCalculator {
         val maxRequestedPressure: Double? = null,  // pvdxs_w (mbar) — max allowed pressure from KFLDHBN/BGRLMXS
         val gear: Int? = null,                     // gangi — selected gear
         val loggedRelativeRequest: Double? = null, // plsolr_w (hPa), when the log has it
-        /** The logged rl_w, which [actualLoad] is unless the log also has rl. The chain's headline averages it. */
-        val engineLoadRlW: Double = actualLoad,
-        /** The logged column [actualLoad] was read from: "rl" when the log has it, else "rl_w". */
-        val actualLoadSource: String = "rl_w",
         /** Logged timestamp in seconds when present (used by PidSimulator for real dt integration). */
         val timestampSec: Double? = null,
         /** The logged tans (°C), null where the log has none and [intakeAirTemp] is the standard value. */
@@ -130,8 +126,6 @@ object OptimizerCalculator {
         val activeMapSwitch: Int?,
         val ethanolPercent: Double?,
         val maxDiOnTimeMs: Double?,
-        /** Rows with a direct on-time past [diHpfpCeilingMs]. */
-        val diOverSixMsCount: Int,
         val meanWotPfiSharePct: Double?,
         val meanWotStftPct: Double?,
         val meanWotLambdaError: Double?,
@@ -197,10 +191,6 @@ object OptimizerCalculator {
         val detectedBoostControlMode: BoostControlMode = BoostControlMode.BOSCH_LINEARIZED_PID,
         /** Informational note explaining why KFLDIMX was kept unchanged (e.g., Feed-Forward Pre-Control mode or 0% WGDC logs). */
         val kfldimxNote: String? = null,
-        /** KFMIOP engine speeds left as the file has them, because the load asked cannot be stored. */
-        val kfmiopKeptRpm: List<Double> = emptyList(),
-        /** MED17: which measured pressure the logs' actual boost came from. */
-        val boostChannel: String? = null,
         /** LDRXN the analysis judged the logs against (%). */
         val ldrxnTarget: Double = 191.0,
         /** MAP tolerance the analysis judged MED17 boost tracking by (mbar). */
@@ -326,9 +316,7 @@ object OptimizerCalculator {
 
     data class KfmiopSuggestion(
         val delta: MapDelta?,
-        val leftUnchanged: List<String>,
-        /** The engine speeds [leftUnchanged] names. */
-        val keptRpm: List<Double> = emptyList()
+        val leftUnchanged: List<String>
     )
 
     fun suggestKfmiopRows(

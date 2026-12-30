@@ -31,7 +31,6 @@ open class StaticVeOptimizerPipeline(
 ) : EcuOptimizerAdapter {
 
     override val supported: Boolean = true
-    override val hasStaticVeTab: Boolean = true
 
     override fun analyze(request: EcuOptimizerAdapter.AnalysisRequest): OptimizerResult {
         val values = request.values
@@ -276,7 +275,6 @@ open class StaticVeOptimizerPipeline(
             simulatedLoadSeries = simulatedLoadSeries,
             chainDiagnosis = chainDiagnosis,
             suggestedMaps = suggestedMaps,
-            kfmiopKeptRpm = kfmiopSuggestion?.keptRpm.orEmpty(),
             perRpmAnalysis = perRpmAnalysis,
             prediction = prediction,
             logSummaries = logSummaries,

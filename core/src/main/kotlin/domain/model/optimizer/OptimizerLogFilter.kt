@@ -137,7 +137,6 @@ internal object OptimizerLogFilter {
             activeMapSwitch = activeSwitch,
             ethanolPercent = ethanolPct,
             maxDiOnTimeMs = maxDi,
-            diOverSixMsCount = diOverSix,
             diHpfpCeilingMs = diHpfpCeilingMs,
             meanWotPfiSharePct = meanPfi,
             meanWotStftPct = meanStft,
@@ -221,8 +220,6 @@ internal object OptimizerLogFilter {
                         maxRequestedPressure = maxPVal,
                         gear = gearVal,
                         loggedRelativeRequest = if (hasRelativeRequest) allRelativeRequests!![i].takeUnless { it.isNaN() } else null,
-                        engineLoadRlW = actualLoads[i],
-                        actualLoadSource = if (useAltLoads) Me7LogFileContract.ACTUAL_LOAD_LABEL else Me7LogFileContract.ENGINE_LOAD_LABEL,
                         timestampSec = tsVal,
                         loggedIntakeTemp = if (hasIntakeTemp) allIntakeTemps!![i].takeIf { it.isFinite() } else null
                     )

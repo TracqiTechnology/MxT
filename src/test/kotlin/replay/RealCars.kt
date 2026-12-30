@@ -160,7 +160,7 @@ object RealCars {
             // The small S4 files hold a handful of maps, the boost sensor's at best. The KPs' MLHFM is one WinOLS computes the
             // voltages of, which MxT cannot read yet (#138).
             "ME7" -> when {
-                "nyet" in pair.xdfPath -> listOf("DSLGRAD") + peaks
+                "nyet" in pair.xdfPath -> listOf("DSLGRAD", "KFURL (Optimizer)", "KFPRG (Optimizer)") + peaks
                 pair.isKp && "16Bit" in pair.xdfPath -> peaks
                 else -> listOf("KRKTE", "TVUB", "TEMIN", "WDKUGDN", "MLHFM", "MLHFM (open loop)", "FKKVS", "KFVPDKSD", "DSLGRAD", "LDRXN", "LDRXNZK", "KFLDHBN", "KFDLULS",
                     "KFMIZUFIL | KFMI_UM", "LAMFA", "KFLBTS", "TABGBTS", "KFLDRQ") +
@@ -175,8 +175,8 @@ object RealCars {
                     if ("KFLDRL" in picks(pair)) emptySet() else setOf("KFLDRL", "KFLDRL (Optimizer)", "KFLDIMX", "KFLDIMX (Optimizer)", "KFLDIMX cells the logs reach", fitted)) +
                 nativeTrims
             // Its logs hold too little boost data for LDRPID, so only the steady duty writes KFLDIMX. The first definition has no KFLDIMX.
-            "MED9" -> listOf("KRKTE") + boost - setOf("KFLDRL", "KFLDIMX") + "KFLDIMX (Optimizer)" + simulator -
-                (if ("first definition" in pair.label) setOf("KFZWOP", "KFLDIMX (Optimizer)") else emptySet())
+            "MED9" -> listOf("KRKTE", "KFLDIMX (Optimizer)", "KFLDIMX cells the logs reach") + boost - setOf("KFLDRL", "KFLDIMX") + simulator -
+                (if ("first definition" in pair.label) setOf("KFZWOP", "KFLDIMX (Optimizer)", "KFLDIMX cells the logs reach") else emptySet())
             "Motronic" -> listOf(if (pair.isKp) "FGAT0 read-only" else "MLHFM") // each 06A906018CG definition has one of the two
             else -> error("no required maps for ${pair.platform}")
         }

@@ -341,7 +341,7 @@ class Med17LogParserTest {
     }
 
     @Test
-    fun `an OPTIMIZER log without pvdg1_w takes psrg_w as the actual boost and says so`() {
+    fun `an OPTIMIZER log without pvdg1_w takes psrg_w as the actual boost`() {
         val file = File.createTempFile("mxt-psrg-", ".csv")
         try {
             file.writeText(
@@ -355,7 +355,6 @@ class Med17LogParserTest {
             val result = parser.parseLogFile(Med17LogParser.LogType.OPTIMIZER, file)
 
             assertEquals(listOf(2598.44), result[H.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER]!!.toList())
-            assertEquals("Actual boost: psrg_w (pvdg1_w not in the log)", parser.optimizerBoostChannel)
         } finally {
             file.delete()
         }

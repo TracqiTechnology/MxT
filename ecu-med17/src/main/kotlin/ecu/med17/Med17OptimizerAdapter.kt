@@ -33,7 +33,6 @@ import kotlin.math.abs
 object Med17OptimizerAdapter : EcuOptimizerAdapter {
 
     override val supported: Boolean = true
-    override val hasStaticVeTab: Boolean = false
 
     override fun analyze(request: EcuOptimizerAdapter.AnalysisRequest): OptimizerResult {
         val values = request.values
@@ -301,7 +300,6 @@ object Med17OptimizerAdapter : EcuOptimizerAdapter {
             simulatedLoadSeries = emptyList(),
             chainDiagnosis = chainDiagnosis,
             suggestedMaps = suggestedMaps,
-            kfmiopKeptRpm = kfmiopSuggestion?.keptRpm.orEmpty(),
             perRpmAnalysis = perRpmAnalysis,
             prediction = prediction,
             logSummaries = logSummaries,

@@ -63,8 +63,6 @@ interface EcuOptimizerAdapter {
     /** True when the Optimizer supports this ECU family. */
     val supported: Boolean
 
-    /** True when this ECU family has a calibratable static VE (`KFPBRK`) tab. */
-    val hasStaticVeTab: Boolean
 
     /** Run the platform-appropriate Optimizer analysis pass. */
     fun analyze(request: AnalysisRequest): OptimizerCalculator.OptimizerResult?

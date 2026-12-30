@@ -39,7 +39,6 @@ object MotronicModule : EcuModule {
     override val mapCatalog: EcuMapCatalog = MotronicMapCatalog
     override val optimizer: EcuOptimizerAdapter = object : EcuOptimizerAdapter {
         override val supported: Boolean = false
-        override val hasStaticVeTab: Boolean = false
         override fun analyze(request: EcuOptimizerAdapter.AnalysisRequest): OptimizerCalculator.OptimizerResult? = null
     }
     override val simulator: EcuSimulatorAdapter = object : Me7StyleSimulatorAdapter(

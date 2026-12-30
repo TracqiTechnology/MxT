@@ -61,9 +61,6 @@ class Med17LogParser(
     }
 
     companion object {
-        const val BOOST_FROM_PVDG1 = "Actual boost: pvdg1_w (pressure before throttle, measured)"
-        const val BOOST_FROM_PSRG = "Actual boost: psrg_w (pvdg1_w not in the log)"
-
         /** What a row ran on: the flex blends and the stock base-ignition mix. NaN where the log lacks them. */
         private val ROW_MIX_HEADERS = listOf(
             H.FUEL_BLEND_HEADER,
@@ -151,16 +148,6 @@ class Med17LogParser(
         ilimitBaseBoost.clear()
     }
 
-    // The channels the OPTIMIZER rows of the last parse took their actual boost from.
-    private val optimizerBoostHeaders = mutableSetOf<Med17LogFileContract.Header>()
-
-    /** Which measured pressure the last OPTIMIZER parse used as actual boost; null without rows. */
-    val optimizerBoostChannel: String?
-        get() = listOfNotNull(
-            BOOST_FROM_PVDG1.takeIf { H.PRE_THROTTLE_PRESSURE_HEADER in optimizerBoostHeaders },
-            BOOST_FROM_PSRG.takeIf { H.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER in optimizerBoostHeaders }
-        ).joinToString("; ").ifEmpty { null }
-
     /** Populated after each parse attempt with header match diagnostics. */
     var lastDiagnostics: ParseDiagnostics? = null
         private set
@@ -172,7 +159,7 @@ class Med17LogParser(
     ): Map<Med17LogFileContract.Header, List<Double>> {
         val files = directory.listFiles()?.filter {
             it.isFile && it.name.endsWith(".csv", ignoreCase = true)
-        } ?: return run { optimizerBoostHeaders.clear(); generateMap(logType) }
+        } ?: return generateMap(logType)
         return parseLogFiles(logType, files, callback)
     }
 
@@ -182,7 +169,6 @@ class Med17LogParser(
         files: List<File>,
         callback: ProgressCallback
     ): Map<Med17LogFileContract.Header, List<Double>> {
-        optimizerBoostHeaders.clear()
         clearIlimitChannels()
         if (files.size > 1 && (logType == LogType.FUEL_TRIM || logType == LogType.PFI_SPLIT)) {
             val perFile = mutableListOf<Map<H, List<Double>>>()
@@ -251,7 +237,6 @@ class Med17LogParser(
         logType: LogType,
         file: File
     ): Map<Med17LogFileContract.Header, List<Double>> {
-        optimizerBoostHeaders.clear()
         clearIlimitChannels()
         val map = generateMap(logType)
         parse(file, logType, map)
@@ -570,8 +555,7 @@ class Med17LogParser(
         val wgdc = getDouble(record, dutyHeader()) ?: return
         val baro = getDouble(record, H.BAROMETRIC_PRESSURE_HEADER) ?: return
         // The setpoint pvds_w is the pressure before the throttle, so the actual boost is pvdg1_w.
-        val boostHeader = actualBoostHeader()
-        val absBoost = getDouble(record, boostHeader) ?: return
+        val absBoost = getDouble(record, actualBoostHeader()) ?: return
         val reqPressure = getDouble(record, H.REQUESTED_PRESSURE_HEADER) ?: return
         val reqLoad = getDouble(record, H.REQUESTED_LOAD_HEADER)
             ?: getDouble(record, H.REQUESTED_LOAD_ALT_HEADER) ?: return
@@ -586,7 +570,6 @@ class Med17LogParser(
         map[H.REQUESTED_PRESSURE_HEADER]!!.add(reqPressure)
         map[H.REQUESTED_LOAD_HEADER]!!.add(reqLoad)
         map[H.ENGINE_LOAD_HEADER]!!.add(engLoad)
-        optimizerBoostHeaders.add(boostHeader)
         // Optional: plsolr_w, gangi, tans, pvdxs_w, lamsoni_w — NaN where absent so rows stay aligned.
         map[H.RELATIVE_REQUESTED_PRESSURE_HEADER]!!.add(getDouble(record, H.RELATIVE_REQUESTED_PRESSURE_HEADER) ?: Double.NaN)
         map[H.SELECTED_GEAR_HEADER]!!.add(getDouble(record, H.SELECTED_GEAR_HEADER) ?: Double.NaN)
