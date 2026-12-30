@@ -102,4 +102,38 @@ class Bundled551mNewMapsWriteTest {
         assertEquals(100, byteAt(0x1A273), "KFSWKFZK row 0 column 0")
         assertEquals(120, byteAt(0x1A273 + 2), "KFSWKFZK row 0 column 2")
     }
+
+    /** FZWWLRLN shares only its rpm axis, with KFZWWLNM: a move of that axis resamples it, a KFZWWLNM cell does not. */
+    @Test
+    fun `a KFZWWLNM rpm axis move resamples FZWWLRLN and a cell write leaves it`() {
+        val offset = defs.single { it.tableName == "KFZWWLNM" }
+        val weight = defs.single { it.tableName == "FZWWLRLN" }
+        val weightMap = read(weight)
+        // Row 2 of the weight a different value from rows 1 and 3, so a resample shows: 32, 96, 32 counts.
+        val z = Array(12) { r -> Array(6) { c -> weightMap.zAxis[r][c] } }
+        z[1][0] = 0.25; z[2][0] = 0.75; z[3][0] = 0.25
+        BinWriter.write(tmp, weight, Map3d(weightMap.xAxis, weightMap.yAxis, z), knownDefinitions = defs)
+        assertEquals(96, byteAt(0x11DF3 + 2 * 6))
+
+        val before = tmp.readBytes()
+        val offsetMap = read(offset)
+        val cell = Array(offsetMap.zAxis.size) { offsetMap.zAxis[it].copyOf() }.also { it[0][0] = it[0][0] - 0.75 }
+        BinWriter.write(tmp, offset, Map3d(offsetMap.xAxis, offsetMap.yAxis, cell), knownDefinitions = defs)
+        for (i in 0 until 72) assertEquals(before[0x11DF3 + i], tmp.readBytes()[0x11DF3 + i], "weight byte $i")
+
+        // rpm raw at 0x10097: 13, 18, 25, 38, ... (520, 720, 1000, 1520). Move 1000 (25) to 1240 (31).
+        assertEquals(25, byteAt(0x10097 + 2))
+        val map = read(offset)
+        val rpm = map.yAxis.copyOf().also { it[2] = 31 * 40.0 }
+        val primary = offset to Map3d(map.xAxis, rpm, map.zAxis)
+        val missing = assertFailsWith<SharedAxisWriteRefusedException> {
+            BinWriter.writeBatch(tmp, listOf(primary), knownDefinitions = defs)
+        }.missing
+        assertEquals(true, missing.any { it.tableName == "FZWWLRLN" }, "FZWWLRLN is a sharer: ${missing.map { it.tableName }}")
+        BinWriter.writeBatch(tmp, SharedAxisBatch.build(primary, BinParser.parseToList(FileInputStream(tmp), missing)), knownDefinitions = defs)
+        assertEquals(31, byteAt(0x10097 + 2))
+        // 1240 rpm lies (31 - 25) / (38 - 25) = 6/13 of the way from row 2 (96) to row 3 (32): 96 - 64 x 6/13 = 66.5.
+        assertEquals(true, byteAt(0x11DF3 + 2 * 6) in 66..67, "resampled: ${byteAt(0x11DF3 + 2 * 6)}")
+        assertEquals(32, byteAt(0x11DF3 + 1 * 6))
+    }
 }
