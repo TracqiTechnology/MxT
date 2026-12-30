@@ -9,29 +9,40 @@ import java.util.zip.CRC32
 /**
  * Native Bosch Motronic ME7.1 / ME7.5 flash checksum verifier and corrector (512 KB and 1 MB ROMs).
  *
- * Dynamically discovers all three Bosch ME7 checksum layers directly from the binary without
+ * Dynamically discovers all Bosch ME7 checksum layers directly from the binary without
  * hardcoded calibration offsets:
- * 1. **Calibration IEEE 802.3 CRC32 blocks** — discovered by matching the C167 CRC state-machine
+ * 1. **ROMSYS word-pair & program-page sums** (`0x8000` descriptor when present: Startup `@0x8038`,
+ *    All-param page `@*(u32*)(0x8010)`, and 8 KB Program-pages `@0x803C`).
+ * 2. **Calibration IEEE 802.3 CRC32 blocks** — discovered by matching the C167 CRC state-machine
  *    range setup (`start`/`end` in `0x10000..0x1FFFF`) paired with its stored CRC32 check address.
- * 2. **Main ROM 32-bit word-sum + complement** (`size - 0x20`, e.g. `0xFFFE0` on 1 MB ROMs) —
+ * 3. **Main ROM 32-bit word-sum + complement** (`size - 0x20`, e.g. `0xFFFE0` on 1 MB ROMs) —
  *    computed over the two flash address ranges stored immediately preceding the IEEE 802.3 CRC32
  *    lookup table in ROM.
- * 3. **Multipoint 16 KB block checksum table** — discovered in calibration space (`0x10000..0x1FFFF`)
- *    as contiguous 16-byte `[start32, end32, sum32, ~sum32]` descriptors covering flash `0x800000..`.
+ * 4. **Multipoint #1 (Level-2 `_UM` monitoring) block checksum table** — discovered in calibration
+ *    space (`0x10000..0x1FFFF`, e.g. `0x14224` on `8D0907551M`) protecting Level-2 monitoring maps
+ *    (`KFMI_UM`, `KFZW_UM`) and code-space monitoring routines.
+ * 5. **Multipoint #2 16 KB full-ROM block checksum table** — discovered in calibration space
+ *    (`0x10000..0x1FFFF`) as contiguous 16-byte `[start32, end32, sum32, ~sum32]` descriptors
+ *    covering flash `0x800000..`.
  *
- * **Ordering invariant:** Calibration CRC32s live in code space, so fixing ALWAYS runs in strict order:
- * (1) CRC32s → (2) Main ROM checksum → (3) Multipoint block checksums, followed by a mandatory
+ * **Ordering invariant:** Fixing ALWAYS runs in strict dependency order:
+ * (1) ROMSYS all-param page → (2) CRC32s → (3) ROMSYS startup & program-pages → (4) Main ROM →
+ * (5) Multipoint #1 (Level-2 `_UM`) → (6) Multipoint #2 (full-ROM), followed by a mandatory
  * full re-verification pass.
  *
  * **Fail-closed safety:** Refuses to claim flash-readiness or write partial checksums on unsupported
- * layouts (e.g. non-512KB/1MB sizes, missing multipoint/main tables, or RSA-signed ME7.1.1 / ME7.5
- * images).
+ * layouts (e.g. non-512KB/1MB sizes, invalid ROMSYS header, missing multipoint/main tables, or
+ * RSA-signed ME7.1.1 / ME7.5 images).
  */
 object Me7Checksum {
 
     private const val FLASH_BASE = 0x0080_0000L
     private const val SIZE_512K = 524_288
     private const val SIZE_1M = 1_048_576
+    private const val ROMSYS_OFFSET = 0x8000
+    private const val ROMSYS_SIZE = 0x40
+    private const val ROMSYS_SECTIONS_OFF = 0x20L
+    private const val ROMSYS_CHECKSUMS_OFF = 0x38L
 
     /** First 8 entries (32 bytes) of the standard IEEE 802.3 CRC32 lookup table (poly 0xEDB88320). */
     private val IEEE_CRC32_TABLE_PREFIX = intArrayOf(
@@ -41,6 +52,15 @@ object Me7Checksum {
         ByteArray(words.size * 4).also { out ->
             words.forEachIndexed { idx, w -> writeU32Le(out, idx * 4, w.toLong() and 0xFFFF_FFFFL) }
         }
+    }
+
+    data class RomsysBlock(
+        val name: String,
+        val storedOffset: Int,
+        val stored: Long,
+        val calculated: Long,
+    ) {
+        val valid: Boolean get() = stored == calculated
     }
 
     data class Crc32Block(
@@ -84,15 +104,26 @@ object Me7Checksum {
         val mainChecksum: MainChecksumBlock?,
         val multipointBlocks: List<MultipointBlock>,
         val warnings: List<String> = emptyList(),
+        val monitoringMultipointTableOffset: Int? = null,
+        val monitoringMultipointBlocks: List<MultipointBlock> = emptyList(),
+        val romsysBlocks: List<RomsysBlock> = emptyList(),
     ) {
         val totalBlocks: Int
-            get() = crcBlocks.size + (if (mainChecksum != null) 1 else 0) + multipointBlocks.size
+            get() = romsysBlocks.size +
+                crcBlocks.size +
+                (if (mainChecksum != null) 1 else 0) +
+                monitoringMultipointBlocks.size +
+                multipointBlocks.size
 
+        val invalidRomsysBlocks: List<RomsysBlock> get() = romsysBlocks.filterNot { it.valid }
         val invalidCrcBlocks: List<Crc32Block> get() = crcBlocks.filterNot { it.valid }
+        val invalidMonitoringMultipointBlocks: List<MultipointBlock> get() = monitoringMultipointBlocks.filterNot { it.valid }
         val invalidMultipointBlocks: List<MultipointBlock> get() = multipointBlocks.filterNot { it.valid }
         val invalidBlocks: Int
-            get() = invalidCrcBlocks.size +
+            get() = invalidRomsysBlocks.size +
+                invalidCrcBlocks.size +
                 (if (mainChecksum != null && !mainChecksum.valid) 1 else 0) +
+                invalidMonitoringMultipointBlocks.size +
                 invalidMultipointBlocks.size
 
         val allValid: Boolean get() = supported && totalBlocks > 0 && invalidBlocks == 0
@@ -104,6 +135,9 @@ object Me7Checksum {
             }
             val status = if (allValid) "VALID" else "INVALID ($invalidBlocks/$totalBlocks blocks failed)"
             appendLine("ME7 Checksum: $status (${fileSize / 1024} KB ROM)")
+            if (romsysBlocks.isNotEmpty()) {
+                appendLine("  ROMSYS blocks    : ${romsysBlocks.count { it.valid }}/${romsysBlocks.size} valid")
+            }
             appendLine("  CRC32 blocks     : ${crcBlocks.count { it.valid }}/${crcBlocks.size} valid")
             mainChecksum?.let { m ->
                 appendLine(
@@ -114,13 +148,34 @@ object Me7Checksum {
                     )
                 )
             }
+            if (monitoringMultipointBlocks.isNotEmpty()) {
+                appendLine("  Multipoint #1 UM : ${monitoringMultipointBlocks.count { it.valid }}/${monitoringMultipointBlocks.size} valid")
+            }
             appendLine("  Multipoint blocks: ${multipointBlocks.count { it.valid }}/${multipointBlocks.size} valid")
+            for (rs in invalidRomsysBlocks) {
+                appendLine(
+                    String.format(
+                        Locale.ROOT,
+                        "    [BAD ROMSYS] %s @ 0x%05X: stored=0x%08X calc=0x%08X",
+                        rs.name, rs.storedOffset, rs.stored, rs.calculated
+                    )
+                )
+            }
             for (c in invalidCrcBlocks) {
                 appendLine(
                     String.format(
                         Locale.ROOT,
                         "    [BAD CRC32] @ 0x%05X (0x%05X..0x%05X): stored=0x%08X calc=0x%08X",
                         c.storedOffset, c.rangeStart, c.rangeEndInclusive, c.stored, c.calculated
+                    )
+                )
+            }
+            for (mp in invalidMonitoringMultipointBlocks) {
+                appendLine(
+                    String.format(
+                        Locale.ROOT,
+                        "    [BAD MP#1]  @ 0x%05X (0x%05X..0x%05X): stored=0x%08X calc=0x%08X",
+                        mp.tableOffset, mp.rangeStart, mp.rangeEndInclusive, mp.stored, mp.calculated
                     )
                 )
             }
@@ -148,15 +203,27 @@ object Me7Checksum {
         val bytesModified: Int,
     )
 
+    private data class RomsysLayout(
+        val startupSumOffset: Int,
+        val allParamSumOffset: Int,
+        val allParamFirstWordOffset: Int,
+        val allParamLastWordOffset: Int,
+        val programPagesSumOffset: Int,
+        val programPagesEndOffset: Int,
+    )
+
     private data class DiscoveredLayout(
         val supported: Boolean,
         val unsupportedReason: String?,
+        val romsys: RomsysLayout?,
         val crcTableOffset: Int?,
         val mainRanges: List<IntRange>,
         val mainChecksumOffset: Int?,
+        val monitoringMultipointTableOffset: Int?,
+        val monitoringMultipointDescriptors: List<Triple<Int, Int, Int>>, // (tableOffset, rangeStart, rangeEndInclusive)
         val multipointTableOffset: Int?,
-        val multipointDescriptors: List<Triple<Int, Int, Int>>, // (tableOffset, rangeStart, rangeEndInclusive)
-        val crcDescriptors: List<Triple<Int, Int, Int>>,        // (storedOffset, rangeStart, rangeEndInclusive)
+        val multipointDescriptors: List<Triple<Int, Int, Int>>,           // (tableOffset, rangeStart, rangeEndInclusive)
+        val crcDescriptors: List<Triple<Int, Int, Int>>,                  // (storedOffset, rangeStart, rangeEndInclusive)
         val warnings: List<String>,
     )
 
@@ -186,8 +253,9 @@ object Me7Checksum {
     }
 
     /**
-     * Returns the exact mutable checksum byte ranges (`CRC32` slots, `Main ROM` sum/~sum slot, and
-     * `Multipoint` table sum/~sum slots) for a supported ME7 binary, or empty if unsupported.
+     * Returns the exact mutable checksum byte ranges (`ROMSYS` word-sum slots, `CRC32` slots,
+     * `Main ROM` sum/~sum slot, `Multipoint #1` Level-2 `_UM` sum/~sum slots, and `Multipoint #2`
+     * table sum/~sum slots) for a supported ME7 binary, or empty if unsupported.
      *
      * Useful for diff/spill checks that verify a calibration write touched only the target map and
      * its corresponding ME7 checksum slots.
@@ -196,11 +264,19 @@ object Me7Checksum {
         val layout = discoverLayout(bytes)
         if (!layout.supported) return emptyList()
         val ranges = mutableListOf<IntRange>()
+        layout.romsys?.let { rs ->
+            ranges += rs.startupSumOffset until (rs.startupSumOffset + 4)
+            ranges += rs.allParamSumOffset until (rs.allParamSumOffset + 4)
+            ranges += rs.programPagesSumOffset until (rs.programPagesSumOffset + 4)
+        }
         for ((storedOffset, _, _) in layout.crcDescriptors) {
             ranges += storedOffset until (storedOffset + 4)
         }
         layout.mainChecksumOffset?.let { mainOff ->
             ranges += mainOff until (mainOff + 8)
+        }
+        for ((tableOffset, _, _) in layout.monitoringMultipointDescriptors) {
+            ranges += (tableOffset + 8) until (tableOffset + 16)
         }
         for ((tableOffset, _, _) in layout.multipointDescriptors) {
             ranges += (tableOffset + 8) until (tableOffset + 16)
@@ -252,42 +328,38 @@ object Me7Checksum {
         val before = evaluate(bytes, layout)
         val out = bytes.copyOf()
 
-        // 1. Calibration IEEE 802.3 CRC32 blocks (live in code space — must be updated FIRST!)
+        // 1. ROMSYS all-param page word-pair (lives in calibration space — must run BEFORE CRC32s & MP#2!)
+        layout.romsys?.let { rs ->
+            val allParamSum = computeWordPairSum(out, rs.allParamFirstWordOffset, rs.allParamLastWordOffset)
+            writeU32Le(out, rs.allParamSumOffset, allParamSum)
+        }
+
+        // 2. Calibration IEEE 802.3 CRC32 blocks (live in code space — must run BEFORE Program Pages, Main ROM, MP#1/2!)
         for ((storedOffset, rangeStart, rangeEndInclusive) in layout.crcDescriptors) {
             val calc = crc32(out, rangeStart, rangeEndInclusive - rangeStart + 1)
             writeU32Le(out, storedOffset, calc)
         }
 
-        // 2. Main ROM checksum (sums code space, including the freshly updated CRC32s!)
+        // 3. ROMSYS startup & 8 KB program-page sums (live in 0x00000..0x0FFFF — must run BEFORE Main ROM & MP#2!)
+        layout.romsys?.let { rs ->
+            val startupSum = computeWordPairSum(out, ROMSYS_OFFSET, 0xFFFE)
+            writeU32Le(out, rs.startupSumOffset, startupSum)
+            val progPagesSum = computeProgramPagesSum(out, rs.programPagesEndOffset)
+            writeU32Le(out, rs.programPagesSumOffset, progPagesSum)
+        }
+
+        // 4. Main ROM checksum (sums code space, including freshly updated CRC32s & ROMSYS!)
         val mainOff = layout.mainChecksumOffset
             ?: error("Main ROM checksum offset missing in supported layout")
         val mainSum = computeMainSum(out, layout.mainRanges, mainOff)
         writeU32Le(out, mainOff, mainSum)
         writeU32Le(out, mainOff + 4, mainSum xor 0xFFFF_FFFFL)
 
-        // 3. Multipoint 16 KB block checksums (including blocks covering CRC32s, MP table, and Main CS)
-        // First pass: update every entry outside the block containing the MP table itself.
-        var selfContainingEntry: Triple<Int, Int, Int>? = null
-        for (entry in layout.multipointDescriptors) {
-            val (tableOffset, rangeStart, rangeEndInclusive) = entry
-            if (tableOffset in rangeStart..rangeEndInclusive) {
-                selfContainingEntry = entry
-                continue
-            }
-            val sum = sum16Words(out, rangeStart, rangeEndInclusive)
-            writeU32Le(out, tableOffset + 8, sum)
-            writeU32Le(out, tableOffset + 12, sum xor 0xFFFF_FFFFL)
-        }
-        // Final pass: update the multipoint block that contains the multipoint table itself.
-        // Pre-seed its own (sum, ~sum) slot to (0x00000000, 0xFFFFFFFF) whose 16-bit word sum is 0x1FFFE,
-        // identical to any valid (sum, ~sum) pair so the sum is an exact fixed point.
-        selfContainingEntry?.let { (tableOffset, rangeStart, rangeEndInclusive) ->
-            writeU32Le(out, tableOffset + 8, 0L)
-            writeU32Le(out, tableOffset + 12, 0xFFFF_FFFFL)
-            val sum = sum16Words(out, rangeStart, rangeEndInclusive)
-            writeU32Le(out, tableOffset + 8, sum)
-            writeU32Le(out, tableOffset + 12, sum xor 0xFFFF_FFFFL)
-        }
+        // 5. Multipoint #1 (Level-2 _UM monitoring blocks — live in 0x10000..0x1FFFF, MUST run BEFORE MP#2!)
+        updateMultipointTable(out, layout.monitoringMultipointDescriptors)
+
+        // 6. Multipoint #2 16 KB full-ROM block checksums (covers CRC32s, ROMSYS, MP#1, MP#2 table, and Main CS)
+        updateMultipointTable(out, layout.multipointDescriptors)
 
         val after = evaluate(out, layout)
         check(after.allValid) {
@@ -459,10 +531,36 @@ object Me7Checksum {
             )
         }
 
-        // 4. Verify no discovered checksum byte slots overlap each other
+        // 4. Discover Multipoint #1 (Level-2 _UM monitoring) table in 0x10000..0x1FFFF
+        val mp1Discovery = discoverMonitoringMultipoint(buf, mpStart until mpEndOff)
+        if (mp1Discovery.errorReason != null) {
+            return unsupported(
+                mp1Discovery.errorReason,
+                crcOff = crcTableOffset.takeIf { it >= 0 },
+                mpOff = mpStart
+            )
+        }
+
+        // 5. Discover ROMSYS descriptor at 0x8000 (optional when erased 0xFF, fail-closed if header disagrees)
+        val romsysDiscovery = discoverRomsys(buf)
+        if (romsysDiscovery.errorReason != null) {
+            return unsupported(
+                romsysDiscovery.errorReason,
+                crcOff = crcTableOffset.takeIf { it >= 0 },
+                mpOff = mpStart
+            )
+        }
+
+        // 6. Verify no discovered checksum byte slots overlap each other or violate the fix-order DAG
         val slotRanges = mutableListOf<IntRange>()
+        romsysDiscovery.layout?.let { rs ->
+            slotRanges += rs.startupSumOffset until (rs.startupSumOffset + 4)
+            slotRanges += rs.allParamSumOffset until (rs.allParamSumOffset + 4)
+            slotRanges += rs.programPagesSumOffset until (rs.programPagesSumOffset + 4)
+        }
         crcDescriptors.forEach { (cOff, _, _) -> slotRanges += cOff until (cOff + 4) }
         slotRanges += mainChecksumOffset until (mainChecksumOffset + 8)
+        mp1Discovery.descriptors.forEach { (tOff, _, _) -> slotRanges += (tOff + 8) until (tOff + 16) }
         mpDescriptors.forEach { (tOff, _, _) -> slotRanges += (tOff + 8) until (tOff + 16) }
         val sortedSlots = slotRanges.sortedBy { it.first }
         for (i in 1 until sortedSlots.size) {
@@ -475,16 +573,253 @@ object Me7Checksum {
             }
         }
 
+        // Reject any multipoint descriptor that partially overlaps its own 8-byte (sum, ~sum) slot,
+        // or writes into an earlier-step read range (CRC32, Main ROM, or ROMSYS word-pair boundaries).
+        val allMpSlots = (mp1Discovery.descriptors + mpDescriptors).map { (tOff, s, e) ->
+            val slot = (tOff + 8) until (tOff + 16)
+            if (slot.first <= e && slot.last >= s && !isSelfContaining(tOff, s, e)) {
+                return unsupported(
+                    "Multipoint descriptor at 0x${tOff.toString(16)} partially overlaps its own checksum slot",
+                    crcOff = crcTableOffset.takeIf { it >= 0 },
+                    mpOff = mpStart
+                )
+            }
+            slot
+        }
+        val mp1Slots = mp1Discovery.descriptors.map { (tOff, _, _) -> (tOff + 8) until (tOff + 16) }
+        for (slot in mp1Slots) {
+            if (crcDescriptors.any { (_, cStart, cEnd) -> rangesOverlap(slot, cStart..cEnd) }) {
+                return unsupported(
+                    "Multipoint #1 checksum slot at 0x${slot.first.toString(16)} lies inside a CRC32 range",
+                    crcOff = crcTableOffset.takeIf { it >= 0 },
+                    mpOff = mpStart
+                )
+            }
+        }
+        for (slot in allMpSlots) {
+            if (mainRanges.any { mr -> rangesOverlap(slot, mr) }) {
+                return unsupported(
+                    "Multipoint checksum slot at 0x${slot.first.toString(16)} lies inside a Main ROM range",
+                    crcOff = crcTableOffset.takeIf { it >= 0 },
+                    mpOff = mpStart
+                )
+            }
+            romsysDiscovery.layout?.let { rs ->
+                val romsysReadWords = listOf(
+                    ROMSYS_OFFSET..(ROMSYS_OFFSET + 1),
+                    0xFFFE..0xFFFF,
+                    rs.allParamFirstWordOffset..(rs.allParamFirstWordOffset + 1),
+                    rs.allParamLastWordOffset..(rs.allParamLastWordOffset + 1),
+                )
+                if (romsysReadWords.any { w -> rangesOverlap(slot, w) }) {
+                    return unsupported(
+                        "Multipoint checksum slot at 0x${slot.first.toString(16)} overlaps a ROMSYS word-pair boundary",
+                        crcOff = crcTableOffset.takeIf { it >= 0 },
+                        mpOff = mpStart
+                    )
+                }
+            }
+        }
+
         return DiscoveredLayout(
             supported = true,
             unsupportedReason = null,
+            romsys = romsysDiscovery.layout,
             crcTableOffset = crcTableOffset.takeIf { it >= 0 },
             mainRanges = mainRanges,
             mainChecksumOffset = mainChecksumOffset,
+            monitoringMultipointTableOffset = mp1Discovery.tableOffset,
+            monitoringMultipointDescriptors = mp1Discovery.descriptors,
             multipointTableOffset = mpStart,
             multipointDescriptors = mpDescriptors,
             crcDescriptors = crcDescriptors,
             warnings = warnings,
+        )
+    }
+
+    private data class Mp1DiscoveryResult(
+        val tableOffset: Int? = null,
+        val descriptors: List<Triple<Int, Int, Int>> = emptyList(),
+        val errorReason: String? = null,
+    )
+
+    private data class RomsysDiscoveryResult(
+        val layout: RomsysLayout? = null,
+        val errorReason: String? = null,
+    )
+
+    /**
+     * Discovers Bosch ME7 Multipoint #1 (Level-2 `_UM` monitoring) descriptor table in
+     * `0x10000..0x1FFFF`, following ME7Sum's `FindChecksumBlks(which=0, endmark=1)` rules:
+     * 1. Primary: outside `mp2TableRange`, first descriptor starts at `FLASH_BASE + 0x24000`,
+     *    followed by 2..16 valid flash descriptors (at least one in calibration space `0x10000..0x1FFFF`)
+     *    terminated by `0xFFFFFFFF 0xFFFFFFFF`. Does not require `sum == ~inv` so wiped/corrupted
+     *    tables are still discovered and fixable.
+     * 2. Alternate (`endmark`): outside `mp2TableRange`, 2..16 valid descriptors starting at
+     *    `FLASH_BASE + 0x34000` (at least one in calibration space) terminated by `0xFFFFFFFF 0xFFFFFFFF`.
+     */
+    private fun discoverMonitoringMultipoint(buf: ByteArray, mp2TableRange: IntRange): Mp1DiscoveryResult {
+        val sz = buf.size
+        val primaryStart = FLASH_BASE + 0x24000L
+
+        val primaryHits = mutableListOf<Pair<Int, List<Triple<Int, Int, Int>>>>()
+        var off = 0x10000
+        while (off + 40 <= 0x20000) {
+            if (off !in mp2TableRange && readU32Le(buf, off) == primaryStart) {
+                val parsed = parseMonitoringMpDescriptors(buf, off, sz, mp2TableRange)
+                if (parsed != null) {
+                    primaryHits += off to parsed
+                    off += parsed.size * 16 + 8
+                    continue
+                }
+            }
+            off += 2
+        }
+        if (primaryHits.size == 1) {
+            val (tblOff, descs) = primaryHits.single()
+            return Mp1DiscoveryResult(tableOffset = tblOff, descriptors = descs)
+        }
+        if (primaryHits.size > 1) {
+            return Mp1DiscoveryResult(
+                errorReason = "Multiple Multipoint #1 descriptor tables found in 0x10000..0x1FFFF (${primaryHits.joinToString { "0x${it.first.toString(16)}" }}) — refusing ambiguous fix"
+            )
+        }
+
+        // Alternate form: 2..16 descriptors starting at FLASH_BASE + 0x34000 followed by 0xFFFFFFFF 0xFFFFFFFF
+        val altStart = FLASH_BASE + 0x34000L
+        val altHits = mutableListOf<Pair<Int, List<Triple<Int, Int, Int>>>>()
+        off = 0x10000
+        while (off + 40 <= 0x20000) {
+            if (off !in mp2TableRange && readU32Le(buf, off) == altStart) {
+                val parsed = parseMonitoringMpDescriptors(buf, off, sz, mp2TableRange)
+                if (parsed != null) {
+                    altHits += off to parsed
+                    off += parsed.size * 16 + 8
+                    continue
+                }
+            }
+            off += 2
+        }
+        if (altHits.size == 1) {
+            val (tblOff, descs) = altHits.single()
+            return Mp1DiscoveryResult(tableOffset = tblOff, descriptors = descs)
+        }
+        if (altHits.size > 1) {
+            return Mp1DiscoveryResult(
+                errorReason = "Multiple alternate Multipoint #1 descriptor tables found in 0x10000..0x1FFFF — refusing ambiguous fix"
+            )
+        }
+
+        return Mp1DiscoveryResult()
+    }
+
+    private fun parseMonitoringMpDescriptors(
+        buf: ByteArray,
+        startOff: Int,
+        sz: Int,
+        mp2TableRange: IntRange,
+    ): List<Triple<Int, Int, Int>>? {
+        val maxEntries = 16
+        val list = mutableListOf<Triple<Int, Int, Int>>()
+        var off = startOff
+        while (off + 8 <= 0x20000) {
+            if (off in mp2TableRange) return null
+            val s = readU32Le(buf, off)
+            val e = readU32Le(buf, off + 4)
+            if (s == 0xFFFF_FFFFL && e == 0xFFFF_FFFFL) {
+                if (list.size < 2) return null
+                // Every real Bosch ME7 Multipoint #1 table protects at least one calibration-space block
+                if (list.none { (_, rStart, rEnd) -> rStart in 0x10000..0x1FFFF && rEnd in 0x10000..0x1FFFF }) return null
+                return list
+            }
+            if (list.size >= maxEntries || off + 16 > 0x20000) return null
+            if (s < FLASH_BASE || e <= s || e >= FLASH_BASE + sz) return null
+            val start = (s - FLASH_BASE).toInt()
+            val end = (e - FLASH_BASE).toInt()
+            if ((start and 1) != 0 || (end and 1) == 0 || ((end - start + 1) and 1) != 0) return null
+            list += Triple(off, start, end)
+            off += 16
+        }
+        return null
+    }
+
+    /**
+     * Discovers and validates the Bosch ME7 `ROMSYS` descriptor at `0x8000..0x803F`.
+     * Returns `layout = null` when the 64-byte block is erased (`0xFF`), and fails closed if a
+     * non-erased block disagrees with the expected `sections_off`, `checksums_off`, or `flash_top`.
+     */
+    private fun discoverRomsys(buf: ByteArray): RomsysDiscoveryResult {
+        val sz = buf.size
+        var allFf = true
+        for (i in ROMSYS_OFFSET until (ROMSYS_OFFSET + ROMSYS_SIZE)) {
+            if ((buf[i].toInt() and 0xFF) != 0xFF) {
+                allFf = false
+                break
+            }
+        }
+        if (allFf) return RomsysDiscoveryResult(layout = null)
+
+        val sectionsOff = readU32Le(buf, ROMSYS_OFFSET + 0x08)
+        val checksumsOff = readU32Le(buf, ROMSYS_OFFSET + 0x0C)
+        val allParamSumPtr = readU32Le(buf, ROMSYS_OFFSET + 0x10)
+        val flashTop = readU32Le(buf, ROMSYS_OFFSET + 0x14)
+        val expectedTop = FLASH_BASE + sz - 1
+        if (sectionsOff != ROMSYS_SECTIONS_OFF || checksumsOff != ROMSYS_CHECKSUMS_OFF || flashTop != expectedTop) {
+            return RomsysDiscoveryResult(
+                errorReason = String.format(
+                    Locale.ROOT,
+                    "ROMSYS header at 0x8000 mismatch (sections=0x%X, checksums=0x%X, flash_top=0x%08X, expected_top=0x%08X)",
+                    sectionsOff, checksumsOff, flashTop, expectedTop
+                )
+            )
+        }
+        if (allParamSumPtr < FLASH_BASE || allParamSumPtr - FLASH_BASE > sz - 4 || ((allParamSumPtr - FLASH_BASE) and 1L) != 0L) {
+            return RomsysDiscoveryResult(
+                errorReason = String.format(Locale.ROOT, "ROMSYS all_param_sum_p out of range: 0x%08X", allParamSumPtr)
+            )
+        }
+        val allParamStartPtr = readU32Le(buf, ROMSYS_OFFSET + 0x30)
+        val allParamEndPtr = readU32Le(buf, ROMSYS_OFFSET + 0x34)
+        if (allParamStartPtr < FLASH_BASE || allParamEndPtr < FLASH_BASE ||
+            allParamStartPtr >= allParamEndPtr ||
+            allParamEndPtr - FLASH_BASE > sz - 2 ||
+            ((allParamStartPtr - FLASH_BASE) and 1L) != 0L ||
+            ((allParamEndPtr - FLASH_BASE) and 1L) != 0L
+        ) {
+            return RomsysDiscoveryResult(
+                errorReason = String.format(
+                    Locale.ROOT,
+                    "ROMSYS all_param range out of bounds: 0x%08X..0x%08X",
+                    allParamStartPtr, allParamEndPtr
+                )
+            )
+        }
+
+        val allParamSumOff = (allParamSumPtr - FLASH_BASE).toInt()
+        val allParamFirstOff = (allParamStartPtr - FLASH_BASE).toInt()
+        val allParamLastOff = (allParamEndPtr - FLASH_BASE).toInt()
+        val allParamSlot = allParamSumOff until (allParamSumOff + 4)
+        if (rangesOverlap(allParamSlot, allParamFirstOff..(allParamFirstOff + 1)) ||
+            rangesOverlap(allParamSlot, allParamLastOff..(allParamLastOff + 1))
+        ) {
+            return RomsysDiscoveryResult(
+                errorReason = String.format(
+                    Locale.ROOT,
+                    "ROMSYS all_param_sum_p 0x%05X overlaps its own word-pair inputs",
+                    allParamSumOff
+                )
+            )
+        }
+
+        return RomsysDiscoveryResult(
+            layout = RomsysLayout(
+                startupSumOffset = ROMSYS_OFFSET + 0x38,
+                allParamSumOffset = allParamSumOff,
+                allParamFirstWordOffset = allParamFirstOff,
+                allParamLastWordOffset = allParamLastOff,
+                programPagesSumOffset = ROMSYS_OFFSET + 0x3C,
+                programPagesEndOffset = (flashTop - FLASH_BASE).toInt(),
+            )
         )
     }
 
@@ -598,6 +933,29 @@ object Me7Checksum {
     }
 
     private fun evaluate(buf: ByteArray, layout: DiscoveredLayout): Me7ChecksumReport {
+        val romsysBlocks = layout.romsys?.let { rs ->
+            listOf(
+                RomsysBlock(
+                    name = "Startup",
+                    storedOffset = rs.startupSumOffset,
+                    stored = readU32Le(buf, rs.startupSumOffset),
+                    calculated = computeWordPairSum(buf, ROMSYS_OFFSET, 0xFFFE),
+                ),
+                RomsysBlock(
+                    name = "All param page",
+                    storedOffset = rs.allParamSumOffset,
+                    stored = readU32Le(buf, rs.allParamSumOffset),
+                    calculated = computeWordPairSum(buf, rs.allParamFirstWordOffset, rs.allParamLastWordOffset),
+                ),
+                RomsysBlock(
+                    name = "Program pages",
+                    storedOffset = rs.programPagesSumOffset,
+                    stored = readU32Le(buf, rs.programPagesSumOffset),
+                    calculated = computeProgramPagesSum(buf, rs.programPagesEndOffset),
+                ),
+            )
+        }.orEmpty()
+
         val crcBlocks = layout.crcDescriptors.map { (storedOff, start, endIncl) ->
             val stored = readU32Le(buf, storedOff)
             val calc = crc32(buf, start, endIncl - start + 1)
@@ -610,21 +968,8 @@ object Me7Checksum {
         val mainCalc = computeMainSum(buf, layout.mainRanges, mainOff)
         val mainBlock = MainChecksumBlock(mainOff, layout.mainRanges, mainStored, mainComp, mainCalc)
 
-        val mpBlocks = layout.multipointDescriptors.map { (tableOff, start, endIncl) ->
-            val stored = readU32Le(buf, tableOff + 8)
-            val comp = readU32Le(buf, tableOff + 12)
-            // If this multipoint block contains its own (sum, ~sum) words, sum excluding its 8 checksum
-            // bytes and add 0x1FFFE (exact sum of any valid sum + ~sum pair) so verification detects
-            // corrupted complement/sum pairs accurately without circular drift.
-            val calc = if (tableOff in start..endIncl) {
-                (sum16Words(buf, start, tableOff + 7) +
-                    0x0001_FFFEL +
-                    sum16Words(buf, tableOff + 16, endIncl)) and 0xFFFF_FFFFL
-            } else {
-                sum16Words(buf, start, endIncl)
-            }
-            MultipointBlock(tableOff, start, endIncl, stored, comp, calc)
-        }
+        val mp1Blocks = evaluateMultipointBlocks(buf, layout.monitoringMultipointDescriptors)
+        val mpBlocks = evaluateMultipointBlocks(buf, layout.multipointDescriptors)
 
         return Me7ChecksumReport(
             fileSize = buf.size,
@@ -636,7 +981,68 @@ object Me7Checksum {
             mainChecksum = mainBlock,
             multipointBlocks = mpBlocks,
             warnings = layout.warnings,
+            monitoringMultipointTableOffset = layout.monitoringMultipointTableOffset,
+            monitoringMultipointBlocks = mp1Blocks,
+            romsysBlocks = romsysBlocks,
         )
+    }
+
+    private fun evaluateMultipointBlocks(
+        buf: ByteArray,
+        descriptors: List<Triple<Int, Int, Int>>,
+    ): List<MultipointBlock> = descriptors.map { (tableOff, start, endIncl) ->
+        val stored = readU32Le(buf, tableOff + 8)
+        val comp = readU32Le(buf, tableOff + 12)
+        // If this multipoint block contains its own (sum, ~sum) words, sum excluding its 8 checksum
+        // bytes and add 0x1FFFE (exact sum of any valid sum + ~sum pair) so verification detects
+        // corrupted complement/sum pairs accurately without circular drift.
+        val calc = if (isSelfContaining(tableOff, start, endIncl)) {
+            (sum16Words(buf, start, tableOff + 7) +
+                0x0001_FFFEL +
+                sum16Words(buf, tableOff + 16, endIncl)) and 0xFFFF_FFFFL
+        } else {
+            sum16Words(buf, start, endIncl)
+        }
+        MultipointBlock(tableOff, start, endIncl, stored, comp, calc)
+    }
+
+    private fun updateMultipointTable(out: ByteArray, descriptors: List<Triple<Int, Int, Int>>) {
+        // Pre-seed every slot in the table to (0x00000000, 0xFFFFFFFF) whose 16-bit word sum is 0x1FFFE,
+        // identical to any valid (sum, ~sum) pair. This makes all intra-table sums order-independent,
+        // including self-containing blocks and blocks spanning other descriptors in the same table.
+        for ((tableOffset, _, _) in descriptors) {
+            writeU32Le(out, tableOffset + 8, 0L)
+            writeU32Le(out, tableOffset + 12, 0xFFFF_FFFFL)
+        }
+        for ((tableOffset, rangeStart, rangeEndInclusive) in descriptors) {
+            val sum = sum16Words(out, rangeStart, rangeEndInclusive)
+            writeU32Le(out, tableOffset + 8, sum)
+            writeU32Le(out, tableOffset + 12, sum xor 0xFFFF_FFFFL)
+        }
+    }
+
+    private fun isSelfContaining(tableOffset: Int, rangeStart: Int, rangeEndInclusive: Int): Boolean =
+        (tableOffset + 8) >= rangeStart && (tableOffset + 15) <= rangeEndInclusive
+
+    private fun rangesOverlap(a: IntRange, b: IntRange): Boolean =
+        a.first <= b.last && b.first <= a.last
+
+    private fun computeWordPairSum(buf: ByteArray, firstWordOff: Int, lastWordOff: Int): Long =
+        (readU16Le(buf, firstWordOff).toLong() + readU16Le(buf, lastWordOff).toLong()) and 0xFFFF_FFFFL
+
+    private fun computeProgramPagesSum(buf: ByteArray, progEndInclusive: Int): Long {
+        var total = 0L
+        var addr = 0x00000
+        while (addr < 0x10000) {
+            total = (total + readU16Le(buf, addr).toLong() + readU16Le(buf, addr + 0x1FFE).toLong()) and 0xFFFF_FFFFL
+            addr += 0x2000
+        }
+        addr = 0x20000
+        while (addr < progEndInclusive) {
+            total = (total + readU16Le(buf, addr).toLong() + readU16Le(buf, addr + 0x1FFE).toLong()) and 0xFFFF_FFFFL
+            addr += 0x2000
+        }
+        return total
     }
 
     private fun computeMainSum(buf: ByteArray, ranges: List<IntRange>, mainChecksumOffset: Int): Long {
@@ -657,9 +1063,12 @@ object Me7Checksum {
     private fun unsupported(reason: String, crcOff: Int? = null, mpOff: Int? = null) = DiscoveredLayout(
         supported = false,
         unsupportedReason = reason,
+        romsys = null,
         crcTableOffset = crcOff,
         mainRanges = emptyList(),
         mainChecksumOffset = null,
+        monitoringMultipointTableOffset = null,
+        monitoringMultipointDescriptors = emptyList(),
         multipointTableOffset = mpOff,
         multipointDescriptors = emptyList(),
         crcDescriptors = emptyList(),
