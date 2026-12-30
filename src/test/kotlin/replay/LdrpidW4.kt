@@ -54,6 +54,12 @@ object LdrpidW4 {
     /** One literal stored word. */
     class Word(val row: Int, val col: Int, val word: Int)
 
+    /**
+     * Exact half-count tie from rational interpolation of stored words: the exact value is
+     * [low] + 1/2, so both [low] and [low] + 1 are equally near.
+     */
+    class HalfCount(val row: Int, val col: Int, val low: Int)
+
     fun row(words: String): List<Int> = words.split(" ").map(String::toInt)
 
     fun words(vararg rows: String): List<List<Int>> = rows.map(::row)
@@ -77,11 +83,19 @@ object LdrpidW4 {
         val newImxX: List<Int>,
         /** KFLDIMX words of the rows kept after the edit: the BIN's row at the new breakpoints. */
         val keptImx: Map<Int, List<Int>>,
+        /** Kept-row cells whose exact rational value lies halfway between [HalfCount.low] and [HalfCount.low] + 1. */
+        val keptImxHalves: List<HalfCount> = emptyList(),
         /** KFLDIMX words of the rows measured at both ends of the duty axis. */
         val literalImx: List<Word>
     ) {
         /** The rows computed once the edits are in. */
         val computedAfterEdit: List<Int> get() = (computed + edits.map { it.row }).distinct().sorted()
+
+        /** Acceptable stored words for kept-row cell ([row], [col]): both neighbours on an exact half tie, else exact. */
+        fun acceptedKeptImxWords(row: Int, col: Int): IntRange {
+            val tie = keptImxHalves.find { it.row == row && it.col == col }
+            return if (tie != null) tie.low..(tie.low + 1) else keptImx.getValue(row)[col].let { it..it }
+        }
     }
 
     class Platform(

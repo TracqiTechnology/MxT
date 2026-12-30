@@ -176,7 +176,15 @@ class LdrpidKfldimxScaleReplayTest {
                     assertEquals(word.word, actualWord, "KFLDIMX z row ${word.row} column ${word.col}")
                 }
                 for ((row, kept) in expected.keptImx) {
-                    assertEquals(kept, words(written, pair.platform.imxZ + 2 * (row * IMX_COLS), IMX_COLS), "kept row $row")
+                    val actualRow = words(written, pair.platform.imxZ + 2 * (row * IMX_COLS), IMX_COLS)
+                    for (col in kept.indices) {
+                        val allowed = expected.acceptedKeptImxWords(row, col)
+                        assertTrue(
+                            actualRow[col] in allowed,
+                            "kept row $row col $col holds ${actualRow[col]}, expected " +
+                                if (allowed.first == allowed.last) "${allowed.first}" else "${allowed.first} or ${allowed.last}"
+                        )
+                    }
                 }
                 val changed = stock.indices.filter { stock[it] != written[it] }
                 val allowed = listOf(pair.platform.imxX until pair.platform.imxX + 2 * IMX_COLS,

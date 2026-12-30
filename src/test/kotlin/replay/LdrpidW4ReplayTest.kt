@@ -490,9 +490,12 @@ class LdrpidW4ReplayTest {
         val wrong = (0 until ROWS).flatMap { row ->
             (0 until IMX_COLS).mapNotNull { col ->
                 if (row !in computed) {
-                    val word = expected.keptImx.getValue(row)[col]
-                    wordShownAs(row, col, word, shown[row][col])
-                        ?.let { "kept row $row col $col: shows ${shown[row][col]} %, the BIN's row at ${x[col]} hPa is ${word * DUTY_FACTOR}" }
+                    val allowed = expected.acceptedKeptImxWords(row, col)
+                    if (allowed.any { word -> wordShownAs(row, col, word, shown[row][col]) == null }) null
+                    else {
+                        val word = expected.keptImx.getValue(row)[col]
+                        "kept row $row col $col: shows ${shown[row][col]} %, the BIN's row at ${x[col]} hPa is ${word * DUTY_FACTOR}"
+                    }
                 } else {
                     val word = literals[row to col]
                         ?: return@mapNotNull "computed row $row col $col missing from LdrpidW4Literals.literalImx"
@@ -520,10 +523,16 @@ class LdrpidW4ReplayTest {
         val wrong = (0 until ROWS).flatMap { row ->
             if (row !in computed) {
                 val wantRow = expected.keptImx.getValue(row)
-                listOfNotNull(
-                    "kept row $row holds ${written[row]}, stock at new breakpoints is $wantRow"
-                        .takeIf { written[row] != wantRow }
-                )
+                (0 until IMX_COLS).mapNotNull { col ->
+                    val allowed = expected.acceptedKeptImxWords(row, col)
+                    val actualWord = written[row][col]
+                    if (actualWord !in allowed) {
+                        val wantText = if (allowed.first == allowed.last) "${allowed.first}" else "${allowed.first} or ${allowed.last}"
+                        "kept row $row col $col holds $actualWord, stock at new breakpoint is $wantText (row ${written[row]}, want $wantRow)"
+                    } else {
+                        wordShownAs(row, col, actualWord, shown[row][col])
+                    }
+                }
             } else {
                 (0 until IMX_COLS).mapNotNull { col ->
                     val wantWord = literals[row to col]

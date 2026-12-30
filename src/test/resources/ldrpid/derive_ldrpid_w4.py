@@ -692,13 +692,33 @@ def derive(pair, files):
     # The ECU sees the breakpoints as stored: a map value belongs to the stored word.
     axis = [w * factor for w in axis_words]
 
-    def lookup_ieee(row, x):
-        # Interpolate decoded IEEE-754 engineering values (matching BinParser/BinWriter), so exact
-        # half-count ties (e.g. 404E stock row 6 col 7: (50.83 + 56.585)/2 = 53.707499999999996
-        # -> 10741.499999999998 -> 10741) resolve identically to double arithmetic.
-        return int(round(lookup_ieee_float(row, x) / zf))
+    def lookup_exact(row_words, x_word):
+        """Exact rational count when interpolating stored u16 words at stored breakpoint [x_word]."""
+        if x_word <= imx_x_words[0]:
+            return Fraction(row_words[0])
+        if x_word >= imx_x_words[-1]:
+            return Fraction(row_words[-1])
+        upper = next(i for i, b in enumerate(imx_x_words) if b > x_word)
+        lower = upper - 1
+        return Fraction(row_words[lower]) + Fraction(
+            x_word - imx_x_words[lower], imx_x_words[upper] - imx_x_words[lower]
+        ) * (row_words[upper] - row_words[lower])
 
-    kept_imx = {r: [lookup_ieee(imx_words[r], x) for x in axis] for r in range(16) if r not in after}
+    kept_imx = {}
+    kept_imx_halves = []
+    for r in range(16):
+        if r in after:
+            continue
+        row_out = []
+        for c, xw in enumerate(axis_words):
+            exact = lookup_exact(imx_words[r], xw)
+            if exact.denominator == 2:
+                low = exact.numerator // 2
+                row_out.append(low)
+                kept_imx_halves.append((r, c, low))
+            else:
+                row_out.append(int(exact + Fraction(1, 2)))
+        kept_imx[r] = row_out
 
     # KFLDIMX cells of every computed row: below the lowest logged boost take the file's value at
     # the new breakpoint capped at the line's post-offset start (I-limit offset applies to the line
@@ -756,6 +776,8 @@ def derive(pair, files):
         ("newImxX", ["// %s hPa" % " ".join("%.4f" % float(x) for x in axis)] + ints(axis_words)),
         ("keptImx", ["mapOf("] + ['    %d to row("%s"),' % (r, " ".join(map(str, w))) for r, w in sorted(kept_imx.items())]
          + [")"]),
+        ("keptImxHalves", ["listOf(%s)" % ", ".join("HalfCount(%d, %d, %d)" % h for h in kept_imx_halves)]
+         if kept_imx_halves else ["emptyList<HalfCount>()"]),
         ("literalImx", ["listOf(%s)" % ", ".join("Word(%d, %d, %d)" % w for w in literal_imx)]
          if literal_imx else ["emptyList<Word>()"]),
     ]
@@ -785,6 +807,7 @@ def kotlin(derived):
         "package replay",
         "",
         "import replay.LdrpidW4.Edit",
+        "import replay.LdrpidW4.HalfCount",
         "import replay.LdrpidW4.Measured",
         "import replay.LdrpidW4.Word",
         "import replay.LdrpidW4.row",
