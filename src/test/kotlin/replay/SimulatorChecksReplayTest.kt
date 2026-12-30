@@ -28,6 +28,7 @@ import ui.screens.simulator.SimulatorScreen
 import ui.theme.MxTTheme
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
@@ -106,6 +107,52 @@ class SimulatorChecksReplayTest : ReplayTestBase() {
             assertTrue(textUnder("sim-plant-status").contains("No logs"))
             onNodeWithTag("sim-checks-pass").performScrollTo().performClick()
             assertTrue(textUnder("sim-check-torque_monitor").contains("points clear", ignoreCase = true))
+        }
+    }
+
+    @Test
+    fun `expected knock chip and table heading stay silent for unchanged BIN and flag Same lambda as logged when lambda shifts`() {
+        val tune = stock()
+        val fixture = tune.fixture
+        val car = assertNotNull(fixture.openCar)
+        val logs = ReplayFixtures.file("example/me7/logs/me7")
+            .listFiles { f -> f.isFile && f.extension == "csv" }.orEmpty().sortedBy { it.name }
+        fixture.logLibrary.import(car, 0, logs)
+
+        runReplayUiTest(size = Size(1440f, 1320f), testTimeout = 2.minutes) {
+            setFixtureContent {
+                MxTApp(NavigationState().also { it.navigateToSimulate() })
+            }
+            waitForIdle()
+            onNodeWithTag("sim-tab-3").performScrollTo().performClick()
+            waitUntil(timeoutMillis = 30_000) {
+                onAllNodesWithTag("sim-checks-running", useUnmergedTree = true).fetchSemanticsNodes().isEmpty() &&
+                    (onAllNodesWithTag("sim-check-knock", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() ||
+                        onAllNodesWithTag("sim-checks-pass", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty())
+            }
+            if (onAllNodesWithTag("sim-check-knock", useUnmergedTree = true).fetchSemanticsNodes().isEmpty()) {
+                onNodeWithTag("sim-checks-pass").performScrollTo().performClick()
+            }
+            val unchangedChip = textUnder("sim-check-knock")
+            val unchangedState = onNodeWithTag("sim-check-knock").fetchSemanticsNode().config[SemanticsProperties.StateDescription]
+            val unchangedTable = textUnder("sim-knock-table")
+            assertFalse("as logged" in unchangedChip, unchangedChip)
+            assertFalse("as logged" in unchangedState, unchangedState)
+            assertFalse("as logged" in unchangedTable, unchangedTable)
+
+            onNodeWithTag("sim-inj-ratio-input").performScrollTo().performTextReplacement("0.85")
+            waitUntil(timeoutMillis = 30_000) {
+                "Same lambda as logged" in textUnder("sim-knock-table") &&
+                    onAllNodesWithTag("sim-checks-running", useUnmergedTree = true).fetchSemanticsNodes().isEmpty()
+            }
+            if (onAllNodesWithTag("sim-check-knock", useUnmergedTree = true).fetchSemanticsNodes().isEmpty()) {
+                onNodeWithTag("sim-checks-pass").performScrollTo().performClick()
+            }
+            val shiftedChip = textUnder("sim-check-knock")
+            val shiftedState = onNodeWithTag("sim-check-knock").fetchSemanticsNode().config[SemanticsProperties.StateDescription]
+            assertTrue("Same lambda as logged" in shiftedChip, shiftedChip)
+            assertTrue("Same lambda as logged" in shiftedState, shiftedState)
+            assertTrue("Same lambda as logged" in textUnder("sim-knock-table"))
         }
     }
 }

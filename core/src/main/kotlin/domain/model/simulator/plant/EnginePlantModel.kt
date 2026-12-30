@@ -520,7 +520,8 @@ data class KnockRiskAssessment(
     val reason: String,
     /** Largest retard to expect there, from the car's pulls; null when too few went near. */
     val expectedRetardDeg: Double? = null,
-    val beyondLogs: Boolean = false
+    val beyondLogs: Boolean = false,
+    val heldAsLogged: Set<KnockInput> = emptySet()
 )
 
 /**
@@ -544,7 +545,10 @@ data class KnockEnvelopeModel(
         loadPct: Double,
         baseTimingDeg: Double,
         draftTimingDeg: Double,
-        iatC: Double = refIatC
+        iatC: Double = refIatC,
+        lambdaChange: Double = Double.NaN,
+        ethanolPct: Double = Double.NaN,
+        refEthanolPct: Double = Double.NaN
     ): KnockRiskAssessment {
         val rIdx = nearestIndex(rpmGrid, rpm)
         val lIdx = nearestIndex(loadGrid, loadPct)
@@ -571,7 +575,7 @@ data class KnockEnvelopeModel(
             else ->
                 KnockRiskLevel.LOW to "Within logged knock-safe envelope"
         }
-        val expected = history.expectedRetard(rpm, loadPct, delta, iatC)
+        val expected = history.expectedRetard(rpm, loadPct, delta, iatC, lambdaChange, ethanolPct, refEthanolPct)
         val byHistory = expected?.let {
             val change = if (abs(delta) > 0.5) " with ${if (delta > 0) "+" else "−"}${fmt1(abs(delta))}° timing" else ""
             when {
@@ -594,7 +598,8 @@ data class KnockEnvelopeModel(
             level = level,
             reason = reason,
             expectedRetardDeg = expected?.retardDeg,
-            beyondLogs = expected == null || expected.untried
+            beyondLogs = expected == null || expected.untried,
+            heldAsLogged = expected?.heldAsLogged.orEmpty()
         )
     }
 
@@ -602,7 +607,10 @@ data class KnockEnvelopeModel(
     fun auditKfzwTable(
         base: EcuCalibrationSnapshot,
         candidate: EcuCalibrationSnapshot,
-        iatC: Double = refIatC
+        iatC: Double = refIatC,
+        ethanolPct: Double = Double.NaN,
+        refEthanolPct: Double = Double.NaN,
+        lambdaChangeAtRpm: (Double) -> Double = { Double.NaN }
     ): List<KnockRiskAssessment> {
         val kfzwBase = base.kfzw ?: return emptyList()
         val kfzwCand = candidate.kfzw ?: return emptyList()
@@ -614,11 +622,15 @@ data class KnockEnvelopeModel(
         val loads = if (rpmOnX) kfzwCand.yAxis else kfzwCand.xAxis
         for (rpm in rpms) {
             if (!rpm.isFinite() || rpm < 1800.0) continue
+            val lamChange = lambdaChangeAtRpm(rpm)
             for (load in loads) {
                 if (!load.isFinite() || load < 50.0) continue
                 val baseZw = base.kfzwAt(rpm, load) ?: continue
                 val candZw = candidate.kfzwAt(rpm, load) ?: continue
-                val assessment = assess(rpm, load, baseZw, candZw, iatC)
+                val assessment = assess(
+                    rpm, load, baseZw, candZw, iatC,
+                    lambdaChange = lamChange, ethanolPct = ethanolPct, refEthanolPct = refEthanolPct
+                )
                 if (assessment.level != KnockRiskLevel.LOW) {
                     flagged += assessment
                 }
