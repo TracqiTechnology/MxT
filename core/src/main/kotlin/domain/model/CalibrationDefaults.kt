@@ -155,4 +155,7 @@ object CalibrationDefaults {
 
     /** The least boost (mbar absolute) MED17 Boost Request fills its limit with: less is a number still being typed. */
     const val MED17_MIN_BOOST_FILL_MBAR = 1100.0
+
+    /** A full-pedal MED17 sample this close to the requested boost (hPa) shows the duty that boost takes. */
+    const val MED17_ON_TARGET_BOOST_MBAR = 100.0
 }

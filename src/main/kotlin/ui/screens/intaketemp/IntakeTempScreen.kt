@@ -65,7 +65,7 @@ private const val HPA_TO_PSI = 0.0145038
 private fun fmt(decimals: Int, value: Double): String = String.format(Locale.ROOT, "%.${decimals}f", value)
 private fun degrees(c: Double): String = "${fmt(0, c)} °C (${fmt(0, c * 9 / 5 + 32)} °F)"
 
-private fun BinWriteOutcome?.toWriteStatus(): BinWriteStatus = when (this) {
+internal fun BinWriteOutcome?.toWriteStatus(): BinWriteStatus = when (this) {
     null -> BinWriteStatus.Idle
     is BinWriteOutcome.Success -> BinWriteStatus.Success
     is BinWriteOutcome.Error -> BinWriteStatus.Error(message)
@@ -261,7 +261,7 @@ fun IntakeTempScreen(viewModel: IntakeTempViewModel? = null) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun BoostAgainstIatChartPlate(
+internal fun BoostAgainstIatChartPlate(
     chart: BoostVsIatChartData?,
     result: IntakeTempResult?,
     showMbar: Boolean,

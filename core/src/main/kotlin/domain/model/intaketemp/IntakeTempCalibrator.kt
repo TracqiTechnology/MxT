@@ -197,7 +197,7 @@ object IntakeTempCalibrator {
     private const val CHART_RPM_WINDOW = 250.0
     private const val WARM_COOLANT_C = 90.0
     private const val STANDARD_PRESSURE = 1013.0
-    private const val MAX_LDIATA_TRIM_PCT = 15.0
+    internal const val MAX_LDIATA_TRIM_PCT = 15.0
     /** Fewer cold full-pedal samples near an engine speed than this do not show that it is free of knock. */
     private const val MIN_KNOCK_ROWS = 10
     /** A controller demand high enough that KFLDRL has turned it into duty where it controls at all. */
@@ -509,7 +509,7 @@ object IntakeTempCalibrator {
     private fun coldPulls(rows: List<IntakeTempRow>, rpm: Double, load: Double, referenceC: Double): List<EngineLogSample> =
         pulls(rows, rpm, load).filter { it.iatC <= referenceC - COLD_BELOW_REFERENCE_C }
 
-    private fun isFullPedal(s: EngineLogSample): Boolean =
+    internal fun isFullPedal(s: EngineLogSample): Boolean =
         (if (s.pedalPct.isFinite()) s.pedalPct else s.throttlePct) >= 90.0
 
     // ── What the logs say about temperature ──────────────────────────────
@@ -563,6 +563,23 @@ object IntakeTempCalibrator {
         rows: List<IntakeTempRow>,
         referenceC: Double = REFERENCE_C,
     ): BoostVsIatChartData {
+        val calRefBoost = calibration.ldrxnAt(CHART_RPM)?.let { load ->
+            val factor = calibration.kftarxAt(CHART_RPM, referenceC) ?: 1.0
+            (pressure(calibration, CHART_RPM, load * factor, referenceC) - STANDARD_PRESSURE)
+                .takeIf { it.isFinite() && it > 0.0 }
+        }
+        return boostVsIatChart(rows, referenceC, calRefBoost)
+    }
+
+    /**
+     * The logged full-pedal boost against intake temperature, with the square-root curve through [fileBoostMbar], what
+     * the file asks at the reference temperature; without it, through what the logs made near that temperature.
+     */
+    fun boostVsIatChart(
+        rows: List<IntakeTempRow>,
+        referenceC: Double = REFERENCE_C,
+        fileBoostMbar: Double? = null,
+    ): BoostVsIatChartData {
         val samples = rows.map { it.sample }
             .filter { s ->
                 s.iatLogged && isFullPedal(s) && s.rpm >= 2500.0 &&
@@ -570,12 +587,7 @@ object IntakeTempCalibrator {
             }
         val logged = samples.map { s -> s.iatC to (s.actualMapMbar - s.baroMbar) }
 
-        val calRefBoost = calibration.ldrxnAt(CHART_RPM)?.let { load ->
-            val factor = calibration.kftarxAt(CHART_RPM, referenceC) ?: 1.0
-            (pressure(calibration, CHART_RPM, load * factor, referenceC) - STANDARD_PRESSURE)
-                .takeIf { it.isFinite() && it > 0.0 }
-        }
-        val refBoost = calRefBoost ?: logged
+        val refBoost = fileBoostMbar ?: logged
             .filter { (t, _) -> abs(t - referenceC) <= 10.0 }
             .ifEmpty { logged }
             .map { it.second }
@@ -691,5 +703,5 @@ object IntakeTempCalibrator {
 
     private fun percent(fit: TemperatureFit): String = "%+.1f ± %.1f %% per 10 °C".format(Locale.ROOT, fit.perC * 1000, fit.se * 1000)
 
-    private fun median(values: List<Double>): Double = values.sorted().let { if (it.size % 2 == 1) it[it.size / 2] else (it[it.size / 2 - 1] + it[it.size / 2]) / 2 }
+    internal fun median(values: List<Double>): Double = values.sorted().let { if (it.size % 2 == 1) it[it.size / 2] else (it[it.size / 2 - 1] + it[it.size / 2]) / 2 }
 }

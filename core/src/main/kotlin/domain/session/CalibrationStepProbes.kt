@@ -56,13 +56,13 @@ internal fun calibrationStepProbes(
     add(StepProbe(FlowStop(BOOST_REQUEST), { inputs ->
         listOf(Me7MapSpec.LDRXN, Me7MapSpec.LDRXNZK, Me7MapSpec.KFLDHBN).mapNotNull {
             Me7ProtectionMaps.resolve(inputs.tables, it, inputs.workspace.openCarHack5120)?.first
-        } + inputs.definitionsNamed("LDRXN", "LDRXNZK", "KFLDHBN", "KLDLMX")
+        } + inputs.definitionsNamed("LDRXN", "LDRXNZK", "KFLDHBN", "KLDLMX", "KFVNTUXS")
     }))
     add(throttleHandoffProbe())
     add(boostLinearizationProbe())
     add(pidGainProbe())
     add(ownership(BOOST_CONTROL, "Faults", emptyList(), "NDLDRAPU", "TDLDRA", "EDLDRP", "SDLDRL"))
-    add(ownership(INTAKE_TEMP, null, emptyList(), "KFTARX", "KFTARXZK", "LDIATA", "FWFTBRTA", "KFZWWLNM"))
+    add(ownership(INTAKE_TEMP, null, emptyList(), "KFTARX", "KFTARXZK", "LDIATA", "FWFTBRTA", "KFZWWLNM", "BSTCTL_RINTGLLIMAMBT_M"))
     workflow.settingsPages.forEach { page ->
         add(ownership(page.step, null, emptyList(), *page.names.toTypedArray()))
     }
