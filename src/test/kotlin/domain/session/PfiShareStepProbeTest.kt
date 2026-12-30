@@ -89,6 +89,28 @@ class PfiShareStepProbeTest {
         }
     }
 
+    @Test
+    fun `a setup that names a table for a constant leaves the file's constant in use`(@TempDir tmp: File) {
+        val (xdf, bin) = stockFileWithTwoDirectConstants(tmp)
+        TestCarFixture.unconfined(File(tmp, "store")).use { fixture ->
+            fixture.openCar(family = EcuPlatform.MED17, bin = bin, xdf = xdf, openDraft = true)
+            fixture.awaitCalibrationState { it.binLoaded && it.tables.isNotEmpty() }
+            // 2 x 2 cells, and the first is not zero: 64 / 256 = 0.25.
+            val share = fixture.calibration.state.value.tables.single { it.first.tableName == "PFI share normal op HOM warm" }
+            assertEquals(0.25, share.second.zAxis[0][0], 1e-9)
+            fixture.selectMap(KRKTE_PFI, share.first)
+
+            val context = CarContext.forCar(checkNotNull(fixture.openCar))
+            val (scope, _) = MxTKoin.openCarScope(fixture.koin, context)
+            try {
+                val vm = scope.get<DualInjectionViewModel> { parametersOf(context) }
+                assertEquals("0.230000", vm.uiState.value.split.portKrkte)
+            } finally {
+                scope.close()
+            }
+        }
+    }
+
     private fun CarFlowService.status(wanted: (StepStatus) -> Boolean): StepStatus = runBlocking {
         withTimeout(30_000) { state.first { it.settled && wanted(it.status(PFI_SHARE)) }.status(PFI_SHARE) }
     }
@@ -99,6 +121,7 @@ class PfiShareStepProbeTest {
             putShort(0x20, 1000.toShort()); putShort(0x22, 2000.toShort())
             putShort(0x30, 4000.toShort()); putShort(0x32, 6000.toShort())
             putShort(0x60, 320.toShort()); putShort(0x62, 400.toShort()); putShort(0x64, 2300.toShort())
+            put(0x100, 64.toByte())
         }
         fun scalar(id: Int, title: String, address: Int) = """
             <XDFTABLE uniqueid="0x$id" flags="0x0">
