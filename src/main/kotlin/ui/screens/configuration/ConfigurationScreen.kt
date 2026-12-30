@@ -988,9 +988,6 @@ private fun MapsInDefinitionPlate(
     val colors = TqTheme.colors
     val type = TqTheme.typography
     val checked = check.result as? CarCheckResult.Checked
-    val remainingFailures = checked?.maps.orEmpty().mapNotNull { (definition, result) ->
-        (result as? MapWriteBack.Failed)?.let { definition to it.reason }
-    }.toMap().toMutableMap()
     val showKfurl = state.kfurlTables.size > 1
     val existingSlots = state.mapRows.mapNotNull { CalibrationMapSlot.fromStorageKey(it.slotId) }.toSet() +
         listOfNotNull(CalibrationMapSlot.KFURL.takeIf { showKfurl })
@@ -1005,6 +1002,9 @@ private fun MapsInDefinitionPlate(
         (if (showKfurl && state.kfurlSelectedDefinition == null) 1 else 0) + missingNames.size
 
     Plate(modifier = Modifier.fillMaxWidth().testTag("config-maps-in-definition")) {
+        val remainingFailures = checked?.maps.orEmpty().mapNotNull { (definition, result) ->
+            (result as? MapWriteBack.Failed)?.let { definition to it.reason }
+        }.toMap().toMutableMap()
         Row(
             modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically,

@@ -16,6 +16,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
@@ -74,6 +75,7 @@ import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
 import support.runReplayUiTest
@@ -764,4 +766,17 @@ class ConfigurationW6ReplayTest : ReplayTestBase() {
     private fun ComposeUiTest.await(what: String, condition: ComposeUiTest.() -> Boolean) {
         assertTrue(waitFor(120_000, condition), "timed out waiting for $what")
     }
+}
+
+@OptIn(ExperimentalTestApi::class)
+internal fun ComposeUiTest.assertSetupCountMatchesRows() {
+    val count = tagText("config-map-count")
+    val values = assertNotNull(Regex("""(\d+) of (\d+) read and written back""").matchEntire(count),
+        "Setup must show a completed write-back count")
+    val (written, total) = values.destructured
+    val inPlate = hasAnyAncestor(hasTestTag("config-maps-in-definition"))
+    val missing = onAllNodes(hasText("Not found") and inPlate, useUnmergedTree = true).fetchSemanticsNodes().size
+    val failed = onAllNodes(hasTestTag("config-map-check-failed") and inPlate, useUnmergedTree = true)
+        .fetchSemanticsNodes().size
+    assertTrue(total.toInt() - written.toInt() == missing + failed, "Setup's count must agree with its missing and failed rows")
 }
