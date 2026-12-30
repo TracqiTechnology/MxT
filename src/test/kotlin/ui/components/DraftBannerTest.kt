@@ -4,6 +4,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toAwtImage
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
@@ -448,6 +449,11 @@ class DraftBannerTest {
                 onNodeWithTag("finish-checksum-status")
                     .assertTextContains("monitoring block unreadable, checksum skipped", substring = true, ignoreCase = true)
                 assertFalse(onAllNodesWithTagExists("finish-checksum-fix"))
+                val layouts = mutableListOf<TextLayoutResult>()
+                onNodeWithTag("finish-checksum-status")
+                    .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+                // tq-warn of the design tokens, not the green of a file that is all valid.
+                assertEquals(if (dark) Color(0xFFF9B925) else Color(0xFF7A5000), layouts.single().layoutInput.style.color, theme)
                 assertDrawnWhole("finish-checksum-status", "monitoring finish, $theme")
                 capture("draft-monitoring-finish-867-$theme")
             }
