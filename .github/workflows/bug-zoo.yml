@@ -5,18 +5,24 @@ name: Bug Zoo
 on:
   push:
     branches: [develop]
+    paths: &zoo
+      - "tools/bug-zoo/**"
+      - "src/test/kotlin/zoo/**"
+      - "example/med17/**"
+      - "example/med9/**"
+      - "tools/private-test-data/**"
+      - ".github/actions/private-test-data/**"
+      - ".github/workflows/bug-zoo.yml"
   pull_request:
     branches: [develop, master]
     types: [opened, synchronize, reopened, ready_for_review]
-    paths:
-      - "tools/bug-zoo/**"
-      - "src/test/kotlin/zoo/**"
-      - ".github/workflows/bug-zoo.yml"
+    paths: *zoo
   workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
-  # Every push to develop is tested to the end; only a pull request's older runs are cancelled.
+  # One run at a time on develop. Merges that land during a run are tested together in the next
+  # one, so the run of a merge that a newer one overtook in the queue shows as cancelled.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref_name == 'develop' && 'develop') || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -35,25 +41,31 @@ jobs:
         with:
           fetch-depth: 0
       # A replay is its own test file on an old commit, driven by tools/bug-zoo and
-      # ZooSupport. A pull request replays the bugs for which one of these changed
-      # since it last passed here. Anything else can't change the outcome.
+      # ZooSupport, with today's example files. A pull request, and develop, replay the bugs
+      # for which one of these changed since the last run that passed there. Anything else
+      # can't change the outcome.
       - id: read
         env:
           GH_TOKEN: ${{ github.token }}
-          BRANCH: ${{ github.event_name == 'pull_request' && github.head_ref || '' }}
+          BRANCH: ${{ github.event_name == 'pull_request' && github.head_ref || github.event_name == 'push' && github.ref_name || '' }}
         run: |
           since=
           if [ -n "$BRANCH" ]; then
-            since=$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/bug-zoo.yml/runs" -f branch="$BRANCH" -f event=pull_request -f status=success \
+            since=$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/bug-zoo.yml/runs" -f branch="$BRANCH" -f event="$GITHUB_EVENT_NAME" -f status=success \
               --jq "[.workflow_runs[] | select(.head_repository.full_name == \"$GITHUB_REPOSITORY\")][0].head_sha // empty") || since=
-            [ -n "$since" ] && git fetch --quiet origin "$since" || since=HEAD^1
+            if [ -z "$since" ] || ! git fetch --quiet origin "$since"; then
+              # No run to compare with: a pull request's whole change, and on develop every bug.
+              if [ "$GITHUB_EVENT_NAME" = pull_request ]; then since=HEAD^1; else since=; fi
+            fi
           fi
           export SINCE=$since
           python3 - <<'PY' >> "$GITHUB_OUTPUT"
           import json, os, subprocess
           since = os.environ["SINCE"]
           changed = subprocess.run(["git", "diff", "--name-only", since, "HEAD"], check=True, capture_output=True, text=True).stdout.split("\n") if since else []
-          every = not since or any(f.startswith(("tools/bug-zoo/", ".github/workflows/bug-zoo.yml", "src/test/kotlin/zoo/ZooSupport.kt")) for f in changed)
+          shared = ("tools/bug-zoo/", "example/med17/", "example/med9/", "tools/private-test-data/", ".github/actions/private-test-data/",
+                    ".github/workflows/bug-zoo.yml", "src/test/kotlin/zoo/ZooSupport.kt")
+          every = not since or any(f.startswith(shared) for f in changed)
           rows = []
           for line in open("tools/bug-zoo/bugs.tsv"):
               if line.startswith("#") or not line.strip():

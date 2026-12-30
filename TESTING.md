@@ -16,17 +16,23 @@ especially a bug-fix test — must satisfy.
 | `./gradlew contributedFixtureTest` | Hash-pinned public contributor fixtures | Fetch first: `python3 tools/fixtures/fetch_contributed.py`. |
 | `./gradlew pitest -Ppitest.classes=... -Ppitest.tests=...` | PIT mutation testing of the fast suite, scoped to named classes | On demand only; see [Mutation testing](#mutation-testing). |
 
-A push to `develop` runs all of them at full scope, and each test once on each system it runs on:
+`develop` runs all of them at full scope, and each test once on each system it runs on. Each workflow runs once at a
+time: merges that land during a run are tested together in the next one. The run of a merge that a newer one overtook
+while it waited shows as cancelled. That is not a failure: the next run has its code.
 
 | Workflow | Linux | macOS | Windows |
 |---|---|---|---|
 | `pull-request.yml` | the whole `replayTest`, `contributedFixtureTest` | `test` | |
 | `pre-release.yml` | `test`, `internalFixtureTest` | | `test` in two locales, the whole `replayTest`, `binSweepTest` |
 | `real-files.yml` | `binSweepTest`, `realTuneTest` with the corpus cars, `privateA2lTest` | | |
-| `bug-zoo.yml` | each past bug, before and after its fix | | |
+| `bug-zoo.yml` | each past bug, before and after its fix, when the zoo or the example files changed | | |
 
 So don't add a job that runs some classes of a suite by themselves: the suite has them already. Its report and its
 summary show them. Pull requests run one BIN per platform.
+Main and test code is compiled once per system for the jobs of `real-files.yml` (all but the A2L one, which uses no
+cache) and for the Windows jobs of `pre-release.yml` (`.github/actions/shared-compile`). A new job there `needs` the one
+that compiles and uses that action after `setup-gradle`. To run a suite again whatever the cache holds, write `./gradlew replayTest --rerun`:
+`--rerun-tasks` compiles everything again too.
 `real-files.yml` also runs `privateA2lTest` on same-repository pull requests and pushes to `develop` and `master`.
 
 ### A branch at full scope
@@ -39,7 +45,7 @@ git push origin HEAD:<branch>        # the commit you mean to merge, with develo
 gh workflow run real-files.yml --ref <branch> -f scope=full
 ```
 
-It runs what a push to `develop` runs of `realTuneTest` and `binSweepTest`, and the whole `replayTest`. Don't run these
+It runs what `develop` runs of `realTuneTest` and `binSweepTest`, and the whole `replayTest`. Don't run these
 at `-PsweepScope=full` on your own machine: a sweep keeps it busy for 30 to 70 minutes, and other work waits. There, run
 the cars the change touches (`-PtuneOnly="404E stock"`), the replay classes it reaches, or the default scope, which has
 one BIN per platform.

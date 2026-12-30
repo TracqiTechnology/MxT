@@ -8,14 +8,15 @@ on:
   # what landed since its pull request's run reach: none when develop has not moved. The pull
   # request ran the rest on every system, and the push of the merge runs everything.
   merge_group:
-  # The merge on develop: every test once on each system. pre-release.yml runs the regression suite
+  # Merges on develop, one run at a time: every test once on each system. pre-release.yml runs the regression suite
   # on Linux and Windows and the replay tests on Windows, so this runs what it does not.
   push:
     branches: [develop]
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
-  # Every push to develop is tested to the end; only a pull request's older runs are cancelled.
+  # One run at a time on develop. Merges that land during a run are tested together in the next
+  # one, so the run of a merge that a newer one overtook in the queue shows as cancelled.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref_name == 'develop' && 'develop') || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:

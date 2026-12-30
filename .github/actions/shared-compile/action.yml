@@ -1,0 +1,44 @@
+name: Shared compile
+description: >
+  Compiles main and test code once per system and hands the result to the other jobs of the
+  run, through Gradle's build cache. Run it after setup-gradle. The job that compiles sets
+  `save`; the others `needs` it, and their own ./gradlew then takes each compile from the
+  cache. A job whose download fails compiles for itself.
+inputs:
+  artifact:
+    description: Name of the artifact that carries the compiled code, one per system
+    required: true
+  save:
+    description: Compile and upload instead of downloading
+    default: "false"
+runs:
+  using: composite
+  steps:
+    # setup-gradle moves the Gradle home to the faster drive on Windows.
+    - id: cache
+      shell: bash
+      run: |
+        dir="${GRADLE_USER_HOME:-$HOME/.gradle}/caches/build-cache-1"
+        if command -v cygpath > /dev/null; then dir=$(cygpath -m "$dir"); fi
+        echo "dir=$dir" >> "$GITHUB_OUTPUT"
+
+    # Only compile tasks: no private test data is installed, and no test result is stored.
+    - if: inputs.save == 'true'
+      shell: bash
+      run: ./gradlew compileTestKotlin compileScreenshotsKotlin
+
+    - if: inputs.save == 'true'
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: ${{ inputs.artifact }}
+        path: ${{ steps.cache.outputs.dir }}
+        if-no-files-found: error
+        overwrite: true
+        retention-days: 1
+
+    - if: inputs.save != 'true'
+      continue-on-error: true
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: ${{ inputs.artifact }}
+        path: ${{ steps.cache.outputs.dir }}

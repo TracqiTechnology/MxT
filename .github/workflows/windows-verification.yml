@@ -29,6 +29,11 @@ on:
         description: Artifact containing the MSI selected for publication
         required: true
         type: string
+      compiled_artifact:
+        description: Artifact with the compiled code of this commit, from the shared-compile action. Empty compiles in every job
+        required: false
+        default: ""
+        type: string
       sweep_scope:
         description: binSweepTest scope on Windows (quick or full)
         required: false
@@ -43,7 +48,7 @@ on:
   push:
     branches: [master]
 
-# Also called by pre-release.yml on every push to develop, where a later push must not cancel it.
+# Also called by pre-release.yml for develop, where a later push must not cancel it.
 concurrency:
   group: windows-verification-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -75,6 +80,11 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@0b6dd653ba04f4f93bf581ec31e66cbd7dcb644d # v4
 
+      - if: inputs.compiled_artifact != ''
+        uses: ./.github/actions/shared-compile
+        with:
+          artifact: ${{ inputs.compiled_artifact }}
+
       - name: Private MED17 test data
         uses: ./.github/actions/private-test-data
         with:
@@ -92,7 +102,7 @@ jobs:
         if: matrix.locale == 'sv-SE'
         shell: bash
         run: |
-          ./gradlew test -PmxtTestLocale=sv-SE --rerun-tasks \
+          ./gradlew test --rerun -PmxtTestLocale=sv-SE \
             "-PmxtInternalFixtures=${MXT_PRIVATE_TEST_DATA_ROOT:-$GITHUB_WORKSPACE/no-private-test-data}" \
             "-PrequirePrivateTestData=${MXT_REQUIRE_PRIVATE_TEST_DATA:-false}"
 
@@ -127,6 +137,11 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@0b6dd653ba04f4f93bf581ec31e66cbd7dcb644d # v4
 
+      - if: inputs.compiled_artifact != ''
+        uses: ./.github/actions/shared-compile
+        with:
+          artifact: ${{ inputs.compiled_artifact }}
+
       - name: Private MED17 test data
         uses: ./.github/actions/private-test-data
         with:
@@ -143,7 +158,7 @@ jobs:
             export MXT_REPLAY_STRICT=true
           fi
           touch "$RUNNER_TEMP/mxt-replay-start"
-          ./gradlew replayTest --rerun-tasks --no-build-cache "-PsweepScope=$SWEEP_SCOPE" -PreplayShard=${{ matrix.shard }} \
+          ./gradlew replayTest --rerun "-PsweepScope=$SWEEP_SCOPE" -PreplayShard=${{ matrix.shard }} \
             "-PmxtInternalFixtures=${MXT_PRIVATE_TEST_DATA_ROOT:-$GITHUB_WORKSPACE/no-private-test-data}" \
             "-PrequirePrivateTestData=${MXT_REQUIRE_PRIVATE_TEST_DATA:-false}"
 
@@ -178,6 +193,11 @@ jobs:
           java-version: 17
 
       - uses: gradle/actions/setup-gradle@0b6dd653ba04f4f93bf581ec31e66cbd7dcb644d # v4
+
+      - if: inputs.compiled_artifact != ''
+        uses: ./.github/actions/shared-compile
+        with:
+          artifact: ${{ inputs.compiled_artifact }}
 
       - name: Private MED17 test data
         uses: ./.github/actions/private-test-data
@@ -219,6 +239,11 @@ jobs:
           java-version: 17
 
       - uses: gradle/actions/setup-gradle@0b6dd653ba04f4f93bf581ec31e66cbd7dcb644d # v4
+
+      - if: inputs.compiled_artifact != ''
+        uses: ./.github/actions/shared-compile
+        with:
+          artifact: ${{ inputs.compiled_artifact }}
 
       - name: Compute preview installer version
         id: version
@@ -455,6 +480,10 @@ jobs:
           distribution: temurin
           java-version: 17
       - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+      - if: inputs.compiled_artifact != ''
+        uses: ./.github/actions/shared-compile
+        with:
+          artifact: ${{ inputs.compiled_artifact }}
       - uses: ./.github/actions/private-test-data
         with:
           ssh-key: ${{ secrets.ME7_INTERNAL_DEPLOY_KEY }}
@@ -533,6 +562,11 @@ jobs:
           java-version: 17
 
       - uses: gradle/actions/setup-gradle@0b6dd653ba04f4f93bf581ec31e66cbd7dcb644d # v4
+
+      - if: inputs.compiled_artifact != ''
+        uses: ./.github/actions/shared-compile
+        with:
+          artifact: ${{ inputs.compiled_artifact }}
 
       - name: Private MED17 test data
         uses: ./.github/actions/private-test-data
