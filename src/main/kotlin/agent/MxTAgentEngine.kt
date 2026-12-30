@@ -41,6 +41,9 @@ import kotlinx.serialization.json.putJsonObject
 import java.io.Closeable
 import java.io.File
 
+/** A Bosch label as a definition names a table by it: capitals, digits and underscores. */
+private val BOSCH_SYMBOL = Regex("[A-Z][A-Z0-9_]{3,}")
+
 /**
  * Shared headless stateful tuning & analysis engine backing BOTH:
  *  - [MxTMcpServer] (`MxT --mcp`, zero-dependency stdio JSON-RPC 2.0 MCP server)
@@ -317,6 +320,10 @@ class MxTAgentEngine(
             return d == "x axis" || d == "y axis" ||
                 n.startsWith("axis:") || n.endsWith(" axis") || n.contains(" addr")
         }
+        // FZWWLRLN's description mentions KFZWWLNM: a map named by one symbol never answers for another.
+        fun isOtherSymbol(tableName: String, query: String) =
+            BOSCH_SYMBOL.matches(query.trim()) && BOSCH_SYMBOL.matches(tableName.trim()) &&
+                !tableName.trim().equals(query.trim(), ignoreCase = true)
         val queryWantsAlias = queryWantsDisplayAlias(name)
         fun pickPreferred(candidates: List<Pair<TableDefinition, Map3d>>): Pair<TableDefinition, Map3d>? {
             if (candidates.size <= 1 || queryWantsAlias) return candidates.firstOrNull()
@@ -363,7 +370,9 @@ class MxTAgentEngine(
                     (desc.length == name.length || (!desc[name.length].isLetterOrDigit() && desc[name.length] != '_'))
             })
             ?: pickPreferred(primary.filter { it.first.tableName.contains(name, ignoreCase = true) })
-            ?: pickPreferred(primary.filter { it.first.tableDescription.contains(name, ignoreCase = true) })
+            ?: pickPreferred(primary.filter {
+                it.first.tableDescription.contains(name, ignoreCase = true) && !isOtherSymbol(it.first.tableName, name)
+            })
             ?: pickPreferred(mapList.filter { it.first.tableName == name })
             ?: pickPreferred(mapList.filter { it.first.tableName.equals(name, ignoreCase = true) })
     }

@@ -25,6 +25,7 @@ import data.project.draft.WriteTarget
 import domain.model.fueltrim.FuelTrimBulkApply
 import domain.port.CalibrationMapSlot
 import org.junit.jupiter.api.Tag
+import replay.RevisionLogsInteractions.textUnderTag
 import replay.AxisRescalerKfzwSession.axisTexts
 import replay.AxisRescalerKfzwSession.tagText
 import replay.ComposeInteractions.editCell
@@ -54,6 +55,7 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlin.test.assertNotNull
 import kotlin.test.fail
 
 /**
@@ -453,16 +455,20 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
                 openStep(CalibrationStepId.BOOST_REQUEST)
                 importOnTool(chooser, listOf(wotLog2))
                 keepOnly(wotLog1.name, wotLog2.name)
-                waitUntil(timeoutMillis = WAIT_MS) { InjectionW7.run { chartSeries() }.size == 2 }
+                // The chart shows the rows of the map switch it is on; these logs were driven on 1 and 2.
+                onNodeWithTag("plsol-switch-1").performScrollTo().performClick()
+                waitUntil(timeoutMillis = WAIT_MS) { InjectionW7.run { limitChartSeries() }.any { it.name == "Logged (WOT)" } }
                 for (mean in listOf(InjectionW7.MEAN_BARO, InjectionW7.MEAN_TANS, InjectionW7.MEAN_FUPSRL, InjectionW7.MEAN_PBRINTS)) {
                     waitUntil(timeoutMillis = 15_000L) {
                         runCatching { InjectionW7.run { fieldHolding(mean) }.assertExists() }.isSuccess
                     }
                 }
-                val pts = InjectionW7.run { chartSeries() }.single { it.name == "Boost for the load" }.points.toMap()
+                // With a boost limit in the file, psrs_w for a load is the page's target-load readout, in whole mbar.
                 for ((load, hpa) in listOf(50.0, 100.0, 150.0).zip(PLSOL_MEANS_HPA)) {
-                    val shown = pts[load] ?: fail("Step 4 PLSOL Boost for the load missing load $load")
-                    assertEquals(hpa, shown, 0.15, "Step 4 PLSOL Boost for the load @ $load")
+                    onNodeWithTag("plsol-target-load").performScrollTo().performTextReplacement("${load.toInt()}")
+                    waitForIdle()
+                    val shown = assertNotNull(textUnderTag("plsol-target-boost")).replace(",", "").toDouble()
+                    assertEquals(hpa, shown, 0.5, "Step 4 PLSOL boost for load $load")
                 }
                 assertContentEquals(afterStep3, r1.readBytes(), "Step 4 PLSOL writes nothing")
 

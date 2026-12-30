@@ -26,6 +26,7 @@ import ui.screens.dualinjection.DualInjectionViewModel
 import ui.screens.fueltrim.FuelTrimViewModel
 import ui.screens.fueling.FuelingViewModel
 import ui.screens.intaketemp.IntakeTempViewModel
+import ui.screens.intaketemp.IntakeTempMap
 import ui.screens.kfmiop.KfmiopAxisConvention
 import ui.screens.kfmiop.KfmiopViewModel
 import ui.screens.kfvpdksd.KfvpdksdViewModel
@@ -73,13 +74,14 @@ class FirstDraftEditorContinuityTest {
     }
 
     @Test
-    fun `Intake Temp has the same load target edit after KRKTE writes`() = compare {
+    fun `Intake Temp has the same typed KFTARX cell after KRKTE writes`() = compare {
         val vm = viewModel<IntakeTempViewModel>()
         vm.onToolLogsChanged(listOf(File("example/me7/logs/me7/me7logger.csv")))
-        val state = vm.uiState.await { it.target != null && !it.isAnalyzing }
-        vm.editTarget(changed(assertNotNull(state.target), amount = 1.0))
-        val edits = vm.uiState.await { it.edits.isNotEmpty() && !it.isAnalyzing }.edits
-        observe(edits) { vm.uiState.await { it.target != null && !it.isAnalyzing }.edits }
+        val state = vm.uiState.await { it.result?.kftarx != null && !it.isAnalyzing }
+        val shown = assertNotNull(state.result?.kftarx).proposed
+        vm.commitCells(IntakeTempMap.KFTARX, listOf(MapCellCommit(0, 0, shown.zAxis[0][0] + 0.05)))
+        val typed = vm.uiState.await { it.typed.kftarx.isNotEmpty() && !it.isAnalyzing }.typed
+        observe(typed) { vm.uiState.await { it.result != null && !it.isAnalyzing }.typed }
     }
 
     @Test
@@ -281,8 +283,9 @@ class FirstDraftEditorContinuityTest {
             val vm = viewModel<PlsolViewModel>()
             vm.selectMapSwitch(3)
             vm.setAllMapSwitches(true)
-            vm.enterSwitchBoost(listOf(MapCellCommit(0, 2, 2400.0)))
-            vm.enterSwitchLoad(listOf(MapCellCommit(1, 2, 150.0)))
+            // A number under what the file asks, so no limit is lifted, and a cell of the limit by hand.
+            vm.enterBoostFill("1500")
+            vm.enterSwitchBoost(listOf(MapCellCommit(1, 2, 1.4)))
             vm.enterCeilingPressure("3125")
             val typed = {
                 val request = vm.uiState.await { it.request?.reading == false }.request!!
@@ -293,8 +296,8 @@ class FirstDraftEditorContinuityTest {
                 )
             }
             val before = typed()
-            // Ten switches, two fuels, two maps each, and the ceiling.
-            assertEquals(41, (before[3] as List<*>).size)
+            // Ten switches, two fuels, one boost limit each, and the ceiling.
+            assertEquals(21, (before[3] as List<*>).size)
             observe(before, typed)
         }
 

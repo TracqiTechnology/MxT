@@ -1,6 +1,10 @@
 package ui.screens.kfzw
 
 import data.project.CarContext
+import domain.math.map.Map3d
+import domain.model.kfzw.Me7IatKnockSplit
+import domain.port.BinWriteGateway
+import domain.port.BinWriteOutcome
 import di.MxTKoin
 import domain.session.CarFlowService
 import domain.session.FlowLog
@@ -12,9 +16,11 @@ import domain.session.StepStatus
 import ecu.api.EcuModule
 import ecu.api.EcuWorkflowDescriptor
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.TORQUE_TIMING
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.jupiter.api.Test
 import org.koin.core.parameter.parametersOf
 import support.RealWiringTestBase.Companion.ME7_BIN
@@ -28,7 +34,7 @@ import kotlin.test.assertNotNull
 
 /**
  * The capability that says Intake Temp writes KFZWWLNM, on the Knock page and on the status rail's probe. The public
- * ME7 definition holds the map. No family sets the capability today.
+ * ME7 definition holds the map and its weight. ME7 sets the capability.
  */
 class Me7IatKnockSplitPageAndRailTest {
 
@@ -56,10 +62,10 @@ class Me7IatKnockSplitPageAndRailTest {
         })
     }
 
-    private fun withCar(block: (TestCarFixture) -> Unit) {
+    private fun withCar(openDraft: Boolean = false, block: (TestCarFixture) -> Unit) {
         TestCarFixture().use { fixture ->
             val bin = File(ME7_BIN).copyTo(File(fixture.root, "source.bin"))
-            fixture.openCar(bin = bin, xdf = File(ME7_XDF))
+            fixture.openCar(bin = bin, xdf = File(ME7_XDF), openDraft = openDraft)
             fixture.applyBundledProfile(ME7_PROFILE)
             fixture.awaitCalibrationState { it.tables.isNotEmpty() }
             block(fixture)
@@ -130,4 +136,70 @@ class Me7IatKnockSplitPageAndRailTest {
     fun `the status rail offers KFZW nothing for warm knock once Intake Temp writes KFZWWLNM`() {
         assertEquals(StepStatus.NONE, railStatus(intakeTempWrites = true))
     }
+
+    /** FZWWLRLN to zero in the draft: the warm-up offset then acts nowhere, and all knock is KFZW's. */
+    private fun stopWeighting(fixture: TestCarFixture, writer: BinWriteGateway) {
+        val (definition, weight) = assertNotNull(Me7IatKnockSplit.weightMap(fixture.calibration.state.value.tables))
+        val zero = Map3d(weight).apply { zAxis.forEach { it.fill(0.0) } }
+        assertEquals(BinWriteOutcome.Success, writer.writeBatchToDraft(listOf(definition to zero)))
+        fixture.awaitCalibrationState { state ->
+            Me7IatKnockSplit.weightMap(state.tables)?.second?.zAxis?.all { row -> row.all { it == 0.0 } } == true
+        }
+    }
+
+    @Test
+    fun `an open Knock page takes all of the knock once FZWWLRLN stops weighing the warm-up offset`() =
+        withCar(openDraft = true) { fixture ->
+            val context = context(fixture, intakeTempWrites = true)
+            val (scope, session) = MxTKoin.openCarScope(fixture.koin, context, "split-reweigh")
+            try {
+                val page = scope.get<KfzwViewModel> { parametersOf(context) }
+                runBlocking { withTimeout(30_000) { page.uiState.first { it.kfzwPair != null } } }
+                page.refreshKnockOverlay(listOf(log(fixture, "page.csv", referenceRetard = 1.5, warmRetard = 4.5)))
+                runBlocking { withTimeout(30_000) { page.uiState.first { it.knockIsRead && it.knockOverlay != null } } }
+                fun mostPulled() = page.knockWriteCandidates().firstOrNull()?.let { (definition, proposed) ->
+                    val file = assertNotNull(page.knockFileMap(definition))
+                    file.zAxis.indices.maxOf { r ->
+                        file.zAxis[r].indices.maxOf { c -> abs(file.zAxis[r][c] - proposed.zAxis[r][c]) }
+                    }
+                }
+                assertEquals(1.5, assertNotNull(mostPulled()), 1e-6)
+
+                stopWeighting(fixture, session.binWriter)
+                runBlocking { withTimeoutOrNull(10_000) { while (mostPulled() != 4.5) delay(50) } }
+
+                assertEquals(4.5, assertNotNull(mostPulled()), 1e-6)
+            } finally {
+                scope.close()
+            }
+        }
+
+    @Test
+    fun `the status rail offers KFZW the warm knock once FZWWLRLN stops weighing the warm-up offset`() =
+        withCar(openDraft = true) { fixture ->
+            val (scope, session) = MxTKoin.openCarScope(fixture.koin, context(fixture, true), "split-rail-reweigh")
+            try {
+                val knock = log(fixture, "rail.csv", referenceRetard = 0.0, warmRetard = 3.0)
+                val service = CarFlowService(
+                    session, fixture.controller, fixture.drafts, fixture.logLibrary,
+                    FlowLogSelection { _, tool ->
+                        FlowLogs(if (tool == "kfzw") listOf(FlowLog(knock.name, 0, knock)) else emptyList())
+                    },
+                    RememberingLogReader(session.logs, session.workspace),
+                )
+                service.start()
+                val stop = FlowStop(TORQUE_TIMING, "Knock")
+                val before = runBlocking { withTimeout(30_000) { service.state.first { it.settled } } }
+                assertEquals(StepStatus.NONE, before.stops[stop])
+
+                stopWeighting(fixture, session.binWriter)
+                runBlocking {
+                    withTimeoutOrNull(10_000) { service.state.first { it.settled && it.stops[stop] == StepStatus.READY } }
+                }
+
+                assertEquals(StepStatus.READY, service.state.value.stops[stop])
+            } finally {
+                scope.close()
+            }
+        }
 }

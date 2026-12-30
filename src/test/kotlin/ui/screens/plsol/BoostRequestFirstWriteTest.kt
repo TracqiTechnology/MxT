@@ -129,8 +129,8 @@ class BoostRequestFirstWriteTest {
             val stock = opened.r0.readBytes()
             val commits = opened.fixture.binWriter.commitCount.value
             click("plsol-all-switches")
-            onNodeWithTag("plsol-ds1-boost-scroll").performScrollTo()
-            editCell("plsol-ds1-boost-cell-0-2", "2400")
+            onNodeWithTag("plsol-ds1-boost").performScrollTo()
+            onNodeWithTag("plsol-ds1-boost").performTextReplacement("1500")
             onNodeWithTag("plsol-ds1-ceiling").performScrollTo()
             onNodeWithTag("plsol-ds1-ceiling").performTextReplacement("3125")
             waitForIdle()
@@ -145,16 +145,29 @@ class BoostRequestFirstWriteTest {
             assertEquals(0, draft.parent)
             assertEquals(commits + 1, opened.fixture.binWriter.commitCount.value)
             val written = draft.binFile.readBytes()
-            // 2400 / 1013 is raw 19408 = 0x4BD0 of 1/8192, in every ambient cell of the third engine speed.
+            // A number under what the file asks lifts nothing: every ratio, raw in 1/8192 with the least significant
+            // byte first, is the file's by the one factor that brings its highest value at 1013 mbar to 1500.
             for (fuel in listOf("Gasoline", "Ethanol")) for (switch in 0..9) {
                 val (definition, map) = tables.single { it.first.tableDescription.startsWith("KFVNTUXS $fuel $switch ") }
-                val ambient = map.xAxis.size
-                val row = definition.zAxis.address + 2 * ambient * 2
-                assertContentEquals(
-                    ByteArray(ambient * 2) { if (it % 2 == 0) 0xD0.toByte() else 0x4B },
-                    written.copyOfRange(row, row + ambient * 2),
-                    "$fuel $switch",
-                )
+                val ambient = map.xAxis
+                fun raw(bytes: ByteArray, row: Int, column: Int): Int {
+                    val at = definition.zAxis.address + (row * ambient.size + column) * 2
+                    return (bytes[at].toInt() and 0xFF) or ((bytes[at + 1].toInt() and 0xFF) shl 8)
+                }
+                // At 1013 mbar, between the two ambient pressures around it; past the axis, its last column.
+                val above = ambient.indexOfFirst { it >= 1013.0 }.let { if (it < 0) ambient.lastIndex else it }
+                val below = maxOf(above - 1, 0)
+                val share = if (above == below) 0.0 else
+                    ((1013.0 - ambient[below]) / (ambient[above] - ambient[below])).coerceIn(0.0, 1.0)
+                val peak = map.yAxis.indices.maxOf { r ->
+                    (raw(stock, r, below) + share * (raw(stock, r, above) - raw(stock, r, below))) / 8192.0
+                }
+                val factor = 1500.0 / 1013.0 / peak
+                for (r in map.yAxis.indices) for (c in ambient.indices) {
+                    assertEquals(
+                        raw(stock, r, c) * factor, raw(written, r, c).toDouble(), 0.5 + 1e-6, "$fuel $switch cell $r $c"
+                    )
+                }
             }
             // 3125 mbar is raw 40000 = 0x9C40 of 5/64 mbar.
             val ceiling = tables.single { it.first.tableDescription.startsWith("PVDSRXABS") }.first.zAxis.address

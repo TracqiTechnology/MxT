@@ -144,7 +144,8 @@ class IntakeTempAgentTest {
         assertEquals(137.0 / 135.003, kftarx.z.values(now)[6][0], 6e-5)
         assertEquals(137.0 / 139.011, kftarx.z.values(now)[4][0], 6e-5)
         assertTrue(ldiata.z.values(now).flatten()[0] < -4.0)
-        assertTrue(SweepOracles.nonChecksumChangedOffsets(stock.readBytes(), now).all { it in kftarx.z.bytes!! || it in ldiata.z.bytes!! })
+        val companion = raw.tables.first { it.name == "KFTARXZK" }
+        assertTrue(SweepOracles.nonChecksumChangedOffsets(stock.readBytes(), now).all { it in kftarx.z.bytes!! || it in companion.z.bytes!! || it in ldiata.z.bytes!! })
     }
 
     @Test
@@ -226,9 +227,31 @@ class IntakeTempAgentTest {
             val now = draft.readBytes()
             assertEquals(1.0, kftarx.values(now)[5][0], 1e-9)
             assertEquals(136.0 / 135.003, kftarx.values(now)[6][0], 1e-3)
-            val row = duty.values(now)[8]
-            for ((d, want) in listOf(72.5, 80.0, 87.5).withIndex()) assertEquals(want, row[d], 1.5, "KFLDRL at 3000 rpm and ${d * 10} %")
-            assertEquals(duty.values(before)[8].drop(3), row.drop(3))
+            assertEquals(duty.values(before), duty.values(now), "KFLDRL is not this page's")
+        }
+    }
+
+    /** 1.5° at 25 °C and 4.5° at 45 °C, both at 4000 rpm and 150 % load: 3.0° goes to KFZWWLNM, once. */
+    @Test
+    fun `intake_temp takes the same logs' knock out of KFZWWLNM once, however often it is run`(@TempDir tmp: File) {
+        val logs = File(tmp, "logs")
+        ColdLogs.csv(
+            File(logs, "warm.csv"),
+            ColdLogs.pull(4000.0, 25.0, load = 150.0, knock = 1.5) + ColdLogs.pull(4000.0, 45.0, load = 150.0, knock = 4.5),
+        )
+        onStock(tmp) { engine, draft ->
+            assertTrue(engine.callTool("mxt_logs", buildJsonObject { put("action", "load"); put("path", logs.absolutePath) }).ok)
+            fun timingCells(run: JsonObject) = run["tables"]!!.jsonArray.map { it.jsonObject }
+                .single { it["map"]!!.jsonPrimitive.content.startsWith("KFZWWLNM") }["changed_cells"]!!.jsonPrimitive.double
+            val first = engine.intakeTemp(apply = true)
+            assertTrue(first.ok, "$first")
+            assertTrue(timingCells(first) > 0, "$first")
+            val written = draft.readBytes()
+
+            val again = engine.intakeTemp(apply = true)
+            assertTrue(again.ok, "$again")
+            assertEquals(0.0, timingCells(again))
+            assertContentEquals(written, draft.readBytes())
         }
     }
 

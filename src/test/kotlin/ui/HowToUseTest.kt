@@ -61,7 +61,7 @@ class HowToUseTest {
                 }
             }
         }
-        assertEquals(37, listedSteps, "17 steps on ME7, 8 on MED17, 7 on MED9 and 5 on Motronic")
+        assertEquals(38, listedSteps, "17 steps on ME7, 9 on MED17, 7 on MED9 and 5 on Motronic")
 
         val expectedAnchors = setOf(
             // ME7 (11 baseline tab anchors + VE Model + Displacement)
@@ -93,6 +93,7 @@ class HowToUseTest {
             "documentation/med17-calibration-guide.md#torque--timing",
             "documentation/med17-calibration-guide.md#kfzw-ignition",
             "documentation/med17-calibration-guide.md#ldrpid-feed-forward-pid",
+            "documentation/med17-calibration-guide.md#intake-temp",
             // MED9 (7 baseline tab anchors + VE Model; it has no MAF step)
             "technical/med9/med9-tuning-workflow.md#injectors-krkate",
             "technical/med9/med9-tuning-workflow.md#plsol-pressure-to-load",

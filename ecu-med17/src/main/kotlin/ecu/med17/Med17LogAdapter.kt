@@ -29,7 +29,8 @@ object Med17LogAdapter : EcuLogAdapter {
         LogConsumer.PLSOL,
         LogConsumer.DUAL_INJECTION,
         LogConsumer.KFZW_KNOCK,
-        LogConsumer.SIMULATOR
+        LogConsumer.SIMULATOR,
+        LogConsumer.INTAKE_TEMP
     )
 
     private val recentOptimizerIlimit = ArrayDeque<Pair<WeakReference<Map<Med17LogFileContract.Header, List<Double>>>, IlimitChannels>>()

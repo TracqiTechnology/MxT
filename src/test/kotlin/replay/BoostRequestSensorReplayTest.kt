@@ -32,13 +32,13 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 
-/** Boost Request's sensor warning leads to Pressure Sensors and back, in the running app. */
+/** Boost Request's sensor warning holds over a visit to Pressure Sensors and goes with a larger sensor. */
 @OptIn(ExperimentalTestApi::class)
 @RequiresPrivateTestData
 class BoostRequestSensorReplayTest : ReplayTestBase() {
 
     @Test
-    fun theWarningOpensPressureSensorsKeepsTheTypedBoostAndClearsWithALargerSensor() = PublicLog.only(emptyList()) {
+    fun theWarningKeepsTheTypedBoostOverPressureSensorsAndClearsWithALargerSensor() = PublicLog.only(emptyList()) {
         try {
             exercise()
         } catch (failure: Exception) {
@@ -57,8 +57,7 @@ class BoostRequestSensorReplayTest : ReplayTestBase() {
             xdfReady = { it.isNotEmpty() }, mapsReady = { it.isNotEmpty() },
         )
         val gateway = tune.fixture.binWriter
-        val link = "plsol-open-pressure-sensors"
-        val cell = "plsol-ds1-boost-cell-0-3"
+        val field = "plsol-ds1-boost"
         runReplayUiTest(size = Size(1440f, 940f)) {
             val nav = NavigationState()
             showCarApp(FakeFileChooser(), nav, fixture = tune.fixture)
@@ -74,10 +73,11 @@ class BoostRequestSensorReplayTest : ReplayTestBase() {
             })))
             waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) { (highestSensorReadingMbar(tables()) ?: 0.0) < 2200.0 }
             fun shown(tag: String) = onNodeWithTag(tag).fetchSemanticsNode().config
-                .getOrNull(SemanticsProperties.Text)?.joinToString("") { it.text }.orEmpty()
+                .getOrNull(SemanticsProperties.EditableText)?.text.orEmpty()
+            fun warned() = onAllNodes(hasText("sensor limit", substring = true)).fetchSemanticsNodes().isNotEmpty()
             fun has(tag: String) = onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty()
-            fun openSensorsByTheLink() {
-                onNodeWithTag(link).performClick()
+            fun openSensors() {
+                openStep(CalibrationStepId.PRESSURE_SENSORS)
                 waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) {
                     onAllNodes(hasText("Before the throttle")).fetchSemanticsNodes().isNotEmpty()
                 }
@@ -85,20 +85,20 @@ class BoostRequestSensorReplayTest : ReplayTestBase() {
             }
             fun returnToTheRequest() {
                 openStep(CalibrationStepId.BOOST_REQUEST)
-                waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) { has(cell) }
-                assertEquals("2500", shown(cell), "The typed boost must still be there")
+                waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) { has(field) }
+                assertEquals("2500", shown(field), "The typed boost must still be there")
             }
 
             openStep(CalibrationStepId.BOOST_REQUEST)
-            waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) { has(cell) }
-            editCell(cell, "2500")
-            waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) { has(link) }
+            waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) { has(field) }
+            onNodeWithTag(field).performScrollTo().performTextReplacement("2500")
+            waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) { warned() }
 
-            openSensorsByTheLink()
+            openSensors()
             returnToTheRequest()
-            waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) { has(link) }
+            waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) { warned() }
 
-            openSensorsByTheLink()
+            openSensors()
             val commits = gateway.commitCount.value
             for ((position, offset) in stockOffsets) {
                 val card = if (position == PressureSensorPosition.Manifold) "manifold" else "throttle"
@@ -115,7 +115,7 @@ class BoostRequestSensorReplayTest : ReplayTestBase() {
 
             returnToTheRequest()
             waitForIdle()
-            assertEquals(false, has(link), "The sensors read past the typed boost again")
+            assertEquals(false, warned(), "The sensors read past the typed boost again")
             onNodeWithText("sensor limit", substring = true).assertDoesNotExist()
             onNode(hasClickAction() and hasAnyAncestor(hasTestTag("plsol-write-band")) and hasText("Write", substring = true))
                 .assertIsEnabled()

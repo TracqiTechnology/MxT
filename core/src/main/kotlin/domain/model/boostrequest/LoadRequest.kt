@@ -3,6 +3,7 @@ package domain.model.boostrequest
 import data.model.EcuPlatform
 import data.parser.xdf.TableDefinition
 import data.project.MapAssignment
+import domain.math.storedAtOrAbove
 import domain.math.map.Map3d
 import domain.model.me7.Me7ProtectionMaps
 import domain.model.calibration.MapSlotResolver
@@ -20,6 +21,8 @@ import java.util.Locale
 
 private const val KNOCK_OF_PRIMARY = 0.85
 private const val COOLANT_C = 96.0
+/** The ambient pressure the ceiling's ratio is worked at; at altitude the ECU then holds that same ratio. */
+private const val SEA_LEVEL_MBAR = 1013.0
 /** The rounding of the load to pressure conversion, nothing a tuner types. */
 private const val CEILING_SLACK_MBAR = 1e-6
 
@@ -292,7 +295,10 @@ object LoadRequestCalculator {
         if (primaryChanged) (file.knock as? Resolved.Unusable)?.let { refuse(it.reason) }
 
         val ceiling = file.ceiling.valueOrNull()
-        val ceilingProposal = ceiling?.let { table -> ceilingProposal(table, edits, storage, ::refuse) }
+        val lifts = if (ceiling != null && primaryProposal != null && conditions.valid) {
+            ceilingNeeds(ceiling, primaryProposal, LoadConversion(file, conditions.copy(baroMbar = SEA_LEVEL_MBAR)))
+        } else emptyMap()
+        val ceilingProposal = ceiling?.let { table -> ceilingProposal(table, edits, lifts, storage, ::refuse) }
 
         val writes = buildList {
             if (primaryChanged) add(primaryProposal!!.curve.definition to primaryProposal.curve.withValues(primaryProposal.values))
@@ -373,9 +379,22 @@ object LoadRequestCalculator {
         }
     }
 
+    /**
+     * The pressure ratio a changed request needs at sea level, by KFLDHBN column; none where the stored LDRXN reads
+     * as the file's at that engine speed.
+     */
+    private fun ceilingNeeds(table: CeilingTable, primary: CurveProposal, seaLevel: LoadConversion): Map<Int, Double> =
+        table.rpm.indices.mapNotNull { r ->
+            val rpm = table.rpm[r]
+            val before = interpolate(primary.curve.rpm, primary.curve.values, rpm)
+            val after = interpolate(primary.curve.rpm, primary.values, rpm)
+            if (!differs(after, before)) null else r to seaLevel.absoluteMbarAt(after, rpm) / SEA_LEVEL_MBAR
+        }.toMap()
+
     private fun ceilingProposal(
         table: CeilingTable,
         edits: LoadRequestEdits,
+        needs: Map<Int, Double>,
         storage: ValueStorage,
         refuse: (String) -> Unit,
     ): CeilingProposal {
@@ -384,7 +403,20 @@ object LoadRequestCalculator {
         val changed = mutableSetOf<Pair<Int, Int>>()
         val ratios = table.ratios.mapIndexed { t, row ->
             row.mapIndexed { r, original ->
-                val typed = edits.ceiling[table.intakeC[t] to table.rpm[r]] ?: return@mapIndexed original
+                val typed = edits.ceiling[table.intakeC[t] to table.rpm[r]]
+                if (typed == null) {
+                    // A cell that holds less than the request needs is lifted to it; a higher one stays.
+                    val need = needs[r]?.takeIf { it.isFinite() && it > original + 1e-9 } ?: return@mapIndexed original
+                    val lifted = storedAtOrAbove(z, need) { storage.stored(z, it) }
+                    if (range != null && need > range.endInclusive + 1e-9) {
+                        refuse(
+                            "KFLDHBN at ${whole(table.rpm[r])} rpm stores up to ${hundredth(range.endInclusive)}, " +
+                                "the request needs ${hundredth(need)}"
+                        )
+                    }
+                    if (differs(lifted, original)) changed += t to r
+                    return@mapIndexed lifted
+                }
                 if (!typed.isFinite() || (range != null && (typed < range.start - 1e-6 || typed > range.endInclusive + 1e-6))) {
                     refuse(
                         "KFLDHBN at ${whole(table.rpm[r])} rpm stores ${hundredth(range?.start ?: 0.0)} " +

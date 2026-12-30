@@ -38,6 +38,7 @@ import ui.screens.enginespeed.RevLimitScreen
 import ui.screens.fueling.FuelingScreen
 import ui.screens.fueltrim.FuelTrimScreen
 import ui.screens.intaketemp.IntakeTempScreen
+import ui.screens.intaketemp.Med17IntakeTempScreen
 import ui.screens.kfvpdksd.KfvpdksdScreen
 import ui.screens.lambdatarget.LambdaTargetScreen
 import ui.screens.ldrpid.LdrpidScreen
@@ -125,15 +126,11 @@ fun CalibrationContent(navState: NavigationState, group: CalibrationGroupId) {
                         CalibrationStepId.ALPHA_N -> WdkugdnScreen()
                         CalibrationStepId.DISPLACEMENT -> DisplacementScreen()
                         CalibrationStepId.TORQUE_TIMING -> TorqueTimingScreen(navState = navState)
-                        CalibrationStepId.BOOST_REQUEST -> PlsolScreen(
-                            initialTab = navState.plsolTab,
-                            onOpenSetup = { navState.openCarSection(CarSection.Setup) },
-                            onOpenPressureSensors = { navState.openStep(CalibrationStepId.PRESSURE_SENSORS); Unit }
-                                .takeIf { workflow.groupOf(CalibrationStepId.PRESSURE_SENSORS) != null },
-                        )
+                        CalibrationStepId.BOOST_REQUEST -> PlsolScreen(initialTab = navState.plsolTab)
                         CalibrationStepId.THROTTLE_HANDOFF -> KfvpdksdScreen()
                         CalibrationStepId.BOOST_CONTROL -> LdrpidScreen()
-                        CalibrationStepId.INTAKE_TEMP -> IntakeTempScreen()
+                        CalibrationStepId.INTAKE_TEMP ->
+                            if (workflow.capabilities.hasDs1FlexMapSwitch) Med17IntakeTempScreen() else IntakeTempScreen()
                         CalibrationStepId.REV_LIMIT -> RevLimitScreen()
                         CalibrationStepId.IDLE -> IdleScreen()
                         CalibrationStepId.SPEED_LIMIT -> SpeedLimitScreen()

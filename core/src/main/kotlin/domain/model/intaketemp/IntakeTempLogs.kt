@@ -1,9 +1,11 @@
 package domain.model.intaketemp
 
+import data.logs.LogDetector
 import data.model.EcuPlatform
 import domain.model.simulator.plant.EngineLogSample
 import domain.model.simulator.plant.PlantLogLoader
 import java.io.File
+import java.util.Locale
 import kotlin.math.exp
 import kotlin.math.sqrt
 
@@ -71,9 +73,21 @@ data class TemperatureFit(val perC: Double, val se: Double, val rows: Int, val l
 }
 
 object IntakeTempLogs {
-    /** Reads [files]; logs in the same folder are taken to be of the same tune, as a revision's logs are. */
+    /** Signals only a MED17 log has. */
+    private val MED17_SIGNALS = setOf("psrg_w", "pvdg1_w", "fupsrls_w", "pbrints_w")
+
+    /**
+     * Reads [files]; logs in the same folder are taken to be of the same tune, as a revision's logs are. Each log is
+     * read as what its own signal names say it is: the MxT Logger writes ME7 and MED17 logs alike.
+     */
     fun load(files: List<File>, hack5120: (File) -> Boolean): List<IntakeTempRow> = files.flatMap { file ->
-        PlantLogLoader.loadFiles(listOf(file), EcuPlatform.ME7, hack5120(file))
+        PlantLogLoader.loadFiles(listOf(file), platformOf(file), hack5120(file))
             .map { IntakeTempRow(tune = file.absoluteFile.parent.orEmpty(), log = file.name, sample = it) }
+    }
+
+    private fun platformOf(file: File): EcuPlatform {
+        val signals = LogDetector.inspect(file).signals
+        val med17 = signals.any { signal -> signal.substringBefore('(').trim().lowercase(Locale.ROOT) in MED17_SIGNALS }
+        return if (med17) EcuPlatform.MED17 else EcuPlatform.ME7
     }
 }

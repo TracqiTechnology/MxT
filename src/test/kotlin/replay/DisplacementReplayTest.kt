@@ -145,6 +145,32 @@ class DisplacementReplayTest : ReplayTestBase() {
         }
     }
 
+    @Test
+    fun `a displacement typed on Boost Request scales the file from the one it had`() {
+        LogsCar.install(EcuPlatform.ME7, bin, xdf).use { car ->
+            val fixture = car.fixture
+            fixture.settings.savePrimaryFuelingSettings(fixture.settings.loadPrimaryFuelingSettings().copy(displacement = 2.7))
+            val draft = fixture.openDraft()
+            runReplayUiTest {
+                showCarApp(FakeFileChooser(), NavigationState())
+                openStep(BOOST_REQUEST)
+                onNode(hasSetTextAction() and hasText("2.7")).performScrollTo().performTextReplacement("3.0")
+                waitUntil(timeoutMillis = 30_000) { fixture.settings.loadPrimaryFuelingSettings().displacement == 3.0 }
+                openStep(DISPLACEMENT)
+                waitUntil("both constants are offered", timeoutMillis = 30_000) { onAllNodes(write).fetchSemanticsNodes().size == 1 }
+                val priorRead = fixture.calibration.state.value.readCommit
+                onNode(write).performClick()
+                waitUntil("draft readback", timeoutMillis = 30_000) {
+                    fixture.calibration.state.value.readCommit > priorRead &&
+                        fixture.settings.hardware.value.fileDisplacementByIntakeConstants.values.contains(3.0)
+                }
+                val after = draft.binFile.readBytes()
+                // From 2.7 L, not from the 2.6976 L that KUMSRL alone would say: 134 x 10/9 = 149 and 8029 x 10/9 = 8921.
+                assertContentEquals(intArrayOf(0x95, 0xD9, 0x22), intArrayOf(after[0x10D6C].u8(), after[0x13DEA].u8(), after[0x13DEB].u8()))
+            }
+        }
+    }
+
     private fun Byte.u8(): Int = toInt() and 0xff
 
     @Test

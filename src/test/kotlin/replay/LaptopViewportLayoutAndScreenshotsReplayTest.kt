@@ -274,15 +274,17 @@ class LaptopViewportLayoutAndScreenshotsReplayTest : ProjectReplayTest() {
             captureAndAudit("me7_16_ldrpid_kfldimx")
 
             openStep(CalibrationStepId.INTAKE_TEMP)
-            waitForTag("iat-target-root", timeoutMs = WAIT_MS)
-            onNodeWithTag("iat-target-root").performScrollTo()
-            assertTableUncollapsed("iat-target-root", "me7_23_intake_temp")
-            // The two tables stand side by side under their titles, and each map's write button stays on one line.
-            val titles = listOf("Logged load (%)", "Load to ask for (%, editable)").map { onNode(hasText(it)).fetchSemanticsNode().boundsInRoot }
+            waitForTag("iat-KFTARX-root", timeoutMs = WAIT_MS)
+            // The two charts stand side by side under their titles, and the one write button stays on one line.
+            val titles = listOf("Boost against intake temperature", "Knock against intake temperature")
+                .map { onNode(hasText(it)).fetchSemanticsNode().boundsInRoot }
             assertEquals(titles[0].top, titles[1].top)
             assertTrue(titles[0].right <= titles[1].left, "the titles $titles overlap")
-            val writeBtn = onNode(hasText("Write KFTARX to Rev. 1") and hasClickAction()).performScrollTo().fetchSemanticsNode().boundsInRoot
-            assertTrue(writeBtn.width > writeBtn.height, "the KFTARX write button is squeezed to $writeBtn")
+            onNodeWithTag("iat-KFTARX-root").performScrollTo()
+            assertTableUncollapsed("iat-KFTARX-root", "me7_23_intake_temp")
+            waitUntil(timeoutMillis = WAIT_MS) { !exists("iat-progress") }
+            val writeBtn = onNode(hasText("Write ", substring = true) and hasClickAction()).fetchSemanticsNode().boundsInRoot
+            assertTrue(writeBtn.width > writeBtn.height, "the write button is squeezed to $writeBtn")
             captureAndAudit("me7_23_intake_temp")
 
             openStep(CalibrationStepId.MAP_SENSOR)

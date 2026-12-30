@@ -259,7 +259,7 @@ class EcuModuleArchitectureTest {
                 CalibrationGroup(CalibrationGroupId.FUELING, listOf(CalibrationStepId.INJECTORS, CalibrationStepId.PFI_SHARE, CalibrationStepId.FUEL_TRIM, CalibrationStepId.LAMBDA_TARGET)),
                 CalibrationGroup(CalibrationGroupId.AIR_MODEL, listOf(CalibrationStepId.PRESSURE_SENSORS)),
                 CalibrationGroup(CalibrationGroupId.TORQUE_TIMING, listOf(CalibrationStepId.TORQUE_TIMING)),
-                CalibrationGroup(CalibrationGroupId.BOOST, listOf(CalibrationStepId.BOOST_REQUEST, CalibrationStepId.BOOST_CONTROL)),
+                CalibrationGroup(CalibrationGroupId.BOOST, listOf(CalibrationStepId.BOOST_REQUEST, CalibrationStepId.BOOST_CONTROL, CalibrationStepId.INTAKE_TEMP)),
             ),
             EcuModules.forPlatform(EcuPlatform.MED17).workflow.calibrationGroups,
         )

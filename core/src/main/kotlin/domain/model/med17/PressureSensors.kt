@@ -186,8 +186,9 @@ internal data class SensorScalar(
 }
 
 /**
- * The largest raw value a digital sensor's signal is taken to reach. The MED17.1.62 function text gives none: this is the
- * top of the transfer characteristic in the data sheet of the Infineon KP276A1201, tables 5 and 7
+ * The largest raw value a digital sensor's signal is taken to reach. The MED17.1.62 function text gives only the count
+ * above which the ECU calls the signal faulty (PIntkVUs_numFastCh1MaxThd_C, 4088; FR l.37026-37029, l.37385-37389), not
+ * the sensor's full scale, and the definitions hold neither. This is the top of the transfer characteristic in the data sheet of the Infineon KP276A1201, tables 5 and 7
  * (https://www.infineon.com/assets/row/public/documents/30/49/infineon-kp276a1201-datasheet-en.pdf), assumed for
  * every SENT sensor.
  */
