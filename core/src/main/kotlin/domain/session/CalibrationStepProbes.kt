@@ -1,5 +1,6 @@
 package domain.session
 
+import domain.model.boostrequest.Ds1LimitFile
 import domain.model.med17.torque.Med17TorqueMaps
 import domain.model.injector.InjectorTables
 import domain.model.krkte.InjectorConsumption
@@ -66,7 +67,13 @@ internal fun calibrationStepProbes(
     add(boostLinearizationProbe())
     add(pidGainProbe())
     add(ownership(BOOST_CONTROL, "Faults", emptyList(), "NDLDRAPU", "TDLDRA", "EDLDRP", "SDLDRL"))
-    add(ownership(INTAKE_TEMP, null, emptyList(), "KFTARX", "KFTARXZK", "LDIATA", "FWFTBRTA", "KFZWWLNM", "BSTCTL_RINTGLLIMAMBT_M"))
+    add(StepProbe(FlowStop(INTAKE_TEMP), { inputs ->
+        inputs.definitionsNamed(
+            "KFTARX", "KFTARXZK", "LDIATA", "FWFTBRTA", "KFZWWLNM", "BSTCTL_RINTGLLIMAMBT_M"
+        ) +
+            // MED17's page types the load limit too, on each map switch's own table.
+            Ds1LimitFile.resolve(inputs.tables).load.values.map { it.definition }
+    }))
     workflow.settingsPages.forEach { page ->
         add(ownership(page.step, null, emptyList(), *page.names.toTypedArray()))
     }
