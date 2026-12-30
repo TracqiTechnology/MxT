@@ -59,6 +59,7 @@ object Me7WorkflowDescriptor : EcuWorkflowDescriptor {
         hasTeminCard = true,
         hasFkkvsTab = true,
         hasTorqueMonitor = true,
+        hasPedalMaps = true,
         scalesTorqueReference = true,
         hasCamSwitchedTiming = true,
         supportsOptimizer = true,

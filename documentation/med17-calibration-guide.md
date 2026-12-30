@@ -343,6 +343,20 @@ Use **KFZW** to review or edit the selected ignition map. On a DS1 definition, t
 
 <img src="/documentation/images/med17/kfzw_med17.png" alt="MED17 KFZW preview with the ignition load-axis family selected" width="800">
 
+### Pedal maps
+
+The **Pedal** tab lists every driver pedal map the definition holds, in Nm, with engine speed down and pedal position across. Type over any cell, or use the knobs:
+
+- **Boost from** sets, per engine speed, the pedal position at which the maps first ask for as much torque as the engine makes without boost.
+- **Response** bends the curve below that line: above 0 brings torque in earlier, below 0 later.
+- **Full pedal** sets the top of each curve as a percentage of `MDNORM`, stretching only what is above the line.
+
+**Applies to** chooses the maps the knobs move. Engine speeds below 1250 rpm stay as they are.
+
+The **Torque Monitor** tick comes on when a change asks for more torque than before. It raises `MoX_trqEngAPP_MAP` and every `MoF_trqEngAPP` variant the definition holds to at least what the driver maps ask, and both full-pedal maxima when the raise passes them. Nothing is lowered. The band also counts points where a sport-mode factor still holds the monitor below the new request.
+
+<img src="/documentation/images/med17/pedal_med17.png" alt="The Pedal tab on MED17 with its knobs, Applies to and the write band" width="800">
+
 ---
 
 ## Boost

@@ -1,0 +1,110 @@
+package domain.model.pedal
+
+import data.parser.xdf.AxisDefinition
+import data.parser.xdf.TableDefinition
+import domain.math.map.Map3d
+import kotlin.math.round
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+/** Small hand-made pedal maps in whole Nm: rows are pedal positions, columns engine speeds. */
+class Med17PedalMonitorTest {
+    private val rpm = arrayOf(2000.0, 4000.0)
+    private val pedal = arrayOf(0.0, 50.0, 100.0)
+    private fun map(half: Double, full: Double) = Map3d(rpm, pedal, arrayOf(arrayOf(0.0, 0.0), arrayOf(half, half), arrayOf(full, full)))
+
+    private var address = 0
+    private fun definition(name: String, rows: Int = 3, columns: Int = 2) = TableDefinition(
+        name, "", null, null,
+        AxisDefinition("z", 0, address++ * 0x100, 1, 16, rows, columns, "Nm", "X", "X", emptyList()),
+    )
+
+    private val extended = definition("MoX_trqEngAPP_MAP") to map(100.0, 250.0)
+    private val variants = (0..2).map { definition("MoF_trqEngAPP_${it}_MAP") to map(100.0, 250.0) }
+    private val maxima = listOf("MoF_trqEngAPPMax_C", "MoX_trqEngAPPMax_C").map {
+        definition(it, 1, 1) to Map3d(arrayOf(0.0), arrayOf(0.0), arrayOf(arrayOf(250.0)))
+    }
+    private val tables = listOf(extended) + variants + maxima
+
+    /** Two driver maps: one asks for more at half pedal, the other at full. */
+    private val driver = listOf(map(100.0, 200.0), map(60.0, 250.0))
+
+    private fun propose(
+        now: List<Map3d>,
+        reference: List<Map3d>? = driver,
+        ticked: Boolean = false,
+        held: List<Pair<TableDefinition, Map3d>> = tables,
+    ) = Med17PedalMonitor.propose(Med17PedalMonitor.maps(held), now, driver, reference, ticked) { _, value -> round(value) }
+
+    @Test
+    fun `untouched driver maps ask for nothing`() {
+        val proposal = propose(driver)
+        assertEquals(0, proposal.points)
+        assertEquals(emptyList(), proposal.writes)
+    }
+
+    @Test
+    fun `a map raised under what another one already asks there raises nothing`() {
+        // The second map's half pedal goes from 60 to 90 Nm, the first already asks for 100 there.
+        val proposal = propose(listOf(driver[0], map(90.0, 250.0)))
+        assertEquals(0, proposal.points)
+    }
+
+    @Test
+    fun `lowered driver maps lower nothing`() {
+        val proposal = propose(listOf(map(50.0, 100.0), map(30.0, 120.0)))
+        assertEquals(0, proposal.points)
+        assertEquals(emptyList(), proposal.writes)
+    }
+
+    @Test
+    fun `a raise at half pedal raises level 1 and every level 2 variant, and no maximum`() {
+        val proposal = propose(listOf(map(130.0, 200.0), driver[1]))
+        assertEquals(
+            listOf("MoX_trqEngAPP_MAP", "MoF_trqEngAPP_0_MAP", "MoF_trqEngAPP_1_MAP", "MoF_trqEngAPP_2_MAP"),
+            proposal.writes.map { it.first.tableName },
+        )
+        for ((_, written) in proposal.writes) {
+            assertEquals(listOf(130.0, 130.0), written.zAxis[1].toList())
+            assertEquals(listOf(250.0, 250.0), written.zAxis[2].toList())
+        }
+        assertEquals(8, proposal.points)
+    }
+
+    @Test
+    fun `past the stored maximum both maxima follow the extended monitor's full pedal`() {
+        val proposal = propose(listOf(driver[0], map(60.0, 280.0)))
+        val written = proposal.writes.associate { it.first.tableName to it.second }
+        assertEquals(280.0, written.getValue("MoF_trqEngAPPMax_C").zAxis[0][0])
+        assertEquals(280.0, written.getValue("MoX_trqEngAPPMax_C").zAxis[0][0])
+        // Two cells in each of the four maps and the two maxima.
+        assertEquals(10, proposal.points)
+        assertEquals(emptyList(), proposal.maximaBehind)
+    }
+
+    @Test
+    fun `a maximum already above the raise is left, and a missing one is named`() {
+        val high = tables.map { (definition, map) ->
+            definition to if (definition.tableName == "MoF_trqEngAPPMax_C") Map3d(map.xAxis, map.yAxis, arrayOf(arrayOf(400.0))) else map
+        }.filter { it.first.tableName != "MoX_trqEngAPPMax_C" }
+        val proposal = propose(listOf(driver[0], map(60.0, 280.0)), held = high)
+        assertEquals(4, proposal.writes.size)
+        assertEquals(listOf("MoX_trqEngAPPMax_C"), proposal.maximaBehind)
+    }
+
+    @Test
+    fun `sport factors that hold the raised monitor under the pedal maps are counted`() {
+        val withSport = tables + (definition("MoF_facSprtMode0_MAP") to
+            Map3d(rpm, pedal, arrayOf(arrayOf(1.0, 1.0), arrayOf(0.9, 0.9), arrayOf(1.0, 1.0))))
+        // 0.9 of the raised 130 is 117: two cells in each of the three level 2 variants.
+        assertEquals(6, propose(listOf(map(130.0, 200.0), driver[1]), ticked = true, held = withSport).sportCapped)
+        assertEquals(0, propose(driver, ticked = true, held = withSport).sportCapped)
+    }
+
+    @Test
+    fun `without a reference the raise is measured from the file and no sport factor is counted`() {
+        val proposal = propose(listOf(map(130.0, 200.0), driver[1]), reference = null)
+        assertEquals(8, proposal.points)
+        assertEquals(0, proposal.sportCapped)
+    }
+}

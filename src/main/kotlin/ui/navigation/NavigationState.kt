@@ -310,6 +310,7 @@ class NavigationState(
                     if (workflow.capabilities.hasCamSwitchedTiming) add("KFZWOP2")
                     add("KFZW")
                     if (workflow.capabilities.hasCamSwitchedTiming) add("KFZW2")
+                    if (workflow.capabilities.hasPedalMaps) add("Pedal")
                     add("Knock")
                     if (workflow.capabilities.hasTorqueMonitor) add("Torque Monitor")
                 }

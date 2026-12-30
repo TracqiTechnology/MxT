@@ -91,6 +91,7 @@ import ui.screens.plsol.PlsolViewModel
 import ui.screens.signalchain.SignalChainViewModel
 import ui.screens.simulator.SimulatorViewModel
 import ui.screens.torquetiming.TorqueTimingViewModel
+import ui.screens.torquetiming.pedal.PedalViewModel
 import ui.screens.vemodel.VeModelViewModel
 import ui.screens.vemodel.VeModelWrites
 import ui.screens.wdkugdn.WdkugdnViewModel
@@ -147,6 +148,10 @@ private fun ScopeDSL.registerCarViewModels() {
             kfzw = KfzwViewModel(session = session),
             ownsChildren = true,
         )
+    } onClose { it?.close() }
+    // Scoped like Torque & Timing, whose tab it is.
+    scoped { (carContext: CarContext) ->
+        PedalViewModel(session = get { parametersOf(carContext) }, projects = get(), logs = get())
     } onClose { it?.close() }
     factory { (carContext: CarContext) ->
         KrkteViewModel(session = get { parametersOf(carContext) })

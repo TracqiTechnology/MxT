@@ -965,6 +965,21 @@ The **Knock** pill on the **Torque & Timing** page projects logged knock retard 
 
 > Verify the affected cells against fuel quality, intake temperature and mechanical noise before writing, and confirm knock-free pulls on a fresh log.
 
+### Pedal (KFPED)
+
+The **Pedal** tab holds KFPED, the pedal map in percent torque by pedal position and engine speed. Type over any cell, or move the line where boost is first asked for:
+
+- **Boost from** sets, per engine speed, the pedal position at which KFPED first asks for as much torque as the engine makes without boost (from KFMIOP, KFMIRL and LDRXN). The curve below and above that point is stretched to meet it.
+- **Response** bends the curve below that line: above 0 brings torque in earlier in the pedal travel, below 0 later.
+
+Both ends of every curve stay as they are, and so do the columns below 1250 rpm. **Reset** takes back what you typed.
+
+The band counts where the change runs into another map: KFPEDR or KFPEDL no longer below KFPED, KFMIZUFIL capping the new request, and the torque monitor not raised. Counts are measured against the car's first revision. None of them stops the write.
+
+The **Torque Monitor** tick also raises KFMPED_UM, by as much as KFPED was raised at each point and never downwards. KFMPED_UM is read by pedal sensor voltage, so the tick appears only when one of the car's logs holds both `wped_w` and `upwg1_w`, with the pedal held steady at a low and a high position.
+
+<img src="/documentation/images/pedal.png" alt="The Pedal tab with Boost from lowered at three engine speeds" width="800">
+
 ---
 
 ## Boost

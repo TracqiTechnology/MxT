@@ -5,6 +5,8 @@ import data.model.EcuPlatform
 import data.project.CarContext
 import di.MxTKoin
 import domain.math.map.Map3d
+import domain.port.BinWriteGateway
+import ui.screens.torquetiming.pedal.PedalViewModel
 import domain.model.range.RangeQuantity
 import domain.port.BinWriteOutcome
 import domain.port.CalibrationMapSlot
@@ -130,6 +132,46 @@ class Med17TorqueWriteTest {
             assertEquals(StepStatus.DONE, runBlocking { withTimeout(30_000) {
                 flow.state.first { it.settled && it.status(TORQUE_TIMING) == StepStatus.DONE }.status(TORQUE_TIMING)
             } })
+        }
+    }
+
+    @Test
+    fun `a Max Load write after a Pedal write scales the pedal maps the Pedal tab wrote`(@TempDir dir: File) {
+        val oracle = RawXdf(PrivateTestData.file(stock.xdfPath))
+        withPage(dir, stock) { fixture, vm, _, bin ->
+            val original = bin.readBytes()
+            val context = CarContext.forCar(checkNotNull(fixture.openCar))
+            val (pedalScope, _) = MxTKoin.openCarScope(fixture.koin, context, "pedal")
+            val pedalRead = fixture.calibration.state.value.readCommit
+            try {
+                val pedal = pedalScope.get<PedalViewModel> { parametersOf(context) }
+                for (map in pedal.uiState.value.maps) {
+                    val edited = Map3d(map.shown)
+                    for (row in edited.zAxis) for (column in row.indices) row[column] = row[column] * 0.9
+                    pedal.editMap(map.definition.zAxis.address, edited)
+                }
+                pedal.requestWrite(fixture.koin.get<BinWriteGateway>().writeTargetFlow.value)
+                assertEquals(BinWriteOutcome.Success, pedal.confirmWrite())
+                fixture.awaitCalibrationState { it.readCommit > pedalRead && !it.isRereadPending }
+            } finally {
+                pedalScope.close()
+            }
+            val lowered = bin.readBytes()
+            val normalization = oracle.bosch("MDNORM")
+            val fileMd = normalization.z.values(lowered).single().single()
+            val targetMd = fileMd + 12 * normalization.z.oneCount(lowered)
+            val fileLoad = oracle.bosch("KFMIOP").otherAxis(lowered).values(lowered).flatten().last()
+            vm.updateMed17MaxLoad((fileLoad * targetMd / fileMd - 0.125).toString())
+            val after = write(fixture, vm, bin)
+
+            val pedals = oracle.tables.filter { table ->
+                Regex("""\bAccPed_trqEng\w*_MAP\b|\bAccPed_tqEngDO_MAP\b""").containsMatchIn("${table.name} ${table.description}")
+            }.distinctBy { it.z.address }
+            assertTrue(pedals.isNotEmpty())
+            for (table in pedals) {
+                assertTrue(table.z.values(lowered) != table.z.values(original), "${table.symbol} was not written from Pedal")
+                assertScaled(table, lowered, after, targetMd / fileMd)
+            }
         }
     }
 
