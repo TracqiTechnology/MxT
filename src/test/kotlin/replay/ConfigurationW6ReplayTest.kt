@@ -618,7 +618,7 @@ class ConfigurationW6ReplayTest : ReplayTestBase() {
     }
 
     private fun ComposeUiTest.assertMapList(pair: BinPair, plan: ConfigurationW6.Plan) {
-        openPicker("KFZW")
+        openPicker(if (plan.platform == EcuPlatform.MOTRONIC) "MLHFM" else "KFZW")
         if (plan.nyet) onNodeWithText("No matching definitions.").assertExists()
         val listed = pickerNames()
         closePicker()
