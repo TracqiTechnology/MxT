@@ -4,6 +4,8 @@ import agent.MxTAgentEngine
 import data.model.EcuPlatform
 import data.project.CarContext
 import di.MxTKoin
+import domain.math.map.Map3d
+import domain.model.range.RangeQuantity
 import domain.port.BinWriteOutcome
 import domain.port.CalibrationMapSlot
 import domain.session.CarFlowService
@@ -401,6 +403,60 @@ class Med17TorqueWriteTest {
             assertEquals(StepStatus.DONE, runBlocking { withTimeout(30_000) {
                 flow.state.first { it.settled && it.status(TORQUE_TIMING) == StepStatus.DONE }.status(TORQUE_TIMING)
             } })
+        }
+    }
+
+    @Test
+    fun `a map pasted after a raised Max Load keeps its cells and brings its axis rows`(@TempDir dir: File) {
+        val raw = RawXdf(PrivateTestData.file(stock.xdfPath))
+        withPage(dir, stock) { fixture, vm, _, bin ->
+            fixture.applyBundledProfile("/profiles/MED17_162_RS3_TTRS_2_5T.mxtprofile.json")
+            vm.selectPill(TorqueTimingPill.KFZW)
+            val timing = runBlocking { withTimeout(30_000) {
+                vm.uiState.first { it.kfzwState.kfzwPair != null }.kfzwState
+            } }
+            fun selected() = vm.uiState.value.kfzwState.let { state ->
+                assertNotNull(if (state.useMultiSwitchMode) state.switchMaps.getOrNull(state.activeSwitchIndex)?.second
+                    else state.kfzwPair)
+            }
+            fun shown() = vm.uiState.value.kfzwState.let {
+                assertNotNull(if (it.useMultiSwitchMode) it.activeSwitchOutput else it.shownOutput)
+            }
+            val (definition, file) = selected()
+            assertNotNull(timing.kfzwPair)
+            val before = bin.readBytes()
+            val table = raw.tables.first { it.z.address == definition.zAxis.address }
+            val loadAxis = assertNotNull(table.x)
+            val rpmAxis = assertNotNull(table.y)
+            vm.updateMed17MaxLoad(targetFor(raw, before, 1.20).toString())
+            val load = file.xAxis.copyOf().also { it[it.lastIndex] += loadAxis.oneCount(before) * 100 }
+            val rpm = file.yAxis.copyOf().also { it[it.lastIndex] += rpmAxis.oneCount(before) * 100 }
+            val step = table.z.oneCount(before)
+            val cells = Array(file.zAxis.size) { r ->
+                Array(file.zAxis[r].size) { c -> file.zAxis[r][c] + if ((r + c) % 2 == 0) step else -step }
+            }
+
+            val untouched = shown()
+            val falling = rpm.copyOf().also { it[it.lastIndex] = it.first() }
+            assertNotNull(vm.pasteKfzwMap(Map3d(load, falling, cells)), "a falling rpm row is refused")
+            assertEquals(untouched, shown(), "a refused paste changes nothing")
+
+            assertNull(vm.pasteKfzwMap(Map3d(load, rpm, cells)))
+            assertEquals(true, vm.uiState.value.med17?.ignition)
+            assertEquals(load.toList(), vm.uiState.value.med17?.ignitionRow(selected().first, RangeQuantity.LOAD))
+            assertEquals(rpm.toList(), vm.uiState.value.med17?.ignitionRow(selected().first, RangeQuantity.RPM))
+            assertCells(cells, shown().zAxis, "shown")
+
+            val after = write(fixture, vm, bin)
+            assertCells(cells, table.z.values(after).map { it.toTypedArray() }.toTypedArray(), "written")
+            assertTrue(abs(load.last() - loadAxis.values(after).flatten().last()) < 1e-6, "load row written")
+            assertTrue(abs(rpm.last() - rpmAxis.values(after).flatten().last()) < 1e-6, "rpm row written")
+        }
+    }
+
+    private fun assertCells(expected: Array<Array<Double>>, actual: Array<Array<Double>>, what: String) {
+        for (r in expected.indices) for (c in expected[r].indices) {
+            assertTrue(abs(expected[r][c] - actual[r][c]) < 1e-6, "$what cell at row $r, column $c")
         }
     }
 

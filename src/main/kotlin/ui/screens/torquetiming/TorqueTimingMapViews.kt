@@ -343,12 +343,8 @@ private fun KfzwPillContent(state: TorqueTimingUiState, vm: TorqueTimingViewMode
             }
         }) else null,
         onMapPasted = {
-            if (useMulti) {
-                vm.kfzw?.pasteSwitchMap(it)
-            } else {
-                vm.kfzw?.showSwitched(switched)
-                vm.kfzw?.pasteSingleMap(it)
-            }
+            if (!useMulti) vm.kfzw?.showSwitched(switched)
+            vm.pasteKfzwMap(it)
         },
         tag = if (switched) "kfzw2" else "kfzw",
     )

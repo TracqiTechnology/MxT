@@ -7,6 +7,8 @@ import domain.model.med17.torque.Med17TorqueAxisPlan
 import domain.model.med17.torque.Med17TorqueFollowers
 import domain.model.med17.torque.Med17TorquePlanner
 import domain.model.range.RangeQuantity
+import domain.model.range.RangeRow
+import domain.model.range.RangeStorage
 import domain.model.range.RangeSpec
 import domain.model.range.RangeStorageKey
 import domain.port.BinWriteGateway
@@ -23,10 +25,15 @@ data class Med17TorqueControls(
     private val typedRows: Map<RangeStorageKey, List<Double>> = emptyMap(),
 ) {
     fun ignitionRow(definition: TableDefinition?, quantity: RangeQuantity): List<Double>? {
+        val storage = ignitionStorage(definition, quantity) ?: return null
+        return typedRows[storage.key] ?: axes.replacements[storage.key] ?: storage.breakpoints
+    }
+
+    /** The ignition axis [definition] reads for [quantity], where it is one that can be typed. */
+    fun ignitionStorage(definition: TableDefinition?, quantity: RangeQuantity): RangeStorage? {
         val axis = if (quantity == RangeQuantity.LOAD) definition?.xAxis else definition?.yAxis
         val storages = if (quantity == RangeQuantity.LOAD) axes.rows.ignitionLoad else axes.rows.ignitionRpm
-        val storage = storages.firstOrNull { it.key.matches(axis) } ?: return null
-        return typedRows[storage.key] ?: axes.replacements[storage.key] ?: storage.breakpoints
+        return storages.firstOrNull { it.key.matches(axis) }
     }
 
     val notices: List<String> get() = buildList {
@@ -40,6 +47,11 @@ data class Med17TorqueControls(
         }
     }
 }
+
+/** Why [row] can't be stored as the breakpoints of this axis, or null. */
+internal fun RangeStorage.refusalOf(row: List<Double>, gateway: BinWriteGateway): String? =
+    if (row == breakpoints) null
+    else RangeRow.validate(axis, breakpoints, row, owner.first.tableName, gateway).exceptionOrNull()?.message
 
 /** Page-local requests, keyed to the BIN and the read definitions. */
 internal class Med17TorqueEdits {
@@ -107,7 +119,10 @@ internal class Med17TorqueEdits {
         }
         val ignitionKeys = (rows.ignitionLoad + rows.ignitionRpm).mapTo(HashSet()) { it.key }
         val typedRows = typed.filterKeys { it in ignitionKeys }
-        val axes = Med17TorqueAxes.plan(rows, cal, targetMax, ignitionTick, lambda, typedRows, gateway)
+        val axes = Med17TorqueAxes.plan(
+            rows, cal, targetMax, ignitionTick, lambda, typedRows, gateway,
+            maxChanged = fileMax != null && targetMax != null && targetMax != fileMax,
+        )
         return Med17TorqueControls(ignitionTick, lambda, monitorTick, axes, typedRows = typedRows).also { cached = key to it }
     }
 }

@@ -42,6 +42,10 @@ data class Med17TorqueAxisPlan(
 ) {
     fun along(axis: AxisDefinition): RangeQuantity? = quantities[RangeStorageKey(axis)]
 
+    /** Whether [definition] reads an axis this plan moves. */
+    fun moves(definition: TableDefinition): Boolean =
+        listOfNotNull(definition.xAxis, definition.yAxis).any { RangeStorageKey(it) in replacements }
+
     fun onMovedAxes(
         definition: TableDefinition,
         source: Map3d,
@@ -90,6 +94,7 @@ object Med17TorqueAxes {
         includeLambda: Boolean,
         typed: Map<RangeStorageKey, List<Double>>,
         gateway: BinWriteGateway,
+        maxChanged: Boolean = false,
     ): Med17TorqueAxisPlan {
         val load = (if (includeIgnition) rows.ignitionLoad else emptyList()) +
             (if (includeLambda) rows.lambdaLoad else emptyList())
@@ -105,7 +110,7 @@ object Med17TorqueAxes {
                     edited != null -> if (edited == old) old else
                         RangeRow.validate(storage.axis, old, edited, definition.tableName, gateway).getOrThrow()
                     storage in load && target != null && target > storage.top + 1e-9 &&
-                        (typed.isEmpty() || storage in rows.lambdaLoad) -> {
+                        (maxChanged || typed.isEmpty() || storage in rows.lambdaLoad) -> {
                         val top = RangeRow.proposedTop(storage.axis, target, definition.tableName, gateway).getOrThrow()
                         val ranked = storage.readers.map { RangeMapOnAxis(it.kind, it.definition.zAxis, it.map, it.along) }
                         RangeRow.propose(old, top, storage.axis, definition.tableName, ranked).getOrThrow().row

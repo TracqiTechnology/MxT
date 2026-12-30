@@ -547,7 +547,8 @@ class KfzwViewModel(
         }
     }
 
-    fun pasteSingleMap(pasted: Map3d): String? {
+    /** [loadTyped] and [rpmTyped]: the page takes that pasted row to the axis's whole family, so no row is kept here. */
+    fun pasteSingleMap(pasted: Map3d, loadTyped: Boolean = false, rpmTyped: Boolean = false): String? {
         val base = _uiState.value.shownOriginal
         return when {
             base == null -> "No KFZW map is loaded"
@@ -558,8 +559,8 @@ class KfzwViewModel(
                 val snapped = pasted.snappedTo(base)
                 setShown(snapped)
                 singleAxisAsked = true
-                editedXAxis = arrayOf(snapped.xAxis.copyOf())
-                editedYAxis = arrayOf(snapped.yAxis.copyOf())
+                editedXAxis = arrayOf((if (loadTyped) base.xAxis else snapped.xAxis).copyOf())
+                editedYAxis = arrayOf((if (rpmTyped) base.yAxis else snapped.yAxis).copyOf())
                 rebuildState()
                 null
             }
@@ -676,7 +677,7 @@ class KfzwViewModel(
         switchEdits = switchEdits - index
     }
 
-    fun pasteSwitchMap(pasted: Map3d): String? {
+    fun pasteSwitchMap(pasted: Map3d, loadTyped: Boolean = false, rpmTyped: Boolean = false): String? {
         val base = _uiState.value.activeSwitchOriginal
         val idx = _uiState.value.activeSwitchIndex
         return when {
@@ -689,10 +690,10 @@ class KfzwViewModel(
                 setSwitch(idx, snapped)
                 typedSwitchLoad = true
                 switchAxisAsked = true
-                editedSwitchXAxis = arrayOf(snapped.xAxis.copyOf())
-                editedSwitchYAxis = arrayOf(snapped.yAxis.copyOf())
+                editedSwitchXAxis = arrayOf((if (loadTyped) base.xAxis else snapped.xAxis).copyOf())
+                editedSwitchYAxis = arrayOf((if (rpmTyped) base.yAxis else snapped.yAxis).copyOf())
                 useCustomSwitchAxes = true
-                switchTargetMaxLoad = snapped.xAxis.last().toString()
+                switchTargetMaxLoad = editedSwitchXAxis[0].last().toString()
                 switchTargetGiven = true
                 rebuildState()
                 null
@@ -1199,10 +1200,9 @@ class KfzwViewModel(
             definition?.xAxis?.address == shownOn?.xAxis?.address
         fun rescaled(definition: TableDefinition?, source: Map3d?, holds: Boolean): Map3d? {
             val input = source ?: return null
-            if (definition != null && med17Axes?.replacements?.isNotEmpty() == true) {
-                val onAxes = med17Axes!!.onMovedAxes(definition, input, ignition = true)
-                if (onAxes != input) return onAxes
-            }
+            // A map on a moved axis stands on its rows: one pasted on them is not read off again.
+            med17Axes?.takeIf { definition != null && it.moves(definition) }
+                ?.let { return it.onMovedAxes(definition!!, input, ignition = true) }
             val xRescaledMap = if (kfmiopIsScalar && !singleTargetGiven) {
                 Map3d(input)
             } else if (kfmiopIsScalar) {
@@ -1319,10 +1319,8 @@ class KfzwViewModel(
         val firstSwitchDef = switchMaps.firstNotNullOfOrNull { it.second }?.first
         val calculatedSwitchMaps = switchSources.mapValues { (idx, input) ->
             val definition = switchDefs[idx]
-            if (definition != null && med17Axes?.replacements?.isNotEmpty() == true) {
-                val onAxes = med17Axes!!.onMovedAxes(definition, input, ignition = true)
-                if (onAxes != input) return@mapValues onAxes
-            }
+            med17Axes?.takeIf { definition != null && it.moves(definition) }
+                ?.let { return@mapValues it.onMovedAxes(definition!!, input, ignition = true) }
             if (useCustomSwitchAxes && editedSwitchXAxis.isNotEmpty() && editedSwitchXAxis[0].size == input.xAxis.size) {
                 val withX = if (held(switchDefs[idx], firstSwitchDef)) SharedAxisBatch.fill(input, editedSwitchXAxis[0].copyOf(), null)
                     else Map3d(editedSwitchXAxis[0].copyOf(), input.yAxis.copyOf(), Kfzw.generateKfzw(input.xAxis, input.zAxis, editedSwitchXAxis[0]))

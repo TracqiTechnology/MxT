@@ -6,6 +6,7 @@ import data.parser.xdf.TableDefinition
 import data.project.draft.WriteTarget
 import domain.math.CellEdits
 import domain.math.map.Map3d
+import domain.math.map.snappedTo
 import domain.math.with
 import domain.model.kfzw.KfzwKnockOverlayResult
 import domain.model.kfmiop.Kfmiop
@@ -20,6 +21,7 @@ import domain.model.me7.shownMapSensorRange
 import domain.model.med17.torque.Med17TorqueMonitorSource
 import domain.model.med17.torque.Med17TorquePlanner
 import domain.model.range.RangeAxes
+import domain.model.range.RangeQuantity
 import domain.model.range.RangeStorageKey
 import domain.model.sharedaxis.SharedAxisWritePlan
 import domain.model.sharedaxis.SharedAxisWritePlanner
@@ -43,6 +45,7 @@ import ui.screens.kfmiop.KfmiopHandoff
 import ui.screens.torquetiming.med17.Med17TorqueControls
 import ui.screens.torquetiming.med17.Med17TorqueEdits
 import ui.screens.torquetiming.med17.Med17TorqueTick
+import ui.screens.torquetiming.med17.refusalOf
 import ui.screens.signalchain.StepWrite
 import ui.screens.signalchain.sharedAxisWarning
 import ui.screens.kfmiop.KfmiopUiMapper
@@ -349,6 +352,38 @@ class TorqueTimingViewModel(
         med17Edits.type(RangeStorageKey(axis), values.toList())
         dismissWrite()
         rebuildLocked()
+    }
+
+    /**
+     * Takes a map pasted into the KFZW table that is shown. On MED17 its load and rpm rows are typed rows of those two
+     * ignition axes, so the family follows them and the pasted cells stay as they are. A refused paste changes nothing.
+     */
+    fun pasteKfzwMap(pasted: Map3d): String? = synchronized(pageLock) {
+        val timing = kfzw ?: return@synchronized "No KFZW map is loaded"
+        val state = timing.uiState.value
+        val base = if (state.useMultiSwitchMode) state.activeSwitchOriginal else state.shownOriginal
+        val controls = _uiState.value.med17
+        val definition = selectedIgnition(state)?.first
+        // A map of another size is left to the table's own refusal, which names both sizes.
+        val rows = base?.takeIf { it.xAxis.size == pasted.xAxis.size && it.yAxis.size == pasted.yAxis.size }
+            ?.let { pasted.snappedTo(it) }
+        val typed = if (rows == null || controls == null) emptyList() else listOfNotNull(
+            controls.ignitionStorage(definition, RangeQuantity.LOAD)?.let { it to rows.xAxis.toList() },
+            controls.ignitionStorage(definition, RangeQuantity.RPM)?.let { it to rows.yAxis.toList() },
+        )
+        typed.firstNotNullOfOrNull { (storage, row) -> storage.refusalOf(row, session.binWriter) }
+            ?.let { return@synchronized it }
+        val loadTyped = typed.any { it.first.key.matches(definition?.xAxis) }
+        val rpmTyped = typed.any { it.first.key.matches(definition?.yAxis) }
+        val refusal = if (state.useMultiSwitchMode) timing.pasteSwitchMap(pasted, loadTyped, rpmTyped)
+        else timing.pasteSingleMap(pasted, loadTyped, rpmTyped)
+        if (refusal == null && typed.isNotEmpty()) {
+            typed.forEach { (storage, row) -> med17Edits.type(storage.key, row) }
+            clearOutcomesOnEdit()
+            dismissWrite()
+            rebuildLocked()
+        }
+        refusal
     }
 
     private fun selectedIgnition(state: KfzwUiState): Pair<TableDefinition, Map3d>? =
