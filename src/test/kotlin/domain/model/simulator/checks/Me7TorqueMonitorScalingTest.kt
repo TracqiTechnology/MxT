@@ -63,4 +63,48 @@ class Me7TorqueMonitorScalingTest {
         assertTrue(Me7TorqueMonitorCheck.MISSING_PEDAL_SCALING in invalidStatic.missing)
         assertEquals(10.0, invalidStatic.worstValue, 1e-9)
     }
+
+    @Test
+    fun `dynamic full-pedal pull is held to KFMPED_UM at voltsAtFull rather than maxSensor`() {
+        val rpm = arrayOf(1000.0, 7500.0)
+        val pedalPct = arrayOf(0.0, 50.0, 100.0)
+        val sensorVolts = arrayOf(1.0, 2.0, 3.0)
+        val load = arrayOf(0.0, 40.0, 80.0, 250.0)
+        val def = Stock551m.definitions.first { it.tableName == "KFMI_UM" }
+        fun table(name: String, y: Array<Double>, vararg values: Double) =
+            def.copy(tableName = name) to Map3d(rpm, y, Array(values.size) { arrayOf(values[it], values[it]) })
+
+        // Zero KFPED keeps static margin negative (-20 pts) so the dynamic WOT pull check is never masked by staticWorst.
+        // At WOT load (>40%), KFMI_UM outputs 90% indicated torque; KFMPED_UM permits 60% at 2.0 V and 90% at 3.0 V.
+        val tables = listOf(
+            table("KFMI_UM", load, 0.0, 90.0, 90.0, 90.0),
+            table("KFMPED_UM", sensorVolts, 20.0, 60.0, 90.0),
+            table("KFMDZOF_UM", pedalPct, 0.0, 0.0, 0.0),
+            table("KFPED", pedalPct, 0.0, 0.0, 0.0),
+            table("KFMIRL", pedalPct, 0.0, 0.0, 0.0),
+            table("KFZW_UM", load, 20.0, 20.0, 20.0, 20.0),
+            def.copy(tableName = "KLETAZW_UM") to Map3d(arrayOf(0.0, 40.0), arrayOf(0.0), arrayOf(arrayOf(1.0, 1.0))),
+            def.copy(tableName = "MVER_T_UM", zAxis = def.zAxis.copy(unit = "s")) to Map3d(arrayOf(0.0), arrayOf(0.0), arrayOf(arrayOf(0.0)))
+        )
+        val ref = ConditionCase(25.0, 1013.0, 3, false)
+
+        // Fitted voltsAtFull = 2.0 V (< maxSensor = 3.0 V): dynamic margin is 90 - 60 = +30 pts (vs 0 pts at maxSensor = 3.0 V).
+        val fitted = assertNotNull(Me7TorqueMonitorCheck.fromMaps(tables, PedalSensorScaling(1.0, 2.0)))
+        val fittedStatic = fitted.staticWorst(ref)
+        assertFalse(fittedStatic.fails, "static check must stay clear so it cannot mask worstIn")
+        assertEquals(-20.0, fittedStatic.worstValue, 1e-9)
+
+        val fittedDyn = assertNotNull(ConditionSweep.run(Stock551m.plant, Stock551m.snapshot, listOf(3), monitor = fitted))
+            .results.single { it.id == CheckId.TORQUE_MONITOR }
+        assertTrue(fittedDyn.fails)
+        assertEquals(30.0, fittedDyn.worstValue, 1e-9)
+        assertEquals(100.0, fittedDyn.where.pedalPct)
+
+        // When voltsAtFull = 4.0 V (> maxSensor = 3.0 V), KFMPED_UM clamps at 3.0 V (90% permitted) -> 90 - 90 = 0 pts (clear).
+        val clamped = assertNotNull(Me7TorqueMonitorCheck.fromMaps(tables, PedalSensorScaling(1.0, 4.0)))
+        val clampedDyn = assertNotNull(ConditionSweep.run(Stock551m.plant, Stock551m.snapshot, listOf(3), monitor = clamped))
+            .results.single { it.id == CheckId.TORQUE_MONITOR }
+        assertFalse(clampedDyn.fails)
+        assertEquals(0.0, clampedDyn.worstValue, 1e-9)
+    }
 }

@@ -275,6 +275,22 @@ class KnockHistoryTest {
         val flat = KnockHistory.of(List(8) { listOf(pull(12.0, load = 200.0, iat = 25.0, retardOverride = 2.5)) })
         assertEquals(2.5, assertNotNull(flat.expectedRetard(5000.0, 200.0, 3.0, 45.0)).retardDeg, 1e-9)
 
+        // Flat inputs across revisions where the newest revision logged a different retard than earlier ones:
+        // identical timing, load and IAT supply no slope, so the prediction must equal the newest revision's retard.
+        val flatNewestKnocked = KnockHistory.of(
+            listOf(listOf(pull(12.0, load = 200.0, iat = 25.0, retardOverride = 4.0))) +
+                List(7) { listOf(pull(12.0, load = 200.0, iat = 25.0, retardOverride = 0.0)) }
+        )
+        assertEquals(4.0, assertNotNull(flatNewestKnocked.expectedRetard(5000.0, 200.0, 0.0, 25.0)).retardDeg, 1e-9)
+        assertEquals(4.0, assertNotNull(flatNewestKnocked.expectedRetard(5000.0, 200.0, 3.0, 45.0)).retardDeg, 1e-9)
+
+        val flatNewestQuiet = KnockHistory.of(
+            listOf(listOf(pull(12.0, load = 200.0, iat = 25.0, retardOverride = 0.0))) +
+                List(7) { listOf(pull(12.0, load = 200.0, iat = 25.0, retardOverride = 4.0)) }
+        )
+        assertEquals(0.0, assertNotNull(flatNewestQuiet.expectedRetard(5000.0, 200.0, 0.0, 25.0)).retardDeg, 1e-9)
+        assertEquals(0.0, assertNotNull(flatNewestQuiet.expectedRetard(5000.0, 200.0, 3.0, 45.0)).retardDeg, 1e-9)
+
         // Older revisions knocked more at lower timing (e.g. before a fuel change): negative slope is clamped to 0,
         // so advancing timing does not predict less retard and the level stays close to the newest revision.
         val confounded = KnockHistory.of(
@@ -311,21 +327,31 @@ class KnockHistoryTest {
     }
 
     @Test
-    fun `risk rating keeps usual-slope caution and explains the higher level in the reason`() {
+    fun `risk rating follows expected retard without guessed slopes or extra screen explanation`() {
         val flatBorderline = KnockHistory.of(List(8) { listOf(pull(12.0, load = 200.0, iat = 25.0, retardOverride = 2.5)) })
         val cells = Array(2) { r -> Array(2) { l -> KnockCellStats(4000.0 + 1000 * r, 150.0 + 50 * l, 20, 0, 0.0, 12.0) } }
         val model = KnockEnvelopeModel(doubleArrayOf(4000.0, 5000.0), doubleArrayOf(150.0, 200.0), cells, doubleArrayOf(200.0, 200.0), flatBorderline)
 
-        // +2.0 deg on flat 2.5 deg history: expected stays 2.5 deg (LOW alone), while cautious slope gives 3.5 deg (HIGH).
-        val lifted = model.assess(5000.0, 200.0, 12.0, 14.0)
-        assertEquals(2.5, assertNotNull(lifted.expectedRetardDeg), 1e-9)
-        assertEquals(KnockRiskLevel.HIGH, lifted.level)
-        assertTrue("2.5°" in lifted.reason && "3.5°" in lifted.reason && "cautious" in lifted.reason, lifted.reason)
+        // +2.0 deg on flat 2.5 deg history stays at 2.5 deg (LOW) with no guessed-slope escalation or second figure in the reason.
+        val assessed = model.assess(5000.0, 200.0, 12.0, 14.0)
+        assertEquals(2.5, assertNotNull(assessed.expectedRetardDeg), 1e-9)
+        assertEquals(KnockRiskLevel.LOW, assessed.level)
+        assertEquals(
+            "About 2.5° retard expected with +2.0° timing, from this car's pulls near this speed and load",
+            assessed.reason
+        )
 
-        // With no timing change, expected and cautious rating both give 2.5 deg (LOW), so no cautious-slope note is added.
-        val unchanged = model.assess(5000.0, 200.0, 12.0, 12.0)
-        assertEquals(2.5, assertNotNull(unchanged.expectedRetardDeg), 1e-9)
-        assertEquals(KnockRiskLevel.LOW, unchanged.level)
-        assertTrue("cautious" !in unchanged.reason, unchanged.reason)
+        // End-to-end through ClosedLoopEngineSimulator.compareBins: the Simulate knock audit does not flag this cell
+        // via guessed slopes or emit any cautious-slope explanation clause.
+        fun map(z: Double) = Map3d(arrayOf(50.0, 200.0), arrayOf(3000.0, 5000.0), Array(2) { arrayOf(z, z) })
+        fun tune(timing: Double) = EcuCalibrationSnapshot(label = "$timing", platform = EcuPlatform.ME7, kfzw = map(timing), displacementLiters = 2.7, cylinders = 6)
+        fun file(p: LoggedWotPull, n: Int) = p.samples.map { it.copy(sourceFile = "$n.csv", actualMapMbar = 2000.0, wgdcPct = 40.0, pedalPct = 100.0) }
+        val borderlinePull = pull(12.0, load = 200.0, iat = 25.0, retardOverride = 2.5)
+        val plant = EnginePlantCalibrator.calibrate(file(borderlinePull, 1) + file(borderlinePull, 2), tune(12.0)).let { p ->
+            p.copy(knock = p.knock.copy(history = flatBorderline))
+        }
+        val cmp = ClosedLoopEngineSimulator.compareBins(plant, tune(12.0), tune(14.0), SimulationConditions(iatC = 25.0))
+        assertNull(cmp.knockAudit.singleOrNull { it.rpm == 5000.0 && it.loadPct == 200.0 })
+        assertTrue(cmp.knockAudit.none { "cautious" in it.reason }, cmp.knockAudit.toString())
     }
 }
