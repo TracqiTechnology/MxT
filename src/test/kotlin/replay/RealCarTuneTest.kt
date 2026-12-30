@@ -1912,8 +1912,19 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             val slack = if ("power" in what) 0.01 else 0.0005
             // Fitted boost control moves a staged MED17 tune's overshoot along the pull: up to 0.8 % of boost, 0.6 % of load, 1.2 % of power.
             val ceilingSlack = if (!med17) slack else if ("power" in what) 0.015 else 0.01
+            // The file's own load limit can stay below the lowered Max Load and still decide the request at most speeds.
+            val held = "OTS" in pair.label && tune == Tune.LESS && limit != null &&
+                request.count { (rpm, load) -> abs(load - limit.at(rpm)) < 0.5 } > 0.8 * request.size
             if (atCeiling) assertTrue(after >= before * (1 - ceilingSlack), "$name: $what must not go down: $before -> $after")
             else if (outOfReach) assertTrue((after / before - 1) * tune.sign > -slack, "$name: $what must not go ${if (tune.sign > 0) "down" else "up"}: $before -> $after")
+            else if (held && !calibrated) {
+                val fileLimit = checkNotNull(limit)
+                if (request.any { (rpm, load) -> load < fileLimit.at(rpm) - 0.5 }) {
+                    assertTrue(after < before, "$name: $what must go down where lowered Max Load decides: $before -> $after")
+                } else {
+                    assertTrue(after <= before, "$name: $what must not go up: $before -> $after")
+                }
+            }
             // Fitted boost control brings a car up to its target where the BIN's fell short; a wastegate at 0 % duty makes no less boost either.
             else if (calibrated && tune == Tune.LESS) assertTrue(after <= before * 1.02, "$name: $what must not go up: $before -> $after")
             else assertTrue((after / before - 1) * tune.sign > 0.005, "$name: $what must go ${if (tune.sign > 0) "up" else "down"} by more than 0.5 %: $before -> $after")
