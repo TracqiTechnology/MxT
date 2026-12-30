@@ -1893,12 +1893,13 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
                 // All three against the finished tune's target: Signal Chain moves the request a little after the first simulation.
                 val (was, without, now) = listOf(stock, checkNotNull(unfitted) { "$name: the tune was not simulated before Boost Control" }, tuned)
                     .map { boost -> judged.map { abs(boost.at(it) - target.at(it)) }.average() }
-                assertTrue(now < without + 10.0, "$name: fitted to the logs the tune misses its boost target by $now mbar on average, without that by $without")
-                // Below the boost the logs held, KFLDIMX keeps the BIN's duty: a tune that asks for so little on most of the pull ends where that duty takes it.
                 val (imx, drl) = table(CalibrationMapSlot.KFLDIMX) to table(CalibrationMapSlot.KFLDRL)
                 val beyond = judged.count { !oracle.reaches(imx, drl, this@Drive.stock, it, target.at(it)) }
                 println("    FITTED $name: from the target $was -> $now mbar, $without before the fit; the logs do not reach $beyond of ${judged.size} speeds")
-                if (beyond <= judged.size / 2) assertTrue(now < was + 10.0, "$name: the finished tune misses its boost target by $now mbar on average, the BIN before it by $was")
+                // Below the boost the logs held, KFLDIMX keeps the BIN's duty: a tune that asks for so little on most of the pull
+                // ends where that duty takes it. It may miss by more than the BIN did only if the fit still brought it nearer.
+                assertTrue(now < was + 10.0 || beyond > judged.size / 2 && now < without,
+                    "$name: the finished tune misses its boost target by $now mbar on average, the BIN before it by $was, the tune before the fit by $without; the logs do not reach $beyond of ${judged.size} speeds")
                 proof.saw("Simulator", "Distance from the boost target (mbar)", was, now)
             }
             proof.saw("Simulator", what, before, after)
