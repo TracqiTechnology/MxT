@@ -86,6 +86,7 @@ object Med17TorqueAxes {
         return Med17TorqueAxisRows(storages(IGNITION_LOAD), storages(IGNITION_RPM), storages(LAMBDA_LOAD))
     }
 
+    /** [stretchIgnition]: an ignition load axis below [target] takes it as its top, unless [typed] holds that axis. */
     fun plan(
         rows: Med17TorqueAxisRows,
         calibration: CalibrationState,
@@ -94,7 +95,7 @@ object Med17TorqueAxes {
         includeLambda: Boolean,
         typed: Map<RangeStorageKey, List<Double>>,
         gateway: BinWriteGateway,
-        maxChanged: Boolean = false,
+        stretchIgnition: Boolean = true,
     ): Med17TorqueAxisPlan {
         val load = (if (includeIgnition) rows.ignitionLoad else emptyList()) +
             (if (includeLambda) rows.lambdaLoad else emptyList())
@@ -110,7 +111,7 @@ object Med17TorqueAxes {
                     edited != null -> if (edited == old) old else
                         RangeRow.validate(storage.axis, old, edited, definition.tableName, gateway).getOrThrow()
                     storage in load && target != null && target > storage.top + 1e-9 &&
-                        (maxChanged || typed.isEmpty() || storage in rows.lambdaLoad) -> {
+                        (stretchIgnition || storage in rows.lambdaLoad) -> {
                         val top = RangeRow.proposedTop(storage.axis, target, definition.tableName, gateway).getOrThrow()
                         val ranked = storage.readers.map { RangeMapOnAxis(it.kind, it.definition.zAxis, it.map, it.along) }
                         RangeRow.propose(old, top, storage.axis, definition.tableName, ranked).getOrThrow().row

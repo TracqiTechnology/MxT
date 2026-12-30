@@ -83,7 +83,6 @@ internal class Med17TorqueEdits {
     }
 
     fun type(key: RangeStorageKey, values: List<Double>) {
-        ignition = true
         typed[key] = values
         cached = null
     }
@@ -110,7 +109,6 @@ internal class Med17TorqueEdits {
         cached?.takeIf { it.first == key }?.let { return it.second }
 
         val rows = Med17TorqueAxes.rows(spec, cal, selectedIgnition)
-        val ignitionTick = ignition ?: rows.ignitionDefault(fileMax, targetMax)
         val monitorTick = when {
             mdnormChanged -> monitor ?: true
             fileMdnorm != null && (Med17TorquePlanner.monitorNormalization(cal.tables, gateway) ?: fileMdnorm) < fileMdnorm ->
@@ -119,9 +117,11 @@ internal class Med17TorqueEdits {
         }
         val ignitionKeys = (rows.ignitionLoad + rows.ignitionRpm).mapTo(HashSet()) { it.key }
         val typedRows = typed.filterKeys { it in ignitionKeys }
+        // Typing ticks the ignition axes too, but a tick that only typing set moves nothing but the typed rows.
+        val stretch = ignition ?: rows.ignitionDefault(fileMax, targetMax)
+        val ignitionTick = stretch || typedRows.isNotEmpty()
         val axes = Med17TorqueAxes.plan(
-            rows, cal, targetMax, ignitionTick, lambda, typedRows, gateway,
-            maxChanged = fileMax != null && targetMax != null && targetMax != fileMax,
+            rows, cal, targetMax, ignitionTick, lambda, typedRows, gateway, stretchIgnition = stretch,
         )
         return Med17TorqueControls(ignitionTick, lambda, monitorTick, axes, typedRows = typedRows).also { cached = key to it }
     }

@@ -64,9 +64,9 @@ class Med17TorqueControlsTest {
         val edits = Med17TorqueEdits()
         val requestedRpm = listOf(1000.0, 2200.0, 3000.0)
         val fileLoad = listOf(20.0, 40.0, 60.0, 80.0, 100.0, 120.0)
-        edits.controls(cal, spec, 125.0, 125.0, false, null, bin.gateway())
+        edits.controls(cal, spec, 125.0, 160.0, false, null, bin.gateway())
         edits.type(RangeStorageKey(rpm), requestedRpm)
-        val typed = edits.controls(cal, spec, 125.0, 125.0, false, null, bin.gateway())
+        val typed = edits.controls(cal, spec, 125.0, 160.0, false, null, bin.gateway())
         assertTrue(typed.ignition)
         assertEquals(requestedRpm, typed.ignitionRow(second, RangeQuantity.RPM))
         assertEquals(fileLoad, typed.ignitionRow(first, RangeQuantity.LOAD))
@@ -74,7 +74,7 @@ class Med17TorqueControlsTest {
         assertNotNull(typed.axes.anchors.singleOrNull())
 
         edits.toggle(Med17TorqueTick.IGNITION, false)
-        val off = edits.controls(cal, spec, 125.0, 125.0, false, null, bin.gateway())
+        val off = edits.controls(cal, spec, 125.0, 160.0, false, null, bin.gateway())
         assertFalse(off.ignition)
         assertEquals(listOf(1000.0, 2000.0, 3000.0), off.ignitionRow(first, RangeQuantity.RPM))
         assertEquals(fileLoad, off.ignitionRow(first, RangeQuantity.LOAD))
@@ -132,5 +132,20 @@ class Med17TorqueControlsTest {
 
         val choice = edits.controls(cal, spec, 120.0, 160.0, false, null, bin.gateway())
         assertEquals(mapOf(RangeStorageKey(load) to typedLoad), choice.axes.replacements)
+    }
+
+    @Test
+    fun `an rpm breakpoint typed after the tick was set by hand keeps the stretched load row`() {
+        val edits = Med17TorqueEdits()
+        val typedRpm = listOf(1000.0, 2200.0, 3000.0)
+        edits.toggle(Med17TorqueTick.IGNITION, true)
+        // The file's axis stops at 120 % under a Max Load of 125 %: the tick takes its top there.
+        val ticked = edits.controls(cal, spec, 125.0, 125.0, false, null, bin.gateway()).ignitionRow(first, RangeQuantity.LOAD)
+        assertEquals(125.0, ticked?.last())
+        edits.type(RangeStorageKey(rpm), typedRpm)
+
+        val choice = edits.controls(cal, spec, 125.0, 125.0, false, null, bin.gateway())
+        assertEquals(ticked, choice.ignitionRow(first, RangeQuantity.LOAD))
+        assertEquals(typedRpm, choice.ignitionRow(first, RangeQuantity.RPM))
     }
 }
