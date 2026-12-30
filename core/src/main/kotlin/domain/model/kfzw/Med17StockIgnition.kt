@@ -95,8 +95,9 @@ object Med17StockIgnition {
                     is AxisMapSource.FoundCopy -> if (source.of.zAxis.address == original.definition.zAxis.address &&
                         same(entry.map, original.map)
                     ) {
-                        // The file's two copies follow the listed map in order: the second and third market.
-                        val market = found.values.count { it.copyOf == original.definition } + 1
+                        // The file's copies follow the listed map in order, the second market and then the third.
+                        val z = original.definition.zAxis
+                        val market = (address - z.address) / (z.rowCount * z.columnCount * z.sizeBits / 8)
                         found[address] = StockIgnitionMap(
                             original.symbol.state, entry.definition, entry.map,
                             original.symbol.copyName(market), copyOf = original.definition,

@@ -119,13 +119,16 @@ object Me7IatKnockSplit {
     /**
      * The retard (°KW, positive) each cell of [kfzwwlnm] takes, `[row][col]`: the largest excess logged nearest to it,
      * times [marginFactor], and 0 where the logs did not reach. The temperature and rpm axes are told apart by their
-     * values. [applyToKfzwwlnm] writes it at what the map can store.
+     * values. A cell at or below [refMaxIatC] takes nothing, as KFZW has its level in that air already: a row
+     * nearest to one goes to the nearest breakpoint above, and nowhere where the map has none. [applyToKfzwwlnm]
+     * writes the result at what the map can store.
      */
     fun projectExcessOntoKfzwwlnm(
         splitResult: Me7IatKnockSplitResult,
         kfzwwlnm: Map3d,
         marginFactor: Double = 1.0,
         knockThresholdDeg: Double = KfzwKnockOverlay.DEFAULT_KNOCK_THRESHOLD_DEG,
+        refMaxIatC: Double = CalibrationDefaults.ME7_KNOCK_REFERENCE_IAT_MAX_C,
     ): Array<DoubleArray> {
         require(marginFactor.isFinite() && marginFactor > 0.0) { "marginFactor must be finite and positive" }
         val rows = kfzwwlnm.zAxis.size
@@ -133,10 +136,16 @@ object Me7IatKnockSplit {
         val pulls = Array(rows) { DoubleArray(cols) }
         if (rows == 0 || cols == 0 || kfzwwlnm.xAxis.isEmpty() || kfzwwlnm.yAxis.isEmpty()) return pulls
         val rpmOnX = EcuCalibrationSnapshot.isRpmOnXAxis(kfzwwlnm)
+        val airAxis = if (rpmOnX) kfzwwlnm.yAxis else kfzwwlnm.xAxis
+        val rpmAxis = if (rpmOnX) kfzwwlnm.xAxis else kfzwwlnm.yAxis
+        val warmAir = airAxis.indices.filter { airAxis[it] > refMaxIatC }
+        if (warmAir.isEmpty()) return pulls
         for (point in splitResult.warmPoints) {
             if (point.excessRetardDeg < knockThresholdDeg - 1e-9) continue
-            val col = nearestIndex(kfzwwlnm.xAxis, if (rpmOnX) point.rpm else point.iatC)
-            val row = nearestIndex(kfzwwlnm.yAxis, if (rpmOnX) point.iatC else point.rpm)
+            val air = warmAir.minBy { abs(airAxis[it] - point.iatC) }
+            val rpm = nearestIndex(rpmAxis, point.rpm)
+            val col = if (rpmOnX) rpm else air
+            val row = if (rpmOnX) air else rpm
             val pull = (point.excessRetardDeg * marginFactor).coerceAtMost(KfzwKnockOverlay.MAX_AUTO_RETARD_DEG)
             if (pull > pulls[row][col]) pulls[row][col] = pull
         }

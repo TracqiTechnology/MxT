@@ -74,4 +74,24 @@ class Me7IatKnockSplitTest {
         val written = Me7IatKnockSplit.applyToKfzwwlnm(warmUp, pulls) { kotlin.math.ceil(it / 0.75) * 0.75 }
         assertEquals(listOf(0.0, -1.5, 0.0), written.zAxis[1].toList())
     }
+
+    @Test
+    fun `a row just above 30 degrees takes no timing out of the reference air`() {
+        // 33 degrees is nearest the 30 degree breakpoint, where KFZW has already taken its level: it goes to 45.
+        val result = Me7IatKnockSplit.split(
+            listOf(row(4000.0, 120.0, iat = 25.0, retard = 1.5), row(4000.0, 120.0, iat = 33.0, retard = 4.5)),
+            kfzw,
+        )
+        val rpm = arrayOf(2000.0, 4000.0)
+        val air = arrayOf(30.0, 45.0)
+        fun pulls(map: Map3d) = Me7IatKnockSplit.projectExcessOntoKfzwwlnm(result, map).map { it.toList() }
+
+        val airOnX = Map3d(air, rpm, Array(2) { Array(2) { 0.0 } })
+        assertEquals(listOf(listOf(0.0, 0.0), listOf(0.0, 3.0)), pulls(airOnX))
+        val rpmOnX = Map3d(rpm, arrayOf(20.0, 30.0, 45.0), Array(3) { Array(2) { 0.0 } })
+        assertEquals(listOf(listOf(0.0, 0.0), listOf(0.0, 0.0), listOf(0.0, 3.0)), pulls(rpmOnX))
+        val noneAbove = Map3d(arrayOf(20.0, 30.0), rpm, Array(2) { Array(2) { 0.0 } })
+        assertEquals(listOf(listOf(0.0, 0.0), listOf(0.0, 0.0)), pulls(noneAbove))
+    }
+
 }
