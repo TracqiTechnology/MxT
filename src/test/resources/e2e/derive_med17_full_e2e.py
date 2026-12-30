@@ -128,48 +128,7 @@ def main():
         imx_z_words = [imx["z"].words(image, 128)[r * 8:(r + 1) * 8] for r in range(16)]
         stock_imx_z = [[w * imx["z"].factor for w in row] for row in imx_z_words]
 
-        # LDRPID Step 9 edits (10,4)="7.25", (10,5)="8.7" make row 10 the computed row.
-        cells = {}
-        for lp in WOT_LOGS:
-            for tup in w4.med17_samples(lp):
-                wdk, nmot, pvd, pu, duty = tup[1:6]
-                if wdk >= 80.0 and pvd - pu > 0.0:
-                    cells.setdefault((w4.nearest(rpm_axis, nmot), w4.nearest(tv, duty)), []).append(pvd - pu)
-        edited = {k: sum(v) / len(v) for k, v in cells.items()}
-        edited[10, 4] = 7.25 / w4.PSI
-        edited[10, 5] = 8.7 / w4.PSI
-        row10_cols = sorted(c for r, c in edited if r == 10)
-        obs_min = math.floor(edited[10, row10_cols[0]] / 100.0) * 100.0
-        obs_max = math.ceil(edited[10, row10_cols[-1]] / 100.0) * 100.0
-        req_top = float(w4.med17_request_top_hpa(doc, image))
-        last_flat = 0
-        for c in range(1, 8):
-            if all(row[c] == row[0] for row in imx_z_words):
-                last_flat = c
-            else:
-                break
-        flat_end = stock_imx_x[last_flat]
-        logged_low = max(obs_min, stock_imx_x[0])
-        top = req_top if req_top > stock_imx_x[-1] else max(min(obs_max, stock_imx_x[-1]), min(req_top, stock_imx_x[-1]))
-        logged_high = min(max(obs_max, logged_low), top)
-        xf = imx["x"].factor
-        low_s = round(logged_low / xf) * xf
-        top_s = round(top / xf) * xf
-        high_s = min(max(round(logged_high / xf) * xf, low_s), top_s)
-        start_s = round(flat_end / xf) * xf if flat_end < logged_low and round(flat_end / xf) * xf < low_s else None
-        anchors = (1 if start_s is not None else 0) + 1 + (1 if high_s > low_s else 0) + (1 if top_s > high_s else 0)
-        extra = max(0, 8 - anchors)
-        pts = ([start_s] if start_s is not None else []) + [low_s]
-        if high_s > low_s:
-            pts += [low_s + (high_s - low_s) * k / (extra + 1) for k in range(1, extra + 1)] + [high_s]
-            if top_s > high_s:
-                pts.append(top_s)
-        elif top_s > low_s:
-            pts += [low_s + (top_s - low_s) * k / (extra + 1) for k in range(1, extra + 1)] + [top_s]
-        ldrpid_imx_x_words = [round(p / xf) for p in pts]
-        ldrpid_imx_x = [w * xf for w in ldrpid_imx_x_words]
-
-        # I-limit terms for Step 10 (logged ldimxr_w - R0 KFLDIMX on CWLDIMX=0 stock;
+        # I-limit terms for Step 9 & Step 10 (logged ldimxr_w - R0 KFLDIMX on CWLDIMX=0 stock;
         # map fallback KFLDIOPU + KFLDIWL + LDIATA + KFLDIBS on CWLDIMX=1 stage-1 without plsolr_w/plgru_w).
         kfldiopu = w4.read_table_2d(doc.find_symbol_table("KFLDIOPU", 2), image, orient_rpm_on_y=True)
         ldiata = w4.read_table_1d(doc.find_symbol_table("LDIATA", 1), image)
@@ -182,6 +141,131 @@ def main():
         kfldiwl_warm = wgrid[wys.index(max(wys))][wxs.index(max(wxs))]
         kfldiwl_warm_thresh = max(wys)
         kfldibs_mv = max(kfldibs[0]) > 100.0
+
+        # Per-RPM mean I-limit offset over all WOT rows (for Step 9 linearized KFLDIMX rule 1b).
+        ilimit_sums = [0.0] * 16
+        ilimit_counts = [0] * 16
+        cells = {}
+        for lp in WOT_LOGS:
+            for tup in w4.med17_samples(lp):
+                wdk, nmot, pvd, pu, duty, req, plsolr, plgru, tans, tmot, ub, ldimxr, ldimxrk = tup[1:]
+                if wdk < 80.0:
+                    continue
+                ri = w4.nearest(rpm_axis, nmot)
+                if pvd - pu > 0.0:
+                    cells.setdefault((ri, w4.nearest(tv, duty)), []).append(pvd - pu)
+                if math.isfinite(plsolr):
+                    rel_req_il = plsolr
+                elif cwldimx_above_zero:
+                    rel_req_il = (req - plgru) if (math.isfinite(req) and math.isfinite(plgru)) else float("nan")
+                else:
+                    rel_req_il = (req - pu) if math.isfinite(req) else float("nan")
+                adapt = (ldimxrk - ldimxr) if (math.isfinite(ldimxr) and math.isfinite(ldimxrk)) else 0.0
+                if math.isfinite(ldimxr) and math.isfinite(rel_req_il):
+                    stat = ldimxr - w4.lookup_2d(stock_imx_x, rpm_axis, stock_imx_z, rel_req_il, nmot)
+                else:
+                    if math.isfinite(tmot) and (tmot >= w4.WARM_COOLANT_MIN_C or tmot >= kfldiwl_warm_thresh):
+                        p_baro = pu * 0.5 if kfldiopu_half else pu
+                        pu_term = w4.lookup_2d(kfldiopu[0], kfldiopu[1], kfldiopu[2], p_baro, nmot) + kfldiwl_warm
+                    else:
+                        pu_term = 0.0
+                    iat_term = w4.lookup_1d(ldiata[0], ldiata[1], tans) if math.isfinite(tans) else 0.0
+                    if math.isfinite(ub):
+                        v = ub * 1000.0 if (kfldibs_mv and ub < 100.0) else (ub / 1000.0 if (not kfldibs_mv and ub > 100.0) else ub)
+                        batt_term = w4.lookup_2d(kfldibs[0], kfldibs[1], kfldibs[2], v, nmot)
+                    else:
+                        batt_term = 0.0
+                    stat = pu_term + iat_term + batt_term
+                ilimit_sums[ri] += stat + adapt
+                ilimit_counts[ri] += 1
+        row10_offset = ilimit_sums[10] / ilimit_counts[10] if ilimit_counts[10] > 0 else 0.0
+
+        # LDRPID Step 9 edits (10,4)="7.25", (10,5)="8.7" make row 10 the computed row.
+        edited = {k: (sum(v) / len(v) * w4.PSI) * w4.HPA_PER_PSI for k, v in cells.items()}
+        edited[10, 4] = 7.25 * w4.HPA_PER_PSI
+        edited[10, 5] = 8.7 * w4.HPA_PER_PSI
+        row10_cols = sorted(c for r, c in edited if r == 10)
+        r10_lp, r10_hp = edited[10, row10_cols[0]], edited[10, row10_cols[-1]]
+        r10_lt, r10_ht = tv[row10_cols[0]], tv[row10_cols[-1]]
+        r10_line_start = min(max(r10_lt - row10_offset, 0.0), 100.0)
+
+        obs_min = math.floor(r10_lp / 100.0) * 100.0
+        obs_max = math.ceil(r10_hp / 100.0) * 100.0
+        req_top = float(w4.med17_request_top_hpa(doc, image))
+        last_flat = 0
+        for c in range(1, 8):
+            if all(row[c] == row[0] for row in imx_z_words):
+                last_flat = c
+            else:
+                break
+        flat_end = stock_imx_x[last_flat]
+        logged_low = max(obs_min, stock_imx_x[0])
+        top = req_top if req_top > stock_imx_x[-1] else max(min(obs_max, stock_imx_x[-1]), min(req_top, stock_imx_x[-1]))
+        logged_high = min(max(obs_max, logged_low), top)
+        xf = imx["x"].factor
+        zf = imx["z"].factor
+        low_w = w4.word_of(logged_low / xf)
+        top_w = w4.word_of(top / xf)
+        high_w = min(max(w4.word_of(logged_high / xf), low_w), top_w)
+        start_w = w4.word_of(flat_end / xf) if flat_end < logged_low and w4.word_of(flat_end / xf) < low_w else None
+        axis_w = ([start_w] if start_w is not None else []) + [low_w]
+        if high_w > low_w:
+            axis_w.append(high_w)
+        if top_w > high_w:
+            axis_w.append(top_w)
+
+        def eval_pwl(xs, ys, x):
+            if x <= xs[0]:
+                return ys[0]
+            if x >= xs[-1]:
+                return ys[-1]
+            for i in range(1, len(xs)):
+                if xs[i] > x:
+                    return ys[i - 1] + (x - xs[i - 1]) / (xs[i] - xs[i - 1]) * (ys[i] - ys[i - 1])
+            return ys[-1]
+
+        def desired_step9(r, fx):
+            file_v = eval_pwl(stock_imx_x, stock_imx_z[r], fx)
+            if r != 10:
+                return file_v
+            if fx < r10_lp - 1e-2:
+                return min(max(min(file_v, r10_line_start), 0.0), 100.0)
+            raw_d = r10_lt if fx <= r10_lp else (r10_ht if fx >= r10_hp else r10_lt + (r10_ht - r10_lt) * (fx - r10_lp) / (r10_hp - r10_lp))
+            return min(max(raw_d - row10_offset, 0.0), 100.0)
+
+        cand_words = sorted({
+            w for w in stock_imx_x_words + [w4.word_of(r10_lp / xf), w4.word_of(r10_hp / xf)]
+            if axis_w[0] < w < axis_w[-1]
+        })
+        while len(axis_w) < 8:
+            axis_f = [w * xf for w in axis_w]
+            axis_vals = [[desired_step9(r, ax) for ax in axis_f] for r in range(16)]
+            best_w, best_err = None, -1.0
+            for cw in cand_words:
+                if cw in axis_w:
+                    continue
+                cx = cw * xf
+                me = max(abs(desired_step9(r, cx) - eval_pwl(axis_f, axis_vals[r], cx)) for r in range(16))
+                if me > best_err + 1e-9:
+                    best_err = me
+                    best_w = cw
+            if best_w is not None and best_err >= zf - 1e-9:
+                axis_w = sorted(axis_w + [best_w])
+            else:
+                best_gap, best_mid = -1.0, None
+                for i in range(len(axis_w) - 1):
+                    mid_w = w4.word_of((axis_w[i] + axis_w[i + 1]) / 2.0)
+                    if axis_w[i] < mid_w < axis_w[i + 1]:
+                        g = (axis_w[i + 1] - axis_w[i]) * xf
+                        if g > best_gap + 1e-12:
+                            best_gap, best_mid = g, mid_w
+                if best_mid is None:
+                    while len(axis_w) < 8:
+                        axis_w.append(top_w)
+                    break
+                axis_w = sorted(axis_w + [best_mid])
+        ldrpid_imx_x_words = axis_w
+        ldrpid_imx_x = [w * xf for w in ldrpid_imx_x_words]
 
         cell_duties = {}
         tracking_count = 0

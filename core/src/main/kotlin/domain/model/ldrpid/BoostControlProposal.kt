@@ -90,6 +90,8 @@ object BoostControlProposal {
         val maxFileRequestMbar: Double? = null,
         /** Per-RPM `(base boost - ambient)` shift applied to linearized `KFLDIMX` when `CWLDIMX > 0` (reused by [repropose]). */
         val baseBoostOverAmbientByRpm: List<Double>? = null,
+        /** One stored duty count of `KFLDIMX`'s Z axis (%) (reused by [repropose]). */
+        val storedDutyStep: Double = LdrpidCalculator.DEFAULT_KFLDIMX_DUTY_STEP,
     ) {
         fun kfldrlToWrite(typed: Map3d?, original: Map3d, binHoldsRun: Boolean): Map3d? =
             typed ?: kfldrl.takeIf { proposesKfldrl } ?: original.takeIf { binHoldsRun }
@@ -115,6 +117,8 @@ object BoostControlProposal {
         val runFileKfldimxByRow: List<Map3d?> = emptyList(),
         /** Maximum relative boost requested by the open calibration (in KFLDIMX pressure units), or null when unknown. */
         val maxFileRequestMbar: Double? = null,
+        /** One stored duty count of `KFLDIMX`'s Z axis (%). */
+        val storedDutyStep: Double = LdrpidCalculator.DEFAULT_KFLDIMX_DUTY_STEP,
     )
 
     /**
@@ -143,6 +147,15 @@ object BoostControlProposal {
     ): Inputs {
         val imxRpmOnX = EcuCalibrationSnapshot.isRpmOnXAxis(kfldimx.second)
         val loadAxis = if (imxRpmOnX) kfldimx.first.yAxis else kfldimx.first.xAxis
+        val zAxis = kfldimx.first.zAxis
+        val storedDutyStep = if (zAxis.address != 0 && zAxis.sizeBits > 0) {
+            runCatching { kotlin.math.abs(gateway.decodeRaw(zAxis, 1L) - gateway.decodeRaw(zAxis, 0L)) }
+                .getOrNull()
+                ?.takeIf { it.isFinite() && it > 0.0 }
+                ?: LdrpidCalculator.DEFAULT_KFLDIMX_DUTY_STEP
+        } else {
+            LdrpidCalculator.DEFAULT_KFLDIMX_DUTY_STEP
+        }
         return Inputs(
             values = values,
             kfldrl = if (EcuCalibrationSnapshot.isRpmOnXAxis(kfldrl)) Map3d.transpose(kfldrl) else kfldrl,
@@ -157,6 +170,7 @@ object BoostControlProposal {
             ilimitChannels = ilimitChannels,
             runFileKfldimxByRow = runFileKfldimxByRow,
             maxFileRequestMbar = maxFileRequestMbar,
+            storedDutyStep = storedDutyStep,
         )
     }
 
@@ -173,6 +187,7 @@ object BoostControlProposal {
             ilimitChannels = inputs.ilimitChannels,
             runFileKfldimxByRow = inputs.runFileKfldimxByRow,
             maxFileRequestMbar = inputs.maxFileRequestMbar,
+            storedDutyStep = inputs.storedDutyStep,
         )
 
     fun propose(
@@ -187,6 +202,7 @@ object BoostControlProposal {
         ilimitChannels: IlimitChannels = IlimitChannels.EMPTY,
         runFileKfldimxByRow: List<Map3d?> = emptyList(),
         maxFileRequestMbar: Double? = null,
+        storedDutyStep: Double = LdrpidCalculator.DEFAULT_KFLDIMX_DUTY_STEP,
     ): Proposal {
         val pooled = pooledValues(values, options)
         val sweep = sweepLogs.takeIf { it.isNotEmpty() }?.let {
@@ -244,6 +260,7 @@ object BoostControlProposal {
             maxRequestMbar = effectiveMaxRequestMbar,
             baseBoostOverAmbientByRpm = baseBoostShift.byRpm,
             ilimitOffsetByRpm = linearizedSummary?.offsetByRpm.orEmpty(),
+            dutyStep = storedDutyStep,
         ).let {
             // Tracking figures are about what the car did, so they read the log as it was recorded.
             it.copy(
@@ -270,6 +287,7 @@ object BoostControlProposal {
             pressureUnit = pressureUnit,
             maxFileRequestMbar = effectiveMaxRequestMbar,
             baseBoostOverAmbientByRpm = baseBoostShift.byRpm,
+            storedDutyStep = storedDutyStep,
         )
     }
 
@@ -298,6 +316,7 @@ object BoostControlProposal {
             maxRequestMbar = previous.maxFileRequestMbar,
             baseBoostOverAmbientByRpm = previous.baseBoostOverAmbientByRpm,
             ilimitOffsetByRpm = previous.linearizedIlimitOffsetByRpm,
+            dutyStep = previous.storedDutyStep,
         ).copy(
             logDiagnostics = previous.measured.logDiagnostics,
             nonLinearAmbient = previous.measured.nonLinearAmbient
@@ -320,6 +339,7 @@ object BoostControlProposal {
             pressureUnit = previous.pressureUnit,
             maxFileRequestMbar = previous.maxFileRequestMbar,
             baseBoostOverAmbientByRpm = previous.baseBoostOverAmbientByRpm,
+            storedDutyStep = previous.storedDutyStep,
         )
     }
 

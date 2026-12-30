@@ -17,13 +17,16 @@ Rules, from the Funktionsrahmen (ME7 LDRPID 25.10, APP 1., me7-raw.txt:144436-14
     mean above the one before. Every other row keeps the BIN's. Boost outside each row's logged
     duty span is empty (never extrapolated), and KFLDRL passes controller duty through outside the
     span (cell = duty breakpoint), joining at both ends and never falling.
-  * KFLDIMX's load axis starts at the last file breakpoint up to which every row still holds its
-    first value when logs start above it (404E: 0 hPa; stock 551M: 250 hPa). Lowest and highest
-    logged boost (rounded out to 100 hPa) and the file's highest boost request (KFVNTUXS capped by
-    PVDSRXABS on MED17) are breakpoints too, with leftover columns spread evenly over the logged
-    part; equal ones count once; a stored word rounds to the nearest count (#452). A kept row is
-    the BIN's row read at the new breakpoints the way the ECU looks it up (linear between
-    breakpoints, held at the ends).
+  * KFLDIMX's load axis has fixed anchors at the last file breakpoint up to which every row still
+    holds its first value (when logs start above it: 404E 0 hPa, stock 551M 250 hPa), the lowest
+    and highest logged boost (rounded out to 100 hPa), and the file's highest boost request
+    (KFVNTUXS capped by PVDSRXABS on MED17). Each remaining column is placed one at a time at the
+    candidate point (file breakpoints between start and top, plus each computed row's line start
+    and end) where all rows' desired values differ most from linear interpolation over the chosen
+    axis (lower pressure wins ties; when no candidate differs by a stored duty count or more, the
+    widest gap is halved); a stored word rounds to the nearest count (#452). A kept row is the
+    BIN's row read at the new breakpoints the way the ECU looks it up (linear between breakpoints,
+    held at the ends).
   * A computed KFLDIMX cell below the row's lowest logged boost takes the file's value read at the
     new breakpoint, capped at the line's post-offset start (I-limit corrections come off the line
     only, never off a file cell). At and above the row's lowest logged boost, it is the row's line
@@ -542,13 +545,39 @@ def derive(pair, files):
     assert all(r not in computed and rising(r, edited) for r in edited_rows), "each edit makes its row rise"
     after = sorted(computed + edited_rows)
 
-    # KFLDIMX load axis: starts at the last file breakpoint up to which every row still holds its
-    # first value when logs start above it; lowest and highest logged boost (rounded out to 100 hPa)
-    # and the file's highest boost request are breakpoints too, with leftover columns spread evenly
-    # over the logged part.
+    # KFLDIMX load axis: fixed anchors at flat-prefix end (when logs start above it), lowest and
+    # highest logged boost (rounded out to 100 hPa), and the file's highest boost request. Each
+    # remaining column goes one at a time where the rows' desired values differ most from linear
+    # interpolation over the breakpoints chosen so far (candidates: file breakpoints between start
+    # and top plus each computed row's line start and end; lower pressure wins ties; when no
+    # candidate differs by a stored duty count or more, the widest gap is halved).
     factor = Fraction(str(imx["x"].factor))
+    xf = float(factor)
     native = (imx_x_words[0] * factor, imx_x_words[-1] * factor)
     request_top = med17_request_top_hpa(doc, image) if platform == "MED17" else None
+    stored_x = [w * factor for w in imx_x_words]
+    file_xs = [float(v) for v in stored_x]
+    zf = imx["z"].factor
+
+    def lookup_ieee_float(row, x):
+        fx = float(x)
+        if fx <= file_xs[0]:
+            return row[0] * zf
+        if fx >= file_xs[-1]:
+            return row[-1] * zf
+        upper = next(i for i, b in enumerate(file_xs) if b > fx)
+        lower = upper - 1
+        z0, z1 = row[lower] * zf, row[upper] * zf
+        return z0 + (fx - file_xs[lower]) / (file_xs[upper] - file_xs[lower]) * (z1 - z0)
+
+    def eval_pwl(xs, ys, x):
+        if x <= xs[0]:
+            return ys[0]
+        if x >= xs[-1]:
+            return ys[-1]
+        upper = next(i for i, b in enumerate(xs) if b > x)
+        lower = upper - 1
+        return ys[lower] + (x - xs[lower]) / (xs[upper] - xs[lower]) * (ys[upper] - ys[lower])
 
     last_flat_col = 0
     for c in range(1, 8):
@@ -572,58 +601,96 @@ def derive(pair, files):
                 top = max(top, min(request_top, native[1]))
         logged_high = min(max(observed_max, logged_low), top)
 
-        low_stored = word_of(logged_low / factor) * factor
-        top_stored = word_of(top / factor) * factor
-        high_stored = min(max(word_of(logged_high / factor) * factor, low_stored), top_stored)
-        start_stored = None
+        low_word = word_of(logged_low / factor)
+        top_word = word_of(top / factor)
+        high_word = min(max(word_of(logged_high / factor), low_word), top_word)
+        start_word = None
         if flat_prefix_end < logged_low:
-            cand = word_of(flat_prefix_end / factor) * factor
-            if cand < low_stored:
-                start_stored = cand
+            cand = word_of(flat_prefix_end / factor)
+            if cand < low_word:
+                start_word = cand
 
-        has_start = start_stored is not None
-        has_distinct_high = high_stored > low_stored
-        has_top_above_high = top_stored > high_stored
-        anchors = (1 if has_start else 0) + 1 + (1 if has_distinct_high else 0) + (1 if has_top_above_high else 0)
-        extra = max(0, 8 - anchors)
-        pts = []
-        if has_start:
-            pts.append(start_stored)
-        pts.append(low_stored)
-        if has_distinct_high:
-            for k in range(1, extra + 1):
-                pts.append(low_stored + (high_stored - low_stored) * k / (extra + 1))
-            pts.append(high_stored)
-            if has_top_above_high:
-                pts.append(top_stored)
-        elif has_top_above_high:
-            for k in range(1, extra + 1):
-                pts.append(low_stored + (top_stored - low_stored) * k / (extra + 1))
-            pts.append(top_stored)
-        elif has_start:
-            pts = [start_stored + (top_stored - start_stored) * k / 7 for k in range(8)]
-        words = [word_of(p / factor) for p in pts]
-        return words, None
+        axis_w = []
+        if start_word is not None:
+            axis_w.append(start_word)
+        axis_w.append(low_word)
+        if high_word > low_word:
+            axis_w.append(high_word)
+        if top_word > high_word:
+            axis_w.append(top_word)
+
+        row_lines = {}
+        for r in rows:
+            cols = sorted(c for rr, c in values if rr == r)
+            lo_c, hi_c = cols[0], cols[-1]
+            lp, hp = values[r, lo_c], values[r, hi_c]
+            lo_tv, hi_tv = tv[lo_c], tv[hi_c]
+            offset = ilimit_offsets[r]
+            line_start = min(max(lo_tv - offset, 0.0), 100.0)
+            row_lines[r] = (lp, hp, lo_tv, hi_tv, offset, line_start)
+
+        def desired(r, fx):
+            if r not in row_lines:
+                return lookup_ieee_float(imx_words[r], fx)
+            lp, hp, lo_tv, hi_tv, offset, line_start = row_lines[r]
+            if fx < lp - 1e-2:
+                return min(max(min(lookup_ieee_float(imx_words[r], fx), line_start), 0.0), 100.0)
+            if fx <= lp:
+                raw_duty = lo_tv
+            elif fx >= hp:
+                raw_duty = hi_tv
+            else:
+                raw_duty = lo_tv + (hi_tv - lo_tv) * (fx - lp) / (hp - lp)
+            return min(max(raw_duty - offset, 0.0), 100.0)
+
+        raw_cand_words = list(imx_x_words)
+        for lp, hp, _, _, _, _ in row_lines.values():
+            raw_cand_words.append(word_of(Fraction(lp) / factor))
+            raw_cand_words.append(word_of(Fraction(hp) / factor))
+        lo_w, hi_w = axis_w[0], axis_w[-1]
+        cand_words = sorted({w for w in raw_cand_words if lo_w < w < hi_w})
+
+        while len(axis_w) < 8:
+            axis_f = [w * xf for w in axis_w]
+            axis_vals = [[desired(r, x) for x in axis_f] for r in range(16)]
+            best_w = None
+            best_err = -1.0
+            for cw in cand_words:
+                if cw in axis_w:
+                    continue
+                cx = cw * xf
+                max_err = 0.0
+                for r in range(16):
+                    err = abs(desired(r, cx) - eval_pwl(axis_f, axis_vals[r], cx))
+                    if err > max_err:
+                        max_err = err
+                if max_err > best_err + 1e-9:
+                    best_err = max_err
+                    best_w = cw
+            if best_w is not None and best_err >= zf - 1e-9:
+                axis_w = sorted(axis_w + [best_w])
+            else:
+                best_gap = -1.0
+                best_mid = None
+                for i in range(len(axis_w) - 1):
+                    mid_w = word_of((axis_w[i] * factor + axis_w[i + 1] * factor) / 2 / factor)
+                    if axis_w[i] < mid_w < axis_w[i + 1]:
+                        gap = (axis_w[i + 1] - axis_w[i]) * xf
+                        if gap > best_gap + 1e-12:
+                            best_gap = gap
+                            best_mid = mid_w
+                if best_mid is None:
+                    while len(axis_w) < 8:
+                        axis_w.append(top_word)
+                    break
+                axis_w = sorted(axis_w + [best_mid])
+        return axis_w, None
 
     axis_words, below = axis_for(after, edited)
     if computed:
         assert axis_for(computed, mean_hpa_rt)[0] == axis_words, "the edit does not move the axis"
     # The ECU sees the breakpoints as stored: a map value belongs to the stored word.
     axis = [w * factor for w in axis_words]
-    stored_x = [w * factor for w in imx_x_words]
-    zf = imx["z"].factor
-
-    def lookup_ieee_float(row, x):
-        fx = float(x)
-        xs = [float(v) for v in stored_x]
-        if fx <= xs[0]:
-            return row[0] * zf
-        if fx >= xs[-1]:
-            return row[-1] * zf
-        upper = next(i for i, b in enumerate(xs) if b > fx)
-        lower = upper - 1
-        z0, z1 = row[lower] * zf, row[upper] * zf
-        return z0 + (fx - xs[lower]) / (xs[upper] - xs[lower]) * (z1 - z0)
 
     def lookup_ieee(row, x):
         # Interpolate decoded IEEE-754 engineering values (matching BinParser/BinWriter), so exact

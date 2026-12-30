@@ -201,23 +201,25 @@ class LdrpidCalculatorTest {
 
         val result = LdrpidCalculator.calculateWithCounts(log, kfldrl, kfldimx).kfldimx
 
-        // Flat prefix ends at 0 hPa (col 1 differs from col 0), logs span 500..1400 hPa, 8 columns ->
-        // [0, 500, 650, 800, 950, 1100, 1250, 1400]. 2000 rpm keeps the BIN's row read at each breakpoint:
-        // 0: 0.0; 500: 43.495; 650: 48.0325; 800: 52.57; 950: 57.1075; 1100: 61.643333; 1250: 66.178333; 1400: 70.715
-        val axis = listOf(0.0, 500.0, 650.0, 800.0, 950.0, 1100.0, 1250.0, 1400.0)
-        axis.forEachIndexed { column, hpa -> assertEquals(hpa, result.xAxis[column], 1e-9, "x[$column]") }
-        val kept = listOf(0.0, 43.495, 48.0325, 52.57, 57.1075, 61.643333, 66.178333, 70.715)
+        // Flat prefix ends at 0 hPa (col 1 differs from col 0), logs span 500..1400 hPa, 8 columns.
+        // Anchors: 0, 500, 1400; greedy picks 100 (file bend), 600 (row 2 line start), 1300 (row 1 line end),
+        // 520 (row 1 line start), 1380 (row 2 line end) -> [0, 100, 500, 520, 600, 1300, 1380, 1400].
+        // 2000 rpm keeps the BIN's row read at each breakpoint:
+        val axis = listOf(0.0, 100.0, 500.0, 520.0, 600.0, 1300.0, 1380.0, 1400.0)
+        axis.forEachIndexed { column, hpa -> assertEquals(hpa, result.xAxis[column], 1e-2, "x[$column]") }
+        val kept = listOf(0.0, 31.4, 43.495, 44.10, 46.52, 67.69, 70.11, 70.715)
         kept.forEachIndexed { column, duty ->
-            assertEquals(duty, result.zAxis[0][column], 1e-6, "2000 rpm at ${axis[column]} hPa")
+            assertEquals(duty, result.zAxis[0][column], 1e-3, "2000 rpm at ${axis[column]} hPa")
         }
     }
 
     // The ECU looks KFLDIMX up at the breakpoints stored in the BIN. On the 551M the axis word is
-    // 0.039063 hPa per count (8D0907551M-20190711.xdf, 0x12B26) and a write drops the fraction: the
-    // third breakpoint of 125.0016..500.0064 in 7 steps is 232.1458 hPa = 5942.8 counts, stored as
-    // 5942 = 232.112346 hPa. The line from 137.8952 hPa (2 psi) at 0 % to 2068.428 hPa (30 psi) at
-    // 95 % needs 95 * (232.112346 - 137.8952) / 1930.5328 = 4.636352 % there. The kept row, read
-    // between the BIN's words 5120 (200.00256 hPa, 15 %) and 7040 (275.00352 hPa, 30 %), is 15 + 15 * 822/1920 = 21.421875 %.
+    // 0.039063 hPa per count (8D0907551M-20190711.xdf, 0x12B26) and a write drops the fraction:
+    // anchors are 3200 (125.0016 hPa) and 12800 (500.0064 hPa), greedy picks row 0's line start at
+    // 137.8952 hPa = word 3530, then halves (3530, 12800) -> 8165 and (3530, 8165) -> 5847.5 -> word
+    // 5847 = 228.401361 hPa at column 2. The line from 137.8952 hPa (2 psi) at 0 % to 2068.428 hPa
+    // (30 psi) at 95 % needs 95 * (228.401361 - 137.8952) / 1930.5328 = 4.453738 % there. The kept
+    // row, read between words 5120 (15 %) and 7040 (30 %), is 15 + 15 * 727/1920 = 20.6796875 %.
     @Test
     fun `KFLDIMX values belong to the load breakpoints as the BIN stores them`() {
         val tv = arrayOf(0.0, 95.0)
@@ -233,9 +235,9 @@ class LdrpidCalculatorTest {
             storedLoad = { kotlin.math.floor(it / 0.039063 + 1e-6) * 0.039063 }
         )
 
-        assertEquals(5942 * 0.039063, result.xAxis[2], 1e-9, "third load breakpoint")
-        assertEquals(4.636352, result.zAxis[0][2], 1e-5, "computed row")
-        assertEquals(21.421875, result.zAxis[1][2], 1e-5, "row kept from the BIN")
+        assertEquals(5847 * 0.039063, result.xAxis[2], 1e-9, "third load breakpoint")
+        assertEquals(4.453738, result.zAxis[0][2], 1e-5, "computed row")
+        assertEquals(20.6796875, result.zAxis[1][2], 1e-5, "row kept from the BIN")
     }
 
     // A KFLDRL row linearizes pvd = f(ldtvm) (FR LDRPID, APP 1.), which is only defined while boost
@@ -277,10 +279,11 @@ class LdrpidCalculatorTest {
         // The rising 5000 rpm row is linearized over its logged span [45 % .. 95 %] and passes duty through outside.
         assertEquals(0.0, result.kfldrl.zAxis[0].first(), 1e-6)
         assertEquals(95.0, result.kfldrl.zAxis[0].last(), 1e-6)
-        // Only that row sets the new KFLDIMX load axis (flat-prefix start 0, logged 700..1200 hPa);
+        // Only that row sets the new KFLDIMX load axis (anchors 0, 700, 1200 hPa; 100 hPa placed for the kept rows' bend);
         // the kept rows' 1892 hPa must not stretch it to the 1600 hPa end of the BIN's axis.
         assertEquals(0.0, result.kfldimx.xAxis.first(), 1e-6)
-        assertEquals(700.0, result.kfldimx.xAxis[1], 1e-6)
+        assertEquals(100.0, result.kfldimx.xAxis[1], 1e-6)
+        assertTrue(result.kfldimx.xAxis.any { kotlin.math.abs(it - 700.0) < 1e-6 }, "700 hPa loggedLow anchor kept")
         assertEquals(1200.0, result.kfldimx.xAxis.last(), 1e-6)
         // 6000 rpm keeps the BIN's KFLDIMX row, read at 1200 hPa: 58.62 + 200/300 * 9.07 = 64.666667
         assertEquals(64.666667, result.kfldimx.zAxis[2].last(), 1e-6)

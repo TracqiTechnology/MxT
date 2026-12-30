@@ -941,12 +941,28 @@ def never_falls(row: list[float]) -> bool:
     return True
 
 
+def _eval_pwl(xs: list[float], ys: list[float], x: float) -> float:
+    if x <= xs[0]:
+        return ys[0]
+    if x >= xs[-1]:
+        return ys[-1]
+    for i in range(1, len(xs)):
+        if xs[i] > x:
+            t = (x - xs[i - 1]) / (xs[i] - xs[i - 1])
+            return ys[i - 1] + t * (ys[i] - ys[i - 1])
+    return ys[-1]
+
+
 def build_kfldimx_x_axis(
     size: int,
     flat_prefix_end: float | None,
     logged_low: float,
     logged_high: float,
     top: float,
+    file_breakpoints: list[float],
+    row_lines: dict[int, tuple[list[float], list[float]]],
+    num_rows: int,
+    duty_step: float = 0.005,
 ) -> list[float]:
     high = min(max(logged_high, logged_low), top)
     start = flat_prefix_end if (flat_prefix_end is not None and flat_prefix_end < logged_low) else None
@@ -959,31 +975,77 @@ def build_kfldimx_x_axis(
     has_top_above_high = top > high
     if size == 3 and has_start and has_distinct_high and has_top_above_high:
         return [start, logged_low, top]
-    anchors = (1 if has_start else 0) + 1 + (1 if has_distinct_high else 0) + (1 if has_top_above_high else 0)
-    extra = max(0, size - anchors)
-    out: list[float] = []
+
+    axis: list[float] = []
     if has_start:
-        out.append(start)
-    out.append(logged_low)
+        axis.append(start)
+    axis.append(logged_low)
     if has_distinct_high:
-        step = (high - logged_low) / (extra + 1)
-        for k in range(1, extra + 1):
-            out.append(logged_low + step * k)
-        out.append(high)
-        if has_top_above_high:
-            out.append(top)
-    elif has_top_above_high:
-        step = (top - logged_low) / (extra + 1)
-        for k in range(1, extra + 1):
-            out.append(logged_low + step * k)
-        out.append(top)
-    elif has_start:
-        step = (top - start) / (size - 1)
-        out = [start + step * k for k in range(size)]
-    else:
-        while len(out) < size:
-            out.append(top)
-    return out
+        axis.append(high)
+    if has_top_above_high:
+        axis.append(top)
+
+    if len(axis) < 2 or axis[-1] <= axis[0]:
+        while len(axis) < size:
+            axis.append(top)
+        return axis
+
+    def desired(row_idx: int, x: float) -> float:
+        line = row_lines.get(row_idx)
+        if line is None:
+            return 30.0
+        xs, ys = line
+        low_p = xs[0]
+        line_start = ys[0]
+        if x < low_p - 1e-2:
+            return min(max(min(30.0, line_start), 0.0), 100.0)
+        return min(max(monotone_cubic(xs, ys, x), 0.0), 100.0)
+
+    raw_cands = list(file_breakpoints)
+    for xs, _ in row_lines.values():
+        raw_cands.append(xs[0])
+        raw_cands.append(xs[-1])
+    lo_bound, hi_bound = axis[0], axis[-1]
+    cands: list[float] = []
+    for c in sorted(raw_cands):
+        if not math.isfinite(c) or c <= lo_bound + 1e-12 or c >= hi_bound - 1e-12:
+            continue
+        if not cands or c - cands[-1] > 1e-12:
+            cands.append(c)
+
+    while len(axis) < size:
+        axis_vals = [[desired(r, ax) for ax in axis] for r in range(num_rows)]
+        best_c: float | None = None
+        best_err = -1.0
+        for cx in cands:
+            if any(abs(cx - a) <= 1e-12 for a in axis):
+                continue
+            max_err = 0.0
+            for r in range(num_rows):
+                err = abs(desired(r, cx) - _eval_pwl(axis, axis_vals[r], cx))
+                if err > max_err:
+                    max_err = err
+            if max_err > best_err + 1e-9:
+                best_err = max_err
+                best_c = cx
+        if best_c is not None and best_err >= duty_step - 1e-9:
+            axis = sorted(axis + [best_c])
+        else:
+            best_gap = -1.0
+            best_mid: float | None = None
+            for i in range(len(axis) - 1):
+                mid = (axis[i] + axis[i + 1]) / 2.0
+                if axis[i] + 1e-12 < mid < axis[i + 1] - 1e-12:
+                    gap = axis[i + 1] - axis[i]
+                    if gap > best_gap + 1e-12:
+                        best_gap = gap
+                        best_mid = mid
+            if best_mid is None:
+                while len(axis) < size:
+                    axis.append(top)
+                break
+            axis = sorted(axis + [best_mid])
+    return axis
 
 
 def ldrpid_oracle(data: dict[str, list[float]]) -> dict[str, Any]:
@@ -1130,6 +1192,19 @@ def ldrpid_oracle(data: dict[str, list[float]]) -> dict[str, Any]:
         kfldimx_x = KFLDIMX_NATIVE_X.copy()
         kfldimx = [[30.0] * len(kfldimx_x) for _ in LDR_RPM]
     else:
+        row_lines: dict[int, tuple[list[float], list[float]]] = {}
+        for row_index, row in enumerate(linear):
+            span = spans[row_index]
+            if span is None or span[1] <= span[0]:
+                continue
+            lo, hi = span
+            pairs = sorted(
+                (row[c] * 68.9476, LDR_DUTY[c]) for c in range(lo, hi + 1)
+                if math.isfinite(row[c]) and row[c] > 0.0
+            )
+            if len(pairs) >= 2:
+                row_lines[row_index] = ([p[0] for p in pairs], [p[1] for p in pairs])
+
         observed_min = math.floor(min(supported_boost) / 100.0) * 100.0
         observed_max = math.ceil(max(supported_boost) / 100.0) * 100.0
         native_min, native_max = min(KFLDIMX_NATIVE_X), max(KFLDIMX_NATIVE_X)
@@ -1141,25 +1216,20 @@ def ldrpid_oracle(data: dict[str, list[float]]) -> dict[str, Any]:
             # Fixture input KFLDIMX is constant 30.0 across all 6 columns -> flat prefix end is native_max.
             flat_prefix_end = KFLDIMX_NATIVE_X[-1]
             kfldimx_x = build_kfldimx_x_axis(
-                len(KFLDIMX_NATIVE_X), flat_prefix_end, logged_low, logged_high, top
+                len(KFLDIMX_NATIVE_X), flat_prefix_end, logged_low, logged_high, top,
+                file_breakpoints=KFLDIMX_NATIVE_X,
+                row_lines=row_lines,
+                num_rows=len(LDR_RPM),
             )
         else:
             kfldimx_x = KFLDIMX_NATIVE_X.copy()
         kfldimx = []
-        for row_index, row in enumerate(linear):
-            span = spans[row_index]
-            if span is None or span[1] <= span[0]:
-                kfldimx.append([30.0] * len(kfldimx_x))
-                continue
-            lo, hi = span
-            pairs = sorted(
-                (row[c] * 68.9476, LDR_DUTY[c]) for c in range(lo, hi + 1)
-                if math.isfinite(row[c]) and row[c] > 0.0
-            )
-            if len(pairs) < 2:
+        for row_index in range(len(linear)):
+            line = row_lines.get(row_index)
+            if line is None:
                 kfldimx.append([30.0] * len(kfldimx_x))
             else:
-                xs, ys = [p[0] for p in pairs], [p[1] for p in pairs]
+                xs, ys = line
                 low_p = xs[0]
                 line_start = ys[0]
                 kfldimx.append([

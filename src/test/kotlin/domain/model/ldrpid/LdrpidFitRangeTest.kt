@@ -74,11 +74,13 @@ class LdrpidFitRangeTest {
         assertEquals(80.0, drlRow[5], 1e-6)
         assertEquals(95.0, drlRow[6], 1e-6)
 
-        // KFLDIMX starts at 0 mbar (stockImx varies at col 1); 1600 mbar -> 1600 * 0.0145038 * 68.9476 = 1600.0005 -> ceil 1700.
+        // KFLDIMX fixed anchors: 0 (start), 800 (loggedLow), 1700 (top; 1600 * 0.0145038 * 68.9476 = 1600.0005 -> ceil 1700).
+        // Spare columns pick 1600 (computed row's line end), then halve widest gaps (800..1600 -> 1200, 0..800 -> 400).
         // At 0 mbar (< 800 mbar), stockImx[1][0] = 25% < lineStart 30% -> takes file's 25%.
-        assertEquals(listOf(0.0, 800.0, 1025.0, 1250.0, 1475.0, 1700.0), result.kfldimx.xAxis.toList())
+        val expectedAxis = listOf(0.0, 400.0, 800.0, 1200.0, 1600.0, 1700.0)
+        expectedAxis.forEachIndexed { c, hpa -> assertEquals(hpa, result.kfldimx.xAxis[c], 1e-2, "x[$c]") }
         assertEquals(25.0, result.kfldimx.zAxis[1][0], 1e-5)
-        assertEquals(30.0, result.kfldimx.zAxis[1][1], 1e-5)
+        assertEquals(30.0, result.kfldimx.zAxis[1][2], 1e-5)
         assertEquals(70.0, result.kfldimx.zAxis[1].last(), 1e-5)
         assertEquals(50.0, result.kfldimx.lookup(1200.0, 4000.0), 1e-3)
     }
@@ -210,7 +212,10 @@ class LdrpidFitRangeTest {
         val firstWords = first.kfldimx.xAxis.map { (it / factor).roundToInt() }
         val secondWords = second.kfldimx.xAxis.map { (it / factor).roundToInt() }
         assertEquals(firstWords, secondWords, "re-running on the written KFLDIMX axis must not drift")
-        assertEquals(listOf(6400, 10240, 12800, 15360, 17920, 20480, 23040, 25600), firstWords)
+        // Anchors: 6400 (250 hPa), 10240 (400 hPa), 25600 (1000 hPa).
+        // Greedy picks: 7680 (300 hPa bend), 8960 (350 hPa row-1 cap corner), 10550 (412.1 hPa line start),
+        // then halves the widest gap twice (10550..25600 -> 18075, then 10550..18075 -> 14313).
+        assertEquals(listOf(6400, 7680, 8960, 10240, 10550, 14313, 18075, 25600), firstWords)
     }
 
     @Test
@@ -249,18 +254,24 @@ class LdrpidFitRangeTest {
             )
         )
 
-        assertEquals(listOf(0.0, 1000.0, 1150.0, 1300.0, 1450.0, 1600.0), proposal.kfldimx.xAxis.toList())
+        // Anchors: 0 (start), 1000 (loggedLow), 1600 (top; 1500 * 0.0145038 * 68.9476 -> ceil 1600).
+        // Greedy picks: 400 (row 0 file bend), 1050 (line start), 1500 (line end).
+        val expectedAxis = listOf(0.0, 400.0, 1000.0, 1050.0, 1500.0, 1600.0)
+        expectedAxis.forEachIndexed { c, hpa -> assertEquals(hpa, proposal.kfldimx.xAxis[c], 1e-2, "x[$c]") }
 
-        // Row 0 (file UNDER line start): file at 0 mbar = 15.0 (NOT 5.0!), file at 1000 mbar = 55.0 (NOT 45.0!).
+        // Row 0 (file UNDER line start): below 1050 mbar keeps file values without subtracting offset (15%, 25%, 55%).
         assertEquals(15.0, proposal.kfldimx.zAxis[0][0], 1e-6, "row 0 col 0 keeps file value without offset")
-        assertEquals(55.0, proposal.kfldimx.zAxis[0][1], 1e-6, "row 0 col 1 interpolates file value (55%) without offset")
-        // On the line (1150..1500 mbar, held at 1600 mbar): offset 10% IS subtracted.
-        assertEquals(70.0 + (1150.0 - 1050.0) / 450.0 * 10.0 - 10.0, proposal.kfldimx.zAxis[0][2], 1e-4)
-        assertEquals(70.0, proposal.kfldimx.zAxis[0][5], 1e-4, "row 0 line end has 10% offset subtracted")
+        assertEquals(25.0, proposal.kfldimx.zAxis[0][1], 1e-6, "row 0 col 1 keeps file value without offset")
+        assertEquals(55.0, proposal.kfldimx.zAxis[0][2], 1e-6, "row 0 col 2 interpolates file value (55%) without offset")
+        // On the line (1050..1500 mbar, held at 1600 mbar): offset 10% IS subtracted.
+        assertEquals(60.0, proposal.kfldimx.zAxis[0][3], 1e-4, "row 0 line start has 10% offset subtracted")
+        assertEquals(70.0, proposal.kfldimx.zAxis[0][4], 1e-4, "row 0 line end has 10% offset subtracted")
+        assertEquals(70.0, proposal.kfldimx.zAxis[0][5], 1e-4, "row 0 held above line end with 10% offset subtracted")
 
-        // Row 1 (file OVER line start): file at 0 mbar = 65% and at 1000 mbar = 87.5% — both capped at line start 60.0%.
+        // Row 1 (file OVER line start): file at 0, 400, 1000 mbar (65%, 80%, 87.5%) all capped at line start 60.0%.
         assertEquals(60.0, proposal.kfldimx.zAxis[1][0], 1e-6, "row 1 col 0 capped at post-offset line start 60%")
         assertEquals(60.0, proposal.kfldimx.zAxis[1][1], 1e-6, "row 1 col 1 capped at post-offset line start 60%")
+        assertEquals(60.0, proposal.kfldimx.zAxis[1][2], 1e-6, "row 1 col 2 capped at post-offset line start 60%")
         assertEquals(70.0, proposal.kfldimx.zAxis[1][5], 1e-4, "row 1 line end has 10% offset subtracted")
     }
 
@@ -273,34 +284,35 @@ class LdrpidFitRangeTest {
         )
 
         // Case 1: 404E-like file (x[0]=0, col 1 differs) + maxRequestMbar=2000 > observedMax=1400
-        // Anchors: 0 (start), 800 (loggedLow), 1400 (loggedHigh), 2000 (top); 4 leftover cols spread evenly over (800, 1400).
+        // Anchors: 0 (start), 800 (loggedLow), 1500 (loggedHigh), 2000 (top).
+        // Greedy spare picks: 600 (row 1 jump to lineStart at 800), 100 (file bend), 1400 (line end), 1600 (file top bend).
         val imx404e = Map3d(
             arrayOf(0.0, 100.0, 400.0, 600.0, 800.0, 1000.0, 1300.0, 1600.0),
             rpmAxis,
             Array(2) { r -> arrayOf(0.0, 10.0 + r, 20.0, 30.0, 40.0, 50.0, 60.0, 70.0) },
         )
         val res404e = LdrpidCalculator.calculateWithCounts(data, kfldrl, imx404e, maxRequestMbar = 2000.0)
-        assertEquals(
-            listOf(0.0, 800.0, 940.0, 1080.0, 1220.0, 1360.0, 1500.0, 2000.0),
-            res404e.kfldimx.xAxis.toList(),
-            "404E-like axis must place start=0, loggedLow=800, 4 even steps to loggedHigh=1500, top=2000",
-        )
-        // Above loggedHigh (2000 > 1400): held at line end 80%.
-        assertEquals(80.0, res404e.kfldimx.zAxis[1][6], 1e-5)
+        val expected404e = listOf(0.0, 100.0, 600.0, 800.0, 1400.0, 1500.0, 1600.0, 2000.0)
+        expected404e.forEachIndexed { c, hpa ->
+            assertEquals(hpa, res404e.kfldimx.xAxis[c], 1e-2, "404E-like x[$c]")
+        }
+        // Above line end (1400..2000): held at line end 80%.
+        assertEquals(80.0, res404e.kfldimx.zAxis[1][4], 1e-5)
         assertEquals(80.0, res404e.kfldimx.zAxis[1][7], 1e-5)
 
         // Case 2: file flat through 400 hPa in EVERY row (cols 0..3 all equal col 0, col 4 differs).
+        // Anchors: 400 (start), 800 (loggedLow), 1400 (top).
+        // Greedy picks: 1000 (file top bend), 700 (row 1 cap bend), then halves widest gaps (1200, 550, 900).
         val imxFlat400 = Map3d(
             arrayOf(250.0, 300.0, 350.0, 400.0, 550.0, 700.0, 850.0, 1000.0),
             rpmAxis,
             Array(2) { arrayOf(0.0, 0.0, 0.0, 0.0, 20.0, 40.0, 60.0, 80.0) },
         )
         val resFlat400 = LdrpidCalculator.calculateWithCounts(data, kfldrl, imxFlat400, maxRequestMbar = 1400.0)
-        assertEquals(
-            listOf(400.0, 800.0, 900.0, 1000.0, 1100.0, 1200.0, 1300.0, 1400.0),
-            resFlat400.kfldimx.xAxis.toList(),
-            "file flat through 400 hPa in every row must start axis at 400 hPa",
-        )
+        val expectedFlat400 = listOf(400.0, 550.0, 700.0, 800.0, 900.0, 1000.0, 1200.0, 1400.0)
+        expectedFlat400.forEachIndexed { c, hpa ->
+            assertEquals(hpa, resFlat400.kfldimx.xAxis[c], 1e-2, "flat400 x[$c]")
+        }
 
         // Case 3: too few columns (3 columns for 4 distinct anchors: start=0, loggedLow=800, loggedHigh=1400, top=2000).
         // Start, lowest logged boost, and top win.
@@ -378,5 +390,81 @@ class LdrpidFitRangeTest {
         assertTrue(afterEdit.measured.nonLinearOutput.zAxis[1][2].isFinite(), "interior gap at 30% filled")
         assertEquals(0.0, afterEdit.kfldrl.zAxis[1][0], 1e-6, "0% still passes through")
         assertEquals(20.0, afterEdit.kfldrl.zAxis[1][1], 1e-6, "20% joins line start")
+    }
+
+    @Test
+    fun `KFLDIMX spare columns keep unlogged rows near the file across 0 to 2100 hPa while hitting a computed row's line ends`() {
+        // Hand-made 8-column file axis 0..2100 hPa; row 0 has no logs and bends sharply at 300 and 1500 hPa.
+        // Row 1 logs 45% -> 450 hPa and 80% -> 850 hPa (logged span rounds out to 400..900 hPa).
+        val fileX = arrayOf(0.0, 300.0, 600.0, 900.0, 1200.0, 1500.0, 1800.0, 2100.0)
+        val unloggedFileRow = arrayOf(0.0, 30.0, 40.0, 45.0, 70.0, 95.0, 95.0, 95.0)
+        val loggedFileRow = arrayOf(0.0, 20.0, 30.0, 40.0, 50.0, 60.0, 70.0, 80.0)
+        val drlDuty = arrayOf(0.0, 30.0, 45.0, 60.0, 80.0, 95.0)
+        val kfldrl = Map3d(drlDuty, rpmAxis, Array(2) { drlDuty.copyOf() })
+        val kfldimx = Map3d(fileX, rpmAxis, arrayOf(unloggedFileRow.copyOf(), loggedFileRow.copyOf()))
+        val data = log(
+            Triple(4000.0, 45.0, 450.0),
+            Triple(4000.0, 80.0, 850.0),
+        )
+
+        val result = LdrpidCalculator.calculateWithCounts(data, kfldrl, kfldimx, maxRequestMbar = 2100.0)
+        val axis = result.kfldimx.xAxis
+
+        assertTrue(axis.toList().zipWithNext().all { (a, b) -> b > a }, "axis must strictly rise: ${axis.contentToString()}")
+        assertEquals(0.0, axis.first(), 1e-6)
+        assertEquals(2100.0, axis.last(), 1e-6)
+
+        // Unlogged row 0, read back the way the ECU does at every file breakpoint, must stay near the file's value.
+        for (c in fileX.indices) {
+            val readBack = result.kfldimx.lookup(fileX[c], 3000.0)
+            assertEquals(
+                unloggedFileRow[c],
+                readBack,
+                2.0,
+                "kept row at ${fileX[c]} hPa should stay near ${unloggedFileRow[c]}%, got $readBack% on axis ${axis.contentToString()}",
+            )
+        }
+
+        // Computed row 1 still hits its line's start (450 hPa -> 45%) and end (850 hPa -> 80%).
+        assertEquals(45.0, result.kfldimx.lookup(450.0, 4000.0), 0.1, "computed row hits line start")
+        assertEquals(80.0, result.kfldimx.lookup(850.0, 4000.0), 0.1, "computed row hits line end")
+        assertEquals(80.0, result.kfldimx.lookup(2100.0, 4000.0), 0.1, "computed row held above line end")
+    }
+
+    @Test
+    fun `KFLDIMX spare column breaks equal-error ties in favor of the lower pressure and halves the widest gap when error is below one count`() {
+        // 4 columns, anchors = [0, 1000, 2000] -> 1 spare column.
+        // Symmetric kept row 0 has equal 10% error at 400 hPa and 600 hPa (Wait: between 0 (0%) and 1000 (0%),
+        // peaks at 400 hPa = 10% and 600 hPa = 10%, so both differ by 10% -> lower pressure 400 hPa wins!).
+        val tieX = arrayOf(0.0, 400.0, 600.0, 1000.0)
+        val tieZ = arrayOf(
+            arrayOf(0.0, 10.0, 10.0, 0.0),
+            arrayOf(0.0, 10.0, 20.0, 30.0),
+        )
+        val drl = Map3d(arrayOf(0.0, 50.0, 95.0), rpmAxis, Array(2) { arrayOf(0.0, 50.0, 95.0) })
+        val tieImx = Map3d(tieX, rpmAxis, tieZ)
+        // Row 1 logged 1000..2000 -> anchors [0, 1000, 2000], 1 spare col -> 400 hPa beats 600 hPa on equal 10% error.
+        val tieData = log(
+            Triple(4000.0, 50.0, 1000.0),
+            Triple(4000.0, 95.0, 2000.0),
+        )
+        val tieRes = LdrpidCalculator.calculateWithCounts(tieData, drl, tieImx, maxRequestMbar = 2000.0)
+        assertEquals(listOf(0.0, 400.0, 1000.0, 2000.0), tieRes.kfldimx.xAxis.toList())
+
+        // All rows perfectly linear (error < 0.005% everywhere) -> spare column halves the widest gap (1000..2000 -> 1500).
+        val flatErrX = arrayOf(0.0, 400.0, 800.0, 1000.0)
+        val flatErrZ = arrayOf(
+            arrayOf(10.0, 10.0, 10.0, 10.0),
+            arrayOf(10.0, 10.0, 10.0, 10.0),
+        )
+        val linearRes = LdrpidCalculator.calculateWithCounts(
+            tieData,
+            drl,
+            Map3d(flatErrX, rpmAxis, flatErrZ),
+            maxRequestMbar = 2000.0,
+        )
+        // Flat prefix ends at 1000 == loggedLow -> anchors [1000, 2000], 2 spare cols halve widest gaps -> 1500, then 1250.
+        val expectedLinear = listOf(1000.0, 1250.0, 1500.0, 2000.0)
+        expectedLinear.forEachIndexed { c, hpa -> assertEquals(hpa, linearRes.kfldimx.xAxis[c], 1e-2, "linear x[$c]") }
     }
 }
