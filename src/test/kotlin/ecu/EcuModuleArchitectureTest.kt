@@ -2758,7 +2758,6 @@ class EcuModuleArchitectureTest {
             "ui/screens/kfmiop/KfmiopViewModel.kt",
             "ui/screens/vemodel/VeModelViewModel.kt",
             "domain/model/ldrpid/BoostControlProposal.kt",
-            "domain/model/optimizer/FileTargets.kt",
             "domain/model/simulator/plant/DraftPrediction.kt",
             "ui/screens/simulator/SimulatorScreen.kt",
             "ui/screens/configuration/ConfigurationScreen.kt",

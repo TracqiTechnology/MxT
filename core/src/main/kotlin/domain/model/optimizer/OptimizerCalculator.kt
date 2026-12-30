@@ -77,12 +77,6 @@ object OptimizerCalculator {
         BOSCH_LINEARIZED_PID
     }
 
-    /**
-     * A row's target load as the file has it; [pct] is null where the file names none for the row. [lowerLimit] names
-     * the map that allows the row less than its torque limit does: a row below such a target is not held back by torque.
-     */
-    data class FileTarget(val pct: Double?, val lowerLimit: String? = null)
-
     /** Single row of relevant WOT data extracted from a log. */
     data class WotLogEntry(
         val rpm: Double,
@@ -105,19 +99,11 @@ object OptimizerCalculator {
         val timestampSec: Double? = null,
         /** The logged tans (°C), null where the log has none and [intakeAirTemp] is the standard value. */
         val loggedIntakeTemp: Double? = null,
-        /** This row's target read from the file; null where the analysis has one typed target for every row. */
-        val fileTarget: FileTarget? = null,
         /** Controller-domain additive ECU I-limit offset (%) to subtract before solving KFLDIMX. */
         val ilimitOffsetPct: Double = 0.0,
         /** Effective controller-domain I-limit (%) on this row (`ldimx_w`, or `KFLDIMX + terms`); NaN falls back to `KFLDIMX`. */
         val effectiveIlimitPct: Double = Double.NaN
     ) {
-        /** The load (%) this row should reach: the file's own where it was read, else [typed]. Null when the file names none. */
-        fun targetLoad(typed: Double): Double? = if (fileTarget == null) typed else fileTarget.pct
-
-        /** See [FileTarget.lowerLimit]. */
-        val lowerLimit: String? get() = fileTarget?.lowerLimit
-
         /** plsolr_w, the relative boost setpoint (hPa): the logged value, else pssol_w - pus_w. */
         val relativeRequestedMbar: Double get() = loggedRelativeRequest ?: (requestedMap - barometricPressure)
 
@@ -351,9 +337,8 @@ object OptimizerCalculator {
         ldrxnTarget: Double,
         rpmTolerance: Double = 250.0,
         maxEncodable: Double? = null
-    ,
-        useRowTargets: Boolean = false): KfmiopSuggestion =
-        OptimizerMapSuggesters.suggestKfmiopRows(simulationResults, kfmiopMap, ldrxnTarget, rpmTolerance, maxEncodable, useRowTargets)
+    ): KfmiopSuggestion =
+        OptimizerMapSuggesters.suggestKfmiopRows(simulationResults, kfmiopMap, ldrxnTarget, rpmTolerance, maxEncodable)
 
     fun suggestKfmirlDelta(
         suggestedKfmiop: Map3d,

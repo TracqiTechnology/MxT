@@ -7,7 +7,6 @@ import domain.math.map.Map3d
 import domain.model.ldrpid.BoostControlProposal
 import domain.model.optimizer.LogSummary
 import domain.model.optimizer.OptimizerCalculator
-import domain.model.simulator.plant.EcuCalibrationSnapshot
 
 /**
  * Encapsulates ECU-family-specific Optimizer behavior: tab set
@@ -58,12 +57,7 @@ interface EcuOptimizerAdapter {
          * commands do. The app does not, as its Boost Control page would propose nothing either.
          */
         val boostFallbackToOwnRows: Boolean = true,
-        val kfldimxFromSteadyDuty: Boolean = false,
-        /**
-         * Reads each row's target load (%) from the file, null where the file names none for it; [ldrxnTarget] then
-         * stands for no row. Without it every row's target is [ldrxnTarget].
-         */
-        val targetAt: ((OptimizerCalculator.WotLogEntry) -> OptimizerCalculator.FileTarget)? = null
+        val kfldimxFromSteadyDuty: Boolean = false
     )
 
     /** True when the Optimizer supports this ECU family. */
@@ -71,12 +65,6 @@ interface EcuOptimizerAdapter {
 
     /** True when this ECU family has a calibratable static VE (`KFPBRK`) tab. */
     val hasStaticVeTab: Boolean
-
-    /**
-     * The map that allows a row at this point less load than its torque limit does, so that a row below its target
-     * there is not held back by torque; null where torque holds it back, or the family has one limit.
-     */
-    fun limitBelowTorque(calibration: EcuCalibrationSnapshot, rpm: Double, iatC: Double, gear: Int): String? = null
 
     /** Run the platform-appropriate Optimizer analysis pass. */
     fun analyze(request: AnalysisRequest): OptimizerCalculator.OptimizerResult?
