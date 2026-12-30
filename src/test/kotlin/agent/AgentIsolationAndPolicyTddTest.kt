@@ -241,7 +241,7 @@ class AgentIsolationAndPolicyTddTest {
             val res = engine.callTool("mxt_calibrate_med17", buildJsonObject {
                 put("calculator", "fuel_trim")
                 put("map_switch", 0)
-                put("ethanol_pct", 10.0)
+                put("ethanol_pct", 0.0)
                 put("dry_run", true)
             })
             assertTrue(res["ok"]!!.jsonPrimitive.boolean, "Expected ok=true, got $res")

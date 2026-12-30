@@ -958,6 +958,8 @@ The input KFZW/2 is extrapolated to the input KFZW/2 x-axis range (engine load f
 The **Knock** pill on the **Torque & Timing** page projects logged knock retard (`° crank`) over `rpm × load`. It reads `dwkrz_0` to `dwkrz_5` (or `dwkrz_1` to `dwkrz_6`) from the selected revision's logs and counts samples at 40% load or more.
 
 * A sample counts for the map the ECU was reading: `KFZW` with `fnwue` at 0, `KFZW2` with `fnwue > 0`, and both when `fnwue` is absent from the logs.
+* Knock of 0.75° or more counts, in the cell at the nearest rpm and load breakpoint. All of it comes out of `KFZW` and `KFZW2`, whatever the intake temperature was.
+* Only cells the logs show knock in are lowered, by no more than the largest retard logged there (times 1.25 if picked). Where the map cannot store that exactly, the cell keeps the next value with less retard.
 * Toggle **1.0×** / **1.25×** in the write band, check **Largest change** (`0.00 → -X.XX ° crank`), and commit the retard directly in one atomic write.
 * While `KFMIOP` has a new target or load axis that is not written yet, the retard cannot be written: write `KFMIOP` or reset it first.
 

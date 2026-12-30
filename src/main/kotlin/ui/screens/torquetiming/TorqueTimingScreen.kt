@@ -118,6 +118,8 @@ fun TorqueTimingScreen(
         state.activePill,
         state.kfzwState.useMultiSwitchMode,
         state.kfzwState.activeSwitchIndex,
+        // The maps the knock is read against, which on a stock file are found once its tables are read.
+        state.kfzwState.knockMaps,
         // Knock is binned on the breakpoints that would be written.
         state.kfzwState.outputKfzw?.let { it.xAxis.toList() to it.yAxis.toList() },
         state.kfzwState.switchOutputs.values.map { it.second.xAxis.toList() to it.second.yAxis.toList() },
@@ -312,7 +314,6 @@ fun TorqueTimingScreen(
                 TorqueTimingPill.KNOCK -> TorqueTimingKnockView(
                     state = state,
                     toolLogs = knockLogs,
-                    onOpenSetup = onOpenSetup,
                 )
                 TorqueTimingPill.TORQUE_MONITOR -> TorqueTimingMonitorView(
                     state = state,

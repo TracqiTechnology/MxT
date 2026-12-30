@@ -13,7 +13,10 @@ enum class CamPosition { REFERENCE, TARGET }
 /** The charge-motion flap: factor 0 open, 1 closed. */
 enum class FlapPosition { OPEN, CLOSED }
 
-/** The exhaust valve lift: [SECOND] is the special lift with its own set of maps. */
+/**
+ * The exhaust valve lift, by which of the two sets of maps %ZWGRU reads: [FIRST] the default set (Out, Basc, KFZW2,
+ * KFZWOUT) while Ign_bVlvLExNxtIAs is set, [SECOND] the other set (Out2, Bas2, KFZW210, KFZWOUT10) while it is clear.
+ */
 enum class ValveLift { FIRST, SECOND }
 
 /** One of the sixteen base ignition maps of a stock file. */
@@ -67,15 +70,16 @@ object Med17RowWeights {
      * The share of each stock base ignition map in the row. The ECU reads straight between the two maps of each
      * factor: fwnwe and fwnwa, 0 the reference and 1 the desired cam position (Funktionsrahmen MED17.1.62 text
      * export, lines 1304375-1304395 and 1304758-1304808), and flb, 0 the open and 1 the closed flap (lines
-     * 153815-153816 and 1302420-1302432). The valve-lift bit selects the maps of the special lift (lines
-     * 1304009-1304011 and 1304497-1304594). A factor the log cannot give leaves both of its ends in full.
+     * 153815-153816 and 1302420-1302432). The second-lift maps come in only while Ign_bVlvLExNxtIAs is clear, and a
+     * set bit leaves the default maps (Funktionsrahmen MED17.1.62, Abbildung 7057 on page 8188 and Abbildung 7050 on
+     * page 8180; the wiring is not in the text export). A factor the log cannot give leaves both of its ends in full.
      */
     fun stockShares(row: Med17LogRow): List<StockMapShare> {
         val intake = ends(row.intakeCamFactor)
         val exhaust = ends(row.exhaustCamFactor)
         val flap = ends(row.flapFactor)
         val state = row.valveLiftState
-        val lift = ends(if (!state.isFinite() || state < 0.0) Double.NaN else if (state == 0.0) 0.0 else 1.0)
+        val lift = ends(if (!state.isFinite() || state < 0.0) Double.NaN else if (state == 0.0) 1.0 else 0.0)
         return StockBaseMap.ALL.map {
             StockMapShare(
                 it,

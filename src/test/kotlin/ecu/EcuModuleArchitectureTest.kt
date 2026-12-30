@@ -421,12 +421,13 @@ class EcuModuleArchitectureTest {
         assertTrue(rkw404e.totalSwitchSlots >= 18, "404E rk_w switch slots")
         assertNotNull(policy.nativeWriteOverwriteWarning(CalibrationMapFamily.PFI_SHARE_WARM, maps404e))
 
-        // Active-switch targeting: E85 -> Ethanol 2, E10 -> Gasoline 2, E40 -> both
-        val e85Targets = policy.resolveActiveTargets(CalibrationMapFamily.PFI_SHARE_WARM, maps404e, mapSwitch = 2, ethanolPercent = 85.0)
+        // Active-switch targeting by the file's blend curve: E100 -> Ethanol 2, E0 -> Gasoline 2, any blend between -> both
+        val e85Targets = policy.resolveActiveTargets(CalibrationMapFamily.PFI_SHARE_WARM, maps404e, mapSwitch = 2, ethanolPercent = 100.0)
         assertEquals(1, e85Targets.size)
         assertTrue(e85Targets.single().first.tableName.endsWith("Ethanol 2"))
 
-        val e10Targets = policy.resolveActiveTargets(CalibrationMapFamily.PFI_SHARE_WARM, maps404e, mapSwitch = 2, ethanolPercent = 10.0)
+        assertEquals(2, policy.resolveActiveTargets(CalibrationMapFamily.PFI_SHARE_WARM, maps404e, mapSwitch = 2, ethanolPercent = 10.0).size)
+        val e10Targets = policy.resolveActiveTargets(CalibrationMapFamily.PFI_SHARE_WARM, maps404e, mapSwitch = 2, ethanolPercent = 0.0)
         assertEquals(1, e10Targets.size)
         assertTrue(e10Targets.single().first.tableName.endsWith("Gasoline 2"))
 
@@ -454,12 +455,13 @@ class EcuModuleArchitectureTest {
         )
         val asymMaps = listOf(gas1Def to unit2x2, eth0Def to unit2x2)
 
-        // Asymmetric per-bank fallback with targetDef == null across all 4 ethanolPercent branches:
-        val e85 = med17Policy.resolveFuelSlotWeights(CalibrationMapFamily.PFI_SHARE_WARM, asymMaps, targetDef = null, mapSwitch = 99, ethanolPercent = 85.0)
+        // Asymmetric per-bank fallback with targetDef == null. These maps have no blend curve: E0 and E100 are one fuel,
+        // any content between is both, by the content.
+        val e85 = med17Policy.resolveFuelSlotWeights(CalibrationMapFamily.PFI_SHARE_WARM, asymMaps, targetDef = null, mapSwitch = 99, ethanolPercent = 100.0)
         assertEquals("Ethanol 0", e85.primaryLabel)
         assertNull(e85.secondaryLabel)
 
-        val e10 = med17Policy.resolveFuelSlotWeights(CalibrationMapFamily.PFI_SHARE_WARM, asymMaps, targetDef = null, mapSwitch = 99, ethanolPercent = 10.0)
+        val e10 = med17Policy.resolveFuelSlotWeights(CalibrationMapFamily.PFI_SHARE_WARM, asymMaps, targetDef = null, mapSwitch = 99, ethanolPercent = 0.0)
         assertEquals("Gasoline 1", e10.primaryLabel)
         assertNull(e10.secondaryLabel)
 
@@ -467,6 +469,10 @@ class EcuModuleArchitectureTest {
         assertEquals("Gasoline 1", e40.primaryLabel)
         assertEquals("Ethanol 0", e40.secondaryLabel)
         assertEquals(0.40, e40.secondaryWeight, 1e-6)
+
+        val e85Blend = med17Policy.resolveFuelSlotWeights(CalibrationMapFamily.PFI_SHARE_WARM, asymMaps, targetDef = null, mapSwitch = 99, ethanolPercent = 85.0)
+        assertEquals("Ethanol 0", e85Blend.secondaryLabel)
+        assertEquals(0.85, e85Blend.secondaryWeight, 1e-6)
 
         val noEth = med17Policy.resolveFuelSlotWeights(CalibrationMapFamily.PFI_SHARE_WARM, asymMaps, targetDef = null, mapSwitch = 99, ethanolPercent = null)
         assertEquals("Gasoline 1", noEth.primaryLabel)

@@ -2,6 +2,8 @@ package ecu.med17
 
 import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
+import domain.model.med17.rows.BlendKind
+import domain.model.med17.rows.Ds1BlendCurves
 import domain.model.fueltrim.RkwTableMetadata
 import domain.model.platform.CalibrationPlatform
 import ecu.api.CalibrationStrategies
@@ -20,9 +22,6 @@ import ecu.api.MapWriteTargetPolicy.SwitchSlot
  * `PFI_SHARE_AVG_TEMP`, `KFZW_MAIN`, `RKW_TRIM`) on both DAZA (`404A/E/G/J`) and DNWA (`404H/L`) XDFs.
  */
 object Ds1MapWriteTargetPolicy : MapWriteTargetPolicy, CalibrationStrategies {
-
-    private const val ETHANOL_THRESHOLD_PCT = 60.0
-    private const val GASOLINE_THRESHOLD_PCT = 20.0
 
     override val supportsMapSwitching: Boolean = true
 
@@ -140,14 +139,9 @@ object Ds1MapWriteTargetPolicy : MapWriteTargetPolicy, CalibrationStrategies {
             }
         }
 
-        when {
-            ethanolPercent != null && ethanolPercent >= ETHANOL_THRESHOLD_PCT -> addAll(catalog.ethanolSlots)
-            ethanolPercent != null && ethanolPercent <= GASOLINE_THRESHOLD_PCT -> addAll(catalog.gasolineSlots)
-            else -> {
-                addAll(catalog.gasolineSlots)
-                addAll(catalog.ethanolSlots)
-            }
-        }
+        val share = ethanolPercent?.let { ethanolShare(family, maps, it) }
+        if (share != 1.0) addAll(catalog.gasolineSlots)
+        if (share != 0.0) addAll(catalog.ethanolSlots)
         return chosen
     }
 
@@ -173,19 +167,32 @@ object Ds1MapWriteTargetPolicy : MapWriteTargetPolicy, CalibrationStrategies {
             } else {
                 bank.first().mapSwitchIndex
             }
-        return when {
-            ethanolPercent != null && ethanolPercent >= ETHANOL_THRESHOLD_PCT ->
-                MapWriteTargetPolicy.FuelSlotWeights(primaryLabel = "Ethanol ${resolveIdx(catalog.ethanolSlots)}")
-            ethanolPercent != null && ethanolPercent <= GASOLINE_THRESHOLD_PCT ->
-                MapWriteTargetPolicy.FuelSlotWeights(primaryLabel = "Gasoline ${resolveIdx(catalog.gasolineSlots)}")
-            ethanolPercent != null ->
-                MapWriteTargetPolicy.FuelSlotWeights(
-                    primaryLabel = "Gasoline ${resolveIdx(catalog.gasolineSlots)}",
-                    secondaryLabel = "Ethanol ${resolveIdx(catalog.ethanolSlots)}",
-                    secondaryWeight = (ethanolPercent / 100.0).coerceIn(0.0, 1.0),
-                )
-            else -> MapWriteTargetPolicy.FuelSlotWeights(primaryLabel = "Gasoline ${resolveIdx(catalog.gasolineSlots)}")
+        return when (val share = ethanolPercent?.let { ethanolShare(family, maps, it) }) {
+            null, 0.0 -> MapWriteTargetPolicy.FuelSlotWeights(primaryLabel = "Gasoline ${resolveIdx(catalog.gasolineSlots)}")
+            1.0 -> MapWriteTargetPolicy.FuelSlotWeights(primaryLabel = "Ethanol ${resolveIdx(catalog.ethanolSlots)}")
+            else -> MapWriteTargetPolicy.FuelSlotWeights(
+                primaryLabel = "Gasoline ${resolveIdx(catalog.gasolineSlots)}",
+                secondaryLabel = "Ethanol ${resolveIdx(catalog.ethanolSlots)}",
+                secondaryWeight = share,
+            )
         }
+    }
+
+    /**
+     * How far [ethanolPercent] is on the ethanol table of [family], 0 to 1: the file's own blend curve, ignition for
+     * the ignition maps and fuel for the others. 0 and 100 % are one fuel whatever the file says, and a file without
+     * the curve has every other content on both tables, by the content itself.
+     */
+    private fun ethanolShare(
+        family: CalibrationMapFamily,
+        maps: List<Pair<TableDefinition, Map3d>>,
+        ethanolPercent: Double,
+    ): Double {
+        if (ethanolPercent <= 0.0) return 0.0
+        if (ethanolPercent >= 100.0) return 1.0
+        val kind = if (family == CalibrationMapFamily.KFZW_MAIN) BlendKind.IGNITION else BlendKind.FUEL
+        val blend = Ds1BlendCurves.from(maps)[kind]?.blendAt(ethanolPercent)?.takeIf { it in 0.0..100.0 }
+        return (blend ?: ethanolPercent) / 100.0
     }
 
     override fun nativeWriteOverwriteWarning(

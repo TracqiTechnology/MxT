@@ -427,7 +427,7 @@ class DomainAuditImprovementsTest {
     // ── 5. KFZW Knock Overlay & FKKVS Analyzer ────────────────────────────
 
     @Test
-    fun `KfzwKnockOverlay bins knock events, quantizes to 0_75 deg Bosch steps, and applies safe retard`() {
+    fun `KfzwKnockOverlay bins knock events and takes out no more than was logged`() {
         val kfzw = map2d(
             doubleArrayOf(40.0, 80.0, 120.0, 160.0),
             doubleArrayOf(2000.0, 4000.0, 6000.0)
@@ -446,10 +446,10 @@ class DomainAuditImprovementsTest {
         val overlay = KfzwKnockOverlay.analyzeSamples(samples, kfzw, safetyMarginFactor = 1.0)
         assertEquals(1, overlay.affectedCellCount)
         assertEquals(2.5, overlay.maxKrObservedDeg, 1e-6)
-        assertEquals(3.0, overlay.cells[1][3].suggestedRetardDeg, 1e-6)
+        assertEquals(2.5, overlay.cells[1][3].suggestedRetardDeg, 1e-6)
 
         val updated = KfzwKnockOverlay.applySafeKnockRetard(kfzw, overlay)
-        assertEquals(12.0, updated.zAxis[1][3], 1e-6, "Knocking cell (4000 RPM, 160% load) must retard by 3.0°")
+        assertEquals(12.5, updated.zAxis[1][3], 1e-6, "Knocking cell (4000 RPM, 160% load) loses the logged 2.5°")
         assertEquals(15.0, updated.zAxis[0][0], 1e-6, "Clean cells must remain untouched")
     }
 

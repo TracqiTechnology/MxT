@@ -1,8 +1,15 @@
 package domain.model.kfzw
 
 import data.model.EcuPlatform
+import data.parser.xdf.AxisDefinition
 import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
+import domain.math.storedAtOrAbove
+import domain.model.med17.rows.BlendCurve
+import domain.model.med17.rows.BlendKind
+import domain.model.med17.rows.Ds1BlendCurves
+import domain.model.med17.rows.Med17LogRow
+import domain.model.med17.rows.Med17RowWeights
 import domain.model.simulator.plant.EcuCalibrationSnapshot
 import domain.model.simulator.plant.EngineLogSample
 import domain.model.simulator.plant.PlantLogLoader
@@ -10,7 +17,6 @@ import ecu.api.MapWriteTargetPolicy
 import ecu.api.MapWriteTargetPolicy.CalibrationMapFamily
 import java.io.File
 import kotlin.math.abs
-import kotlin.math.ceil
 
 /**
  * Aggregated knock-retard evidence mapped directly onto a single cell of a KFZW table.
@@ -22,7 +28,7 @@ import kotlin.math.ceil
  * @property maxKrDeg            Maximum observed knock retard magnitude (°KW, positive = pulled)
  * @property meanKrDeg           Mean knock retard magnitude across knock-active samples (°KW)
  * @property meanLoggedTimingDeg Mean logged ignition timing (`zwout`/`zwist`) in this cell, if logged
- * @property suggestedRetardDeg  Recommended conservative timing pull (°KW, quantized to Bosch 0.75° steps)
+ * @property suggestedRetardDeg  The logged retard times the margin (°KW); what is written rounds toward less retard
  */
 data class KfzwKnockCell(
     val rpm: Double,
@@ -83,14 +89,14 @@ data class KfzwKnockOverlays(val atRest: KfzwKnockOverlayResult, val switched: K
  */
 object KfzwKnockOverlay {
 
-    /** Bosch ME7 / MED17 KFZW resolution step (0.75° KW per raw count). */
-    const val BOSCH_TIMING_STEP_DEG = 0.75
-
     /** Default minimum knock retard magnitude (°KW) treated as an active knock event. */
     const val DEFAULT_KNOCK_THRESHOLD_DEG = 0.75
 
     /** Hard cap on automatic single-pass retard (°KW) to avoid extreme timing pulls from sensor spikes. */
     const val MAX_AUTO_RETARD_DEG = 12.0
+
+    /** Samples below this load (%) are not counted. */
+    const val DEFAULT_MIN_LOAD_PCT = 40.0
 
     /** Minimum allowable KFZW timing floor (°BTDC) when applying automatic knock retard. */
     const val MIN_TIMING_FLOOR_DEG = -13.5
@@ -104,8 +110,7 @@ object KfzwKnockOverlay {
         targetMap: Map3d,
         knockThresholdDeg: Double = DEFAULT_KNOCK_THRESHOLD_DEG,
         safetyMarginFactor: Double = 1.0,
-        quantizeStepDeg: Double = BOSCH_TIMING_STEP_DEG,
-        minLoadPct: Double = 40.0,
+        minLoadPct: Double = DEFAULT_MIN_LOAD_PCT,
         camSwitched: Boolean? = null
     ): KfzwKnockOverlayResult {
         val samples = PlantLogLoader.loadFiles(files, platform)
@@ -114,7 +119,6 @@ object KfzwKnockOverlay {
             targetMap = targetMap,
             knockThresholdDeg = knockThresholdDeg,
             safetyMarginFactor = safetyMarginFactor,
-            quantizeStepDeg = quantizeStepDeg,
             minLoadPct = minLoadPct,
             camSwitched = camSwitched
         )
@@ -124,12 +128,22 @@ object KfzwKnockOverlay {
     fun analyzeFiles(
         files: List<File>, platform: EcuPlatform, targetMap: Map3d, switchedMap: Map3d?, safetyMarginFactor: Double
     ): KfzwKnockOverlays {
-        val samples = PlantLogLoader.loadFiles(files, platform)
-        return KfzwKnockOverlays(
-            analyzeSamples(samples, targetMap, safetyMarginFactor = safetyMarginFactor, camSwitched = if (switchedMap == null) null else false),
-            switchedMap?.let { analyzeSamples(samples, it, safetyMarginFactor = safetyMarginFactor, camSwitched = true) }
-        )
+        return analyzeBoth(PlantLogLoader.loadFiles(files, platform), targetMap, switchedMap, safetyMarginFactor)
     }
+
+    /** [analyzeSamples] for KFZW and, where [switchedMap] is given, for KFZW2. */
+    fun analyzeBoth(
+        samples: List<EngineLogSample>, targetMap: Map3d, switchedMap: Map3d?, safetyMarginFactor: Double
+    ): KfzwKnockOverlays = KfzwKnockOverlays(
+        analyzeSamples(samples, targetMap, safetyMarginFactor = safetyMarginFactor, camSwitched = if (switchedMap == null) null else false),
+        switchedMap?.let { analyzeSamples(samples, it, safetyMarginFactor = safetyMarginFactor, camSwitched = true) }
+    )
+
+    /** Whether a sample is one knock is read from: running, under load and not coasting. */
+    fun isEligible(s: EngineLogSample, minLoadPct: Double = DEFAULT_MIN_LOAD_PCT): Boolean =
+        s.rpm.isFinite() && s.rpm >= 600.0 &&
+            s.actualLoadPct.isFinite() && s.actualLoadPct >= minLoadPct &&
+            !(s.throttlePct.isFinite() && s.throttlePct < 20.0 && s.actualLoadPct < 60.0)
 
     /**
      * Bin in-memory [samples] onto [targetMap]'s exact `[row][col]` layout.
@@ -142,8 +156,7 @@ object KfzwKnockOverlay {
         targetMap: Map3d,
         knockThresholdDeg: Double = DEFAULT_KNOCK_THRESHOLD_DEG,
         safetyMarginFactor: Double = 1.0,
-        quantizeStepDeg: Double = BOSCH_TIMING_STEP_DEG,
-        minLoadPct: Double = 40.0,
+        minLoadPct: Double = DEFAULT_MIN_LOAD_PCT,
         camSwitched: Boolean? = null
     ): KfzwKnockOverlayResult {
         require(knockThresholdDeg.isFinite() && knockThresholdDeg > 0.0) {
@@ -151,9 +164,6 @@ object KfzwKnockOverlay {
         }
         require(safetyMarginFactor.isFinite() && safetyMarginFactor > 0.0) {
             "safetyMarginFactor must be finite and positive"
-        }
-        require(quantizeStepDeg.isFinite() && quantizeStepDeg > 0.0) {
-            "quantizeStepDeg must be finite and positive"
         }
 
         val rows = targetMap.zAxis.size
@@ -190,9 +200,7 @@ object KfzwKnockOverlay {
         var withoutCam = 0
 
         for (s in samples) {
-            if (!s.rpm.isFinite() || s.rpm < 600.0) continue
-            if (!s.actualLoadPct.isFinite() || s.actualLoadPct < minLoadPct) continue
-            if (s.throttlePct.isFinite() && s.throttlePct < 20.0 && s.actualLoadPct < 60.0) continue
+            if (!isEligible(s, minLoadPct)) continue
 
             val rIdx = nearestIndex(rpmAxis, s.rpm)
             val lIdx = nearestIndex(loadAxis, s.actualLoadPct)
@@ -231,9 +239,7 @@ object KfzwKnockOverlay {
                 val kMean = if (kCnt > 0) sumKr[r][c] / kCnt else 0.0
                 val tMean = if (timingCounts[r][c] > 0) sumTiming[r][c] / timingCounts[r][c] else null
                 val suggested = if (kMax >= knockThresholdDeg) {
-                    val raw = kMax * safetyMarginFactor
-                    val quantized = ceil(raw / quantizeStepDeg - 1e-9) * quantizeStepDeg
-                    quantized.coerceIn(quantizeStepDeg, MAX_AUTO_RETARD_DEG)
+                    (kMax * safetyMarginFactor).coerceAtMost(MAX_AUTO_RETARD_DEG)
                 } else 0.0
                 if (suggested > 0.0) affectedCells++
                 KfzwKnockCell(
@@ -263,106 +269,49 @@ object KfzwKnockOverlay {
     }
 
     /**
-     * Returns a copy of [map] with every cell's ignition advance reduced by [overlay]'s
-     * conservative [KfzwKnockCell.suggestedRetardDeg], floored at [minFloorDeg].
-     *
-     * When [enforceMonotonicHighLoad] is true (default), any higher-load boost cell
-     * (`load >= monotonicMinLoadPct`) in an RPM slice that had knock pulled is clamped so it never
-     * remains more advanced than its lower-load neighbor — preventing unlogged high-boost columns
-     * from jumping back upward past a knocked cell. Untouched RPM slices and lower-load cells
-     * remain bit-for-bit unchanged.
+     * Returns a copy of [map] with every knocking cell's ignition advance reduced by [overlay]'s
+     * [KfzwKnockCell.suggestedRetardDeg], floored at [minFloorDeg]; no other cell changes. [atOrAbove] gives the lowest
+     * value the map can store at or above the one asked for ([storable]), so a cell never loses more than its pull.
      */
     fun applySafeKnockRetard(
         map: Map3d,
         overlay: KfzwKnockOverlayResult,
-        minFloorDeg: Double = MIN_TIMING_FLOOR_DEG,
-        enforceMonotonicHighLoad: Boolean = true,
-        monotonicMinLoadPct: Double = 100.0
+        atOrAbove: (Double) -> Double = { it },
+        minFloorDeg: Double = MIN_TIMING_FLOOR_DEG
     ): Map3d {
-        val rows = map.zAxis.size
-        val cols = map.zAxis.firstOrNull()?.size ?: 0
-        val outZ = Array(rows) { r ->
-            Array(cols) { c ->
+        val outZ = Array(map.zAxis.size) { r ->
+            Array(map.zAxis[r].size) { c ->
                 val current = map.zAxis[r][c]
                 val retard = overlay.cells.getOrNull(r)?.getOrNull(c)?.suggestedRetardDeg ?: 0.0
                 if (retard > 0.0 && current.isFinite()) {
-                    (current - retard).coerceAtLeast(minOf(minFloorDeg, current))
+                    atOrAbove((current - retard).coerceAtLeast(minOf(minFloorDeg, current))).coerceAtMost(current)
                 } else {
                     current
-                }
-            }
-        }
-        if (enforceMonotonicHighLoad && rows > 0 && cols > 0) {
-            if (!overlay.rpmOnXAxis) {
-                // Standard ME7 orientation: rows = RPM, cols = load (%)
-                val loadAxis = overlay.xAxis
-                for (r in 0 until rows) {
-                    var startCol = -1
-                    for (c in 0 until minOf(cols, loadAxis.size)) {
-                        val retard = overlay.cells.getOrNull(r)?.getOrNull(c)?.suggestedRetardDeg ?: 0.0
-                        if (retard > 0.0 && loadAxis[c] >= monotonicMinLoadPct) {
-                            startCol = c
-                            break
-                        }
-                    }
-                    if (startCol >= 0) {
-                        for (c in (startCol + 1) until cols) {
-                            val prev = outZ[r][c - 1]
-                            val cur = outZ[r][c]
-                            if (prev.isFinite() && cur.isFinite() && cur > prev) {
-                                outZ[r][c] = prev.coerceAtLeast(minOf(minFloorDeg, cur))
-                            }
-                        }
-                    }
-                }
-            } else {
-                // Transposed MED17 orientation: rows = load (%), cols = RPM
-                val loadAxis = overlay.yAxis
-                for (c in 0 until cols) {
-                    var startRow = -1
-                    for (r in 0 until minOf(rows, loadAxis.size)) {
-                        val retard = overlay.cells.getOrNull(r)?.getOrNull(c)?.suggestedRetardDeg ?: 0.0
-                        if (retard > 0.0 && loadAxis[r] >= monotonicMinLoadPct) {
-                            startRow = r
-                            break
-                        }
-                    }
-                    if (startRow >= 0) {
-                        for (r in (startRow + 1) until rows) {
-                            val prev = outZ[r - 1][c]
-                            val cur = outZ[r][c]
-                            if (prev.isFinite() && cur.isFinite() && cur > prev) {
-                                outZ[r][c] = prev.coerceAtLeast(minOf(minFloorDeg, cur))
-                            }
-                        }
-                    }
                 }
             }
         }
         return Map3d(map.xAxis.copyOf(), map.yAxis.copyOf(), outZ)
     }
 
+    /** [applySafeKnockRetard]'s rounding for a map stored on [axis], by what [storedValue] reads back. */
+    fun storable(axis: AxisDefinition, storedValue: (AxisDefinition, Double) -> Double): (Double) -> Double =
+        { value -> storedAtOrAbove(axis, value) { storedValue(axis, it) } }
+
     /** Sorted distinct DS1 `mapSwitch` indices (`>= 0`) observed in [samples]. */
     fun loggedDs1Switches(samples: List<EngineLogSample>): List<Int> =
         samples.mapNotNull { it.mapSwitch.takeIf { sw -> sw >= 0 } }.distinct().sorted()
-
-    /** Median finite `ethanolPct` of [samples], or `null` when ethanol content is unlogged. */
-    fun medianEthanolPct(samples: List<EngineLogSample>): Double? {
-        val values = samples.map { it.ethanolPct }.filter { it.isFinite() }.sorted()
-        if (values.isEmpty()) return null
-        val mid = values.size / 2
-        return if (values.size % 2 == 1) values[mid] else (values[mid - 1] + values[mid]) / 2.0
-    }
 
     /**
      * Resolves which DS1 KFZW switch-map entries receive knock retard for [samples],
      * paired with the subset of samples that feed each target table.
      *
-     * When [allSwitches] is true, every switch slot in the catalog (filtered by the
-     * samples' median ethanol blend when logged) receives the full [samples] set.
-     * Otherwise, only [selectedSwitches] (or the switches logged in [samples] when
-     * [selectedSwitches] is empty) are targeted, each fed by its own logged samples
-     * when `mapSwitch >= 0` is present, or by all samples when `mapSwitch` is absent.
+     * A row counts for the gasoline and for the ethanol table of its switch by the ignition blend
+     * ([Med17RowWeights.fuelWeights]: the logged blend, else the file's curve at the logged ethanol content, else both):
+     * a table with a weight above 0 takes the row in full.
+     *
+     * When [allSwitches] is true, every switch slot in the catalog receives the full [samples] set. Otherwise only
+     * [selectedSwitches] (or the switches logged in [samples] when [selectedSwitches] is empty) are targeted, each fed
+     * by its own logged samples, by all of them where it has none of its own.
      */
     fun partitionDs1KnockTargets(
         policy: MapWriteTargetPolicy,
@@ -376,19 +325,14 @@ object KfzwKnockOverlay {
             return catalog.nativeTables.map { it to samples }
         }
         val result = LinkedHashMap<Int, Pair<Pair<TableDefinition, Map3d>, List<EngineLogSample>>>()
+        val curve = Ds1BlendCurves.from(tables)[BlendKind.IGNITION]
         for (target in ds1SwitchTargets(catalog, samples, selectedSwitches, allSwitches)) {
-            val active = policy.resolveActiveTargets(
-                family = CalibrationMapFamily.KFZW_MAIN,
-                maps = tables,
-                mapSwitch = target.switch,
-                ethanolPercent = target.ethanolPercent
-            )
-            // The policy gives a switch or fuel without a table another switch's: knock never goes there.
-            val own = (catalog.gasolineSlots + catalog.ethanolSlots)
-                .filter { it.mapSwitchIndex == target.switch }
-                .map { it.definition.zAxis.address }
-            for (pair in active) {
-                if (pair.first.zAxis.address in own) result.putIfAbsent(pair.first.zAxis.address, pair to target.samples)
+            for ((fuel, slots) in listOf(Fuel.GASOLINE to catalog.gasolineSlots, Fuel.ETHANOL to catalog.ethanolSlots)) {
+                val ran = target.samples.filter { fuel.weight(it, curve) > 0.0 }
+                if (ran.isEmpty()) continue
+                for (slot in slots.filter { it.mapSwitchIndex == target.switch }) {
+                    result.putIfAbsent(slot.definition.zAxis.address, (slot.definition to slot.map) to ran)
+                }
             }
         }
         return result.values.toList()
@@ -407,24 +351,30 @@ object KfzwKnockOverlay {
     ): String? {
         val catalog = policy.discoverTargets(CalibrationMapFamily.KFZW_MAIN, tables)
         if (!catalog.hasSwitchSlots) return null
+        val curve = Ds1BlendCurves.from(tables)[BlendKind.IGNITION]
         val missing = ds1SwitchTargets(catalog, samples, selectedSwitches, allSwitches).flatMap { target ->
-            val banks = mapOf("Gasoline" to catalog.gasolineSlots, "Ethanol" to catalog.ethanolSlots)
-            if (banks.values.none { bank -> bank.any { it.mapSwitchIndex == target.switch } }) {
+            val banks = listOf(Fuel.GASOLINE to catalog.gasolineSlots, Fuel.ETHANOL to catalog.ethanolSlots)
+            if (banks.none { (_, bank) -> bank.any { it.mapSwitchIndex == target.switch } }) {
                 return@flatMap listOf("KFZW for map switch ${target.switch}")
             }
-            // Without a blend in the logs both fuels are written.
-            val fuels = if (target.ethanolPercent == null) banks.keys.toList() else policy.resolveFuelSlotWeights(
-                CalibrationMapFamily.KFZW_MAIN, tables, null, target.switch, target.ethanolPercent
-            ).let { listOfNotNull(it.primaryLabel, it.secondaryLabel) }.map { it.substringBefore(' ') }
-            fuels.filter { fuel -> banks[fuel].orEmpty().none { it.mapSwitchIndex == target.switch } }
-                .map { fuel -> "$fuel KFZW for map switch ${target.switch}" }
+            banks.filter { (fuel, bank) ->
+                bank.none { it.mapSwitchIndex == target.switch } && target.samples.any { fuel.weight(it, curve) > 0.0 }
+            }.map { (fuel, _) -> "${fuel.label} KFZW for map switch ${target.switch}" }
         }
         if (missing.isEmpty()) return null
         return missing.joinToString(", ") + (if (missing.size == 1) " is" else " are") + " not in this definition"
     }
 
-    /** One map switch knock is taken out of, with the samples and the blend that say what and where. */
-    private class Ds1SwitchTarget(val switch: Int, val samples: List<EngineLogSample>, val ethanolPercent: Double?)
+    private enum class Fuel(val label: String) {
+        GASOLINE("Gasoline"), ETHANOL("Ethanol");
+
+        fun weight(sample: EngineLogSample, curve: BlendCurve?): Double =
+            Med17RowWeights.fuelWeights(BlendKind.IGNITION, Med17LogRow.of(sample), curve)
+                .let { if (this == GASOLINE) it.gasoline else it.ethanol }
+    }
+
+    /** One map switch knock is taken out of, with the samples that say where. */
+    private class Ds1SwitchTarget(val switch: Int, val samples: List<EngineLogSample>)
 
     private fun ds1SwitchTargets(
         catalog: MapWriteTargetPolicy.SwitchCatalog,
@@ -440,14 +390,13 @@ object KfzwKnockOverlay {
             hasLoggedSwitch -> loggedBySwitch.keys.sorted()
             else -> listOf(0)
         }
-        val overallEth = medianEthanolPct(samples)
         return targetSwitches.map { sw ->
             val swSamples = when {
                 allSwitches -> samples
                 hasLoggedSwitch -> loggedBySwitch[sw].orEmpty().ifEmpty { samples }
                 else -> samples
             }
-            Ds1SwitchTarget(sw, swSamples, medianEthanolPct(swSamples) ?: overallEth)
+            Ds1SwitchTarget(sw, swSamples)
         }
     }
 
@@ -462,8 +411,7 @@ object KfzwKnockOverlay {
         allSwitches: Boolean = false,
         safetyMarginFactor: Double = 1.0,
         knockThresholdDeg: Double = DEFAULT_KNOCK_THRESHOLD_DEG,
-        quantizeStepDeg: Double = BOSCH_TIMING_STEP_DEG,
-        minLoadPct: Double = 40.0
+        minLoadPct: Double = DEFAULT_MIN_LOAD_PCT
     ): Map<Int, KfzwKnockOverlayResult> {
         val targets = partitionDs1KnockTargets(policy, tables, samples, selectedSwitches, allSwitches)
         return targets.associate { (pair, swSamples) ->
@@ -472,7 +420,6 @@ object KfzwKnockOverlay {
                 targetMap = pair.second,
                 knockThresholdDeg = knockThresholdDeg,
                 safetyMarginFactor = safetyMarginFactor,
-                quantizeStepDeg = quantizeStepDeg,
                 minLoadPct = minLoadPct,
                 camSwitched = null
             )
@@ -497,7 +444,11 @@ object KfzwKnockOverlay {
         return partitionDs1KnockTargets(policy, tables, samples, selectedSwitches, allSwitches).mapNotNull { (table, _) ->
             val address = table.first.zAxis.address
             if (ownSwitch[address] in loggedBySwitch) return@mapNotNull null
-            val from = loggedBySwitch.filterValues { analyzeSamples(it, table.second).affectedCellCount > 0 }.keys.sorted()
+            val curve = Ds1BlendCurves.from(tables)[BlendKind.IGNITION]
+            val fuel = if (catalog.ethanolSlots.any { it.definition.zAxis.address == address }) Fuel.ETHANOL else Fuel.GASOLINE
+            val from = loggedBySwitch.filterValues { rows ->
+                analyzeSamples(rows.filter { fuel.weight(it, curve) > 0.0 }, table.second).affectedCellCount > 0
+            }.keys.sorted()
             if (from.isEmpty()) null else address to from
         }.toMap()
     }

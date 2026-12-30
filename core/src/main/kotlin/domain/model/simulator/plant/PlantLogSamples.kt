@@ -64,7 +64,7 @@ data class EngineLogSample(
     val intakeCamFactor: Double = Double.NaN,  // MED17 fwnwe: 0 = reference position, 1 = desired
     val exhaustCamFactor: Double = Double.NaN, // MED17 fwnwa: 0 = reference position, 1 = desired
     val flapFactor: Double = Double.NaN,       // MED17 flb_w: 0 = charge-motion flap open, 1 = closed
-    val valveLiftState: Int = -1,              // MED17 Ign_bVlvLExNxtIAs: 0 = first lift, else the special one
+    val valveLiftState: Int = -1,              // MED17 Ign_bVlvLExNxtIAs as logged: set = first lift, 0 = second
     val camAngleDeg: Double = Double.NaN,      // ME7 wnwsrm_w / wnwi_w (°KW), what KFURL and KFPRG are read at
     val knockFallback: Boolean? = null,        // ME7 B_kfzk: LDRXNZK and KFTARXZK are in force; null where not logged
     /** What the log itself says, for scoring; the fields above merge channels and fill gaps for the fits. */

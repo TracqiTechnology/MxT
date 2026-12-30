@@ -13,6 +13,10 @@ import domain.model.kfzw.CamTiming
 import domain.model.kfzw.Kfzw
 import domain.model.kfzw.KfzwKnockOverlay
 import domain.model.kfzw.KfzwKnockOverlayResult
+import domain.model.kfzw.Me7IatKnockSplit
+import domain.model.kfzw.Med17StockIgnition
+import domain.model.kfzw.StockIgnitionMaps
+import domain.model.kfzw.StockKnock
 import domain.model.simulator.plant.PlantLogLoader
 import domain.port.BinWriteOutcome
 import domain.port.CalibrationMapSlot
@@ -159,6 +163,8 @@ data class KfzwUiState(
     val knockMaps: List<TableDefinition> = emptyList(),
     val knockIsRead: Boolean = false,
     val knockAppliedNote: String? = null,
+    /** The knock against the stock base ignition maps, on a definition that holds them. */
+    val stockKnock: StockKnock? = null,
     // Write outcome
     val writeOutcome: BinWriteOutcome? = null
 ) {
@@ -318,6 +324,8 @@ class KfzwViewModel(
 
     // Single-map mutable tracking
     private var lastKfzwPair: Pair<TableDefinition, Map3d>? = null
+    /** The file the single-map copies were taken from. */
+    private var singleFile: File? = null
     private var lastKfmiopIsScalar: Boolean = false
     private var lastSingleKfmiopScalarValue: Double = Double.NaN
     private var singleTargetMaxLoad: String = "0.0"
@@ -354,7 +362,6 @@ class KfzwViewModel(
     private var switchFileMaps: Map<Int, Map3d> = emptyMap()
     private var switchEdits: Map<Int, CellEdits> = emptyMap()
     private var switchDefs: Map<Int, TableDefinition> = emptyMap()
-    private var switchFile: File? = null
     private var lastBin: File? = session.calibration.state.value.binFile?.canonicalFile
     private var lastCalculatedSwitchMaps: Map<Int, Map3d?> = emptyMap()
     private var lastComputedOutputs: Map<Int, Map3d?> = emptyMap()
@@ -378,6 +385,9 @@ class KfzwViewModel(
     private var knockMaps: List<TableDefinition> = emptyList()
     private var knockIsRead = false
     private var knockAppliedNote: String? = null
+    private var stockKnock: StockKnock? = null
+    private var stockMaps: StockIgnitionMaps? = null
+    private var stockMapsFor: Pair<List<Pair<TableDefinition, Map3d>>, domain.model.sharedaxis.AxisFamilies>? = null
     private var propagatedFromKfmiop = false
     private var rpmAxisFromKfmiop = false
     private var med17Axes: Med17TorqueAxisPlan? = null
@@ -905,8 +915,10 @@ class KfzwViewModel(
         }
         val state = _uiState.value
         val target = state.activeKnockTarget
+        val stock = stockMaps
         knockIsRead = false
-        if (target == null || files.isEmpty()) {
+        if ((target == null && stock == null) || files.isEmpty()) {
+            stockKnock = null
             knockOverlay = null
             switchedKnock = null
             ds1KnockOverlays = emptyMap()
@@ -928,16 +940,27 @@ class KfzwViewModel(
         val chosenSwitches = selectedKnockSwitches
         val carriedPicks = tunerKnockPicks.takeIf { knockPicksAwaitLogs }
         val allSwitches = knockAllSwitches
+        val splitKfzw = (state.originalKfzw ?: target).takeIf {
+            Me7IatKnockSplit.applies(session.ecuModule.workflow.capabilities.intakeTempWritesKfzwwlnm, calTables)
+        }
         knockJob = viewModelScope.launch {
             try {
-                val result = runCatching {
-                    session.logs.analyzeKfzwKnockFiles(
-                        files = files,
-                        platform = platform,
-                        target = target,
-                        switchedTarget = switchedTarget,
-                        safetyMarginFactor = margin
-                    )
+                val stockResult = stock?.let { maps ->
+                    runCatching { Med17StockIgnition.knock(maps, PlantLogLoader.loadFiles(files, platform), margin) }.getOrNull()
+                }
+                val result = if (stock != null || target == null) null else runCatching {
+                    if (splitKfzw == null) {
+                        session.logs.analyzeKfzwKnockFiles(
+                            files = files,
+                            platform = platform,
+                            target = target,
+                            switchedTarget = switchedTarget,
+                            safetyMarginFactor = margin
+                        )
+                    } else {
+                        val samples = Me7IatKnockSplit.split(PlantLogLoader.loadFiles(files, platform), splitKfzw).baseSamples
+                        KfzwKnockOverlay.analyzeBoth(samples, target, switchedTarget, margin)
+                    }
                 }.getOrNull()
                 val ds1Result = if (useDs1Partition) {
                     runCatching {
@@ -965,6 +988,7 @@ class KfzwViewModel(
                     knockOverlay = result?.atRest
                     switchedKnock = result?.switched
                     knockHasCamFactor = result?.switched?.let { it.samplesWithoutCam < it.totalSamples || it.totalSamples == 0 } ?: true
+                    stockKnock = stockResult
                     if (ds1Result != null) {
                         val (logged, chosen, overlays, missing, borrowed) = ds1Result
                         knockMissingTables = missing
@@ -981,7 +1005,7 @@ class KfzwViewModel(
                     } else {
                         ds1KnockOverlays = emptyMap()
                         loggedDs1Switches = emptyList()
-                        knockMissingTables = null
+                        knockMissingTables = stockResult?.missingLine
                         borrowedKnock = emptyMap()
                     }
                     knockMaps = maps
@@ -998,33 +1022,51 @@ class KfzwViewModel(
     internal fun knockWriteCandidates(): List<Pair<TableDefinition, Map3d>> {
         val state = _uiState.value
         if (!state.knockIsRead) return emptyList()
+        state.stockKnock?.let { stock ->
+            return stock.targets.mapNotNull { target ->
+                val overlay = stock.overlays.getValue(target.definition.zAxis.address)
+                if (alreadyPulled(target.definition, overlay)) return@mapNotNull null
+                target.definition to pulled(target.definition, target.map, overlay)
+            }
+        }
         if (state.isDs1MapSwitch && state.useMultiSwitchMode && state.ds1KnockOverlays.isNotEmpty()) {
             return state.switchOutputs.values.mapNotNull { (def, currentMap) ->
                 val ov = state.ds1KnockOverlays[def.zAxis.address]?.takeIf { it.isOn(currentMap) } ?: return@mapNotNull null
                 if (ov.affectedCellCount == 0 || alreadyPulled(def, ov)) return@mapNotNull null
-                def to KfzwKnockOverlay.applySafeKnockRetard(currentMap, ov)
+                def to pulled(def, currentMap, ov)
             }
         }
         // Switch maps with no table per switch: the knock was read against the map being shown, so that one takes it.
         if (state.useMultiSwitchMode) {
             val (def, currentMap) = state.switchOutputs[state.activeSwitchIndex] ?: return emptyList()
             val ov = state.knockOverlay?.takeIf { it.affectedCellCount > 0 && !alreadyPulled(def, it) } ?: return emptyList()
-            return listOf(def to KfzwKnockOverlay.applySafeKnockRetard(currentMap, ov))
+            return listOf(def to pulled(def, currentMap, ov))
         }
         return buildList {
             val ov = state.knockOverlay
             val def = state.kfzwPair?.first
             val base = state.outputKfzw
             if (ov != null && ov.affectedCellCount > 0 && def != null && base != null && !alreadyPulled(def, ov)) {
-                add(def to KfzwKnockOverlay.applySafeKnockRetard(base, ov))
+                add(def to pulled(def, base, ov))
             }
             val swOv = state.switched?.knock
             val swDef = state.switched?.definition
             val swBase = state.switched?.output
             if (swOv != null && swOv.affectedCellCount > 0 && swDef != null && swBase != null && !alreadyPulled(swDef, swOv)) {
-                add(swDef to KfzwKnockOverlay.applySafeKnockRetard(swBase, swOv))
+                add(swDef to pulled(swDef, swBase, swOv))
             }
         }
+    }
+
+    /** [map] with [overlay]'s knock taken out, at what [definition] can store. */
+    private fun pulled(definition: TableDefinition, map: Map3d, overlay: KfzwKnockOverlayResult): Map3d =
+        KfzwKnockOverlay.applySafeKnockRetard(map, overlay, KfzwKnockOverlay.storable(definition.zAxis, session.binWriter::storedValue))
+
+    /** The open file's map of [definition], also where only the stock-map search knows it. */
+    internal fun knockFileMap(definition: TableDefinition): Map3d? {
+        val address = definition.zAxis.address
+        return session.calibration.state.value.tables.firstOrNull { it.first.zAxis.address == address }?.second
+            ?: stockMaps?.maps?.firstOrNull { it.definition.zAxis.address == address }?.map
     }
 
     /** Whether an axis of [map] is not the [file]'s because KFMIOP's changes moved it, and not the tuner here. */
@@ -1048,7 +1090,7 @@ class KfzwViewModel(
     private fun alreadyPulled(definition: TableDefinition, overlay: KfzwKnockOverlayResult): Boolean {
         val (files, written) = knockPulled[definition.zAxis.address] ?: return false
         if (files != lastKnockFiles) return false
-        val file = session.calibration.state.value.tables.firstOrNull { it.first.zAxis.address == definition.zAxis.address }?.second ?: return false
+        val file = knockFileMap(definition) ?: return false
         return overlay.cells.indices.all { r ->
             overlay.cells[r].indices.all { c ->
                 overlay.cells[r][c].suggestedRetardDeg <= 0.0 || file.zAxis[r][c] <= written.zAxis[r][c] + 1e-6
@@ -1062,7 +1104,9 @@ class KfzwViewModel(
         val switchedOv = state.switched?.knock
         if (!state.canApplyKnock) return
         val baseMap = state.activeKnockTarget ?: return
-        val pulled = KfzwKnockOverlay.applySafeKnockRetard(baseMap, ov)
+        val definition = if (state.useMultiSwitchMode) state.switchOutputs[state.activeSwitchIndex]?.first else state.kfzwPair?.first
+        if (definition == null) return
+        val pulled = pulled(definition, baseMap, ov)
         if (state.useMultiSwitchMode) {
             if (state.isDs1MapSwitch && state.ds1KnockOverlays.isNotEmpty()) {
                 for ((idx, pair) in state.switchOutputs) {
@@ -1071,7 +1115,7 @@ class KfzwViewModel(
                     val calc = lastCalculatedSwitchMaps[idx] ?: continue
                     val current = calc.with(switchEdits[idx])
                     val shown = lastComputedOutputs[idx] ?: current
-                    val slotPulled = KfzwKnockOverlay.applySafeKnockRetard(shown, slotOv)
+                    val slotPulled = pulled(pair.first, shown, slotOv)
                     val slotEdits = CellEdits.betweenDisplayed(calc, current, shown, slotPulled)
                     switchEdits = if (slotEdits == null) switchEdits - idx else switchEdits + (idx to slotEdits)
                 }
@@ -1086,7 +1130,7 @@ class KfzwViewModel(
             }
             val switchedOutput = state.switched?.output
             if (switchedOv != null && switchedOutput != null) {
-                switchedEdits = state.switched.withCells(KfzwKnockOverlay.applySafeKnockRetard(switchedOutput, switchedOv)).edits
+                switchedEdits = state.switched.withCells(pulled(state.switched.definition, switchedOutput, switchedOv)).edits
             }
         }
         val maxPull = listOfNotNull(ov, switchedOv).flatMap { o -> o.cells.flatMap { it.asList() } }.maxOfOrNull { it.suggestedRetardDeg } ?: 0.0
@@ -1156,8 +1200,14 @@ class KfzwViewModel(
             singleTargetGiven = false
         }
 
+        // #199 / #471: another BIN or table source drops what was typed; the first write into a revision is the same work.
+        val sourceChanged = otherBin ||
+            (cal.mapSource != singleFile && cal.firstDraftWrite?.moves(singleFile, cal.mapSource) != true)
+        singleFile = cal.mapSource
+        if (sourceChanged) knockAppliedNote = null
+
         // Another map with the same values is another map: what was typed stays with the one it was typed for.
-        val inputKfzwChanged = kfzwPair != lastKfzwPair
+        val inputKfzwChanged = kfzwPair != lastKfzwPair || sourceChanged
         val scalarChanged = kfmiopIsScalar != lastKfmiopIsScalar
         if (inputKfzwChanged || scalarChanged) {
             editedXAxis = if (!kfmiopIsScalar && inputKfzw != null) {
@@ -1189,7 +1239,7 @@ class KfzwViewModel(
         lastKfmiopIsScalar = kfmiopIsScalar
 
         val switchedPair = if (camSwitches) CamTiming.switched(kfzwPair, cal.tables) else null
-        if (switchedPair != lastSwitched) {
+        if (switchedPair != lastSwitched || sourceChanged) {
             lastSwitched = switchedPair
             switchedSource = switchedPair?.let { Map3d(it.second) }
             switchedEdits = null
@@ -1299,10 +1349,7 @@ class KfzwViewModel(
         }
 
         // #199 / #471: sync edited switch copies against current BIN and mapSource
-        val sourceChanged = otherBin ||
-            (cal.mapSource != switchFile && cal.firstDraftWrite?.moves(switchFile, cal.mapSource) != true)
         if (sourceChanged) switchAxisAsked = false
-        switchFile = cal.mapSource
         val shownDefs = switchMaps.mapNotNull { (idx, pair) -> pair?.let { idx to it.first } }.toMap()
         // Where each map stood in the list before: it takes its edits along when the list changes.
         val before = if (sourceChanged) emptyMap() else shownDefs.mapNotNull { (idx, definition) ->
@@ -1363,7 +1410,21 @@ class KfzwViewModel(
         val resolvedSwitchCount = switchMaps.count { it.second != null }
         val canWriteSwitch = cal.binLoaded && resolvedSwitchCount > 0 && computedOutputs.values.all { it != null }
 
-        val nowKnockMaps = if (useMultiSwitchMode) listOfNotNull(switchDefs[validSwitchIndex]) else listOfNotNull(kfzwPair?.first, switchedPair?.first)
+        val searched = cal.tables to cal.axisFamilies
+        if (stockMapsFor?.first !== searched.first || stockMapsFor?.second !== searched.second) {
+            stockMapsFor = searched
+            stockMaps = Med17StockIgnition.discover(session.ecuModule.writeTargetPolicy, cal.tables, cal.axisFamilies)
+        }
+        val stock = stockMaps
+        val nowKnockMaps = when {
+            stock != null -> stock.maps.map { it.definition }
+            useMultiSwitchMode -> listOfNotNull(switchDefs[validSwitchIndex])
+            else -> listOfNotNull(kfzwPair?.first, switchedPair?.first)
+        }
+        val shownStock = stockKnock?.takeIf { stock != null && knockMaps == nowKnockMaps }?.let { read ->
+            val current = stock!!.maps.associate { it.definition.zAxis.address to it.map }
+            read.copy(maps = stock, overlays = read.overlays.filter { (address, overlay) -> overlay.isOn(current[address]) })
+        }
         fun shown(knock: KfzwKnockOverlayResult?, map: Map3d?) = knock?.takeIf { knockMaps == nowKnockMaps && it.isOn(map) }
 
         _uiState.update { prev ->
@@ -1422,7 +1483,8 @@ class KfzwViewModel(
                 knockHasCamFactor = knockHasCamFactor,
                 knockMaps = nowKnockMaps,
                 knockIsRead = knockIsRead,
-                knockAppliedNote = knockAppliedNote
+                knockAppliedNote = knockAppliedNote,
+                stockKnock = shownStock
             )
         }
     }

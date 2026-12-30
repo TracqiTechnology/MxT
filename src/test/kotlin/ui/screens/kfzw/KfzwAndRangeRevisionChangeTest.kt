@@ -23,6 +23,7 @@ import java.io.File
 import java.time.Instant
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -64,6 +65,87 @@ class KfzwAndRangeRevisionChangeTest {
             assertFalse(vm.uiState.value.activeSwitchIsEdited, "typed switch cells must be cleared on Rev. 0 reopen")
             assertEquals(STOCK_IGN, vm.uiState.value.activeSwitchOutput?.zAxis?.first()?.first(), "active switch cell back to stock")
         }
+
+    // ── KFZW single-map mode, KFZW and KFZW2 ────────────────────────────────
+
+    @Test
+    fun `KFZW and KFZW2 keep typed cells and axes when Rev 1 opens by the first write`(@TempDir dir: File) =
+        kfzwSinglePage(dir) { vm, calibration, rev0, rev1 ->
+            calibration.updateState { it.copy(binFile = rev1.binFile, firstDraftWrite = FirstDraftWrite(rev0, rev1)) }
+            calibration.updateState { it.copy(mapSource = rev1.binFile) }
+
+            val state = vm.uiState.value
+            assertEquals(TYPED_LOAD.toList(), state.outputKfzw?.xAxis?.toList(), "typed load axis stays")
+            assertEquals(TYPED_IGN, state.outputKfzw?.zAxis?.first()?.first(), "typed KFZW cell stays")
+            assertEquals(TYPED_IGN, state.switched?.output?.zAxis?.first()?.first(), "typed KFZW2 cell stays")
+        }
+
+    @Test
+    fun `KFZW and KFZW2 clear typed cells and axes when Rev 0 opens again before Rev 1 maps arrive`(@TempDir dir: File) =
+        kfzwSinglePage(dir) { vm, calibration, rev0, rev1 ->
+            val stock = calibration.state.value
+            calibration.afterMapLookup = {
+                calibration.afterMapLookup = null
+                calibration.updateState { it.copy(mapSource = rev1.binFile) }
+                calibration.updateState { stock }
+            }
+            calibration.updateState { it.copy(binFile = rev1.binFile, firstDraftWrite = FirstDraftWrite(rev0, rev1)) }
+
+            assertEquals(rev0, calibration.state.value.binFile, "premise: Rev. 0 is open again")
+            val state = vm.uiState.value
+            assertNull(state.edits, "typed KFZW cells are cleared")
+            assertNull(state.switched?.edits, "typed KFZW2 cells are cleared")
+            assertEquals(FILE_LOAD.toList(), state.editedXAxis.single().toList(), "load axis back to the file's")
+            assertEquals(FILE_LOAD.toList(), state.outputKfzw?.xAxis?.toList())
+            assertEquals(List(3) { List(4) { STOCK_IGN } }, state.outputKfzw?.zAxis?.map { it.toList() })
+            assertEquals(List(3) { List(4) { STOCK_IGN } }, state.switched?.output?.zAxis?.map { it.toList() })
+        }
+
+    private fun kfzwSinglePage(
+        dir: File,
+        block: (KfzwViewModel, FakeCalibrationRepository, File, Draft) -> Unit
+    ) {
+        val rev0 = File(dir, "R0.bin").apply { writeBytes(ByteArray(1024)) }
+        val rev1 = Draft("c-1", number = 1, parent = 0, binFile = File(dir, "R1.bin").apply { writeBytes(ByteArray(1024)) }, createdAt = Instant.EPOCH)
+        val rpm = arrayOf(1000.0, 3000.0, 5000.0)
+        val kfzwDef = fakeTableDef("KFZW", unit = "deg", rows = 3, cols = 4, xAddress = 0x100, yAddress = 0x120, zAddress = 0x200)
+        val kfzw2Def = fakeTableDef("KFZW2", unit = "deg", rows = 3, cols = 4, xAddress = 0x100, yAddress = 0x120, zAddress = 0x300)
+        val kfzw = kfzwDef to Map3d(FILE_LOAD.copyOf(), rpm.copyOf(), Array(3) { Array(4) { STOCK_IGN } })
+        val kfzw2 = kfzw2Def to Map3d(FILE_LOAD.copyOf(), rpm.copyOf(), Array(3) { Array(4) { STOCK_IGN } })
+        val tables = listOf(kfzw, kfzw2)
+        val calibration = FakeCalibrationRepository(
+            CalibrationState(tables = tables, tableDefinitions = tables.map { it.first }, binFile = rev0, mapSource = rev0)
+        ).apply { assignSlot(CalibrationMapSlot.KFZW, kfzw) }
+        val koin = MxTKoin.createApplication(
+            listOf(
+                fakeMxTModule(
+                    dispatchers = TestDispatcherProvider(UnconfinedTestDispatcher()),
+                    calibration = calibration,
+                    binWriter = FakeBinWriteGateway(WriteTarget.ToNewDraft("c-1", number = 1, parent = 0)),
+                )
+            )
+        )
+        try {
+            val context = CarContext.forPlatform(EcuPlatform.ME7)
+            val (scope, _) = MxTKoin.openCarScope(koin.koin, context, "kfzw-single-rev")
+            val vm = scope.get<KfzwViewModel> { parametersOf(context) }
+            try {
+                fun typed() = Map3d(TYPED_LOAD.copyOf(), rpm.copyOf(), Array(3) { r -> Array(4) { c -> if (r == 0 && c == 0) TYPED_IGN else STOCK_IGN } })
+                vm.updateSingleXAxis(arrayOf(TYPED_LOAD.copyOf()))
+                vm.updateSingleCalculated(typed())
+                vm.showSwitched(true)
+                vm.updateSingleCalculated(typed())
+                assertEquals(TYPED_IGN, vm.uiState.value.outputKfzw?.zAxis?.first()?.first(), "premise: KFZW cell held")
+                assertEquals(TYPED_IGN, vm.uiState.value.switched?.output?.zAxis?.first()?.first(), "premise: KFZW2 cell held")
+                block(vm, calibration, rev0, rev1)
+            } finally {
+                vm.close()
+                scope.close()
+            }
+        } finally {
+            koin.close()
+        }
+    }
 
     private fun kfzwSwitchPage(
         dir: File,
@@ -118,5 +200,7 @@ class KfzwAndRangeRevisionChangeTest {
     private companion object {
         const val STOCK_IGN = 15.0
         const val TYPED_IGN = 11.25
+        val FILE_LOAD = arrayOf(20.0, 60.0, 100.0, 140.0)
+        val TYPED_LOAD = arrayOf(20.0, 60.0, 100.0, 180.0)
     }
 }

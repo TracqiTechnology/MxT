@@ -30,7 +30,6 @@ import java.util.Locale
 internal fun TorqueTimingKnockView(
     state: TorqueTimingUiState,
     toolLogs: ui.screens.logs.ToolLogs?,
-    onOpenSetup: () -> Unit,
 ) {
     val colors = TqTheme.colors
     val zw = state.kfzwState
@@ -92,10 +91,11 @@ internal fun TorqueTimingKnockView(
                     )
                 }
 
-                val missingKfzw = !zw.kfzwMapConfigured && !zw.useMultiSwitchMode
+                // A stock MED17 file has its maps found by name; the others need KFZW from the definition.
+                val missingKfzw = !zw.kfzwMapConfigured && !zw.useMultiSwitchMode && zw.knockMaps.isEmpty()
 
                 when {
-                    missingKfzw -> MissingMapEmptyState(mapLabel = "KFZW", onOpenSetup = onOpenSetup)
+                    missingKfzw -> KnockEmptyState("KFZW is not in this definition")
                     // With nothing to read, the words are the logs line's own.
                     toolLogs == null -> KnockEmptyState("No logs yet")
                     toolLogs.logs.isEmpty() -> KnockEmptyState(toolLogs.label)
