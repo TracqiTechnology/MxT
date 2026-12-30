@@ -476,7 +476,8 @@ each and no picker.
   you type stays.
 
 A limit is only raised, never lowered, and a lift the table cannot store is refused. The band names each lift with
-its value before and after.
+its value before and after, by fuel where the fuels' tables are lifted differently. The boost limit and the ceiling each
+count what was typed and have their own **Reset**.
 
 The sensor limit is 100 mbar below the highest pressure the file's pressure sensors read. When a boost you change is
 above it, the band says so; you can still write. A file that does not say what its sensors read has no limit.

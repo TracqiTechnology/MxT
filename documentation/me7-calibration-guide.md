@@ -1154,7 +1154,8 @@ Under the chart, **Boost Request** writes the request itself. Type or paste eith
 `LDRXNZK`, the load allowed under continuous knock, moves only at its engine speeds where `LDRXN` changes: it
 becomes 15 % below a raised `LDRXN`, and below a lowered one it takes the smaller of that and the file's value, so
 asking for less never raises it. A value typed in **Under knock** stays as typed. The rows marked **In Rev. n** are what the file holds, and
-**Most logged** is the highest boost any full-load sample reached near that engine speed.
+**Most logged** is the highest boost any full-load sample reached near that engine speed. Each table counts the cells
+typed into it and has its own **Reset**.
 
 The **boost ceiling** `KFLDHBN` is a pressure ratio over engine speed and intake temperature: ratio times ambient
 pressure is the highest boost allowed. It moves with the request. At each engine speed where `LDRXN` changes, a cell
@@ -1334,7 +1335,11 @@ The tables:
   3 % from the ECU's standard curve.
 - **KFZWWLNM** takes out the timing that warm air makes knock. Knock logged at 20 to 30 °C belongs to **KFZW** (the
   Knock view of Torque & Timing). Only what rises above that level with intake temperature comes out of KFZWWLNM, in
-  steps of 0.75°, and it carries up to the engine speeds the logs did not reach. Timing is never added.
+  steps of 0.75°, and it carries up to the engine speeds the logs did not reach. Timing is never added. KFZWWLNM has no
+  load axis, so a cell takes no more than leaves every load logged in it within 0.75° of its own knock; the rest stays
+  in KFZW.
+
+Logs are read against the file they were driven on, so running the same logs again after a write takes nothing more.
 
 The ECU weighs KFZWWLNM by **FZWWLRLN** over engine speed and load, so only logged rows where that weight is 1 or more
 move anything into it. A definition without FZWWLRLN keeps all knock in KFZW. Neither page writes FZWWLRLN.
