@@ -481,6 +481,11 @@ its value before and after.
 The sensor limit is 100 mbar below the highest pressure the file's pressure sensors read. When a boost you change is
 above it, the band says so; you can still write. A file that does not say what its sensors read has no limit.
 
+On a stock file the boost limit only caps what full pedal asks for, so that is what is compared: the pedal map's torque
+at the top of the pedal over `MDNORM`, held to the torque limits of the gear that asks most, turned into load by
+`KFMIRL` and into pressure with `fupsrls_w` and `pbrints_w`. Without a full-pedal map, `KFMIRL` or `pbrints_w` the
+boost you typed is compared.
+
 **All 10 map switches** puts the picked switch's changes on every switch. It is refused unless all the tables are
 there on the same axes. The band writes one batch to the draft.
 

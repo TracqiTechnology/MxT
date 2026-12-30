@@ -42,6 +42,7 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /** Boost Request as the tuner uses it, on the real definitions: what is typed is what the draft holds. */
@@ -259,6 +260,53 @@ class BoostRequestWriteScreenTest {
                 assertEquals(
                     2350.0 / 1013.0, written.zAxis.maxOf { seaLevel(written.xAxis, it) }, 0.001, "$fuel $switch"
                 )
+            }
+        }
+    }
+
+    /** The 404E definition without its switched tables: a stock file as MxT sees one. */
+    private fun stockOnly(xdf: File): File {
+        val switched = Regex("""<description>(KF\w+) (Gasoline|Ethanol) [0-9]""")
+        val text = Regex("""<XDFTABLE.*?</XDFTABLE>""", RegexOption.DOT_MATCHES_ALL)
+            .replace(xdf.readText(Charsets.ISO_8859_1)) { if (switched.containsMatchIn(it.value)) "" else it.value }
+        return File.createTempFile("mxt-stock-", ".xdf").apply { deleteOnExit(); writeText(text, Charsets.ISO_8859_1) }
+    }
+
+    @Test
+    @RequiresPrivateTestData
+    fun `on a stock file the sensor warning names what full pedal asks, and goes when that fits the sensors`() {
+        val xdf = stockOnly(PrivateTestData.file("example/med17/404E/404E_normal.xdf"))
+        val stock = PrivateTestData.file("example/med17/404E/MED17_1_62_STOCK.bin")
+        TestCarFixture.unconfined().use { car ->
+            car.openCar(family = EcuPlatform.MED17, bin = stock, xdf = xdf, openDraft = true)
+            runSkikoComposeUiTest(size = Size(1100f, 800f)) {
+                lateinit var vm: PlsolViewModel
+                setContent {
+                    MxTTheme(darkTheme = true) {
+                        car.ProvideKoin {
+                            vm = di.rememberPlsolViewModel()
+                            PlsolScreen(viewModel = vm)
+                        }
+                    }
+                }
+                waitForIdle()
+                vm.updatePbrints("50")
+                // Far above any sensor: what reaches them is what full pedal asks, not the limit.
+                typeBoost("5000")
+
+                // A load takes little pressure at 0.2 % per hPa, so full pedal stays inside the sensors.
+                vm.updateKfurl("0.2")
+                waitForIdle()
+                assertTrue("sensor limit" !in bandText(), bandText())
+
+                // At 0.05 the same load takes four times the pressure.
+                vm.updateKfurl("0.05")
+                waitForIdle()
+                val asked = Regex("""Full pedal asks for (\d+) mbar, above the (\d+) mbar sensor limit""")
+                    .find(bandText())
+                assertNotNull(asked, bandText())
+                val (mbar, limit) = asked.destructured
+                assertTrue(mbar.toInt() in (limit.toInt() + 1)..4999, bandText())
             }
         }
     }

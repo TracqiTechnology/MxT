@@ -3,10 +3,11 @@ package ui.screens.plsol
 import data.project.draft.FirstDraftWrite
 import data.project.draft.WriteTarget
 import data.project.revLabel
+import domain.math.map.Map3d
 import domain.model.CalibrationDefaults
 import domain.model.boostrequest.BoostStep
-import domain.math.map.Map3d
 import domain.model.boostrequest.Ds1Conditions
+import domain.model.boostrequest.Ds1FullPedal
 import domain.model.boostrequest.Ds1LimitCalculator
 import domain.model.boostrequest.Ds1LimitFile
 import domain.model.boostrequest.Ds1Proposal
@@ -23,14 +24,10 @@ import domain.model.boostrequest.ValueStorage
 import domain.model.boostrequest.valueOrNull
 import domain.model.ldrpid.BaseBoostRatio
 import domain.model.med17.highestSensorReadingMbar
+import domain.model.simulator.plant.EcuCalibrationSnapshot
 import domain.port.BinWriteOutcome
 import domain.port.CalibrationState
 import domain.session.CarSession
-import ui.components.BinWriteStatus
-import ui.components.MapCellCommit
-import ui.components.isWritable
-import ui.components.parseDecimalOrNull
-import ui.components.writeQuestion
 import java.io.File
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -38,6 +35,11 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
+import ui.components.BinWriteStatus
+import ui.components.MapCellCommit
+import ui.components.isWritable
+import ui.components.parseDecimalOrNull
+import ui.components.writeQuestion
 
 internal const val PSI_PER_MBAR = 0.0145038
 private const val LOAD_DECIMALS = 1
@@ -138,6 +140,19 @@ class BoostRequestEditor(
 
     private var cachedFiles: Triple<Any, LoadRequestFile?, Ds1LimitFile?>? = null
     private var cachedSensors: Pair<Any, Double?>? = null
+    private var cachedFullPedal: Pair<Any, Ds1FullPedal?>? = null
+
+    /** What full pedal asks for, as Simulate reads the file; worked out again when the tables change. */
+    private fun fullPedal(calibration: CalibrationState): Ds1FullPedal? {
+        val tables = calibration.tables
+        cachedFullPedal?.takeIf { it.first === tables }?.let { return it.second }
+        val snapshot = runCatching {
+            EcuCalibrationSnapshot.fromMapList(
+                tables, session.context.family, label = "", selectedMaps = session.calibration.selectedMapAssignments(),
+            )
+        }.getOrNull()
+        return snapshot?.let(Ds1FullPedal::of).also { cachedFullPedal = tables to it }
+    }
 
     /** What the file's pressure sensors read up to; worked out again when the tables change. */
     private fun sensorMaxMbar(calibration: CalibrationState): Double? {
@@ -329,7 +344,8 @@ class BoostRequestEditor(
         )
         val switchEdits = edits.switches[picked] ?: Ds1SwitchEdits()
         val proposal = Ds1LimitCalculator.propose(
-            file, picked, switchEdits, edits.ceiling, edits.allSwitches, conditions, storage
+            file, picked, switchEdits, edits.ceiling, edits.allSwitches, conditions, storage,
+            fullPedal = if (file.stock) fullPedal(calibration) else null,
         )
         val missing = if (file.switches.isEmpty()) "${Ds1LimitFile.BOOST} is not in this definition" else null
         val typed = edits.boostTexts[picked]?.takeIf { it.isNotBlank() }
@@ -344,9 +360,13 @@ class BoostRequestEditor(
         // Only what the tuner raises is judged: the file's own limits may already lie above the sensors.
         val pastSensors = sensorMaxMbar(calibration)?.let { max ->
             val limit = max - SENSOR_MARGIN_MBAR
-            proposal.changedBoostMbar?.takeIf { it > limit + 1e-6 }?.let {
+            val typedPeak = proposal.changedBoostMbar
+            // A stock file's limit only caps what full pedal asks for, so that is what reaches the sensors.
+            (proposal.fullPedalMbar ?: typedPeak)?.takeIf { it > limit + 1e-6 }?.let {
+                val what = if (typedPeak != null && it < typedPeak - 0.5) "Full pedal asks for" else "Boost"
+                val verb = if (what == "Boost") " is" else ","
                 // Rounded apart, so a fraction cannot print the same number twice.
-                "Boost ${whole(ceil(it - 1e-6))} mbar is above the ${whole(floor(limit + 1e-6))} mbar sensor limit"
+                "$what ${whole(ceil(it - 1e-6))} mbar$verb above the ${whole(floor(limit + 1e-6))} mbar sensor limit"
             }
         }
         val warnings = buildList {

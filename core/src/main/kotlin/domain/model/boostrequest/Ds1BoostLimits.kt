@@ -226,6 +226,13 @@ data class Ds1Conditions(val baroMbar: Double, val fupsrls: Double, val pbrintsM
         if (!fupsrls.isFinite() || fupsrls <= 0.0 || !pbrints.isFinite()) return null
         return (absoluteMbar - pbrints) * fupsrls
     }
+
+    /** The boost (mbar absolute) a load takes: [loadAt] turned round. */
+    fun mbarFor(loadPct: Double): Double? {
+        val pbrints = pbrintsMbar ?: return null
+        if (!fupsrls.isFinite() || fupsrls <= 0.0 || !pbrints.isFinite()) return null
+        return loadPct / fupsrls + pbrints
+    }
 }
 
 /** One thing done to a map switch's boost limit, in the order it was done. */
@@ -274,6 +281,11 @@ data class Ds1Proposal(
     val cappedByCeiling: Double?,
     /** The highest sea-level boost of an engine speed the write changes, on any switch it writes. */
     val changedBoostMbar: Double?,
+    /**
+     * On a stock file, the most full pedal asks for under the limit where the write changes it; null where the file is
+     * switched or does not say.
+     */
+    val fullPedalMbar: Double?,
     /** Limits that could not be checked or lifted. */
     val warnings: List<String>,
     val writes: List<MapWrite>,
@@ -313,6 +325,7 @@ object Ds1LimitCalculator {
         allSwitches: Boolean,
         conditions: Ds1Conditions,
         storage: ValueStorage,
+        fullPedal: Ds1FullPedal? = null,
     ): Ds1Proposal {
         var refusal: String? = null
         fun refuse(reason: String) {
@@ -417,9 +430,32 @@ object Ds1LimitCalculator {
         }
 
         val capped = raisedMax?.takeIf { asked -> ceilingMbar != null && asked > ceilingMbar!! + 1e-6 }
+        val underPedal = lead?.takeIf { file.stock && fullPedal != null }
+            ?.let { askedAtFullPedal(it, ratios(it, edits.steps), fullPedal!!, conditions) }
         return Ds1Proposal(
-            views, lifts.values.toList(), ceilingMbar, raisedCeiling, capped, changedMax, warnings.toList(), writes, refusal
+            views, lifts.values.toList(), ceilingMbar, raisedCeiling, capped, changedMax, underPedal, warnings.toList(),
+            writes, refusal
         )
+    }
+
+    /**
+     * The most the ECU asks for at full pedal where [ratios] move the limit: the lower of the limit and what full pedal
+     * asks, at the engine speeds of both.
+     */
+    private fun askedAtFullPedal(
+        table: Ds1BoostTable,
+        ratios: List<List<Double>>,
+        fullPedal: Ds1FullPedal,
+        conditions: Ds1Conditions,
+    ): Double? {
+        val before = seaLevelMbar(table)
+        val after = seaLevelMbar(table, ratios)
+        return (table.rpm + fullPedal.rpm).mapNotNull { rpm ->
+            val limit = interpolate(table.rpm, after, rpm)
+            if (abs(limit - interpolate(table.rpm, before, rpm)) <= 1e-6) return@mapNotNull null
+            // Without the request at that speed the limit stands for it.
+            minOf(limit, fullPedal.mbarAt(rpm, conditions) ?: limit)
+        }.maxOrNull()
     }
 
     /** [asked] as the file stores it. A cell nothing was done to keeps its own value. */
