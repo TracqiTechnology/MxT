@@ -411,7 +411,8 @@ private val NarrowChecksumWidth = 200.dp
 @Composable
 private fun DraftChecksumStatus(report: NativeBinChecksumStatus, sentence: String) {
     val (kind, tooltipText) = when {
-        report.allValid -> StatusKind.Ok to report.bannerValidTooltip
+        report.allValid ->
+            (if (report.monitoringWarning == null) StatusKind.Ok else StatusKind.Warn) to report.bannerValidTooltip
         report.supported -> StatusKind.Warn to report.bannerInvalidTooltip
         else -> StatusKind.Bad to report.bannerUnsupportedTooltip
     }
@@ -446,6 +447,7 @@ private fun OpenDraftControls(
     val checksumStyle = TqTheme.typography.labelMedium
     val checksumSentence = report?.let {
         when {
+            it.allValid && it.monitoringWarning != null -> "Monitoring block unreadable · checksum skipped"
             it.allValid -> "Checksums OK"
             it.supported -> "${it.invalidBlocks} of ${it.totalBlocks} checksums to fix"
             else -> it.bannerUnsupportedSentence

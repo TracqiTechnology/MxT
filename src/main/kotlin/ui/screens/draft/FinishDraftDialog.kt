@@ -117,10 +117,15 @@ fun FinishDraftDialog(
                 }
                 checksumReport?.takeIf { checksumChecked }?.let { report ->
                     val (csText, csColor, csKind) = when {
-                        report.allValid -> Triple(
+                        report.allValid && report.monitoringWarning == null -> Triple(
                             report.finishValidSentence,
                             tq.ok,
                             StatusKind.Ok,
+                        )
+                        report.allValid -> Triple(
+                            report.finishValidSentence,
+                            tq.warn,
+                            StatusKind.Warn,
                         )
                         report.supported -> Triple(
                             report.finishInvalidSentence,

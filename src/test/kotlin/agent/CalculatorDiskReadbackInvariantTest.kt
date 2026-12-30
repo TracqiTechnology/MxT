@@ -623,9 +623,9 @@ class CalculatorDiskReadbackInvariantTest {
             })
             assertTrue(optRes["ok"]!!.jsonPrimitive.boolean, "mxt_optimize failed: $optRes")
 
-            // Disk readback physical invariants across ALL written tables + 68/68 ME7 checksums!
+            // Disk readback physical invariants across ALL written tables + 73/73 ME7 checksums!
             val cs = Me7Checksum.verify(draftBin.readBytes())
-            assertTrue(cs.allValid, "All 68 ME7 checksums must remain valid after full calculator sweep: ${cs.formatSummary()}")
+            assertTrue(cs.allValid, "All 73 ME7 checksums must remain valid after full calculator sweep: ${cs.formatSummary()}")
 
             val diskMaps = FileInputStream(draftBin).use { BinParser.parseToList(it, defs5120) }.associateBy { it.first.tableName }
             assertEquals(handExpectedKrkte1000, diskMaps["KRKTE"]!!.second.zAxis[0][0], 1e-4, "KRKTE disk readback mismatch vs hand-derived 0.0311147")
@@ -685,7 +685,7 @@ class CalculatorDiskReadbackInvariantTest {
             val kpDefs = KpDefinitionAdapter.toTableDefinitions(KpHintParser.parseFileDefinitions(kpFile))
             val kpReadback = FileInputStream(kpDraft).use { BinParser.parseToList(it, kpDefs) }.first { it.first.tableName == "KRKTE" }.second
             assertEquals(handExpectedKrkte750, kpReadback.zAxis[0][0], 2e-4, "KP disk readback KRKTE mismatch vs hand-derived 0.0414863")
-            assertTrue(Me7Checksum.verify(kpDraft.readBytes()).allValid, "KP write must keep 68/68 ME7 checksums valid")
+            assertTrue(Me7Checksum.verify(kpDraft.readBytes()).allValid, "KP write must keep 73/73 ME7 checksums valid")
         }
 
         // 2b. WinOLS CSV standalone load + KRKTE write + WinOlsCsvParser/BinParser disk readback + ME7 checksums
@@ -709,7 +709,7 @@ class CalculatorDiskReadbackInvariantTest {
             val csvDefs = WinOlsCsvDefinitionAdapter.toTableDefinitions(WinOlsCsvParser.parseFile(csvFile))
             val csvReadback = FileInputStream(csvDraft).use { BinParser.parseToList(it, csvDefs) }.first { it.first.tableName == "KRKTE" }.second
             assertEquals(handExpectedKrkte850, csvReadback.zAxis[0][0], 2e-4, "CSV disk readback KRKTE mismatch vs hand-derived 0.0366055")
-            assertTrue(Me7Checksum.verify(csvDraft.readBytes()).allValid, "CSV write must keep 68/68 ME7 checksums valid")
+            assertTrue(Me7Checksum.verify(csvDraft.readBytes()).allValid, "CSV write must keep 73/73 ME7 checksums valid")
         }
 
         // 2c. A2L standalone load + KRKTE write + A2lParser/BinParser disk readback
