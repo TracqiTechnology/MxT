@@ -574,7 +574,7 @@ ones that changed:
 A table the definition lacks is named and the others still work. Logs are pooled over revisions whose measured
 full-throttle boost agrees with the revision on the car.
 
-<img src="/documentation/images/med17/intake_temp_med17.png" alt="MED17 Intake Temp: logged boost over intake temperature, LDIATA, the I-limit by outside air and the load limit of a map switch" width="800">
+<img src="/documentation/images/med17/intake_temp_med17.png" alt="MED17 Intake Temp: logged boost over intake temperature" width="800">
 
 ---
 

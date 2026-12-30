@@ -448,8 +448,67 @@ fun main() {
     captureMed17Documentation(med17Bin, med17Xdf)
     harnessController.closeCar()
     harnessKoinApp.close()
+    captureMed17BoostRequestCharts(med17Bin, med17Xdf)
 
     println("All screenshots generated in $outputRoot/")
+}
+
+/**
+ * The MED17 guide's Boost Request pictures: the chart alone, from a definition without the boost limit and what lifts
+ * it, so that no map value of the private file is in view (#488).
+ */
+private fun captureMed17BoostRequestCharts(bin: File, xdf: File) {
+    initProjectStore(File(ProjectStore.appDataDir(), "med17-request-charts"))
+    val folder = File(ProjectStore.appDataDir(), "med17-request-definition").also { it.mkdirs() }
+    val limits = Regex("<description>(KFVNTUXS|KFRLXTSRN|KFVVTVATU|PVDSRXABS)\\b")
+    val charts = File(folder, xdf.name)
+    charts.writeText(
+        Regex("<XDFTABLE.*?</XDFTABLE>", RegexOption.DOT_MATCHES_ALL)
+            .replace(xdf.readText(Charsets.ISO_8859_1)) { if (limits.containsMatchIn(it.value)) "" else it.value },
+        Charsets.ISO_8859_1,
+    )
+    try {
+        openCarWithFiles(ProjectMigration.CUSTOMER_NAME, "MED17 404E", EcuPlatform.MED17, bin, charts)
+        useLogs(logFiles("example/med17/logs/aggressive-tune"))
+        openDraft()
+        for ((tab, name) in listOf("plsol_med17", "plsol_airflow_med17", "plsol_power_med17").withIndex()) {
+            captureTagged("med17/$name.png", "plsol-load-chart", height = 1600) {
+                val navState = carNavState()
+                navState.plsolTab = tab
+                navState.openStep(CalibrationStepId.BOOST_REQUEST)
+                MxTApp(navState)
+            }
+        }
+        harnessController.closeCar()
+    } finally {
+        harnessKoinApp.close()
+    }
+}
+
+/** A picture of the one node tagged [tag], once it is there. */
+private fun captureTagged(filename: String, tag: String, height: Int, content: @Composable () -> Unit) {
+    print("Capturing $filename ($tag alone)...")
+    val scene = Scene(1480, height, density = Density(1f)) {
+        CompositionLocalProvider(LocalMxTKoin provides harnessKoinApp.koin) {
+            MxTTheme(darkTheme = darkTheme) { content() }
+        }
+    }
+    var frame = 0
+    check(waitFor(timeoutMs = 30_000) {
+        scene.render((frame++) * 16_000_000L)
+        tag in scene.taggedNodes().keys
+    }) { "$filename is missing $tag" }
+    renderFor(scene, 4500) { frame++ }
+    val image = scene.render(800_000_000L + frame * 16_000_000L)
+    val bounds = scene.taggedNodes().getValue(tag).boundsInRoot
+    check(bounds.width > 0f && bounds.height > 0f) { "$tag is outside the capture" }
+    val cut = org.jetbrains.skia.Surface.makeRasterN32Premul(bounds.width.toInt(), bounds.height.toInt())
+    cut.canvas.drawImage(image, -bounds.left, -bounds.top)
+    val data = cut.makeImageSnapshot().encodeToData(EncodedImageFormat.PNG)
+        ?: error("Failed to encode $filename to PNG")
+    writeImage(filename, data.bytes)
+    scene.close()
+    println(" done")
 }
 
 /** Quick start: choose the stock 551M BIN from the start screen -> Unfiled car open on Calibration draft R1. */
@@ -1341,26 +1400,8 @@ private fun captureMed17Documentation(
         navState.openStep(CalibrationStepId.PFI_SHARE)
         MxTApp(navState)
     }
-    captureScreenWithLogData("med17/plsol_med17.png") {
-        val navState = carNavState()
-        navState.plsolTab = 0
-        navState.openStep(CalibrationStepId.BOOST_REQUEST)
-        MxTApp(navState)
-    }
-    captureScreenWithLogData("med17/plsol_airflow_med17.png") {
-        val navState = carNavState()
-        navState.plsolTab = 1
-        navState.openStep(CalibrationStepId.BOOST_REQUEST)
-        MxTApp(navState)
-    }
-    captureScreenWithLogData("med17/plsol_power_med17.png") {
-        val navState = carNavState()
-        navState.plsolTab = 2
-        navState.openStep(CalibrationStepId.BOOST_REQUEST)
-        MxTApp(navState)
-    }
-
-    captureScreenWithLogData("med17/intake_temp_med17.png", height = 2000) {
+    // Just the header and the chart: below them are maps of the private file.
+    captureScreenWithLogData("med17/intake_temp_med17.png", height = 662) {
         val navState = carNavState()
         navState.openStep(CalibrationStepId.INTAKE_TEMP)
         MxTApp(navState)
