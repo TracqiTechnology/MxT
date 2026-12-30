@@ -58,10 +58,12 @@ class Ds1LimitCalculatorTest {
         coolLoad: Double = 250.0,
         coolRatio: Double? = 3.0,
         withLoad: Boolean = true,
+        ethanolCoolLoad: Double = coolLoad,
     ) = buildList {
         for (switch in switches) for ((fuel, shape) in listOf("Gasoline" to gasolineShape, "Ethanol" to ethanolShape)) {
             add(boost("Turbo overspeed $fuel $switch", "KFVNTUXS $fuel $switch", shape))
-            if (withLoad) add(load("Max filling $fuel $switch", "KFRLXTSRN $fuel $switch", coolLoad, 180.0))
+            val cool = if (fuel == "Ethanol") ethanolCoolLoad else coolLoad
+            if (withLoad) add(load("Max filling $fuel $switch", "KFRLXTSRN $fuel $switch", cool, 180.0))
             coolRatio?.let { add(compressor("Outlet temp $fuel $switch", "KFVVTVATU $fuel $switch", it, 2.2)) }
         }
         add(ceiling(ceilingMbar))
@@ -269,14 +271,52 @@ class Ds1LimitCalculatorTest {
     }
 
     @Test
-    fun `a ceiling below the request is raised to the first value it can store, once`() {
-        // 2400 / 0.078125 = 30720 exactly, so 2400.0; 2401 needs raw 30733, which is 2401.015625.
+    fun `a ceiling below the request is raised to the first value it can store that holds the written boost, once`() {
+        // 2401 over 1013 is 2.370188, which the ratio stores as 19417 / 8192: 2401.052368 mbar at sea level. That needs
+        // raw 30734 of the ceiling, 2401.09375; raw 30733, 2401.015625, is under the boost written.
+        val written = 19417 / 8192.0 * 1013.0
         val proposal = propose(switched(ceilingMbar = 2300.0), BoostStep.Fill(2401.0))
 
         assertTrue(proposal.ceilingRaised)
-        assertEquals(2401.015625, assertNotNull(proposal.ceilingMbar), 1e-9)
+        assertEquals(2401.09375, assertNotNull(proposal.ceilingMbar), 1e-9)
+        assertTrue(proposal.ceilingMbar!! >= written)
+        assertNull(proposal.cappedByCeiling)
         assertEquals(1, names(proposal).count { it == "Abs max boost pres or intake man pres" })
-        assertEquals(2401.015625, proposal.table("Abs max boost pres or intake man pres")[0][0], 1e-9)
+        assertEquals(2401.09375, proposal.table("Abs max boost pres or intake man pres")[0][0], 1e-9)
+    }
+
+    /** Followers on 2000, 3000 and 6000 rpm: the boost peak at 4000 rpm lies between two of their columns. */
+    @Test
+    fun `a boost peak between a limit's engine speeds lifts it`() {
+        val speeds = arrayOf(2000.0, 3000.0, 6000.0)
+        fun between(pair: Pair<TableDefinition, Map3d>, cool: Double, hot: Double) =
+            pair.first to Map3d(speeds, intake, rows(DoubleArray(3) { cool }, DoubleArray(3) { hot }))
+        val tables = listOf(
+            boost("Turbo overspeed", "KFVNTUXS", gasolineShape),
+            between(load("Max filling", "KFRLXTSRN", 225.0, 180.0), 225.0, 180.0),
+            between(compressor("Outlet temp", "KFVVTVATU", 2.375, 2.2), 2.375, 2.2),
+            ceiling(3000.0),
+        )
+
+        val proposal = propose(tables, BoostStep.Cell(rpm = 4000.0, ambientMbar = 1013.0, ratio = 2.5), picked = 0)
+
+        // At 3000 rpm the boost is 2177.95 mbar, under both limits; at 4000 rpm it needs 243.25 % and a ratio of 2.5.
+        val load = 1.05 * 243.25 / 225.0
+        assertCells(rows(DoubleArray(3) { 225.0 * load }, DoubleArray(3) { 180.0 * load }), proposal.table("Max filling"), loadStep)
+        val ratio = 2.7 / 2.375
+        assertCells(rows(DoubleArray(3) { 2.375 * ratio }, DoubleArray(3) { 2.2 * ratio }), proposal.table("Outlet temp"), ratioStep)
+    }
+
+    @Test
+    fun `each fuel's lift is named with its own values`() {
+        val proposal = propose(switched(coolLoad = 210.0, ethanolCoolLoad = 219.375), fill)
+
+        // Both fuels are filled to 2532.5 at sea level, 243.25 %, so both go to 255.41 from where each was.
+        val lifts = proposal.lifts.filter { it.name == "Load limit" }
+        assertEquals(listOf(Ds1Fuel.GASOLINE, Ds1Fuel.ETHANOL), lifts.map { it.fuel })
+        assertEquals(listOf(210.0, 219.375), lifts.map { it.before })
+        lifts.forEach { assertEquals(255.41, it.after, 0.02) }
+        assertEquals(listOf(2, 2), lifts.map { it.mapSwitch })
     }
 
     @Test
@@ -285,7 +325,8 @@ class Ds1LimitCalculatorTest {
 
         val typed = propose(switched(), BoostStep.Fill(2500.0), ceiling = 2000.0)
         assertEquals(2000.0, typed.ceilingMbar)
-        assertEquals(2500.0, assertNotNull(typed.cappedByCeiling), 1e-6)
+        // 2500 over 1013 stores as 20217 / 8192, which is what the file then asks for.
+        assertEquals(20217 / 8192.0 * 1013.0, assertNotNull(typed.cappedByCeiling), 1e-6)
     }
 
     @Test

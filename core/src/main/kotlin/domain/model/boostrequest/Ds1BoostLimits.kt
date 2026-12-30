@@ -268,8 +268,17 @@ data class Ds1FuelView(
     val requestMbar: List<Double>,
 )
 
-/** A limit the write lifts, by its highest value before and after. */
-data class Ds1Lift(val name: String, val before: Double, val after: Double)
+/**
+ * A limit the write lifts, by its highest value before and after. A load or compressor-outlet limit is one fuel's and
+ * one map switch's table; the ceiling is nobody's.
+ */
+data class Ds1Lift(
+    val name: String,
+    val before: Double,
+    val after: Double,
+    val fuel: Ds1Fuel? = null,
+    val mapSwitch: Int? = null,
+)
 
 data class Ds1Proposal(
     val fuels: List<Ds1FuelView>,
@@ -334,7 +343,7 @@ object Ds1LimitCalculator {
         val warnings = LinkedHashSet<String>()
         val targets = if (allSwitches && !file.stock) (0 until Ds1LimitFile.SWITCH_COUNT).toList() else listOf(picked)
         val writes = mutableListOf<MapWrite>()
-        val lifts = LinkedHashMap<String, Ds1Lift>()
+        val lifts = mutableListOf<Ds1Lift>()
         val lead = file.boost[Ds1Fuel.GASOLINE to picked]
         var changedMax: Double? = null
         var raisedMax: Double? = null
@@ -363,8 +372,9 @@ object Ds1LimitCalculator {
                 val written = stored(table, asked, storage, ::refuse)
                 if (written == table.ratios) continue
                 writes += table.definition to table.withRatios(written)
+                // What the file will ask for, which the storing may round above the number typed.
                 val before = seaLevelMbar(table)
-                val after = seaLevelMbar(table, asked)
+                val after = seaLevelMbar(table, written)
                 table.rpm.indices.filter { abs(after[it] - before[it]) > 1e-6 }.maxOfOrNull { after[it] }
                     ?.let { changedMax = maxOf(changedMax ?: 0.0, it) }
                 // Only an engine speed that asks for more can need a limit lifted.
@@ -399,11 +409,9 @@ object Ds1LimitCalculator {
                     ceilingMbar = storage.stored(z, ceilingEdit)
                 }
             } else if (asked != null && asked > ceiling.mbar + 1e-6) {
-                // Whole mbar, as the field shows it; the fraction a fill's arithmetic leaves does not round up.
-                val wanted = Math.ceil(asked - 1e-6)
-                val next = firstStorable(ceiling, wanted, storage)
+                val next = firstStorable(ceiling, asked, storage)
                 if (next == null) {
-                    refuse("${Ds1LimitFile.CEILING} cannot store ${whole(wanted)} mbar")
+                    refuse("${Ds1LimitFile.CEILING} cannot store ${whole(Math.ceil(asked - 1e-6))} mbar")
                 } else {
                     ceilingMbar = next
                     raisedCeiling = true
@@ -412,7 +420,7 @@ object Ds1LimitCalculator {
             val value = ceilingMbar!!
             if (differs(value, ceiling.mbar)) {
                 writes += ceiling.definition to Map3d(ceiling.native.xAxis, ceiling.native.yAxis, arrayOf(arrayOf(value)))
-                if (value > ceiling.mbar) lifts["Ceiling"] = Ds1Lift("Ceiling", ceiling.mbar, value)
+                if (value > ceiling.mbar) lifts += Ds1Lift("Ceiling", ceiling.mbar, value)
             }
         }
         (file.ceiling as? Resolved.Unusable)?.let { if (ceilingEdit != null) refuse(it.reason) }
@@ -433,7 +441,7 @@ object Ds1LimitCalculator {
         val underPedal = lead?.takeIf { file.stock && fullPedal != null }
             ?.let { askedAtFullPedal(it, ratios(it, edits.steps), fullPedal!!, conditions) }
         return Ds1Proposal(
-            views, lifts.values.toList(), ceilingMbar, raisedCeiling, capped, changedMax, underPedal, warnings.toList(),
+            views, lifts, ceilingMbar, raisedCeiling, capped, changedMax, underPedal, warnings.toList(),
             writes, refusal
         )
     }
@@ -498,7 +506,7 @@ object Ds1LimitCalculator {
         after: List<Double>,
         storage: ValueStorage,
         writes: MutableList<MapWrite>,
-        lifts: MutableMap<String, Ds1Lift>,
+        lifts: MutableList<Ds1Lift>,
         warnings: MutableSet<String>,
         refuse: (String) -> Unit,
         need: (Double) -> Pair<Double, Double>?,
@@ -515,11 +523,11 @@ object Ds1LimitCalculator {
             return
         }
         var factor = 1.0
-        table.rpm.forEachIndexed { r, rpm ->
+        for (rpm in bends(table, boost)) {
             val asked = interpolate(boost.rpm, after, rpm)
-            if (asked <= interpolate(boost.rpm, before, rpm) + 1e-6) return@forEachIndexed
-            val (needed, target) = need(asked) ?: return@forEachIndexed
-            val cool = table.loads.maxOf { it[r] }
+            if (asked <= interpolate(boost.rpm, before, rpm) + 1e-6) continue
+            val (needed, target) = need(asked) ?: continue
+            val cool = table.loads.maxOf { interpolate(table.rpm, it, rpm) }
             if (cool > 0.0 && needed > cool + 1e-9) factor = maxOf(factor, target / cool)
         }
         if (factor <= 1.0) return
@@ -535,7 +543,24 @@ object Ds1LimitCalculator {
             }
         }
         writes += table.definition to table.withLoads(lifted)
-        lifts.getOrPut(name) { Ds1Lift(name, table.loads.maxOf { it.max() }, lifted.maxOf { it.max() }) }
+        lifts += Ds1Lift(name, table.loads.maxOf { it.max() }, lifted.maxOf { it.max() }, fuel, switch)
+    }
+
+    /**
+     * The engine speeds where the boost or the most [table] allows bends: between two of them both are straight, so a
+     * boost over the limit anywhere is over it at one of these. The ECU reads each table on its own axis.
+     */
+    private fun bends(table: Ds1LoadTable, boost: Ds1BoostTable): List<Double> {
+        val crossings = (0 until table.rpm.lastIndex).flatMap { r ->
+            table.loads.flatMap { one ->
+                table.loads.mapNotNull { other ->
+                    val low = one[r] - other[r]
+                    val high = one[r + 1] - other[r + 1]
+                    if (low * high >= 0.0) null else table.rpm[r] + (table.rpm[r + 1] - table.rpm[r]) * low / (low - high)
+                }
+            }
+        }
+        return boost.rpm + table.rpm + crossings
     }
 
     /** The first value PVDSRXABS can store that is not below [mbar], or null when it cannot store that much. */
