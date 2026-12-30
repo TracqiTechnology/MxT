@@ -419,4 +419,24 @@ class ChainDiagnosisTest {
         assertEquals(ErrorSource.VE_MISMATCH, Me7Simulator.diagnoseChain(false, 0.0, 0.0, 1.04))
         assertFalse(Me7Simulator.isVeMismatch(1.029))
     }
+
+    /** On MED17, with LDRXN 200: torque holds a row from 3500 rpm with rlsol under 190, boost is off past the tolerance. */
+    @Test
+    fun `MED17 counts a row against torque from 3500 rpm under 95 percent and against boost past the tolerance`() {
+        fun row(rpm: Double = 3500.0, rlsol: Double = 189.9, pvds: Double = 2000.0, actual: Double = 2000.0) =
+            OptimizerCalculator.WotLogEntry(
+                rpm = rpm, requestedLoad = rlsol, actualLoad = rlsol, requestedMap = pvds, actualMap = actual,
+                barometricPressure = 1013.0, wgdc = 50.0, throttleAngle = 90.0
+            )
+
+        assertTrue(OptimizerCalculator.isMed17TorqueCapped(row(), 200.0))
+        assertFalse(OptimizerCalculator.isMed17TorqueCapped(row(rpm = 3499.0), 200.0))
+        assertFalse(OptimizerCalculator.isMed17TorqueCapped(row(rlsol = 190.0), 200.0))
+
+        assertFalse(OptimizerCalculator.isMed17BoostOff(row(actual = 1920.0), 80.0))
+        assertFalse(OptimizerCalculator.isMed17BoostOff(row(actual = 2080.0), 80.0))
+        assertTrue(OptimizerCalculator.isMed17BoostOff(row(actual = 1919.0), 80.0))
+        assertTrue(OptimizerCalculator.isMed17BoostOff(row(actual = 2081.0), 80.0))
+    }
+
 }

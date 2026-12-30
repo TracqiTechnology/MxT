@@ -475,7 +475,7 @@ class WriteQuestionTargetTest {
 
     /**
      * Asks a page to write from a public WOT log, finishes the draft and opens the next one, and answers yes: neither
-     * revision changes. Before that, saying no writes nothing into the draft that was asked about.
+     * revision changes, or it is discarded and opened again. Before that, saying no writes nothing into the draft asked about.
      */
     private fun <VM : Any> assertPageWritesOnlyItsOwnDraft(
         tmp: File,
@@ -508,6 +508,19 @@ class WriteQuestionTargetTest {
 
                 ask(vm)
                 assertTrue(asked(vm), "the page asks again")
+                // Discarded and opened again: the same number from the same parent is still another draft.
+                fixture.drafts.discard(car)
+                val again = fixture.openDraft()
+                assertEquals(draft.number, again.number)
+                assertEquals(draft.parent, again.parent)
+                val recreated = again.binFile.readBytes()
+                val answer = yes(vm)
+                assertTrue(answer == null || answer == BinWriteOutcome.Error(DRAFT_CHANGED), "$answer")
+                assertContentEquals(recreated, again.binFile.readBytes(), "the draft opened again")
+
+                read(vm, log)
+                ask(vm)
+                assertTrue(asked(vm), "the page asks about the draft opened again")
                 fixture.drafts.finish(car, "Rev 1")
                 val finished = fixture.store.revisionBin(opened.car.id, 1)
                 val untouched = finished.readBytes()
