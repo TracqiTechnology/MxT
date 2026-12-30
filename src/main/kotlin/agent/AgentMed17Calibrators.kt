@@ -15,6 +15,7 @@ import data.contract.Med17LogFileContract.Header
 import data.parser.bin.BinParser
 import data.parser.med17log.Med17LogParser
 import data.parser.xdf.TableDefinition
+import data.writer.SharedAxisBatch
 import data.profile.ConfigurationProfile
 import data.project.CarHardware
 import data.project.withHardware
@@ -47,6 +48,7 @@ import domain.port.BinWriteGateway
 import domain.port.CalibrationMapSlot
 import domain.port.CalibrationState
 import domain.session.analyzeFuelTrimData
+import domain.session.carryFuelTrimOntoDraftAxes
 import domain.session.formatInjectorInput
 import domain.session.krkateValue
 import domain.session.normalizeReferenceGdiPressureBar
@@ -308,7 +310,8 @@ internal object AgentMed17Calibrators {
         )
 
         // The Fuel Trim page's own plan, over the rk_w tables asked for. The agent writes those tables alone: it moves
-        // no axis, and leaves the injector constants the page scales for the second fuel, naming them instead.
+        // no axis, and leaves the injector constants the page scales for the second fuel, naming them instead. In
+        // those tables it changes only the cells the log corrects.
         val maxTables = args.int("max_tables")
         val asked = initializedRkw.take(maxTables ?: initializedRkw.size)
         val targets = asked.mapTo(HashSet()) { it.first.zAxis.address }
@@ -324,9 +327,13 @@ internal object AgentMed17Calibrators {
             rkw.map { it.tableDefinition.zAxis.address }.filterNot { it in targets }
         val gateway = engine.binWriteGateway
         val rkwOnly = object : BinWriteGateway by gateway {
-            override fun changedCellCount(file: File, definition: TableDefinition, values: Map3d): Result<Int> =
-                if (definition.zAxis.address in constants) Result.success(1)
-                else gateway.changedCellCount(file, definition, values)
+            override fun changedCellCount(file: File, definition: TableDefinition, values: Map3d): Result<Int> {
+                val address = definition.zAxis.address
+                if (address in constants) return Result.success(1)
+                // The plan then holds every table asked for, the unchanged ones too, to compare below.
+                return gateway.changedCellCount(file, definition, values)
+                    .map { if (address in targets) maxOf(it, 1) else it }
+            }
         }
         val calibration = CalibrationState(
             tables = engine.mapList.filterNot { it.first.zAxis.address in unused },
@@ -335,6 +342,17 @@ internal object AgentMed17Calibrators {
             axisFamilies = engine.axisFamilies,
             platformPair = engine.resolvedPlatform?.pair ?: PlatformPair(engine.binaryPlatform, engine.binaryPlatform),
         )
+        val baseBin = engine.baseBinFile ?: engine.activeBinFile
+        val readBase = { file: File, definitions: List<TableDefinition> ->
+            runCatching {
+                if (file == engine.activeBinFile) {
+                    val read = engine.mapList.associateBy { it.first.zAxis.address }
+                    definitions.mapNotNull { def -> read[def.zAxis.address]?.let { def to it.second } }
+                } else {
+                    file.inputStream().use { BinParser.parseToList(it, definitions) }
+                }
+            }
+        }
         // As on the page, a file whose rk_w tables are not per map switch is not narrowed to one.
         val switch = (mapSwitchArg ?: 0).takeIf { rkw.any { it.metadata.isMapSwitch } }
         val plan = planFuelTrim(
@@ -347,17 +365,8 @@ internal object AgentMed17Calibrators {
                 ?: Med17FuelSwitchSelection(),
             policy = policy,
             gateway = rkwOnly,
-            baseBin = engine.baseBinFile ?: engine.activeBinFile,
-            readBase = { file, definitions ->
-                runCatching {
-                    if (file == engine.activeBinFile) {
-                        val read = engine.mapList.associateBy { it.first.zAxis.address }
-                        definitions.mapNotNull { def -> read[def.zAxis.address]?.let { def to it.second } }
-                    } else {
-                        file.inputStream().use { BinParser.parseToList(it, definitions) }
-                    }
-                }
-            },
+            baseBin = baseBin,
+            readBase = readBase,
             axisPlan = FuelTrimAxes(emptyList(), emptyList()),
         )
         // A value the draft cannot store stops the call, as it did at the write. Anything else is said and not written.
@@ -380,17 +389,46 @@ internal object AgentMed17Calibrators {
             }
         }
 
-        val writes = plan.writes.filter { it.first.zAxis.address in targets }
+        // The plan starts every table from the opened BIN. A cell it left at that value takes what the draft holds.
+        val planned = plan.writes.filter { it.first.zAxis.address in targets }
+        val opened = if (planned.isEmpty()) emptyMap()
+            else readBase(checkNotNull(baseBin), planned.map { it.first }).getOrThrow().toMap()
+        val inDraft = asked.associate { it.first.zAxis.address to it.second }
+        val uncorrected = mutableListOf<String>()
+        val writes = planned.mapNotNull { (def, patch) ->
+            val draft = inDraft.getValue(def.zAxis.address)
+            val base = checkNotNull(carryFuelTrimOntoDraftAxes(def, opened.getValue(def), draft))
+            val held = SharedAxisBatch.atStorageLimit(def, base).first
+            var corrected = false
+            val z = Array(patch.zAxis.size) { r ->
+                Array(patch.zAxis[r].size) { c ->
+                    val value = patch.zAxis[r][c]
+                    if (value == base.zAxis[r][c] || value == held.zAxis[r][c]) draft.zAxis[r][c]
+                    else value.also { corrected = true }
+                }
+            }
+            val merged = Map3d(patch.xAxis, patch.yAxis, z)
+            if (!corrected) uncorrected += def.tableName
+            (def to merged).takeIf {
+                corrected && gateway.changedCellCount(checkNotNull(calibration.binFile), def, merged).getOrThrow() > 0
+            }
+        }
         val warnings = res.warnings.toMutableList()
         // Tables left out of this request are not missing ones, and the erased slots are named below.
         val narrowed = oneFuel != null || maxTables != null
-        warnings += plan.notes.filterNot { "erased flash" in it || narrowed && "fuel trim table" in it }
+        // Only uncorrected cells are held at a storage limit, and those keep the draft's value here.
+        warnings += plan.notes.filterNot {
+            "erased flash" in it || "storage limit" in it || narrowed && "fuel trim table" in it
+        }
         warnings += listOfNotNull(plan.problem)
         val namedFuel = fuelKind?.bankEthanolPct ?: args.dbl("ethanol_pct")
         val fuelName = namedFuel?.let { if (it <= 0.0) "gasoline" else if (it >= 100.0) "ethanol" else null }
         val enoughRows = diag.diagnostics.any { row -> row.any { it.effectiveSampleWeight > 0.0 && !it.rejected } }
         if (fuelName != null && plan.problem == null && asked.isNotEmpty() && writes.isEmpty() && !enoughRows) {
             warnings += "Too few $fuelName rows in the log for the $fuelName rk_w tables; nothing written"
+        } else if (uncorrected.isNotEmpty()) {
+            warnings += "No correction from this log for ${uncorrected.joinToString(", ")} " +
+                "(too few rows or within the threshold); left as ${if (uncorrected.size == 1) "it is" else "they are"}"
         }
         val constantsLeft = plan.constants?.scalars.orEmpty().map { it.first.tableName }
         if (constantsLeft.isNotEmpty()) {
