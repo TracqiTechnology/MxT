@@ -56,10 +56,15 @@ env:
 
 jobs:
   windows-unit-and-locale:
-    name: Unit suite (Windows en-US & sv-SE)
+    name: Unit suite (Windows ${{ matrix.locale }})
     if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, 'windows-verify'))
     runs-on: windows-latest
     timeout-minutes: 45
+    # One job per locale: both in one took 27 to 45 minutes, up to the limit.
+    strategy:
+      fail-fast: false
+      matrix:
+        locale: [en-US, sv-SE]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
@@ -76,6 +81,7 @@ jobs:
           ssh-key: ${{ secrets.ME7_INTERNAL_DEPLOY_KEY }}
 
       - name: Run unit suite on Windows (en-US)
+        if: matrix.locale == 'en-US'
         shell: bash
         run: |
           ./gradlew test \
@@ -83,6 +89,7 @@ jobs:
             "-PrequirePrivateTestData=${MXT_REQUIRE_PRIVATE_TEST_DATA:-false}"
 
       - name: Run unit suite on Windows (sv-SE decimal-comma locale)
+        if: matrix.locale == 'sv-SE'
         shell: bash
         run: |
           ./gradlew test -PmxtTestLocale=sv-SE --rerun-tasks \
@@ -93,7 +100,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: windows-unit-report-${{ github.run_attempt }}
+          name: windows-unit-report-${{ matrix.locale }}-${{ github.run_attempt }}
           path: |
             build/reports/tests/test/
             build/test-results/test/

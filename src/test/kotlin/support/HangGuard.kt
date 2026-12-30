@@ -17,7 +17,8 @@ import kotlin.concurrent.thread
  * blocked I/O, or non-Compose hangs where neither an interrupt nor `runTest`'s limit reaches it. JUnit finds
  * this class through `META-INF/services` in every test process.
  *
- * A hang is [limitMs] without a test that starts or ends. The longest test takes about 8 minutes on CI.
+ * A hang is [limitMs] without a test that starts or ends. The longest test (`OptimizerW9ReplayTest` on the 404E)
+ * takes 12 to 14 minutes on CI, and longer on a slow Windows machine.
  */
 class HangGuard internal constructor(
     private val limitMs: Long,
@@ -57,7 +58,7 @@ class HangGuard internal constructor(
 
     private companion object {
         /** CI ends its shortest test jobs after 30 minutes, before a longer limit could say anything. */
-        val LIMIT_MS = (if (System.getenv("CI") != null) 15 else 30) * 60_000L
+        val LIMIT_MS = (if (System.getenv("CI") != null) 25 else 30) * 60_000L
 
         fun printThreadsAndHalt(test: String) {
             try {
