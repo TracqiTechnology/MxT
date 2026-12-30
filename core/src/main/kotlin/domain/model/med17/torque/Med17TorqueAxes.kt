@@ -54,9 +54,18 @@ data class Med17TorqueAxisPlan(
         val x = definition.xAxis?.let { replacements[RangeStorageKey(it)] }
         val y = definition.yAxis?.let { replacements[RangeStorageKey(it)] }
         if (x == null && y == null) return source
+
+        // A pasted map stays on its own axes as a sampling source. A cleared ignition row targets the file's row.
+        fun restoredRow(axis: AxisDefinition?, storages: List<RangeStorage>, sourceRow: Array<Double>): List<Double>? =
+            if (ignition) storages.firstOrNull { it.key.matches(axis) }?.breakpoints
+                ?.takeUnless { it == sourceRow.asList() }
+            else null
+
+        val targetX = x ?: restoredRow(definition.xAxis, rows.ignitionLoad, source.xAxis)
+        val targetY = y ?: restoredRow(definition.yAxis, rows.ignitionRpm, source.yAxis)
         val method = PastTop.of(definition.xAxis?.let(::along), definition.yAxis?.let(::along), ignition)
         return SharedAxisBatch.atStorageLimit(
-            definition, SharedAxisBatch.fill(source, x?.toTypedArray(), y?.toTypedArray(), method),
+            definition, SharedAxisBatch.fill(source, targetX?.toTypedArray(), targetY?.toTypedArray(), method),
         ).first
     }
 }

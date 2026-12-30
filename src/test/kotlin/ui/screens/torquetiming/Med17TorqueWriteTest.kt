@@ -454,6 +454,61 @@ class Med17TorqueWriteTest {
         }
     }
 
+    @Test
+    fun `reticking ignition after a KFZW paste restores file RPM and writes the stretched load`(@TempDir dir: File) {
+        withPage(dir, stock) { fixture, vm, _, bin ->
+            fixture.applyBundledProfile("/profiles/MED17_162_RS3_TTRS_2_5T.mxtprofile.json")
+            vm.selectPill(TorqueTimingPill.KFZW)
+            val timing = runBlocking { withTimeout(30_000) {
+                vm.uiState.first { it.kfzwState.kfzwPair != null }.kfzwState
+            } }
+            val (definition, file) = assertNotNull(if (timing.useMultiSwitchMode) {
+                timing.switchMaps.getOrNull(timing.activeSwitchIndex)?.second
+            } else timing.kfzwPair)
+            val raw = RawXdf(PrivateTestData.file(stock.xdfPath))
+            val table = raw.tables.first { it.z.address == definition.zAxis.address }
+            val loadAxis = assertNotNull(table.x)
+            val rpmAxis = assertNotNull(table.y)
+            val before = bin.readBytes()
+            val fileRpm = rpmAxis.values(before).flatten()
+            val rpm = fileRpm.toTypedArray().also { it[it.lastIndex] += 100 * rpmAxis.oneCount(before) }
+            val cells = Array(table.z.rows) { row ->
+                Array(table.z.cols) { table.z.value(if (row == rpm.lastIndex) 96.0 else 16.0) }
+            }
+            // At the file's last RPM, interpolate between the last two pasted rows and round to a raw count.
+            val previousRpm = rpm[rpm.lastIndex - 1]
+            val expectedCount = (16 + 80 * (fileRpm.last() - previousRpm) / (rpm.last() - previousRpm)).roundToInt()
+            assertTrue(expectedCount in 17..95, "the RPM restore must change the last pasted row")
+
+            vm.updateMed17MaxLoad(targetFor(raw, before, 1.20).toString())
+            assertNull(vm.pasteKfzwMap(Map3d(file.xAxis, rpm, cells)))
+            assertTrue(vm.uiState.value.med17?.ignitionRow(definition, RangeQuantity.RPM) == rpm.toList(),
+                "the paste must first set the RPM row")
+            vm.setMed17TorqueTick(Med17TorqueTick.IGNITION, false)
+            vm.setMed17TorqueTick(Med17TorqueTick.IGNITION, true)
+
+            val state = vm.uiState.value
+            val controls = assertNotNull(state.med17)
+            val shown = assertNotNull(state.kfzwState.let {
+                if (it.useMultiSwitchMode) it.activeSwitchOutput else it.shownOutput
+            })
+            val load = assertNotNull(controls.ignitionRow(definition, RangeQuantity.LOAD))
+            assertTrue(load.last() > loadAxis.values(before).flatten().last(), "load still stretches")
+            assertTrue(controls.ignitionRow(definition, RangeQuantity.RPM) == fileRpm, "the RPM row returns to the file")
+            assertTrue(shown.yAxis.toList() == fileRpm, "the KFZW preview must use the restored file RPM row")
+            assertTrue(shown.xAxis.toList() == load, "the KFZW preview must use the stretched load row")
+            assertTrue(abs(shown.zAxis.last().first() - table.z.value(expectedCount.toDouble())) < 1e-6,
+                "the preview interpolates the pasted cells onto the file RPM row")
+
+            val after = write(fixture, vm, bin)
+            val rpmBytes = assertNotNull(rpmAxis.bytes)
+            assertContentEquals(before.sliceArray(rpmBytes), after.sliceArray(rpmBytes), "the write leaves RPM bytes intact")
+            assertTrue(loadAxis.values(after).flatten().zip(load).all { (stored, shown) -> abs(stored - shown) < 1e-6 },
+                "the stretched load row is written")
+            assertEquals(expectedCount.toLong(), table.z.raw(after, table.z.rows - 1, 0), "the interpolated count is written")
+        }
+    }
+
     private fun assertCells(expected: Array<Array<Double>>, actual: Array<Array<Double>>, what: String) {
         for (r in expected.indices) for (c in expected[r].indices) {
             assertTrue(abs(expected[r][c] - actual[r][c]) < 1e-6, "$what cell at row $r, column $c")
