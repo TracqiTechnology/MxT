@@ -123,7 +123,7 @@ fun Med17IntakeTempScreen(viewModel: Med17IntakeTempViewModel? = null) {
                         )
                     }
                 }
-                state.proposal?.ldiata?.let {
+                state.proposal?.ldiata?.takeIf { it.note.isNotEmpty() }?.let {
                     Text(
                         it.note,
                         style = TqTheme.typography.bodySmall,
@@ -194,7 +194,7 @@ private fun CurvePlate(
                 decimals = map.decimals,
                 ringed = { r, c -> abs(table.proposed.zAxis[r][c] - table.current.zAxis[r][c]) > 1e-6 },
                 modifier = Modifier.fillMaxWidth()
-                    .height((mapTableHeight(table.proposed.zAxis.size) + 70.dp).coerceIn(136.dp, 400.dp)),
+                    .height((mapTableHeight(table.proposed.zAxis.size) + 70.dp).coerceIn(136.dp, 560.dp)),
             )
         }
     }

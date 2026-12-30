@@ -159,6 +159,22 @@ class Med17IntakeTempTest {
     }
 
     @Test
+    fun `without a file boost the chart's curve runs through what the logs made at 4000 rpm, the speed it is drawn for`() {
+        fun row(rpm: Double, boost: Double) = IntakeTempRow(
+            "tune", "log",
+            EngineLogSample(
+                timeSec = 0.0, rpm = rpm, throttlePct = 99.0, baroMbar = 1000.0, iatC = 20.0,
+                actualMapMbar = 1000.0 + boost,
+            ),
+        )
+        val rows = listOf(row(4000.0, 1200.0)) + List(4) { row(6000.0, 2500.0) }
+
+        val chart = IntakeTempCalibrator.boostVsIatChart(rows)
+
+        assertEquals(1200.0, assertNotNull(chart.referenceBoostMbar), 1e-9)
+    }
+
+    @Test
     fun `an MxT Logger MED17 log is read by its own signal names`(@TempDir dir: File) {
         val log = File(dir, "med17.csv")
         log.writeText(

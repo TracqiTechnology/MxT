@@ -141,7 +141,7 @@ object Med17IntakeTemp {
             val proposed = Map3d(current)
             out.forEachIndexed { i, value -> if (onX) proposed.zAxis[0][i] = value else proposed.zAxis[i][0] = value }
             val note = if (duty == null) "No log holds the boost on target, so LDIATA stays."
-            else "Takes out the extra boost ${two(duty)} % duty makes in denser air."
+            else ""
             ProposedTable(definition, current, proposed, note)
         }
 

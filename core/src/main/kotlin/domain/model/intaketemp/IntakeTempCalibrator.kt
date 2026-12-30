@@ -587,9 +587,11 @@ object IntakeTempCalibrator {
             }
         val logged = samples.map { s -> s.iatC to (s.actualMapMbar - s.baroMbar) }
 
-        val refBoost = fileBoostMbar ?: logged
+        val atChartRpm = logged.filterIndexed { i, _ -> abs(samples[i].rpm - CHART_RPM) <= CHART_RPM_WINDOW }
+        val anchor = atChartRpm.ifEmpty { logged }
+        val refBoost = fileBoostMbar ?: anchor
             .filter { (t, _) -> abs(t - referenceC) <= 10.0 }
-            .ifEmpty { logged }
+            .ifEmpty { anchor }
             .map { it.second }
             .takeIf { it.isNotEmpty() }
             ?.let(::median)
@@ -605,7 +607,7 @@ object IntakeTempCalibrator {
         return BoostVsIatChartData(
             referenceC = referenceC,
             referenceBoostMbar = refBoost,
-            loggedPointsMbar = logged.filterIndexed { i, _ -> abs(samples[i].rpm - CHART_RPM) <= CHART_RPM_WINDOW },
+            loggedPointsMbar = atChartRpm,
             densityCurveMbar = curve,
         )
     }
