@@ -9,6 +9,9 @@ import domain.model.simulator.replay.EcuReplay
 import domain.model.simulator.replay.EcuReplayRow
 import domain.model.simulator.replay.EcuSignal
 import domain.model.simulator.replay.EngineReplay
+import domain.model.simulator.replay.ReplayErrors
+import domain.model.simulator.replay.bandMaxRetard
+import domain.model.simulator.replay.speedBand
 import ecu.registry.EcuModules
 import java.util.stream.Stream
 import kotlin.math.abs
@@ -180,7 +183,9 @@ object PlantBacktestValidator {
         val ecuErrors: Map<String, Double> = emptyMap(),
         val engineErrors: Map<String, Double> = emptyMap(),
         /** By signal, the defaulted inputs behind its ECU error. */
-        val ecuDefaultedInputs: Map<EcuSignal, Set<SimulatorInput>> = emptyMap()
+        val ecuDefaultedInputs: Map<EcuSignal, Set<SimulatorInput>> = emptyMap(),
+        /** RMS knock retard error of repeating the revision before, scored against each 500 rpm band maximum. */
+        val unchangedKnockRetardError: Double = Double.NaN
     )
 
     /**
@@ -201,6 +206,7 @@ object PlantBacktestValidator {
             val boostBefore = curve(before.pulls) { it.relativeBoostMbar }
             val loadBefore = curve(before.pulls) { it.actualLoadPct }
             val targetBefore = curve(before.pulls) { it.targetLambda }
+            val knockBefore = knockBandCurve(before.pulls)
             runs[i].pulls.stream().map { pull ->
                 val replay = ClosedLoopEngineSimulator.replayPullOverLoggedRpm(plant, candidate, pull, base)
                 fun error(logged: (EngineLogSample) -> Double, predicted: (Int, EngineLogSample) -> Double): Double {
@@ -212,6 +218,20 @@ object PlantBacktestValidator {
                 val slot = candidate.ds1MapSwitchLabel
                 val ofThisSlot = slot == null || detectDs1MapSwitchLabel(listOf(pull.samples), slot) == slot
                 val ecuRows = if (ofThisSlot) EcuReplay.run(pull, candidate, base, targetBefore) else emptyList()
+                val pullBandMax = if (ofThisSlot) bandMaxRetard(pull) else emptyMap()
+                val unchangedKnock = if (!ofThisSlot) Double.NaN else {
+                    ReplayErrors.rmse(
+                        pull.samples,
+                        predicted = { k ->
+                            val s = pull.samples[k]
+                            if (k == 0 || (s.throttlePct.isFinite() && !s.throttleOpen)) Double.NaN else knockBefore(s.rpm)
+                        },
+                        logged = { k ->
+                            val s = pull.samples[k]
+                            if (s.knockLogged) pullBandMax[speedBand(s.rpm)] ?: Double.NaN else Double.NaN
+                        }
+                    ) ?: Double.NaN
+                }
                 HeldOutPull(
                     runs[i].revision, pull, replay,
                     boostError = error({ it.relativeBoostMbar }) { k, s -> replay.steps[k].pvdksMbar - s.baroMbar },
@@ -227,7 +247,8 @@ object PlantBacktestValidator {
                     ecuErrors = if (!ofThisSlot) emptyMap() else EcuReplay.errors(pull, ecuRows),
                     engineErrors = if (!ofThisSlot) emptyMap()
                     else EngineReplay.errors(pull, EngineReplay.run(pull, plant, candidate, base)),
-                    ecuDefaultedInputs = if (!ofThisSlot) emptyMap() else defaultedBehind(pull, ecuRows, candidate, ecu)
+                    ecuDefaultedInputs = if (!ofThisSlot) emptyMap() else defaultedBehind(pull, ecuRows, candidate, ecu),
+                    unchangedKnockRetardError = unchangedKnock
                 )
             }
         }.toList()
@@ -289,6 +310,26 @@ object PlantBacktestValidator {
         val rpm = bins.keys.map { (it + 0.5) * CURVE_STEP_RPM }.toDoubleArray()
         val at = bins.values.map { rows -> rows.map(value).sorted()[rows.size / 2] }.toDoubleArray()
         return { if (it < rpm.first() - CURVE_STEP_RPM || it > rpm.last() + CURVE_STEP_RPM) Double.NaN else interpolateGrid(rpm, at, it) }
+    }
+
+    /** Per-500 rpm band two-middle median of peak knock retard across [pulls], interpolating only within ±500 rpm. */
+    private fun knockBandCurve(pulls: List<LoggedWotPull>): (Double) -> Double {
+        val byBand = pulls.flatMap { bandMaxRetard(it).entries }
+            .groupBy({ it.key }, { it.value })
+            .mapValues { (_, values) ->
+                val sorted = values.sorted()
+                (sorted[(sorted.size - 1) / 2] + sorted[sorted.size / 2]) / 2.0
+            }
+            .toSortedMap()
+        if (byBand.isEmpty()) return { Double.NaN }
+        val bands = byBand.keys.toList()
+        val rpms = bands.map { it * KnockHistory.CELL_RPM }.toDoubleArray()
+        val values = bands.map { byBand.getValue(it) }.toDoubleArray()
+        return { rpm ->
+            byBand[speedBand(rpm)] ?: if (rpms.any { abs(it - rpm) <= KnockHistory.CELL_RPM }) {
+                interpolateGrid(rpms, values, rpm)
+            } else Double.NaN
+        }
     }
 
     private const val AFTER_SPOOL_RPM = 3500.0

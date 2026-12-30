@@ -577,12 +577,18 @@ data class KnockEnvelopeModel(
         }
         val expected = history.expectedRetard(rpm, loadPct, delta, iatC, lambdaChange, ethanolPct, refEthanolPct)
         val byHistory = expected?.let {
-            val change = if (abs(delta) > 0.5) " with ${if (delta > 0) "+" else "−"}${fmt1(abs(delta))}° timing" else ""
-            when {
-                it.retardDeg >= HIGH_RETARD_DEG -> KnockRiskLevel.HIGH
-                it.retardDeg >= MODERATE_RETARD_DEG -> if (delta > 0.5) KnockRiskLevel.HIGH else KnockRiskLevel.MODERATE
+            val rated = history.ratingRetard(rpm, loadPct, delta, iatC) ?: it.retardDeg
+            fun levelFor(retardDeg: Double): KnockRiskLevel = when {
+                retardDeg >= HIGH_RETARD_DEG -> KnockRiskLevel.HIGH
+                retardDeg >= MODERATE_RETARD_DEG -> if (delta > 0.5) KnockRiskLevel.HIGH else KnockRiskLevel.MODERATE
                 else -> KnockRiskLevel.LOW
-            } to "About ${fmt1(it.retardDeg)}° retard expected$change, from this car's pulls near this speed and load"
+            }
+            val expectedLevel = levelFor(it.retardDeg)
+            val ratedLevel = levelFor(rated)
+            val level = maxOf(expectedLevel, ratedLevel)
+            val change = if (abs(delta) > 0.5) " with ${if (delta > 0) "+" else "−"}${fmt1(abs(delta))}° timing" else ""
+            val caution = if (ratedLevel > expectedLevel) " (up to ${fmt1(rated)}° on cautious slopes)" else ""
+            level to "About ${fmt1(it.retardDeg)}° retard expected$change$caution, from this car's pulls near this speed and load"
         }
         // Pulls without knock do not vouch for a load or a timing that none of them ran.
         val (level, reason) = if (byHistory == null || (expected.untried && byCell.first > byHistory.first)) byCell else byHistory

@@ -150,4 +150,46 @@ class ReplayErrorsTest {
         assertEquals(same.ecuErrors, bigger.ecuErrors)
         assertNotEquals(same.engineErrors.getValue(EngineSignal.BOOST.key), bigger.engineErrors.getValue(EngineSignal.BOOST.key))
     }
+
+    @Test
+    fun `knock retard error scores against each 500 rpm band maximum rather than individual rows`() {
+        // Seed row at 3400 rpm (ignored by replay), then band 8 (3750..4249 rpm) ramping 1 -> 4 -> 1 deg
+        // and band 9 (4250..4749 rpm) ramping 0 -> 2 -> 0 deg. An unlogged row with 9 deg must not enter the band max.
+        val samples = listOf(
+            EngineLogSample(timeSec = 0.0, rpm = 3400.0, throttlePct = 100.0, maxKnockRetardDeg = 0.0, knockLogged = true),
+            EngineLogSample(timeSec = 0.1, rpm = 3800.0, throttlePct = 100.0, maxKnockRetardDeg = 1.0, knockLogged = true),
+            EngineLogSample(timeSec = 0.2, rpm = 4000.0, throttlePct = 100.0, maxKnockRetardDeg = 4.0, knockLogged = true),
+            EngineLogSample(timeSec = 0.3, rpm = 4150.0, throttlePct = 100.0, maxKnockRetardDeg = 1.0, knockLogged = true),
+            EngineLogSample(timeSec = 0.4, rpm = 4200.0, throttlePct = 100.0, maxKnockRetardDeg = 9.0, knockLogged = false),
+            EngineLogSample(timeSec = 0.5, rpm = 4350.0, throttlePct = 100.0, maxKnockRetardDeg = 0.0, knockLogged = true),
+            EngineLogSample(timeSec = 0.6, rpm = 4500.0, throttlePct = 100.0, maxKnockRetardDeg = 2.0, knockLogged = true),
+            EngineLogSample(timeSec = 0.7, rpm = 4650.0, throttlePct = 100.0, maxKnockRetardDeg = 0.0, knockLogged = true)
+        )
+        val loggedPull = pull(samples)
+        val exactBandMaxRows = listOf(
+            EngineReplayRow(),
+            EngineReplayRow(knockRetardDeg = 4.0),
+            EngineReplayRow(knockRetardDeg = 4.0),
+            EngineReplayRow(knockRetardDeg = 4.0),
+            EngineReplayRow(knockRetardDeg = 4.0),
+            EngineReplayRow(knockRetardDeg = 2.0),
+            EngineReplayRow(knockRetardDeg = 2.0),
+            EngineReplayRow(knockRetardDeg = 2.0)
+        )
+        assertEquals(
+            0.0,
+            EngineReplay.errors(loggedPull, exactBandMaxRows).getValue(EngineSignal.KNOCK_RETARD.key),
+            1e-9
+        )
+
+        // Off by 1.0 deg on every scored row in both bands -> exact hand-derived RMSE of 1.0 deg.
+        val shiftedRows = exactBandMaxRows.map { r ->
+            if (r.knockRetardDeg.isFinite()) r.copy(knockRetardDeg = r.knockRetardDeg - 1.0) else r
+        }
+        assertEquals(
+            1.0,
+            EngineReplay.errors(loggedPull, shiftedRows).getValue(EngineSignal.KNOCK_RETARD.key),
+            1e-9
+        )
+    }
 }
