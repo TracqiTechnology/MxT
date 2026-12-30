@@ -374,6 +374,57 @@ class SimulateAsThePageAgentTest {
         }
     }
 
+    @Test
+    fun `expected_knock_held_as_logged reports ethanol, lambda, both and empty for mxt_simulate`(@TempDir dir: File) {
+        fun constant(title: String, address: Int) = """
+            <XDFCONSTANT uniqueid="0x$address" flags="0x0"><title>$title</title>
+              <EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x${address.toString(16)}" mmedelementsizebits="16" />
+              <units>ms/%</units><MATH equation="0.000111 * X"><VAR id="X" /></MATH></XDFCONSTANT>
+        """
+        val xdf = File(dir, "ds1.xdf").apply {
+            writeText(
+                """<XDFFORMAT version="1.50"><XDFHEADER><baseoffset>0</baseoffset></XDFHEADER>""" +
+                    constant("KRKATEPFI Gasoline 0", 0x100) + "</XDFFORMAT>"
+            )
+        }
+        val bin = File(dir, "ds1.bin").apply {
+            writeBytes(ByteArray(0x1000).also { bytes ->
+                bytes[0x100] = (500 and 0xff).toByte()
+                bytes[0x101] = (500 shr 8).toByte()
+            })
+        }
+        // Eight WOT pulls on E85 with knock channels so KnockHistory has >= 8 cells near every speed.
+        val header = "DS1 firmware:1651-test,WUAZZZTEST0000003,VAG MED17_1_62,Modified,Last flash:test.bin\n" +
+            "Time(s),Eng spd(nmot_w)(1/min),Throttle(wdkba)(%DK),Load rel(rl_w)(%),Load tgt(rlsol_w)(%),Pres pre throt(pvdg1_w)(hPa),Pres tgt before throt(pvds_w)(hPa),Baro(pu_w)(hPa),Ethanol(ethanolpercent)(%),Ign ang(zwout)(deg),Knock ret(wkrv_1)(deg),Gear(gangi)()\n"
+        val logFiles = (1..8).map { n ->
+            File(dir, "pull$n.csv").apply {
+                writeText(
+                    header + (0 until 60).joinToString("\n") {
+                        "${it * 0.04},${2500 + it * 70},100,150,150,1800,1800,1010,85,12.0,1.5,3"
+                    } + "\n"
+                )
+            }
+        }
+        MxTAgentEngine(File(dir, "store")).use { engine ->
+            engine.call("mxt_load_ecu", "definition_path" to xdf.absolutePath, "bin_path" to bin.absolutePath, "platform" to "MED17")
+            engine.call("mxt_logs", "action" to "load", "path" to dir.absolutePath)
+            assertEquals(logFiles.size, engine.call("mxt_status")["ecu_logs_count"]?.jsonPrimitive?.int ?: logFiles.size)
+
+            fun held(vararg args: Pair<String, Any>): List<String> {
+                val res = engine.call("mxt_simulate", *args)
+                return strings(assertNotNull(res["expected_knock_held_as_logged"], "$res"))
+            }
+
+            assertEquals(emptyList(), held())
+            // E50 differs by 35 % from logged E85, while MED17 closed-loop STFT absorbs the ~20 % stoich shift.
+            assertEquals(listOf("ethanol"), held("ethanol_pct" to 50.0))
+            // Injector ratio 0.70 exceeds MED17's ±25 % STFT clamp so lambda shifts > 0.02 with no ethanol override.
+            assertEquals(listOf("lambda"), held("injector_flow_ratio" to 0.70))
+            // E10 on E85 logs exceeds both the 5 % ethanol threshold and the ±25 % STFT clamp.
+            assertEquals(listOf("lambda", "ethanol"), held("ethanol_pct" to 10.0))
+        }
+    }
+
     private companion object {
         const val XDF = "example/me7/xdf/8D0907551M-20190711.xdf"
         const val BIN = "example/me7/bin/8D0907551M-0002 (16Bit KFZW).bin"

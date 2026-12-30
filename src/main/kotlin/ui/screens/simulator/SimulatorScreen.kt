@@ -35,9 +35,11 @@ import domain.port.SimulationLogRef
 import ecu.registry.EcuModules
 import ui.components.ChartSeries
 import ui.components.InfoTooltip
+import ui.components.tq.ChipKind
 import ui.components.tq.Kicker
 import ui.components.tq.Plate
 import ui.components.tq.PlateVariant
+import ui.components.tq.TqChip
 import ui.components.tq.TqSegmented
 import ui.screens.ldrpid.BoostDisplay
 import ui.screens.logs.LogTool
@@ -719,7 +721,7 @@ private fun VirtualDynoTab(cmp: BinComparisonResult) {
 // ── Tab 4: Timing & Knock Risk ───────────────────────────────────────────
 
 @Composable
-private fun TimingAndKnockTab(cmp: BinComparisonResult, accuracy: HeldOutAccuracy?) {
+internal fun TimingAndKnockTab(cmp: BinComparisonResult, accuracy: HeldOutAccuracy?) {
     val c = projectColors()
     val tq = TqTheme.colors
     val base = cmp.baseResult.steps
@@ -754,6 +756,9 @@ private fun TimingAndKnockTab(cmp: BinComparisonResult, accuracy: HeldOutAccurac
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Kicker("EXPECTED KNOCK (CANDIDATE KFZW)")
                     DefaultMark(defaulted, SimulatedFigure.KNOCK)
+                    cmp.candidateResult.knockHeldAsLogged.heldAsLoggedLabel()?.let {
+                        TqChip(it, ChipKind.Neutral, small = true)
+                    }
                 }
                 if (cmp.knockAudit.isEmpty()) {
                     Text(

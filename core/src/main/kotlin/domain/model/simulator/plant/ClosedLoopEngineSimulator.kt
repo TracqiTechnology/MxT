@@ -116,7 +116,9 @@ data class SimulatedStep(
     /** Fuel the engine burns (g/s), from its air and the lambda it runs at. */
     val fuelFlowGs: Double = Double.NaN,
     /** False where no lambda controller acts, so that a log shows a trim of 1 and the wideband shows the whole error. */
-    val trimApplied: Boolean = true
+    val trimApplied: Boolean = true,
+    /** Inputs that differ from the logs without being accounted for in [expectedKnockRetardDeg]. */
+    val knockHeldAsLogged: Set<KnockInput> = emptySet()
 ) {
     val actualTimingDeg: Double get() = timingDeg - expectedKnockRetardDeg
 }
@@ -162,6 +164,10 @@ data class PullSimulationResult(
     /** How far a replay of a logged pull is from its logged injection time and MAF voltage; null for a what-if run. */
     val injectionError: InjectionReplayError? = null
 ) {
+    /** Inputs held at their logged values in expected knock on any step of this pull. */
+    val knockHeldAsLogged: Set<KnockInput>
+        get() = steps.flatMapTo(linkedSetOf()) { it.knockHeldAsLogged }
+
     /**
      * This pull as an ME7 log, so it can be fed back into MxT's Closed Loop, Open Loop, LDRPID and Optimizer pipelines
      * and opened in the Plotter. [headers] are the column names set in Setup → Log Headers.
@@ -221,7 +227,7 @@ object ClosedLoopEngineSimulator {
         val baseRes = simulatePull(plant, effBase, conditions, referenceBase = effBase)
         val candRes = simulatePull(plant, effCand, conditions, referenceBase = effBase)
         val changes = effBase.diffAgainst(effCand)
-        val knockAudit = plant.knock.auditKfzwTable(effBase, effCand, conditions.iatC)
+        val knockAudit = candRes.knockAudit
         val highlights = buildHighlights(baseRes, candRes, effBase, effCand, changes, knockAudit, feedForward)
         return BinComparisonResult(
             plant = plant,
@@ -295,6 +301,7 @@ object ClosedLoopEngineSimulator {
         val control = ControlState(BoostController(simulatedEcu(calibration).boostControllerCycleMs / 1000.0))
 
         val steps = mutableListOf<SimulatedStep>()
+        val lambdaChanges = mutableListOf<Pair<Double, Double>>()
         val me7Cal = calibration.toMe7CalibrationSet()
 
         while (rpm <= endRpm && timeSec <= MAX_SIM_TIME_SEC) {
@@ -315,6 +322,7 @@ object ClosedLoopEngineSimulator {
                 conditions = conditions
             )
             steps += step.simulatedStep
+            lambdaChanges += rpm to step.lambdaChange
             pvdks = step.nextPvdks
 
             val accel = plant.dyno.predictRpmAccel(rpm, step.simulatedStep.torqueNm, conditions.gear)
@@ -323,7 +331,18 @@ object ClosedLoopEngineSimulator {
         }
 
         val metrics = computeMetrics(steps, startRpm, endRpm, dt)
-        val audit = plant.knock.auditKfzwTable(referenceBase, calibration)
+        val sortedChanges = lambdaChanges.sortedBy { it.first }
+        val rpmGrid = DoubleArray(sortedChanges.size) { sortedChanges[it].first }
+        val deltaGrid = DoubleArray(sortedChanges.size) { sortedChanges[it].second }
+        val whatIfEthanol = conditions.ethanolPctOverride?.takeIf { it.isFinite() } ?: Double.NaN
+        val audit = plant.knock.auditKfzwTable(
+            base = referenceBase,
+            candidate = calibration,
+            iatC = conditions.iatC,
+            ethanolPct = whatIfEthanol,
+            refEthanolPct = plant.fueling.refEthanolPct,
+            lambdaChangeAtRpm = if (rpmGrid.isEmpty()) { _ -> Double.NaN } else { q -> interpolateGrid(rpmGrid, deltaGrid, q) }
+        )
         return PullSimulationResult(
             calibrationLabel = calibration.label,
             conditions = conditions,
@@ -407,7 +426,8 @@ object ClosedLoopEngineSimulator {
 
     private data class StepTransition(
         val simulatedStep: SimulatedStep,
-        val nextPvdks: Double
+        val nextPvdks: Double,
+        val lambdaChange: Double
     )
 
     /** What the ECU carries from one plant step to the next. */
@@ -508,15 +528,22 @@ object ClosedLoopEngineSimulator {
         val exhaustTempC = plant.fueling.exhaustTemperatureAt(rpm, rlTrue)
         val baseTrim = plant.fueling.baseTrimFactorAt(rpm, rlTrue)
         val baseLoggedLam = plant.fueling.targetLambdaAt(rpm, rlTrue)
+        val baseCalLam = referenceBase.targetLambdaAt(rpm, rlTrue, exhaustTempC)
         val candCalLam = calibration.targetLambdaAt(rpm, rlTrue, exhaustTempC)
         val targetLam = if (calibration.ds1MapSwitchLabel != null && candCalLam != null) {
             // DS1's selected bank and slot already give the absolute fueling target.
             candCalLam
         } else {
-            val baseCalLam = referenceBase.targetLambdaAt(rpm, rlTrue, exhaustTempC)
             if (baseCalLam != null && candCalLam != null) {
                 (baseLoggedLam + (candCalLam - baseCalLam)).coerceIn(0.62, 1.05)
             } else baseLoggedLam
+        }
+        val baseTargetLam = if (referenceBase.ds1MapSwitchLabel != null && baseCalLam != null) {
+            baseCalLam
+        } else if (baseCalLam != null) {
+            baseLoggedLam.coerceIn(0.62, 1.05)
+        } else {
+            baseLoggedLam
         }
         val fuelRatio = plant.fueling.commandedFuelRatio(
             base = referenceBase,
@@ -530,20 +557,26 @@ object ClosedLoopEngineSimulator {
             ethanolPctOverride = conditions.ethanolPctOverride
         )
         val totalFuelErrorFactor = (baseTrim / fuelRatio).coerceIn(0.50, 1.60)
+        val baseFuelErrorFactor = baseTrim.coerceIn(0.50, 1.60)
         // Closed-loop wideband (MED17 / ME7.5) absorbs up to ±25% via STFT before lambda drifts off target;
         // narrowband ME7.1 runs open-loop at WOT enrichment so lambda shifts directly with fueling error.
         val closedLoopWideband = simAdapter.wotWidebandClosedLoop || plant.fueling.hasWidebandClosedLoopWot
         val predictedStftPct: Double
         val predictedLambda: Double
+        val basePredictedLambda: Double
         if (closedLoopWideband) {
             val clampedStft = totalFuelErrorFactor.coerceIn(0.75, 1.25)
             predictedStftPct = (clampedStft - 1.0) * 100.0
             val uncompensatedResidual = totalFuelErrorFactor / clampedStft
             predictedLambda = (targetLam * uncompensatedResidual).coerceIn(0.55, 1.35)
+            val clampedBaseStft = baseFuelErrorFactor.coerceIn(0.75, 1.25)
+            basePredictedLambda = (baseTargetLam * (baseFuelErrorFactor / clampedBaseStft)).coerceIn(0.55, 1.35)
         } else {
             predictedStftPct = (totalFuelErrorFactor - 1.0) * 100.0
             predictedLambda = (targetLam * totalFuelErrorFactor).coerceIn(0.55, 1.35)
+            basePredictedLambda = (baseTargetLam * baseFuelErrorFactor).coerceIn(0.55, 1.35)
         }
+        val lambdaChange = predictedLambda - basePredictedLambda
 
         // ── Injection and MAF ──────────────────────────────────────────
         // The ECU meters fuel for the load it measures, which is not always what the cylinders take in.
@@ -568,7 +601,13 @@ object ClosedLoopEngineSimulator {
         val baseTiming = ignitionOf(referenceBase, rlTrue).beforeKnockDeg
         val candTiming = if (calibration.kfzw == null) baseTiming else ignitionOf(calibration, candLoadForTiming).beforeKnockDeg
         val optTiming = ignitionOf(calibration, rlTrue).optimalDeg ?: (baseTiming + SimulatorDefaults.KFZWOP_OVER_BASE_DEG)
-        val knockAssessment = plant.knock.assess(rpm, rlTrue, baseTiming, candTiming, iat)
+        val whatIfEthanol = conditions.ethanolPctOverride?.takeIf { it.isFinite() } ?: Double.NaN
+        val knockAssessment = plant.knock.assess(
+            rpm, rlTrue, baseTiming, candTiming, iat,
+            lambdaChange = lambdaChange,
+            ethanolPct = whatIfEthanol,
+            refEthanolPct = plant.fueling.refEthanolPct
+        )
 
         val retard = knockAssessment.expectedRetardDeg ?: 0.0
         // The torque-per-load fit already holds the knock the base revision had, so each side loses its own retard.
@@ -645,10 +684,11 @@ object ClosedLoopEngineSimulator {
                 if (!plant.airflow.wasAirflowLoggedAt(rpm)) add(OutsideLogs.AIRFLOW)
                 if (!plant.fueling.wasFuelingLoggedAt(rpm, rlTrue)) add(OutsideLogs.FUELING)
                 if (knockAssessment.beyondLogs) add(OutsideLogs.KNOCK)
-            }
+            },
+            knockHeldAsLogged = knockAssessment.heldAsLogged
         )
 
-        return StepTransition(step, nextPvdks)
+        return StepTransition(step, nextPvdks, lambdaChange)
     }
 
     /** The port injector's figures; a family that injects only directly has none. */

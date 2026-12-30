@@ -88,6 +88,10 @@ internal object AgentSimulationAndExportService {
                         put("candidate", coverageJson(candidateCoverage))
                     }
                     put("defaulted_figures", figuresJson((baseCoverage + candidateCoverage.entries).defaultedFigures()))
+                    put(
+                        "expected_knock_held_as_logged",
+                        JsonArray(cmp.candidateResult.knockHeldAsLogged.sortedBy { it.ordinal }.map { JsonPrimitive(it.name.lowercase(Locale.ROOT)) })
+                    )
                 }
             }
 
