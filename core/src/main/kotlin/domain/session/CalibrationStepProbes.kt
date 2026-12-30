@@ -1,11 +1,13 @@
 package domain.session
 
+import data.model.EcuPlatform
 import domain.model.boostrequest.Ds1LimitFile
 import domain.model.boostrequest.LoadRequestFile
 import domain.model.boostrequest.Resolved
 import domain.model.boostrequest.valueOrNull
 import domain.model.displacement.DisplacementCalculation
 import domain.model.injector.InjectorTables
+import domain.model.intaketemp.Med17IntakeTemp
 import domain.model.krkte.InjectorConsumption
 import domain.model.krkte.KrkteCalculator
 import domain.model.me7settings.Me7Settings
@@ -57,9 +59,12 @@ internal fun calibrationStepProbes(
     addMapped(veModelProbe().copy(missingMapNames = listOf(KFURL, KFPRG, KFPBRK).map { StepMapName(it.name, it) }))
     addMapped(alphaNProbe().copy(missingMapNames = listOf(StepMapName(workflow.nomenclature.wdkugdnLabel, WDKUGDN))))
     addMapped(displacementProbe().copy(missingMapNames = DisplacementCalculation.names.map(::StepMapName)))
-    addMapped(torqueTimingProbe(workflow))
+    val torque = torqueTimingProbe(workflow)
+    addMapped(torque.copy(missingMapNames = torque.missingMapNames.ifEmpty {
+        listOf(StepMapName(workflow.nomenclature.kfmiopLabel, KFMIOP), StepMapName("MDNORM"))
+    }))
     addMapped(ownership(TORQUE_TIMING, "KFMIRL", listOf(KFMIRL)))
-    if (workflow.platform != data.model.EcuPlatform.MED17) {
+    if (workflow.platform != EcuPlatform.MED17) {
         addMapped(ownership(TORQUE_TIMING, "KFZWOP", listOf(KFZWOP), "KFZWOP2", "KFZW_UM"))
     }
     addMapped(ownership(TORQUE_TIMING, "KFZW", listOf(KFZW), "KFZW2"))
@@ -85,14 +90,22 @@ internal fun calibrationStepProbes(
     ))
     addMapped(boostLinearizationProbe().copy(missingMapNames = listOf(KFLDRL, KFLDIMX).map { StepMapName(it.name, it) }))
     addMapped(pidGainProbe())
-    addMapped(ownership(BOOST_CONTROL, "Faults", emptyList(), "NDLDRAPU", "TDLDRA", "EDLDRP", "SDLDRL"))
-    addMapped(StepProbe(FlowStop(INTAKE_TEMP), { inputs ->
-        inputs.definitionsNamed(
-            "KFTARX", "KFTARXZK", "LDIATA", "FWFTBRTA", "KFZWWLNM", "BSTCTL_RINTGLLIMAMBT_M"
-        ) +
-            // MED17's page types the load limit too, on each map switch's own table.
-            Ds1LimitFile.resolve(inputs.tables).load.values.map { it.definition }
-    }))
+    val faults = ownership(BOOST_CONTROL, "Faults", emptyList(), "NDLDRAPU", "TDLDRA", "EDLDRP", "SDLDRL")
+    addMapped(if (workflow.platform == EcuPlatform.ME7) faults else faults.copy(missingMapNames = emptyList()))
+    val me7IntakeMaps = listOf("KFTARX", "KFTARXZK", Med17IntakeTemp.LDIATA, "FWFTBRTA", "KFZWWLNM")
+    val intakeNames = if (workflow.platform == EcuPlatform.MED17) {
+        listOf(Med17IntakeTemp.LDIATA, Med17IntakeTemp.OUTSIDE_AIR, Ds1LimitFile.LOAD)
+    } else me7IntakeMaps
+    val intakeSymbols = (me7IntakeMaps + Med17IntakeTemp.OUTSIDE_AIR.uppercase(Locale.ROOT)).toTypedArray()
+    addMapped(StepProbe(
+        FlowStop(INTAKE_TEMP),
+        maps = { inputs ->
+            inputs.definitionsNamed(*intakeSymbols) +
+                // MED17's page types the load limit too, on each map switch's own table.
+                Ds1LimitFile.resolve(inputs.tables).load.values.map { it.definition }
+        },
+        missingMapNames = intakeNames.map(::StepMapName),
+    ))
     workflow.settingsPages.forEach { page ->
         val probe = StepProbe(
             FlowStop(page.step),
