@@ -327,7 +327,7 @@ KFMIRL converts requested torque at each RPM back to load. It follows the KFMIOP
 
 MxT raises the held torque-limit cells that sit below the top of the KFMIRL torque axis. Cells already at or above the top keep their stored values. The band names and counts the limits that change. A slightly lower Max Load can increase boost on a stock file when those limits previously held the request below the new setting.
 
-Simulate can show the whole Max Load after this write while the full-pedal request in the file is lower.
+Simulate takes the lower of the torque limit and what full pedal asks for: the full-pedal cell of `AccPed_trqEng1_MAP` over `MDNORM`.
 
 <img src="/documentation/images/med17/kfmirl_med17.png" alt="MED17 KFMIRL preview on the new torque-to-load calibration" width="800">
 

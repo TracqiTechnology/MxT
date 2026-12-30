@@ -1,5 +1,6 @@
 package domain.model.simulator.plant
 
+import domain.model.pedal.PedalGrid
 import data.model.EcuPlatform
 import data.parser.bin.BinParser
 import data.parser.xdf.TableDefinition
@@ -58,6 +59,8 @@ data class EcuCalibrationSnapshot(
     val kfvvtvatu: Map3d? = null,
     val pvdsrxabs: Double? = null,
     val mdnorm: Double? = null,
+    /** MED17's driver pedal map for a full-throttle pull ([med17MaxTorquePctAt]). */
+    val fullPedalMap: Map3d? = null,
     val ds1BoostTarget: Map3d? = null,
     val kfurl: Map3d? = null,
     val kfurlFallback: Double = SimulatorDefaults.KFURL,
@@ -255,16 +258,20 @@ data class EcuCalibrationSnapshot(
 
     /**
      * Look up MED17 maximum indicated torque ceiling (% of MDNORM) at [rpm] and [gear],
-     * taking the stricter of `KLMDMXNMOT` (1D vs RPM) and `KFMDRLMXNMOT` (2D vs gear × RPM).
+     * taking the stricter of `KLMDMXNMOT` (1D vs RPM) and `KFMDRLMXNMOT` (2D vs gear × RPM), and never more than
+     * full pedal asks for: the driver map's cell there over MDNORM, where the file has both.
      */
     fun med17MaxTorquePctAt(rpm: Double, gear: Int): Double? {
         val from1d = klmdmxnmot?.let { lookup1dByRpm(it, rpm) }?.takeIf { it.isFinite() && it in 15.0..120.0 }
         val from2d = kfmdrlmxnmot?.let { lookupByRpmAndSecondary(it, rpm, gear.toDouble()) }
             ?.takeIf { it.isFinite() && it in 15.0..120.0 }
-        return when {
-            from1d != null && from2d != null -> minOf(from1d, from2d)
-            else -> from1d ?: from2d
-        }
+        return listOfNotNull(from1d, from2d, med17FullPedalPctAt(rpm)).minOrNull()
+    }
+
+    private fun med17FullPedalPctAt(rpm: Double): Double? {
+        val grid = PedalGrid(fullPedalMap ?: return null)
+        val normalization = mdnorm?.takeIf { it > 0.0 } ?: return null
+        return (grid.at(grid.pedal.last(), rpm) / normalization * 100.0).takeIf { it.isFinite() && it > 0.0 }
     }
 
     /** Look up MED17 `KFRLXTSRN` max target relative filling (%) at [rpm] and [iatC]. */
@@ -591,6 +598,7 @@ data class EcuCalibrationSnapshot(
         compareMap("KFVVTVATU", "PR", kfvvtvatu, candidate.kfvvtvatu)
         compareScalar("PVDSRXABS", "hPa", pvdsrxabs, candidate.pvdsrxabs)
         compareScalar("MDNORM", "Nm", mdnorm, candidate.mdnorm)
+        compareMap("AccPed_trqEng1_MAP", "Nm", fullPedalMap, candidate.fullPedalMap)
         compareMap("KFMIOP", "%", kfmiop, candidate.kfmiop)
         compareMap("KFMIRL", "%", kfmirl, candidate.kfmirl)
         compareMap("KFLDRL", "%", kfldrl, candidate.kfldrl)
@@ -995,6 +1003,7 @@ data class EcuCalibrationSnapshot(
             val kfvvtvatu = extras.kfvvtvatu
             val pvdsrxabs = extras.pvdsrxabs
             val mdnorm = extras.mdnorm
+            val fullPedalMap = extras.fullPedalMap
             val ds1BoostTarget = extras.ds1BoostTarget
             val imxAmbOffset = extras.imxAmbOffset
             val ldrq0dy = extras.ldrq0dy
@@ -1189,6 +1198,7 @@ data class EcuCalibrationSnapshot(
                 kfvvtvatu = kfvvtvatu,
                 pvdsrxabs = pvdsrxabs,
                 mdnorm = mdnorm,
+                fullPedalMap = fullPedalMap,
                 ds1BoostTarget = ds1BoostTarget,
                 kfurl = kfurl,
                 kfprg = kfprg,
