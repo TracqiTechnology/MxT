@@ -3,12 +3,11 @@ package ui.screens.intaketemp
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
-import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
-import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -27,16 +26,13 @@ import di.LocalMxTKoin
 import di.MxTKoin
 import di.TestDispatcherProvider
 import di.fakeMxTModule
-import domain.math.map.Map3d
 import domain.port.CalibrationState
 import kotlinx.coroutines.Dispatchers
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.koin.core.parameter.parametersOf
 import support.runSkikoComposeUiTest
-import ui.navigation.CarSection
-import ui.navigation.LocalNavigationState
-import ui.navigation.NavigationState
+import ui.components.MapCellCommit
 import ui.theme.MxTTheme
 import java.io.File
 import java.nio.file.Path
@@ -59,10 +55,16 @@ class IntakeTempScreenTest {
     private val xdf551m = File("example/me7/xdf/8D0907551M-20190711.xdf")
     private val bin551m = File("example/me7/bin/8D0907551M-0002.bin")
 
-    @Test
-    fun `renders boost chart and four independent map panels with own WriteBands and pre-button range refusal`(@TempDir tmp: Path) {
+    /** The public 551M behind a screen, writes recorded. */
+    private fun screen(
+        tmp: Path,
+        dark: Boolean = true,
+        without: String? = null,
+        test: SkikoComposeUiTest.(IntakeTempViewModel, FakeBinWriteGateway) -> Unit,
+    ) {
         val bin = bin551m.copyTo(tmp.resolve("R1.bin").toFile())
         val defs = xdf551m.inputStream().use { XdfParser.parseToList(it) }.second
+            .filterNot { it.tableName.equals(without, ignoreCase = true) }
         val tables = bin.inputStream().use { BinParser.parseToList(it, defs) }
         val cal = FakeCalibrationRepository(
             CalibrationState(tables = tables, tableDefinitions = defs, binFile = bin, mapSource = bin)
@@ -86,137 +88,12 @@ class IntakeTempScreenTest {
             val vm = scope.get<IntakeTempViewModel> { parametersOf(ctx) }
             runSkikoComposeUiTest(size = Size(1100f, 800f)) {
                 setContent {
-                    MxTTheme(darkTheme = true) {
-                        CompositionLocalProvider(LocalMxTKoin provides koinApp.koin) {
-                            IntakeTempScreen(vm)
-                        }
-                    }
-                }
-                waitForIdle()
-
-                // Chart panel and all 4 separate map panels with independent WriteBands exist
-                onNodeWithTag("iat-boost-chart-panel").assertExists()
-                onNodeWithText("Boost against intake temperature").assertExists()
-                for (map in listOf("KFTARX", "LDIATA", "FWFTBRTA", "KFLDRL")) {
-                    onNodeWithTag("iat-panel-$map").assertExists()
-                    onNodeWithTag("iat-band-$map").assertExists()
-                }
-                onNode(hasText("Write KFTARX to Rev. 1") and hasClickAction()).assertIsEnabled()
-                onNode(hasText("Write LDIATA to Rev. 1") and hasClickAction()).assertIsEnabled()
-                onNode(hasText("Write FWFTBRTA to Rev. 1") and hasClickAction()).assertDoesNotExist()
-                onNode(hasText("Write KFLDRL to Rev. 1") and hasClickAction()).assertIsNotEnabled()
-
-                val unchanged = vm.uiState.value.writeBlockedReason(IntakeTempMap.FWFTBRTA)!!
-                val panelNote = hasText(unchanged) and hasAnyAncestor(hasTestTag("iat-panel-FWFTBRTA"))
-                assertEquals(1, onAllNodes(panelNote).fetchSemanticsNodes().size)
-                onNode(panelNote and hasAnyAncestor(hasTestTag("iat-band-FWFTBRTA"))).assertExists()
-
-                // Editing a KFTARX cell to 9.99 (unencodable) disables KFTARX WriteBand with reason,
-                // leaving LDIATA WriteBand enabled and unaffected!
-                val kftarxProp = Map3d(vm.uiState.value.effectiveProposed(IntakeTempMap.KFTARX)!!).also {
-                    it.zAxis[6][0] = 9.99
-                }
-                vm.editMap(IntakeTempMap.KFTARX, kftarxProp)
-                waitForIdle()
-
-                onNodeWithTag("iat-KFTARX-reset").performScrollTo().assertExists()
-                onNode(hasText("Write KFTARX to Rev. 1") and hasClickAction()).assertIsNotEnabled()
-                onNode(hasText("Write LDIATA to Rev. 1") and hasClickAction()).assertIsEnabled()
-                val kftarxReason = vm.uiState.value.writeBlockedReason(IntakeTempMap.KFTARX).orEmpty()
-                assertTrue("9.99" in kftarxReason && "storable range" in kftarxReason, kftarxReason)
-
-                // Resetting KFTARX clears the edit and re-enables Write KFTARX
-                onNodeWithTag("iat-KFTARX-reset").performScrollTo().performClick()
-                waitForIdle()
-                onNode(hasText("Write KFTARX to Rev. 1") and hasClickAction()).assertIsEnabled()
-            }
-            vm.close()
-        } finally {
-            scope.close()
-            koinApp.close()
-        }
-    }
-
-    @Test
-    fun `missing map panel shows not in this definition and Open Setup navigates to Setup in light theme`(@TempDir tmp: Path) {
-        val bin = bin551m.copyTo(tmp.resolve("R1.bin").toFile())
-        val defs = xdf551m.inputStream().use { XdfParser.parseToList(it) }.second
-            .filterNot { it.tableName.equals("LDIATA", ignoreCase = true) }
-        val tables = bin.inputStream().use { BinParser.parseToList(it, defs) }
-        val cal = FakeCalibrationRepository(
-            CalibrationState(tables = tables, tableDefinitions = defs, binFile = bin, mapSource = bin)
-        )
-        val writer = FakeBinWriteGateway(WriteTarget.ToDraft(Draft("s4", 1, 0, bin, Instant.EPOCH)))
-        val koinApp = MxTKoin.createApplication(
-            listOf(fakeMxTModule(TestDispatcherProvider(Dispatchers.Unconfined), cal, writer))
-        )
-        val ctx = CarContext.forPlatform(EcuPlatform.ME7)
-        val (scope, _) = MxTKoin.openCarScope(koinApp.koin, ctx, "iat-missing-ldiata")
-        try {
-            val vm = scope.get<IntakeTempViewModel> { parametersOf(ctx) }
-            val nav = NavigationState(initialEcuPlatform = EcuPlatform.ME7, initialCustomerOpen = true, initialCarOpen = true)
-            runSkikoComposeUiTest(size = Size(1100f, 800f)) {
-                setContent {
-                    MxTTheme(darkTheme = false) {
-                        CompositionLocalProvider(LocalMxTKoin provides koinApp.koin, LocalNavigationState provides nav) {
-                            IntakeTempScreen(vm)
-                        }
-                    }
-                }
-                waitForIdle()
-                onNodeWithTag("iat-open-setup-LDIATA").performScrollTo().performClick()
-                waitForIdle()
-                assertEquals(CarSection.Setup, nav.carSection)
-            }
-            vm.close()
-        } finally {
-            scope.close()
-            koinApp.close()
-        }
-    }
-
-    /** A click aimed at a lower panel must not miss because the line above it timed out. */
-    @Test
-    fun `the written notice clearing does not move the panels below it`(@TempDir tmp: Path) {
-        val bin = bin551m.copyTo(tmp.resolve("R1.bin").toFile())
-        val defs = xdf551m.inputStream().use { XdfParser.parseToList(it) }.second
-        val tables = bin.inputStream().use { BinParser.parseToList(it, defs) }
-        val cal = FakeCalibrationRepository(
-            CalibrationState(tables = tables, tableDefinitions = defs, binFile = bin, mapSource = bin)
-        )
-        val writer = FakeBinWriteGateway(WriteTarget.ToDraft(Draft("s4", 1, 0, bin, Instant.EPOCH))).apply {
-            encodableRangeResolver = { axis -> data.writer.BinWriter.encodableRange(axis) }
-        }
-        val koinApp = MxTKoin.createApplication(
-            listOf(fakeMxTModule(TestDispatcherProvider(Dispatchers.Unconfined), cal, writer))
-        )
-        val ctx = CarContext.forPlatform(EcuPlatform.ME7)
-        val (scope, _) = MxTKoin.openCarScope(koinApp.koin, ctx, "iat-notice")
-        try {
-            val vm = scope.get<IntakeTempViewModel> { parametersOf(ctx) }
-            runSkikoComposeUiTest(size = Size(1100f, 800f)) {
-                setContent {
-                    MxTTheme(darkTheme = true) {
+                    MxTTheme(darkTheme = dark) {
                         CompositionLocalProvider(LocalMxTKoin provides koinApp.koin) { IntakeTempScreen(vm) }
                     }
                 }
                 waitForIdle()
-                fun ldiataButtonTop(): Float {
-                    val button = onNode(hasText("Write LDIATA to Rev. 1") and hasClickAction()).fetchSemanticsNode()
-                    val panel = onNodeWithTag("iat-panel-KFTARX").fetchSemanticsNode()
-                    return button.positionInRoot.y - panel.positionInRoot.y
-                }
-
-                mainClock.autoAdvance = false
-                vm.requestWrite(IntakeTempMap.KFTARX)
-                vm.confirmWrite()
-                mainClock.advanceTimeBy(1_000)
-                onNodeWithText("KFTARX written").assertExists()
-                val withNotice = ldiataButtonTop()
-
-                mainClock.advanceTimeBy(4_000)
-                onNodeWithText("KFTARX written").assertDoesNotExist()
-                assertEquals(withNotice, ldiataButtonTop(), "the LDIATA button moved when the notice cleared")
+                test(vm, writer)
             }
             vm.close()
         } finally {
@@ -224,4 +101,39 @@ class IntakeTempScreenTest {
             koinApp.close()
         }
     }
+
+    @Test
+    fun `both charts and the five tables share one band that names and writes the changed ones`(@TempDir tmp: Path) =
+        screen(tmp) { _, writer ->
+            onNodeWithTag("iat-boost-chart-panel").assertExists()
+            onNodeWithTag("iat-knock-chart-panel").assertExists()
+            for (map in listOf("KFTARX", "KFTARXZK", "LDIATA", "FWFTBRTA", "KFZWWLNM")) {
+                onNodeWithTag("iat-panel-$map").assertExists()
+            }
+            onNodeWithTag("iat-panel-KFLDRL").assertDoesNotExist()
+            onNodeWithText("KFTARX · KFTARXZK · LDIATA").assertExists()
+            onNode(hasText("Write 3 maps to Rev. 1") and hasClickAction()).performClick()
+            waitForIdle()
+            assertEquals(listOf("KFTARX", "KFTARXZK", "LDIATA"), writer.writtenBatches.single().second.map { it.first.tableName })
+        }
+
+    @Test
+    fun `a typed value out of range stops the one write with its reason until it is reset`(@TempDir tmp: Path) =
+        screen(tmp) { vm, _ ->
+            vm.commitCells(IntakeTempMap.KFTARX, listOf(MapCellCommit(6, 0, 9.99)))
+            waitForIdle()
+            onNode(hasText("Write 3 maps to Rev. 1") and hasClickAction()).assertIsNotEnabled()
+            val reason = vm.uiState.value.writeBlockedReason.orEmpty()
+            assertTrue("9.99" in reason && "storable range" in reason, reason)
+            onNodeWithTag("iat-KFTARX-reset").performScrollTo().performClick()
+            waitForIdle()
+            onNode(hasText("Write 3 maps to Rev. 1") and hasClickAction()).assertIsEnabled()
+        }
+
+    @Test
+    fun `a table the definition lacks is named and the others are still written`(@TempDir tmp: Path) =
+        screen(tmp, dark = false, without = "LDIATA") { _, _ ->
+            onNodeWithText("LDIATA is not in this definition").performScrollTo().assertExists()
+            onNode(hasText("Write 2 maps to Rev. 1") and hasClickAction()).assertIsEnabled()
+        }
 }

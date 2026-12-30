@@ -290,7 +290,7 @@ internal fun CarSetup.forNewCar(
     val density = CalibrationDefaults.MED17_UNPROFILED_GASOLINE_DENSITY_G_PER_CC
     val afr = CalibrationDefaults.MED17_UNPROFILED_GASOLINE_STOICH_AFR
     val base = ConfigurationProfile(ecuPlatform = family.name)
-    val unconfiguredNonEa855 = profileName == Car.NO_PROFILE && engine == null
+    val unconfiguredNonEa855 = (profileName == null || profileName == Car.NO_PROFILE) && engine == null
     return copy(
         settings = base.copy(
             primaryFueling = base.primaryFueling.copy(

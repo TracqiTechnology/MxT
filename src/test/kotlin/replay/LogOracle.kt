@@ -546,15 +546,18 @@ class LogOracle(private val proof: TuneProof, private val logs: List<File>, priv
      * KFTARX for cold air, by BGSRM (me7-raw.txt l.54322) and LDRLMX (l.142472): the load limit is LDRXN x KFTARX, and
      * the pressure it needs is (load / (KFURL ftbr) + KFPRG) / KFPBRK with ftbr = 273 / (273 + air) x FWFTBRTA(tans),
      * air = tans + (90 - tans) KFFWTBR. Each cold cell must ask for the pressure the file asks for at 20 °C, or for less where
-     * [limits] (the page's words, by engine speed and temperature) says what holds it; never for less load than at 20 °C.
-     * The cell typed on the page, [byHand] (rpm, °C, %), asks for just that. Warmer cells and those below 2000 rpm stay. All pressures are the BIN's own, halved or not.
+     * the car holds it: at the peak load in LDRXN, KFMIRL's most, knock's full load or KFLDHBN's pressure ratio, or else at
+     * one load for every temperature of that engine speed (injectors, airflow meter); never for less load than at 20 °C.
+     * The cell typed on the page, [byHand] (rpm, °C, KFTARX), asks for just that. Warmer cells and those below 2000 rpm
+     * stay. All pressures are the BIN's own, halved or not.
      */
-    fun coldAir(tarx: RawXdf.Table, before: ByteArray, after: ByteArray, limits: Map<Double, List<String>>, byHand: Triple<Double, Double, Double>) {
+    fun coldAir(tarx: RawXdf.Table, before: ByteArray, after: ByteArray, byHand: Triple<Double, Double, Double>) {
         val torque = Upright(map("KFMIRL"), after)
         val (limitAt, loads) = loadLimit(after)
         val pressure = pressures(after)
         val old = Upright(tarx, before); val new = Upright(tarx, after)
         val mild = old.x.minBy { abs(it - 20) }
+        val heldElsewhere = mutableMapOf<Double, MutableList<Double>>()
         for ((r, rpm) in old.rpm.withIndex()) for ((c, tans) in old.x.withIndex()) {
             val where = "$who: KFTARX at ${rpm.toInt()} rpm and $tans °C"
             if (rpm < 2000 || tans >= mild) { assertEquals(old.z[r][c], new.z[r][c], 1e-9, "$where is not cold air under boost"); continue }
@@ -564,27 +567,55 @@ class LogOracle(private val proof: TuneProof, private val logs: List<File>, priv
             val want = pressure(rpm, least, mild); val got = pressure(rpm, asked, tans)
             val slack = pressure(rpm, asked + count, tans) - got + 1e-3 * want
             if (abs(rpm - byHand.first) < 1 && abs(tans - byHand.second) < 0.01) {
-                assertEquals("set by hand", limits[rpm]?.getOrNull(old.x.sorted().indexOf(tans)), where)
-                assertEquals(byHand.third, asked, count, "$where was set by hand")
+                assertEquals(byHand.third * full, asked, count, "$where was set by hand")
                 continue
             }
             assertTrue(asked >= least - count, "$where asks for $asked %, less than the $least of $mild °C")
-            val why = limits[rpm]?.getOrNull(old.x.sorted().indexOf(tans)) ?: fail("$where: the page gives no limit, only $limits")
-            val held = when (why) {
-                "same boost" -> null
-                "peak load" -> maxOf(least, loads.max())
-                "KFMIRL" -> maxOf(least, at(torque.rpm, torque.z.map { it.last() }, rpm))
-                "knock" -> maxOf(least, full)
-                "KFLDHBN" -> {
-                    val most = Upright(map("KFLDHBN"), after).let { u -> at(u.rpm, u.z.map { at(u.x, it, tans) }, rpm) } * 1013 * pressureUnit
-                    if (asked > least + count) assertEquals(most, got, slack + 1e-3 * most, "$where is held by KFLDHBN")
-                    asked
-                }
-                "injectors", "airflow meter" -> asked
-                else -> fail("$where: the page gives '$why' for its limit")
+            if (abs(got - want) <= slack) continue
+            assertTrue(got <= want || asked <= least + count, "$where asks for $asked %: at $got more than the $want of $mild °C")
+            val most = Upright(map("KFLDHBN"), after).let { u -> at(u.rpm, u.z.map { at(u.x, it, tans) }, rpm) } * 1013 * pressureUnit
+            val atALimit = listOf(loads.max(), at(torque.rpm, torque.z.map { it.last() }, rpm), full).any { abs(maxOf(least, it) - asked) <= count } ||
+                abs(got - most) <= slack + 1e-3 * most
+            if (!atALimit) heldElsewhere.getOrPut(rpm) { mutableListOf() } += asked
+        }
+        for ((rpm, held) in heldElsewhere) assertTrue(
+            held.max() - held.min() <= old.count * at(limitAt, loads, rpm) * 2 + 0.05,
+            "$who: KFTARX at ${rpm.toInt()} rpm is held below the pressure of $mild °C by no limit of the BIN, at differing loads $held",
+        )
+    }
+
+    /**
+     * The limit the page warns with for the cell typed at [rpm] and [tans], against the BIN: its load is the one the
+     * named limit gives, and never asks for more pressure than the file asks for at 20 °C unless the file already does.
+     * The injectors' and the airflow meter's limits come from the logs, so only that bound holds them.
+     */
+    fun coldLimit(tarx: RawXdf.Table, bin: ByteArray, rpm: Double, tans: Double, byHand: Double, shown: String) {
+        val where = "$who: the warning at ${rpm.toInt()} rpm and $tans °C, '$shown'"
+        val (typed, limit, why) = Regex("""([\d.]+) % is over its limit of ([\d.]+) % \(([^)]*)\)""").find(shown)?.destructured
+            ?: fail("$where: no load, limit and reason")
+        val factors = Upright(tarx, bin)
+        val (limitAt, loads) = loadLimit(bin)
+        val pressure = pressures(bin)
+        val mild = factors.x.minBy { abs(it - 20) }
+        val full = at(limitAt, loads, rpm)
+        val least = factors.z[factors.rpm.indexOfFirst { abs(it - rpm) < 1 }][factors.x.indexOf(mild)] * full
+        val close = 0.05 + factors.count * full + 0.02
+        val load = limit.toDouble()
+        assertEquals(byHand * full, typed.toDouble(), close, "$where: the typed load")
+        assertTrue(load >= least - close, "$where: less than the $least % of mild air")
+        val want = pressure(rpm, least, mild); val got = pressure(rpm, load, tans)
+        val slack = pressure(rpm, load + close, tans) - got + 1e-3 * want
+        when (why) {
+            "same boost" -> assertEquals(want, got, slack, "$where: the pressure of $least % at $mild °C")
+            "peak load" -> assertEquals(maxOf(least, loads.max()), load, close, where)
+            "KFMIRL" -> Upright(map("KFMIRL"), bin).let { torque -> assertEquals(maxOf(least, at(torque.rpm, torque.z.map { it.last() }, rpm)), load, close, where) }
+            "knock" -> assertEquals(maxOf(least, full), load, close, where)
+            "KFLDHBN" -> Upright(map("KFLDHBN"), bin).let { u ->
+                val most = at(u.rpm, u.z.map { at(u.x, it, tans) }, rpm) * 1013 * pressureUnit
+                if (load > least + close) assertEquals(most, got, slack + 1e-3 * most, where)
             }
-            if (held == null) assertEquals(want, got, slack, "$where asks for $asked %: the pressure of $least % at $mild °C")
-            else { assertEquals(held, asked, count, "$where is held by $why"); assertTrue(got <= want + slack || asked <= least + count, "$where: held by $why, but at $got it asks for more than the $want of $mild °C") }
+            "injectors", "airflow meter" -> assertTrue(got <= want + slack || load <= least + close, "$where: more than the $want of $mild °C")
+            else -> fail("$where: an unknown limit")
         }
     }
 
@@ -608,18 +639,6 @@ class LogOracle(private val proof: TuneProof, private val logs: List<File>, priv
             val air = tans + (90 - tans) * at(coolant.rpm, coolant.z.map { at(coolant.x, it, load) }, rpm)
             val warm = 273 / (273 + air) * curve("FWFTBRTA", tans)
             own * (load / (first("KFURL", rpm) * warm) + first("KFPRG", rpm)) / at(brake.rpm, brake.z.map { at(brake.x, it, load) }, rpm)
-        }
-    }
-
-    /** The boost (psi) the page gives each engine speed under boost, at 20 °C and in the coldest air of [tarx], is what [bin] asks for there. */
-    fun coldRequests(tarx: RawXdf.Table, bin: ByteArray, shown: Map<Double, List<Double>>) {
-        val factors = Upright(tarx, bin); val pressure = pressures(bin)
-        val (limitAt, loads) = loadLimit(bin)
-        val columns = listOf(factors.x.minBy { abs(it - 20) }, factors.x.min())
-        assertEquals(factors.rpm.filter { it >= 2000 }, shown.keys.sorted(), "$who: the engine speeds of the Limits view")
-        for ((rpm, psi) in shown) for ((i, tans) in columns.withIndex()) {
-            val load = at(limitAt, loads, rpm) * factors.z[factors.rpm.indexOf(rpm)][factors.x.indexOf(tans)]
-            assertEquals((pressure(rpm, load, tans) / pressureUnit - 1013) * PSI, psi[i], 0.1, "$who: psi asked for at ${rpm.toInt()} rpm and $tans °C")
         }
     }
 

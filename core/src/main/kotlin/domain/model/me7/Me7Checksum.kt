@@ -5,6 +5,7 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.util.Locale
 import java.util.zip.CRC32
+import kotlin.math.abs
 
 /**
  * Native Bosch Motronic ME7.1 / ME7.5 flash checksum verifier and corrector (512 KB and 1 MB ROMs).
@@ -43,6 +44,10 @@ object Me7Checksum {
     private const val ROMSYS_SIZE = 0x40
     private const val ROMSYS_SECTIONS_OFF = 0x20L
     private const val ROMSYS_CHECKSUMS_OFF = 0x38L
+
+    /** Report warning: a Multipoint #1 table looks to be there but does not parse, so it is left alone. */
+    const val MONITORING_UNREADABLE_WARNING =
+        "Monitoring block unreadable. Its checksum was neither checked nor corrected."
 
     /** First 8 entries (32 bytes) of the standard IEEE 802.3 CRC32 lookup table (poly 0xEDB88320). */
     private val IEEE_CRC32_TABLE_PREFIX = intArrayOf(
@@ -126,14 +131,22 @@ object Me7Checksum {
                 invalidMonitoringMultipointBlocks.size +
                 invalidMultipointBlocks.size
 
+        /** Whether every discovered block is valid. An unreadable monitoring block is not among them. */
         val allValid: Boolean get() = supported && totalBlocks > 0 && invalidBlocks == 0
+
+        val monitoringWarning: String? get() = warnings.firstOrNull { it == MONITORING_UNREADABLE_WARNING }
 
         fun formatSummary(): String = buildString {
             if (!supported) {
                 appendLine("ME7 Checksum: UNSUPPORTED (${unsupportedReason ?: "unknown layout"})")
                 return@buildString
             }
-            val status = if (allValid) "VALID" else "INVALID ($invalidBlocks/$totalBlocks blocks failed)"
+            val failed = "($invalidBlocks/$totalBlocks blocks failed)"
+            val status = when {
+                monitoringWarning != null -> if (invalidBlocks == 0) "INCOMPLETE" else "INCOMPLETE $failed"
+                allValid -> "VALID"
+                else -> "INVALID $failed"
+            }
             appendLine("ME7 Checksum: $status (${fileSize / 1024} KB ROM)")
             if (romsysBlocks.isNotEmpty()) {
                 appendLine("  ROMSYS blocks    : ${romsysBlocks.count { it.valid }}/${romsysBlocks.size} valid")
@@ -540,6 +553,9 @@ object Me7Checksum {
                 mpOff = mpStart
             )
         }
+        if (mp1Discovery.tableOffset == null && hasUnreadableMonitoringTable(buf, mpStart until mpEndOff)) {
+            warnings += MONITORING_UNREADABLE_WARNING
+        }
 
         // 5. Discover ROMSYS descriptor at 0x8000 (optional when erased 0xFF, fail-closed if header disagrees)
         val romsysDiscovery = discoverRomsys(buf)
@@ -741,6 +757,38 @@ object Me7Checksum {
             off += 16
         }
         return null
+    }
+
+    /**
+     * Whether a Multipoint #1 table looks to be there although [discoverMonitoringMultipoint] found none.
+     * A known first start alone can be chance, so more of the table has to be there:
+     * - first start `0x824000` or `0x834000`: both of the first two entries plausible, or one of them and
+     *   the `0xFFFFFFFF 0xFFFFFFFF` terminator of a two-entry table;
+     * - first start one or two bytes off: a plausible first entry, a second one in calibration space and
+     *   that terminator.
+     * An entry is plausible when it is a range inside flash. Parity and stored sums are not looked at.
+     */
+    private fun hasUnreadableMonitoringTable(buf: ByteArray, mp2TableRange: IntRange): Boolean {
+        val flash = FLASH_BASE until FLASH_BASE + buf.size
+        val calibration = FLASH_BASE + 0x10000L until FLASH_BASE + 0x20000L
+        fun isRange(off: Int, within: LongRange): Boolean {
+            val start = readU32Le(buf, off)
+            val end = readU32Le(buf, off + 4)
+            return start < end && start in within && end in within
+        }
+        return (0x10000..0x20000 - 40 step 2).any { off ->
+            val start = readU32Le(buf, off)
+            val distance = minOf(abs(start - (FLASH_BASE + 0x24000L)), abs(start - (FLASH_BASE + 0x34000L)))
+            if (distance > 2 || rangesOverlap(off until off + 40, mp2TableRange)) return@any false
+            val first = isRange(off, flash)
+            val terminated = readU32Le(buf, off + 32) == 0xFFFF_FFFFL && readU32Le(buf, off + 36) == 0xFFFF_FFFFL
+            if (distance == 0L) {
+                val second = isRange(off + 16, flash)
+                (first && second) || ((first || second) && terminated)
+            } else {
+                first && isRange(off + 16, calibration) && terminated
+            }
+        }
     }
 
     /**

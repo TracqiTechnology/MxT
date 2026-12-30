@@ -43,6 +43,7 @@ import ui.screens.dualinjection.DualInjectionViewModel
 import ui.screens.fueling.FuelingViewModel
 import ui.screens.fueltrim.FuelTrimViewModel
 import ui.screens.intaketemp.IntakeTempViewModel
+import ui.screens.intaketemp.Med17IntakeTempViewModel
 import ui.screens.kfmiop.KfmiopViewModel
 import ui.screens.kfvpdksd.KfvpdksdViewModel
 import ui.screens.kfzw.KfzwViewModel
@@ -288,6 +289,10 @@ fun rememberPidGainsViewModel(): PidGainsViewModel =
 @Composable
 fun rememberIntakeTempViewModel(): IntakeTempViewModel =
     rememberCarScopedViewModel("standalone-iat")
+
+@Composable
+fun rememberMed17IntakeTempViewModel(): Med17IntakeTempViewModel =
+    rememberCarScopedViewModel("standalone-iat-med17")
 
 @Composable
 fun rememberConfigurationViewModel(): ConfigurationViewModel =

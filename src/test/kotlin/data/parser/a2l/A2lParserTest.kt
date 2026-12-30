@@ -1,5 +1,6 @@
 package data.parser.a2l
 
+import data.adapter.DefaultA2lToolsGateway
 import data.logger.uds.reconstructIsoTpMessages
 import data.parser.ecu.EcuFileParser
 import data.writer.EcuWriter
@@ -597,6 +598,57 @@ class DefaultEcuFileGeneratorTest {
                 engineId = "2.5L R5 TFSI EA855 EVO (RS3/TTRS)"
             ),
         )
+    }
+
+    @Test
+    fun `bundled ECU definitions agree with the current A2L converter`(@TempDir outDir: File) {
+        val gateway = DefaultA2lToolsGateway()
+        val mismatches = mutableListOf<String>()
+        val bundledSources = SOURCES.filterNot { it.outputName == "ME7_06A906012C" } + A2lSource(
+            path = "example/med9/a2l/D915A_N43J050.A2L",
+            outputName = "MED9_0261S02469",
+            partNumber = "1K0907115S",
+            swNumber = "0261S02469",
+            engineId = "2.0L R4/4V TFSI",
+        )
+        for (source in bundledSources) {
+            val family = source.outputName.substringBefore('_').lowercase(java.util.Locale.ROOT)
+            val filename = "${source.outputName}.ecu"
+            val bundled = File("example/$family", filename)
+            val generated = outDir.resolve(filename)
+            val result = gateway.parseA2lForEcu(PrivateTestData.file(source.path))
+            gateway.writeEcuAndDefaultCfgs(result.entries, generated, source.partNumber, source.swNumber, source.engineId)
+
+            // Both ME7 files and MED17 take the complete output. MED9 retains the legacy
+            // entries and formatting because the converter changes more than approved.
+            if (family != "med9") {
+                val checkedIn = bundled.readText(Charsets.ISO_8859_1).replace("\r\n", "\n")
+                if (generated.readText(Charsets.ISO_8859_1) != checkedIn) {
+                    mismatches += "$filename differs from the complete converter output"
+                }
+                continue
+            }
+
+            val generatedMasks = measurementEntries(generated).associate { (it.name to it.address) to it.bitmask }
+            val bundledEntries = measurementEntries(bundled)
+            // Compare only entries present in both files at the same address. Retained legacy entries
+            // absent from today's converter have no source mask and keep 0x0000.
+            val shared = bundledEntries.filter { (it.name to it.address) in generatedMasks }
+            assertTrue(shared.isNotEmpty(), "$filename has no shared entries")
+            val different = shared.count { it.bitmask != generatedMasks.getValue(it.name to it.address) }
+            val unmatchedMasked = bundledEntries.count { (it.name to it.address) !in generatedMasks && it.bitmask != 0 }
+            if (different != 0 || unmatchedMasked != 0) {
+                mismatches += "$filename: $different shared mask differences, $unmatchedMasked masked legacy-only entries"
+            }
+        }
+        assertTrue(mismatches.isEmpty(), mismatches.joinToString("\n"))
+    }
+
+    private fun measurementEntries(file: File): List<EcuEntry> = file.useLines(Charsets.ISO_8859_1) { lines ->
+        lines.dropWhile { it != "[Measurements]" }.drop(1)
+            .filter { it.isNotBlank() && !it.startsWith(';') }
+            .mapNotNull(EcuFileParser::parseMeasurementLine)
+            .toList()
     }
 
     @Test

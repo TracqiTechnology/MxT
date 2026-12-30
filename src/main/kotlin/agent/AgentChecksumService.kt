@@ -6,6 +6,7 @@ import agent.AgentJson.str
 import domain.model.me7.Me7Checksum
 import domain.model.med17.Med17Checksum
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.add
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
@@ -195,7 +196,9 @@ internal object AgentChecksumService {
         put("file_size", report.fileSize)
         put("supported", report.supported)
         if (report.unsupportedReason != null) put("unsupported_reason", report.unsupportedReason)
-        put("all_valid", report.allValid)
+        // A warning names a part of the file that was not checked, so the file is not all valid.
+        put("all_valid", report.allValid && report.warnings.isEmpty())
+        if (report.warnings.isNotEmpty()) putJsonArray("warnings") { report.warnings.forEach { add(it) } }
         put("total_blocks", report.totalBlocks)
         put("invalid_blocks", report.invalidBlocks)
         if (beforeInvalidBlocks != null) put("before_invalid_blocks", beforeInvalidBlocks)

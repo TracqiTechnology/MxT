@@ -62,6 +62,7 @@ import ui.screens.dualinjection.DualInjectionViewModel
 import ui.screens.fueling.FuelingViewModel
 import ui.screens.fueltrim.FuelTrimViewModel
 import ui.screens.intaketemp.IntakeTempViewModel
+import ui.screens.intaketemp.Med17IntakeTempViewModel
 import ui.screens.kfmiop.KfmiopViewModel
 import ui.screens.kfvpdksd.KfvpdksdSessionState
 import ui.screens.kfvpdksd.KfvpdksdViewModel
@@ -202,6 +203,9 @@ private fun ScopeDSL.registerCarViewModels() {
     }
     factory { (carContext: CarContext) ->
         IntakeTempViewModel(session = get { parametersOf(carContext) })
+    }
+    factory { (carContext: CarContext) ->
+        Med17IntakeTempViewModel(session = get { parametersOf(carContext) })
     }
     factory { (carContext: CarContext) ->
         ConfigurationViewModel(session = get { parametersOf(carContext) })

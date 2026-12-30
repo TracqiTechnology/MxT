@@ -70,9 +70,6 @@ private const val HPA_TO_PSI = 0.0145038
 fun PlsolScreen(
     initialTab: Int = 0,
     viewModel: PlsolViewModel? = null,
-    onOpenSetup: () -> Unit = {},
-    /** Opens Pressure Sensors; null where the car's calibration has no such step. */
-    onOpenPressureSensors: (() -> Unit)? = null,
 ) {
     val vm = viewModel ?: rememberPlsolViewModel()
     val state by vm.uiState.collectAsState()
@@ -119,7 +116,7 @@ fun PlsolScreen(
 
     val target = rememberWriteTarget()
     BoostRequestPage(
-        band = state.request?.let { write -> { BoostRequestBand(state, write, target, vm, onOpenSetup, onOpenPressureSensors) } },
+        band = state.request?.let { write -> { BoostRequestBand(state, write, target, vm) } },
     ) {
         // ── Top bar: Request / Airflow / Horsepower pills + unit switch (ME7/MED9) + 5120 badge + logs bar ──
         FlowRow(
@@ -232,7 +229,7 @@ fun PlsolScreen(
         }
 
         if (state.usesAdaptiveVe) {
-            state.request?.let { Ds1RequestPlates(it, vm, onOpenSetup) }
+            state.request?.let { Ds1RequestPlates(it, vm) }
             Med17BoostRequestBody(
                 state = state,
                 selectedPill = selectedPill,
@@ -243,7 +240,6 @@ fun PlsolScreen(
                 state = state,
                 selectedPill = selectedPill,
                 vm = vm,
-                onOpenSetup = onOpenSetup,
             )
         }
     }
@@ -275,7 +271,6 @@ private fun StaticVeBoostRequestBody(
     state: PlsolUiState,
     selectedPill: BoostRequestPill,
     vm: PlsolViewModel,
-    onOpenSetup: () -> Unit,
 ) {
     val tq = TqTheme.colors
     val activeCurve = state.activeRpmCurve
@@ -336,7 +331,7 @@ private fun StaticVeBoostRequestBody(
         state.request?.let { LoadRequestRows(state, it, vm) }
     }
 
-    state.request?.let { LoadRequestPlates(state, it, vm, onOpenSetup) }
+    state.request?.let { LoadRequestPlates(state, it, vm) }
 
     // ── Parameters + Target Load plate ────────────────────────────────────
     Plate(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp)) {
@@ -645,6 +640,46 @@ private fun StaticVeLoadChart(
     }
 }
 
+/** The boost limit's sea-level column over engine speed, as it would be written and as the file has it. */
+@Composable
+private fun LimitRequestChart(
+    curve: RpmBoostRequestCurve,
+    state: PlsolUiState,
+    selectedPill: BoostRequestPill,
+) {
+    val points: (RpmBoostRequestCurve) -> List<Pair<Double, Double>> = { of ->
+        when (selectedPill) {
+            BoostRequestPill.REQUEST -> of.rpmAxis.zip(of.requestedAbsoluteMbar)
+            BoostRequestPill.AIRFLOW -> of.airflowPoints()
+            BoostRequestPill.HORSEPOWER -> of.horsepowerPoints()
+        }.filter { it.second.isFinite() }
+    }
+    val inFile = state.fileCurves[PlsolUiState.LIMIT_REQUEST]
+    LineChart(
+        series = listOfNotNull(
+            ChartSeries(name = "Request", points = points(curve), color = Primary),
+            inFile?.let {
+                ChartSeries(name = "In ${state.request?.readLabel ?: "file"}", points = points(it), color = ChartRed)
+            },
+            state.loggedLimit?.let(points)?.takeIf { it.isNotEmpty() }?.let {
+                ChartSeries(name = "Logged (WOT)", points = it, color = ChartGreen, showLine = false, showPoints = true)
+            },
+        ),
+        title = when (selectedPill) {
+            BoostRequestPill.REQUEST -> "Boost limit"
+            BoostRequestPill.AIRFLOW -> "Airflow of the limit"
+            BoostRequestPill.HORSEPOWER -> "Power of the limit"
+        },
+        xAxisLabel = "rpm",
+        yAxisLabel = when (selectedPill) {
+            BoostRequestPill.REQUEST -> "mbar absolute"
+            BoostRequestPill.AIRFLOW -> "g/s"
+            BoostRequestPill.HORSEPOWER -> "bhp"
+        },
+        modifier = Modifier.fillMaxSize(),
+    )
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Med17BoostRequestBody(
@@ -656,8 +691,10 @@ private fun Med17BoostRequestBody(
 
     // ── Main chart plate (mbar absolute only, Med17BoostRequest artboard) ──
     Plate(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp)) {
+        val limit = state.rpmCurves[PlsolUiState.LIMIT_REQUEST]
         val noteText = state.pbrintsNoteText
-        if (noteText != null && selectedPill == BoostRequestPill.REQUEST) {
+        // The note is about the curve of boost for the load, which a definition with a limit does not draw.
+        if (noteText != null && limit == null && selectedPill == BoostRequestPill.REQUEST) {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -675,7 +712,12 @@ private fun Med17BoostRequestBody(
             }
         }
 
-        Box(modifier = Modifier.fillMaxWidth().height(340.dp)) {
+        if (limit != null) {
+            Box(modifier = Modifier.fillMaxWidth().height(340.dp).testTag("plsol-limit-chart")) {
+                LimitRequestChart(limit, state, selectedPill)
+            }
+        }
+        if (limit == null) Box(modifier = Modifier.fillMaxWidth().height(340.dp).testTag("plsol-load-chart")) {
             when (selectedPill) {
                 BoostRequestPill.REQUEST -> {
                     val series = buildList {

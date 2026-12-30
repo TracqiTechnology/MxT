@@ -83,7 +83,13 @@ internal fun rememberLogDestination(car: Car, recordingTarget: Int?): LogDestina
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun EcuLine(car: Car, ecu: EcuFile?, modifier: Modifier = Modifier, revision5120: Boolean? = null) {
+internal fun EcuLine(
+    car: Car,
+    ecu: EcuFile?,
+    modifier: Modifier = Modifier,
+    revision5120: Boolean? = null,
+    usingEcuFile: Boolean = true,
+) {
     val udsOnly = EcuModules.forPlatform(car.family).logger.supportedModes == listOf(LoggerMode.NATIVE_UDS)
     val line: Pair<Tone, String>? = when {
         udsOnly -> Tone.WARN to "MxT can't read the ECU id over UDS yet"
@@ -121,6 +127,17 @@ internal fun EcuLine(car: Car, ecu: EcuFile?, modifier: Modifier = Modifier, rev
                 StatusDot(StatusKind.Warn)
                 Text(warning.label, style = TqTheme.typography.bodySmall, color = TqTheme.colors.warn,
                     modifier = Modifier.testTag("logger-ecu-platform"))
+            }
+        }
+        if (usingEcuFile && ecu?.hasUnmaskedFlags == true) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                StatusDot(StatusKind.Warn)
+                Text(
+                    "Flags are logged as whole bytes: make this file again with A2L to ECU",
+                    style = TqTheme.typography.bodySmall,
+                    color = TqTheme.colors.warn,
+                    modifier = Modifier.testTag("logger-ecu-flags").marked(Tone.WARN),
+                )
             }
         }
     }

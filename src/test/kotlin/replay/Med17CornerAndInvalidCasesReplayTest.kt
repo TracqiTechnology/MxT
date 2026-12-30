@@ -83,11 +83,12 @@ class Med17CornerAndInvalidCasesReplayTest : ProjectReplayTest() {
     private fun draftBin(store: ProjectStore, carId: String, number: Int): File =
         File(File(store.carDir(carId), "draft"), "R$number.bin")
 
-    private fun prepare404eCarFiles(): File {
+    private fun prepare404eCarFiles(boostLimit: Boolean = true): File {
         val carDir = tempDir("mxt-med17-corner-car")
         val binSrc = PrivateTestData.file(BIN_404E_STOCK)
         val xdfSrc = PrivateTestData.file(XDF_404E)
-        xdfSrc.copyTo(File(carDir, xdfSrc.name))
+        val definition = xdfSrc.copyTo(File(carDir, xdfSrc.name))
+        if (!boostLimit) InjectionW7.withoutBoostLimit(definition)
         return binSrc.copyTo(File(carDir, binSrc.name))
     }
 
@@ -153,7 +154,7 @@ class Med17CornerAndInvalidCasesReplayTest : ProjectReplayTest() {
         }
         val realNoPbrintsLog = PrivateTestData.file(DS1_NO_RLSOL_LOG).copyTo(File(synthDir, File(DS1_NO_RLSOL_LOG).name))
 
-        val stockBin = prepare404eCarFiles()
+        val stockBin = prepare404eCarFiles(boostLimit = false)
         val storeRoot = tempDir("mxt-med17-bug2-store")
         firstStart(storeRoot)
         val chooser = FakeFileChooser()
@@ -169,9 +170,9 @@ class Med17CornerAndInvalidCasesReplayTest : ProjectReplayTest() {
             val file2Import = importOnTool(chooser, listOf(file2))
             assertTrue(file2Import.any { it.startsWith("Imported ") }, "file2 must import into R0: $file2Import")
             try {
-                waitUntil(timeoutMillis = 15_000L) { InjectionW7.run { chartSeries() }.size == 2 }
+                waitUntil(timeoutMillis = 15_000L) { InjectionW7.run { loadChartSeries() }.size == 2 }
             } catch (e: Throwable) {
-                val seriesNames = runCatching { InjectionW7.run { chartSeries() }.map { "${it.name}(${it.points.size})" } }.getOrNull()
+                val seriesNames = runCatching { InjectionW7.run { loadChartSeries() }.map { "${it.name}(${it.points.size})" } }.getOrNull()
                 val problemText = if (exists("plsol-log-problem")) tagText("plsol-log-problem") else null
                 throw AssertionError(
                     "PLSOL did not show 2 series after importing ${file2.name}: series=$seriesNames, problem=$problemText, " +
@@ -184,7 +185,7 @@ class Med17CornerAndInvalidCasesReplayTest : ProjectReplayTest() {
                     runCatching { InjectionW7.run { fieldHolding("32.0") }.assertExists() }.isSuccess
             }
             assertTrue(allTexts().none { it == "NaN" || "NaN" in it }, "PLSOL must NEVER render NaN: ${allTexts().filter { "NaN" in it }}")
-            val absPts = InjectionW7.run { chartSeries() }.single { it.name == "Boost for the load" }.points
+            val absPts = InjectionW7.run { loadChartSeries() }.single { it.name == "Boost for the load" }.points
             assertTrue(absPts.all { it.second.isFinite() }, "Every PLSOL curve point must be finite")
 
             // Import DS1 log lacking required psrg_w and select ONLY it -> MUST show plsol-log-problem, NOT crash/hang!
@@ -198,7 +199,7 @@ class Med17CornerAndInvalidCasesReplayTest : ProjectReplayTest() {
             importOnTool(chooser, listOf(realNoPbrintsLog))
             keepOnly(realNoPbrintsLog.name)
             waitUntil(timeoutMillis = WAIT_MS) {
-                val logged = InjectionW7.run { chartSeries() }.firstOrNull { it.name == "Logged (WOT)" }
+                val logged = InjectionW7.run { loadChartSeries() }.firstOrNull { it.name == "Logged (WOT)" }
                 logged != null && logged.points.size == 137
             }
             assertTrue(

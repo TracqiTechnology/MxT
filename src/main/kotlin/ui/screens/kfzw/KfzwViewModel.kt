@@ -317,6 +317,8 @@ class KfzwViewModel(
     private val knockGeneration = AtomicLong(0L)
     private var knockJob: Job? = null
     private var lastKnockFiles: List<File> = emptyList()
+    /** What the knock overlay was read with besides the logs and its target: the maps the knock split goes by. */
+    private var knockSplitRead: List<Any?>? = null
 
     // Mode toggle state
     private var lastHasSwitchMaps: Boolean = session.calibration.kfzwSwitchMapCount() > 0
@@ -427,7 +429,11 @@ class KfzwViewModel(
         viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
             session.calibration.state.collect { calibration ->
                 rebuildState()
-                if (isDs1MapSwitch && _uiState.value.useMultiSwitchMode && lastKnockFiles.isNotEmpty() &&
+                if (lastKnockFiles.isNotEmpty() && knockSplitInputs(calibration.tables) != knockSplitRead) {
+                    knockOverlay = null
+                    switchedKnock = null
+                    refreshKnockOverlay(lastKnockFiles)
+                } else if (isDs1MapSwitch && _uiState.value.useMultiSwitchMode && lastKnockFiles.isNotEmpty() &&
                     knockBlendCurve != Ds1BlendCurves.from(calibration.tables)[BlendKind.IGNITION]
                 ) {
                     refreshKnockOverlay(lastKnockFiles)
@@ -911,6 +917,11 @@ class KfzwViewModel(
         refreshKnockOverlay(lastKnockFiles)
     }
 
+    private fun knockSplitInputs(tables: List<Pair<TableDefinition, Map3d>>): List<Any?>? =
+        Me7IatKnockSplit.inputsOf(tables).takeIf {
+            session.ecuModule.workflow.capabilities.intakeTempWritesKfzwwlnm
+        }
+
     fun refreshKnockOverlay(files: List<File>) {
         lastKnockFiles = files
         val gen = knockGeneration.incrementAndGet()
@@ -947,6 +958,7 @@ class KfzwViewModel(
         val useDs1Partition = isDs1MapSwitch && state.useMultiSwitchMode
         val calTables = session.calibration.state.value.tables
         knockBlendCurve = if (useDs1Partition) Ds1BlendCurves.from(calTables)[BlendKind.IGNITION] else null
+        knockSplitRead = knockSplitInputs(calTables)
         val policy = session.ecuModule.writeTargetPolicy
         val chosenSwitches = selectedKnockSwitches
         val carriedPicks = tunerKnockPicks.takeIf { knockPicksAwaitLogs }
@@ -969,7 +981,7 @@ class KfzwViewModel(
                             safetyMarginFactor = margin
                         )
                     } else {
-                        val samples = Me7IatKnockSplit.split(PlantLogLoader.loadFiles(files, platform), splitKfzw).baseSamples
+                        val samples = Me7IatKnockSplit.split(PlantLogLoader.loadFiles(files, platform), splitKfzw, calTables).baseSamples
                         KfzwKnockOverlay.analyzeBoth(samples, target, switchedTarget, margin)
                     }
                 }.getOrNull()

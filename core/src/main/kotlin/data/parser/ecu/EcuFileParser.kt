@@ -2,6 +2,8 @@ package data.parser.ecu
 
 import data.parser.a2l.EcuEntry
 
+private val BOSCH_FLAG_NAME = Regex("_b[A-Z]")
+
 /**
  * Parsed representation of an ME7Logger .ecu file.
  *
@@ -18,7 +20,11 @@ data class EcuFile(
     val swVersion: String,
     val engineId: String,
     val entries: Map<String, EcuEntry>
-)
+) {
+    val hasUnmaskedFlags: Boolean
+        get() = entries.values.none { it.bitmask != 0 } &&
+            entries.keys.any { it.startsWith("B_") || BOSCH_FLAG_NAME.containsMatchIn(it) }
+}
 
 /**
  * Parses ME7Logger-format .ecu files into [EcuFile].

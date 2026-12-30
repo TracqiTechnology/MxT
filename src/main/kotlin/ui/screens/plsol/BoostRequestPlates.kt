@@ -28,24 +28,22 @@ import data.project.draft.WriteTarget
 import domain.math.map.Map3d
 import domain.model.boostrequest.CeilingProposal
 import domain.model.boostrequest.CurveProposal
-import domain.model.boostrequest.Ds1Fuel
-import domain.model.boostrequest.Ds1FuelView
+import domain.model.boostrequest.Ds1Lift
 import domain.model.boostrequest.Ds1LimitFile
 import domain.model.boostrequest.Resolved
 import domain.model.boostrequest.valueOrNull
 import ui.components.MapCellCommit
 import ui.components.MapTable
+import ui.components.TypedCellActions
 import ui.components.WriteBand
 import ui.components.WriteBandValue
 import ui.components.tq.Kicker
 import ui.components.tq.Plate
-import ui.components.tq.TqLink
 import ui.components.tq.TqPillField
 import ui.components.tq.TqTableRowDivider
 import ui.components.tq.TqViewPills
 import ui.theme.TqTheme
 import java.util.Locale
-import kotlin.math.abs
 
 private fun format(value: Double, decimals: Int): String =
     if (value.isFinite()) String.format(Locale.ROOT, "%.${decimals}f", value) else "—"
@@ -55,19 +53,31 @@ private fun boostText(gaugeMbar: Double, showMbar: Boolean): String =
 
 private fun rpmHeaders(rpm: List<Double>) = rpm.map { format(it, 0) }
 
+/** How much was typed into a table, and its Reset once anything was. */
 @Composable
-private fun RequestPlate(title: String, content: @Composable () -> Unit) {
+private fun Typed(count: Int, tag: String, onReset: () -> Unit) {
+    if (count > 0) TypedCellActions(count, tag, onReset)
+}
+
+@Composable
+private fun RequestPlate(title: String, typed: @Composable () -> Unit = {}, content: @Composable () -> Unit) {
     Plate(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp)) {
-        Kicker(title, modifier = Modifier.padding(bottom = 8.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Kicker(title, modifier = Modifier.weight(1f))
+            typed()
+        }
         content()
     }
 }
 
-/** A map the page cannot show, and the way to Setup. */
+/** A map the page cannot show. */
 @Composable
-private fun Missing(text: String, onOpenSetup: () -> Unit) {
+private fun Missing(text: String) {
     Text(text, style = TqTheme.typography.bodySmall, color = TqTheme.colors.text2)
-    TqLink("Open Setup", onOpenSetup, modifier = Modifier.testTag("plsol-plate-open-setup"))
 }
 
 // ── ME7 / MED9 ────────────────────────────────────────────────────────────
@@ -79,6 +89,7 @@ private fun CurveTable(
     rpm: List<Double>,
     values: List<Double>,
     changed: Set<Int>,
+    typed: Set<Double>,
     tag: String,
     onCommitted: (List<MapCellCommit>) -> Unit,
 ) {
@@ -91,6 +102,7 @@ private fun CurveTable(
         testTagPrefix = tag,
         decimals = 1,
         ringed = { _, c -> c in changed },
+        typed = { _, c -> rpm.getOrNull(c) in typed },
     )
 }
 
@@ -142,6 +154,8 @@ internal fun LoadRequestRows(state: PlsolUiState, write: BoostRequestWrite, vm: 
     val unit = if (state.showMbar) "mbar" else "psi"
     val rpm = ldrxn.curve.rpm
     TqTableRowDivider(Modifier.padding(vertical = 8.dp))
+    // Boost and LDRXN are one curve typed either way, so they count and reset together.
+    Typed(view.typed.ldrxn.size, "plsol-ldrxn") { vm.resetRequest(BoostRequestTable.LDRXN) }
     RpmColumns(rpm.size, "plsol-ldrxn") {
         CurveTable(
             "Boost · $unit (Editable)",
@@ -149,10 +163,14 @@ internal fun LoadRequestRows(state: PlsolUiState, write: BoostRequestWrite, vm: 
             // To the decimals the unit is shown with.
             ldrxn.boostGaugeMbar.map { boostText(it, state.showMbar).toDoubleOrNull() ?: Double.NaN },
             ldrxn.changed,
+            view.typed.ldrxn.keys,
             "plsol-boost",
             vm::enterBoost,
         )
-        CurveTable("LDRXN · % load (Editable)", rpm, ldrxn.values, ldrxn.changed, "plsol-ldrxn", vm::enterLoad)
+        CurveTable(
+            "LDRXN · % load (Editable)", rpm, ldrxn.values, ldrxn.changed, view.typed.ldrxn.keys, "plsol-ldrxn",
+            vm::enterLoad
+        )
         ReadRows(
             listOfNotNull(
                 ReadRow("$inRev · % load", ldrxn.curve.values.map { format(it, 1) }, "plsol-ldrxn-inrev"),
@@ -177,17 +195,18 @@ internal fun LoadRequestPlates(
     state: PlsolUiState,
     write: BoostRequestWrite,
     vm: PlsolViewModel,
-    onOpenSetup: () -> Unit,
 ) {
     val view = write.load ?: return
     val inRev = "In ${write.readLabel}"
     view.proposal.knock?.let { knock ->
-        RequestPlate("Under knock") {
+        RequestPlate("Under knock", typed = {
+            Typed(view.typed.knock.size, "plsol-ldrxnzk") { vm.resetRequest(BoostRequestTable.KNOCK) }
+        }) {
             val rpm = knock.curve.rpm
             RpmColumns(rpm.size, "plsol-ldrxnzk") {
                 CurveTable(
-                    "LDRXNZK · % load (Editable)", rpm, knock.values, knock.changed, "plsol-ldrxnzk",
-                    vm::enterKnockLoad
+                    "LDRXNZK · % load (Editable)", rpm, knock.values, knock.changed, view.typed.knock.keys,
+                    "plsol-ldrxnzk", vm::enterKnockLoad
                 )
                 ReadRows(
                     listOf(ReadRow("$inRev · % load", knock.curve.values.map { format(it, 1) }, "plsol-ldrxnzk-inrev"))
@@ -201,9 +220,9 @@ internal fun LoadRequestPlates(
             is Resolved.Unusable -> knock.reason
             is Resolved.Found -> null
         }
-        reason?.let { RequestPlate("Under knock") { Missing(it, onOpenSetup) } }
+        reason?.let { RequestPlate("Under knock") { Missing(it) } }
     }
-    CeilingPlate(view.file.ceiling, view.proposal.ceiling, inRev, vm, onOpenSetup)
+    CeilingPlate(view.file.ceiling, view.proposal.ceiling, view.typed.ceiling.keys, inRev, vm)
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -211,14 +230,16 @@ internal fun LoadRequestPlates(
 private fun CeilingPlate(
     ceiling: Resolved<*>,
     proposal: CeilingProposal?,
+    typed: Set<Pair<Double, Double>>,
     inRev: String,
     vm: PlsolViewModel,
-    onOpenSetup: () -> Unit,
 ) {
     val name = proposal?.table?.definition?.tableName ?: "KFLDHBN"
-    RequestPlate("Boost ceiling · $name · pressure ratio by rpm and intake °C") {
+    RequestPlate("Boost ceiling · $name · pressure ratio by rpm and intake °C", typed = {
+        Typed(typed.size, "plsol-ceiling") { vm.resetRequest(BoostRequestTable.CEILING) }
+    }) {
         if (proposal == null) {
-            Missing((ceiling as? Resolved.Unusable)?.reason ?: "KFLDHBN is not in this definition", onOpenSetup)
+            Missing((ceiling as? Resolved.Unusable)?.reason ?: "KFLDHBN is not in this definition")
             return@RequestPlate
         }
         val table = proposal.table
@@ -248,6 +269,7 @@ private fun CeilingPlate(
                     testTagPrefix = "plsol-ceiling",
                     decimals = 3,
                     ringed = { r, c -> (r to c) in proposal.changed },
+                    typed = { r, c -> (table.intakeC.getOrNull(r) to table.rpm.getOrNull(c)) in typed },
                 )
             }
         }
@@ -257,183 +279,127 @@ private fun CeilingPlate(
 private val HEADER_WIDTH = 54.dp
 private val CELL_WIDTH = 58.dp
 
-// ── DS1 ───────────────────────────────────────────────────────────────────
+// ── MED17 ─────────────────────────────────────────────────────────────────
 
-/** The boost and load limits of one map switch, and the absolute ceiling over all of them. */
-@OptIn(ExperimentalLayoutApi::class)
+/** The boost limit of one map switch, or of a stock file, and the absolute ceiling over it. */
 @Composable
-internal fun Ds1RequestPlates(write: BoostRequestWrite, vm: PlsolViewModel, onOpenSetup: () -> Unit) {
+internal fun Ds1RequestPlates(write: BoostRequestWrite, vm: PlsolViewModel) {
     val view = write.ds1 ?: return
     val inRev = "In ${write.readLabel}"
     if (view.file.switches.isEmpty()) return
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Kicker("Map switch")
-        TqViewPills(
-            views = view.file.switches,
-            selected = view.mapSwitch,
-            onSelect = vm::selectMapSwitch,
-            label = { it.toString() },
-            optionTag = { "plsol-switch-$it" },
-        )
+    if (!view.file.stock) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Kicker("Map switch")
+            TqViewPills(
+                views = view.file.switches,
+                selected = view.mapSwitch,
+                onSelect = vm::selectMapSwitch,
+                label = { it.toString() },
+                optionTag = { "plsol-switch-$it" },
+            )
+        }
     }
-    val gasoline = view.proposal.fuels.first { it.fuel == Ds1Fuel.GASOLINE }
-    val ethanol = view.proposal.fuels.first { it.fuel == Ds1Fuel.ETHANOL }
-    BoostLimitPlate(view, gasoline, ethanol, inRev, vm, onOpenSetup)
-    LoadLimitPlate(view, gasoline, ethanol, inRev, vm, onOpenSetup)
-    CeilingPressurePlate(view, inRev, vm, onOpenSetup)
+    BoostLimitPlate(view, inRev, vm)
+    CeilingPressurePlate(view, inRev, vm)
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun BoostLimitPlate(
-    view: Ds1RequestView,
-    gasoline: Ds1FuelView,
-    ethanol: Ds1FuelView,
-    inRev: String,
-    vm: PlsolViewModel,
-    onOpenSetup: () -> Unit,
-) {
-    RequestPlate("Boost limit · map switch ${view.mapSwitch} · KFVNTUXS") {
-        val table = gasoline.boost
+private fun BoostLimitPlate(view: Ds1RequestView, inRev: String, vm: PlsolViewModel) {
+    val of = if (view.file.stock) "" else " · map switch ${view.mapSwitch}"
+    RequestPlate("Boost limit$of · KFVNTUXS", typed = {
+        Typed(view.typedBoost, "plsol-ds1-ratio") { vm.resetRequest(BoostRequestTable.BOOST_LIMIT) }
+    }) {
+        val shown = view.proposal.fuels.first()
+        val table = shown.boost
         if (table == null) {
-            Missing(view.file.problem(Ds1LimitFile.BOOST, Ds1Fuel.GASOLINE, view.mapSwitch).orEmpty(), onOpenSetup)
+            Missing(view.file.problem(Ds1LimitFile.BOOST, shown.fuel, view.mapSwitch).orEmpty())
             return@RequestPlate
         }
-        val fuelsDiffer = ethanol.boost != null &&
-            gasoline.fileMbar.zip(ethanol.fileMbar).any { (a, b) -> abs(a - b) >= 0.5 }
-        val request = gasoline.requestMbar
-        val loads = request.map { view.conditions.loadAt(it) }
-        val suffix = if (fuelsDiffer) " · Gasoline" else ""
-        RpmColumns(table.rpm.size, "plsol-ds1-boost") {
-            CurveTable(
-                "Boost · mbar abs (Editable)",
-                table.rpm,
-                request.map { Math.round(it).toDouble() },
-                view.proposal.changedBoostRows,
-                "plsol-ds1-boost",
-                vm::enterSwitchBoost,
+        val other = view.proposal.fuels.getOrNull(1)?.takeIf { it.boost != null }
+        val original = shown.fileMbar.maxOrNull()
+        val otherOriginal = other?.fileMbar?.maxOrNull()
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(bottom = 8.dp),
+        ) {
+            Text("Boost", style = TqTheme.typography.bodyMedium, color = TqTheme.colors.text2)
+            TqPillField(
+                value = view.boostText,
+                onValueChange = vm::enterBoostFill,
+                modifier = Modifier.width(128.dp).testTag("plsol-ds1-boost")
+                    .semantics { contentDescription = "Boost, mbar abs" },
             )
-            ReadRows(
-                listOfNotNull(
-                    ReadRow("Pressure ratio", view.proposal.ratios.map { format(it, 2) }, "plsol-ds1-ratio"),
-                    ReadRow("Load · %", loads.map { format(it ?: Double.NaN, 0) }, "plsol-ds1-boost-load")
-                        .takeIf { loads.all { it != null } },
-                    ReadRow("$inRev$suffix", gasoline.fileMbar.map { format(it, 0) }, "plsol-ds1-boost-inrev"),
-                    ReadRow("$inRev · Ethanol", ethanol.fileMbar.map { format(it, 0) }, "plsol-ds1-boost-inrev-ethanol")
-                        .takeIf { fuelsDiffer },
+            Text("mbar abs", style = TqTheme.typography.monoNumbers, color = TqTheme.colors.text3)
+            if (original != null) {
+                val ethanol = otherOriginal?.takeIf { format(it, 0) != format(original, 0) }
+                    ?.let { " · Ethanol ${format(it, 0)}" }.orEmpty()
+                Text(
+                    "$inRev ${format(original, 0)}$ethanol",
+                    style = TqTheme.typography.monoNumbers,
+                    color = TqTheme.colors.text2,
+                    modifier = Modifier.testTag("plsol-ds1-boost-inrev"),
                 )
-            )
+            }
         }
-        // Where a row is not one ratio over ambient pressure, a write flattens it: show all of it.
-        val same = ethanol.boost?.ratios == table.ratios
-        val uneven = listOfNotNull(gasoline, ethanol.takeUnless { same }).filter { fuel ->
-            fuel.boost?.ratios?.any { row -> row.max() - row.min() > 1e-3 } == true
-        }
-        uneven.forEach { fuel ->
-            val boost = fuel.boost!!
-            val of = if (same) "" else " · ${fuel.fuel.label}"
+        fun map(ratios: List<List<Double>>) = Map3d(
+            table.ambientMbar.toTypedArray(), table.rpm.toTypedArray(),
+            Array(ratios.size) { ratios[it].toTypedArray() }
+        )
+        // One table stands for both fuels only where they would hold the same.
+        val differs = other != null && other.ratios != shown.ratios
+        Text(
+            "Pressure ratio by rpm and ambient mbar${if (differs) " · ${shown.fuel.label}" else ""} (Editable)",
+            style = TqTheme.typography.bodySmall,
+            color = TqTheme.colors.text2,
+        )
+        MapTable(
+            map = map(shown.ratios),
+            onCellsCommitted = vm::enterSwitchBoost,
+            onMapPasted = { pasted ->
+                if (pasted.xAxis.contentEquals(table.ambientMbar.toTypedArray()) &&
+                    pasted.yAxis.contentEquals(table.rpm.toTypedArray())
+                ) null else "The pasted axes are not this table's"
+            },
+            ringed = { r, c -> (r to c) in shown.changed },
+            typed = { r, c -> (table.rpm.getOrNull(r) to table.ambientMbar.getOrNull(c)) in view.typedCells },
+            testTagPrefix = "plsol-ds1-ratio",
+            decimals = 3,
+        )
+        if (differs) {
+            val otherTable = other!!.boost!!
             Text(
-                "$inRev$of · pressure ratio over ambient mbar and rpm",
+                "Pressure ratio · ${other.fuel.label}",
                 style = TqTheme.typography.bodySmall,
                 color = TqTheme.colors.text2,
                 modifier = Modifier.padding(top = 12.dp),
             )
             MapTable(
                 map = Map3d(
-                    boost.ambientMbar.toTypedArray(), boost.rpm.toTypedArray(),
-                    Array(boost.ratios.size) { boost.ratios[it].toTypedArray() }
+                    otherTable.ambientMbar.toTypedArray(), otherTable.rpm.toTypedArray(),
+                    Array(other.ratios.size) { other.ratios[it].toTypedArray() }
                 ),
                 editable = false,
-                testTagPrefix = "plsol-ds1-ratio-${fuel.fuel.name.lowercase(Locale.ROOT)}",
+                ringed = { r, c -> (r to c) in other.changed },
+                testTagPrefix = "plsol-ds1-ratio-ethanol",
+                decimals = 3,
             )
         }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun LoadLimitPlate(
-    view: Ds1RequestView,
-    gasoline: Ds1FuelView,
-    ethanol: Ds1FuelView,
-    inRev: String,
-    vm: PlsolViewModel,
-    onOpenSetup: () -> Unit,
-) {
-    RequestPlate("Load limit · % · map switch ${view.mapSwitch} · KFRLXTSRN") {
-        val table = gasoline.load
-        if (table == null) {
-            Missing(view.file.problem(Ds1LimitFile.LOAD, Ds1Fuel.GASOLINE, view.mapSwitch).orEmpty(), onOpenSetup)
-            return@RequestPlate
-        }
-        val other = ethanol.load
-        val originalsDiffer = other != null && other.loads != table.loads
-        // Each fuel marks its own capping cells, so one table stands for both only where those agree too.
-        val proposalsDiffer = other != null &&
-            (ethanol.loads != gasoline.loads || ethanol.cappingLoads != gasoline.cappingLoads)
-        fun map(loads: List<List<Double>>) = Map3d(
-            table.rpm.toTypedArray(), table.intakeC.toTypedArray(),
-            Array(loads.size) { loads[it].toTypedArray() }
-        )
-        val width = HEADER_WIDTH + CELL_WIDTH * table.rpm.size
-        val capped = TqTheme.colors.warnFill
-        @Composable
-        fun titled(title: String, content: @Composable () -> Unit) = Column(Modifier.width(width)) {
-            Text(title, style = TqTheme.typography.bodySmall, color = TqTheme.colors.text2)
-            content()
-        }
-        @Composable
-        fun proposed(fuel: Ds1FuelView, tag: String, editable: Boolean) = MapTable(
-            map = map(fuel.loads),
-            editable = editable,
-            onCellsCommitted = if (editable) vm::enterSwitchLoad else null,
-            onMapPasted = if (!editable) null else { pasted ->
-                if (pasted.xAxis.contentEquals(table.rpm.toTypedArray()) &&
-                    pasted.yAxis.contentEquals(table.intakeC.toTypedArray())
-                ) null else "The pasted axes are not this table's"
-            },
-            cellColorProvider = { r, c -> capped.takeIf { (r to c) in fuel.cappingLoads } },
-            ringed = { r, c -> (r to c) in fuel.changedLoads },
-            testTagPrefix = tag,
-        )
-        @Composable
-        fun original(loads: List<List<Double>>, tag: String) =
-            MapTable(map = map(loads), editable = false, testTagPrefix = tag)
-
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            titled(if (proposalsDiffer) "Gasoline (Editable)" else "Request (Editable)") {
-                proposed(gasoline, "plsol-ds1-load", editable = true)
-            }
-            if (proposalsDiffer) titled("Ethanol") { proposed(ethanol, "plsol-ds1-load-ethanol", editable = false) }
-            titled(if (originalsDiffer) "$inRev · Gasoline" else inRev) {
-                original(table.loads, "plsol-ds1-load-original")
-            }
-            if (originalsDiffer) titled("$inRev · Ethanol") {
-                original(other!!.loads, "plsol-ds1-load-original-ethanol")
-            }
-        }
-    }
-}
-
-@Composable
-private fun CeilingPressurePlate(
-    view: Ds1RequestView,
-    inRev: String,
-    vm: PlsolViewModel,
-    onOpenSetup: () -> Unit,
-) {
-    RequestPlate("Boost ceiling · PVDSRXABS") {
+private fun CeilingPressurePlate(view: Ds1RequestView, inRev: String, vm: PlsolViewModel) {
+    RequestPlate("Boost ceiling · PVDSRXABS", typed = {
+        Typed(view.typedCeiling, "plsol-ds1-ceiling") { vm.resetRequest(BoostRequestTable.CEILING_PRESSURE) }
+    }) {
         val ceiling = view.file.ceiling.valueOrNull()
         if (ceiling == null) {
-            Missing(
-                (view.file.ceiling as? Resolved.Unusable)?.reason ?: "PVDSRXABS is not in this definition",
-                onOpenSetup,
-            )
+            Missing((view.file.ceiling as? Resolved.Unusable)?.reason ?: "PVDSRXABS is not in this definition")
             return@RequestPlate
         }
         Row(
@@ -465,8 +431,6 @@ internal fun BoostRequestBand(
     write: BoostRequestWrite,
     target: WriteTarget,
     vm: PlsolViewModel,
-    onOpenSetup: () -> Unit,
-    onOpenPressureSensors: (() -> Unit)?,
 ) {
     val colors = TqTheme.colors
     WriteBand(
@@ -482,7 +446,7 @@ internal fun BoostRequestBand(
         values = bandValues(write),
         status = state.writeStatus,
         controls = {
-            write.ds1?.takeIf { it.file.switches.isNotEmpty() }?.let { view ->
+            write.ds1?.takeIf { !it.file.stock && it.file.switches.isNotEmpty() }?.let { view ->
                 LabelledCheckbox(
                     "All 10 map switches", view.allSwitches, vm::setAllMapSwitches,
                     Modifier.testTag("plsol-all-switches"),
@@ -500,35 +464,39 @@ internal fun BoostRequestBand(
                     }
                 }
             }
-            if (write.pastSensors && onOpenPressureSensors != null) {
-                TqLink(
-                    "Pressure Sensors", onOpenPressureSensors,
-                    modifier = Modifier.testTag("plsol-open-pressure-sensors"),
-                )
-            }
-            if (write.writes.isNotEmpty() || write.refusal != null) {
-                TqLink("Reset", vm::resetRequest, modifier = Modifier.testTag("plsol-reset"))
-            }
-            if (write.refusal?.endsWith("is not in this definition") == true) {
-                TqLink("Open Setup", onOpenSetup, modifier = Modifier.testTag("plsol-open-setup"))
-            }
         },
     )
 }
 
-/** The highest boost the map switch asks for and the ceiling over it, where either changes. */
+/** The highest boost the limit asks for, and each limit lifted over it, before and after. */
 private fun bandValues(write: BoostRequestWrite): List<WriteBandValue> {
     val view = write.ds1 ?: return emptyList()
-    fun value(label: String, before: Double?, after: Double?): WriteBandValue? {
-        if (before == null || after == null || format(before, 0) == format(after, 0)) return null
-        return WriteBandValue(label = label, before = format(before, 0), after = format(after, 0), unit = "mbar abs")
+    fun value(label: String, before: Double?, after: Double?, decimals: Int, unit: String): WriteBandValue? {
+        if (before == null || after == null || format(before, decimals) == format(after, decimals)) return null
+        return WriteBandValue(label, format(before, decimals), format(after, decimals), unit = unit)
     }
-    val gasoline = view.proposal.fuels.first { it.fuel == Ds1Fuel.GASOLINE }
+    val shown = view.proposal.fuels.first()
+    val of = if (view.file.stock) "" else " · map switch ${view.mapSwitch}"
     return listOfNotNull(
-        value(
-            "Peak boost · map switch ${view.mapSwitch}",
-            gasoline.fileMbar.maxOrNull(), gasoline.requestMbar.maxOrNull()
-        ),
-        value(Ds1LimitFile.CEILING, view.file.ceiling.valueOrNull()?.mbar, view.proposal.ceilingMbar),
-    )
+        value("Peak boost$of", shown.fileMbar.maxOrNull(), shown.requestMbar.maxOrNull(), 0, "mbar abs")
+    ) + view.proposal.lifts.groupBy { it.name }.flatMap { (name, lifts) ->
+        val (decimals, unit) = when (name) {
+            "Load limit" -> 0 to "%"
+            "Compressor-outlet limit" -> 2 to "ratio"
+            else -> 0 to "mbar abs"
+        }
+        // Tables lifted from and to the same read as one; where they differ each is named with whose it is.
+        val alike = lifts.groupBy { format(it.before, decimals) to format(it.after, decimals) }.values
+        alike.mapNotNull { same ->
+            val label = if (alike.size == 1) name else "$name · ${owners(same, lifts)}"
+            value(label, same.first().before, same.first().after, decimals, unit)
+        }
+    }
 }
+
+/** "Ethanol", or with its map switches where the other tables of that fuel are lifted differently: "Ethanol 2, 5". */
+private fun owners(these: List<Ds1Lift>, all: List<Ds1Lift>): String =
+    these.groupBy { it.fuel }.entries.joinToString(" · ") { (fuel, ofFuel) ->
+        val whole = all.count { it.fuel == fuel } == ofFuel.size
+        listOfNotNull(fuel?.label, ofFuel.takeUnless { whole }?.mapNotNull { it.mapSwitch }?.joinToString()).joinToString(" ")
+    }

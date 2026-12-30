@@ -106,7 +106,7 @@ class Me7ChecksumTest {
             assertEquals(mutated[addr], fixed.bytes[addr], "Fix must preserve user calibration/code byte")
         }
 
-        // 3. Un-rechecksummed ref16 binary (known broken CRC1, Main ROM, and 2 MP entries) fixes cleanly to 68/68
+        // 3. Un-rechecksummed ref16 binary (known broken CRC1, Main ROM, and 2 MP entries) fixes cleanly to 73/73
         val refReport = Me7Checksum.verifyFile(brokenRef16Bin)
         assertFalse(refReport.allValid, "Un-rechecksummed ref16 fixture should report invalid blocks")
         val refFixed = Me7Checksum.fix(brokenRef16Bin.readBytes())
@@ -445,5 +445,214 @@ class Me7ChecksumTest {
         assertFalse(mp1InCrcReport.supported)
         assertTrue(mp1InCrcReport.unsupportedReason!!.contains("CRC32 range", ignoreCase = true))
         assertThrows(IllegalArgumentException::class.java) { Me7Checksum.fix(mp1InCrc) }
+    }
+
+    private val unreadable = "Monitoring block unreadable. Its checksum was neither checked nor corrected."
+
+    private fun ByteArray.putU32(off: Int, value: Long) {
+        for (k in 0..3) this[off + k] = (value ushr (k * 8)).toByte()
+    }
+
+    /** Stock holds u32 0x00824000 at 0x14224, the first start of its Multipoint #1 table. */
+    private fun brokenStock(): ByteArray = stockBin.readBytes().apply { putU32(0x14224, 0x0082_4002L) }
+
+    /** A Multipoint #1 table of [rows] blocks at [at]: one code block, one calibration block, then filler blocks. */
+    private fun ByteArray.putMonitoringTable(at: Int, firstStart: Long, rows: Int) {
+        val blocks = listOf(firstStart to firstStart + 0x258D, 0x0081_4000L to 0x0081_4243L) +
+            (2 until rows).map { (0x0083_0000L + it * 0x100L) to (0x0083_00FFL + it * 0x100L) }
+        blocks.forEachIndexed { i, (start, end) ->
+            putU32(at + i * 16, start)
+            putU32(at + i * 16 + 4, end)
+        }
+        putU32(at + rows * 16, 0xFFFF_FFFFL)
+        putU32(at + rows * 16 + 4, 0xFFFF_FFFFL)
+    }
+
+    @Test
+    fun `a monitoring table that does not parse is reported and the other checksums are still fixed`() {
+        val stock = stockBin.readBytes()
+        assertEquals(listOf<Byte>(0x00, 0x40, 0x82.toByte(), 0x00), stock.slice(0x14224..0x14227))
+        fun changed(change: ByteArray.() -> Unit) = stock.copyOf().apply(change)
+
+        val cases = buildMap {
+            put("start moved by two bytes", brokenStock())
+            for (start in listOf(0x0082_3FFEL, 0x0082_3FFFL, 0x0082_4001L, 0x0083_3FFEL, 0x0083_4002L)) {
+                // The block keeps the stock length, 0x258E bytes.
+                put("start 0x${start.toString(16)}", changed {
+                    putU32(0x14224, start)
+                    putU32(0x14228, (start and 0xFFFF_0000L) + 0x658D)
+                })
+            }
+            for (start in listOf(0x0082_4000L, 0x0083_4000L)) {
+                val name = "0x${start.toString(16)}"
+                put("$name, odd-length block", changed { putU32(0x14224, start); putU32(0x14228, start + 0x258C) })
+                put("$name, 17 rows", changed { putMonitoringTable(0x14224, start, rows = 17) })
+            }
+            put("first block damaged", changed { putU32(0x14228, 0L) })
+            put("second block damaged", changed { putU32(0x14238, 0L) })
+            put("no terminator", changed { putU32(0x14244, 0L) })
+        }
+
+        for ((name, bytes) in cases) {
+            val report = Me7Checksum.verify(bytes)
+            assertEquals(listOf(unreadable), report.warnings, name)
+            assertTrue(report.supported, name)
+            assertTrue(report.monitoringMultipointBlocks.isEmpty(), name)
+            assertEquals(71, report.totalBlocks, name)
+            assertTrue(report.formatSummary().startsWith("ME7 Checksum: INCOMPLETE"), "$name: ${report.formatSummary()}")
+            assertTrue(unreadable in report.formatSummary(), name)
+
+            val fixed = Me7Checksum.fix(bytes)
+            assertEquals(listOf(unreadable), fixed.before.warnings, name)
+            assertEquals(listOf(unreadable), fixed.after.warnings, name)
+            assertEquals(0, fixed.after.invalidBlocks, name)
+            assertEquals(listOf(unreadable), Me7Checksum.verify(fixed.bytes).warnings, name)
+            assertEquals(0, Me7Checksum.fix(fixed.bytes).bytesModified, name)
+        }
+    }
+
+    @Test
+    fun `the monitoring maps stay writable while their block is unreadable`(@TempDir tmpDir: File) {
+        val broken = brokenStock()
+        val (_, defs) = XdfParser.parseToList(FileInputStream(File("example/me7/xdf/8D0907551M-20190711.xdf")))
+        val workBin = File(tmpDir, "broken.bin").also { it.writeBytes(broken) }
+
+        for ((map, step) in listOf("KFMI_UM" to 5.0, "KFZW_UM" to 1.5)) {
+            val definition = defs.first { it.tableName.equals(map, ignoreCase = true) }
+            fun read() = BinParser.parseToList(ByteArrayInputStream(workBin.readBytes()), listOf(definition)).single().second
+            val before = read()
+            val wanted = before.zAxis[0][0] + step
+            BinWriter.write(workBin, definition, Map3d(before).apply { zAxis[0][0] = wanted })
+            val after = read().zAxis[0][0]
+            assertNotEquals(before.zAxis[0][0], after, "$map must be written")
+            assertEquals(wanted, after, 1.0, map)
+        }
+
+        val written = workBin.readBytes()
+        for (slot in listOf(0x1422C..0x14233, 0x1423C..0x14243)) {
+            assertEquals(broken.slice(slot), written.slice(slot), "a suspected checksum slot is never repaired")
+        }
+        val report = Me7Checksum.verify(written)
+        assertTrue(report.invalidMultipointBlocks.isEmpty(), report.formatSummary())
+        assertEquals(0, report.invalidBlocks, report.formatSummary())
+        assertEquals(listOf(unreadable), report.warnings)
+    }
+
+    @Test
+    fun `MCP and CLI say the monitoring block could not be read`(@TempDir tmpDir: File) {
+        val engine = MxTAgentEngine(File(tmpDir, "store"))
+        val broken = File(tmpDir, "broken.bin").also { it.writeBytes(brokenStock()) }
+        val fixedOut = File(tmpDir, "fixed.bin")
+        fun call(action: String, bin: File, out: File? = null) = engine.callTool("mxt_checksum", buildJsonObject {
+            put("action", action)
+            put("bin_path", bin.absolutePath)
+            out?.let { put("output_path", it.absolutePath) }
+        })
+        fun assertIncomplete(result: JsonObject, invalid: Int) {
+            assertEquals(true, result["ok"]?.jsonPrimitive?.boolean, "$result")
+            assertEquals(false, result["all_valid"]?.jsonPrimitive?.boolean, "$result")
+            assertEquals(invalid, result["invalid_blocks"]?.jsonPrimitive?.int)
+            assertEquals(listOf(unreadable), result["warnings"]?.jsonArray?.map { it.jsonPrimitive.content })
+            val summary = result.getValue("summary").jsonPrimitive.content
+            assertTrue(summary.startsWith("ME7 Checksum: INCOMPLETE") && unreadable in summary, summary)
+        }
+
+        // The changed word lies in one full-ROM block, 0x14000..0x17FFF.
+        assertIncomplete(call("check", broken), invalid = 1)
+        assertIncomplete(call("fix", broken, fixedOut), invalid = 0)
+        assertIncomplete(call("verify", fixedOut), invalid = 0)
+
+        fun cli(vararg args: String): String {
+            val out = ByteArrayOutputStream()
+            val previous = System.out
+            try {
+                System.setOut(PrintStream(out))
+                runCli(arrayOf("checksum", *args), engine)
+            } finally {
+                System.setOut(previous)
+            }
+            return out.toString().trim()
+        }
+        assertIncomplete(Json.parseToJsonElement(cli("verify", fixedOut.absolutePath, "--json")).jsonObject, invalid = 0)
+        assertTrue(unreadable in cli("verify", fixedOut.absolutePath))
+
+        val intact = call("check", stockBin)
+        assertEquals(true, intact["all_valid"]?.jsonPrimitive?.boolean)
+        assertNull(intact["warnings"])
+    }
+
+    @Test
+    fun intactAndAbsent() {
+        val stock = stockBin.readBytes()
+        fun changed(change: ByteArray.() -> Unit) = stock.copyOf().apply(change)
+        /** Stock without its Multipoint #1 table, then [change]. */
+        fun without(change: ByteArray.() -> Unit = {}) = changed { fill(0xFF.toByte(), 0x14224, 0x1424C); change() }
+        fun ByteArray.pair(at: Int, start: Long, end: Long) {
+            putU32(at, start)
+            putU32(at + 4, end)
+        }
+
+        val quiet = mapOf(
+            "no table" to without(),
+            "a known start on its own" to without { putU32(0x14224, 0x0082_4000L) },
+            "one block and no terminator" to without {
+                pair(0x14224, 0x0082_4000L, 0x0082_658DL)
+                fill(0, 0x14234, 0x1424C)
+            },
+            "nearby start, second block outside calibration" to without {
+                pair(0x14224, 0x0082_4002L, 0x0082_658DL)
+                pair(0x14234, 0x0083_0000L, 0x0083_00FFL)
+            },
+            "nearby start, no terminator" to without {
+                pair(0x14224, 0x0082_4002L, 0x0082_658DL)
+                pair(0x14234, 0x0081_4000L, 0x0081_4243L)
+                putU32(0x14244, 0L)
+            },
+            "nearby start, first block damaged" to without {
+                pair(0x14224, 0x0082_4002L, 0L)
+                pair(0x14234, 0x0081_4000L, 0x0081_4243L)
+            },
+            "start two words away" to without {
+                pair(0x14224, 0x0082_4004L, 0x0082_658DL)
+                pair(0x14234, 0x0081_4000L, 0x0081_4243L)
+            },
+        )
+        for ((name, bytes) in quiet) {
+            val report = Me7Checksum.verify(bytes)
+            assertTrue(report.supported, "$name: ${report.unsupportedReason}")
+            assertEquals(emptyList<String>(), report.warnings, name)
+        }
+
+        val alternate = Me7Checksum.verify(changed { pair(0x14224, 0x0083_4000L, 0x0083_658DL) })
+        assertEquals(2, alternate.monitoringMultipointBlocks.size)
+        assertEquals(emptyList<String>(), alternate.warnings)
+
+        // 0x17F50 lies between the second and third CRC32 ranges.
+        val sixteen = Me7Checksum.verify(without { putMonitoringTable(0x17F50, 0x0082_4000L, rows = 16) })
+        assertEquals(16, sixteen.monitoringMultipointBlocks.size, sixteen.unsupportedReason)
+        assertEquals(emptyList<String>(), sixteen.warnings)
+
+        val signed = Me7Checksum.verify(changed {
+            putU32(0x14224, 0x0082_4002L)
+            for (i in 0x1F800 until 0x1F880) this[i] = ((i * 37) and 0x7F).toByte()
+        })
+        assertFalse(signed.supported)
+        assertEquals(emptyList<String>(), signed.warnings)
+    }
+
+    @Test
+    fun publicImages() {
+        val images = listOf(
+            File("binaries/me7/8D0907551M-0002.bin"),
+            File("binaries/me7/8D0907551M-0002-5120-16bit-kfzw.bin"),
+            stockBin,
+            nyet5120Bin,
+            kfzw16Bin,
+            stock5120Bin,
+            brokenRef16Bin,
+        )
+        val reports = images.map { Me7Checksum.verifyFile(it) }
+        assertEquals(7, reports.count { it.supported && it.monitoringMultipointBlocks.size == 2 })
+        assertEquals(0, reports.count { it.warnings.isNotEmpty() })
     }
 }

@@ -237,7 +237,10 @@ private fun LogsGoToPlate(car: Car, state: LoggerUiState, recording: LoggerRecor
                             }
                         }
                     }
-                    EcuLine(car, state.parsedEcuFile, revision5120 = destination.revision5120)
+                    EcuLine(
+                        car, state.parsedEcuFile, revision5120 = destination.revision5120,
+                        usingEcuFile = !state.usesStandardDids(),
+                    )
                 }
                 if (car.revisions.isNotEmpty()) {
                     TqOutlineButton(

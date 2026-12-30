@@ -1,5 +1,6 @@
 package ui.screens.plsol
 
+import domain.model.simulator.plant.EngineLogSample
 import domain.model.optimizer.KfurlSolver
 import domain.model.plsol.Airflow
 import domain.model.plsol.Horsepower
@@ -8,6 +9,8 @@ import domain.model.plsol.Plsol
 import domain.model.plsol.PlsolRpmCalculator
 import domain.model.plsol.RpmBoostRequestCurve
 import domain.model.boostrequest.CurveProposal
+import domain.model.boostrequest.Ds1LimitCalculator
+import domain.model.displacement.DisplacementCalculation
 import domain.model.load.EngineLoad
 import domain.port.PlsolSettings
 import domain.session.CarSession
@@ -110,6 +113,10 @@ data class PlsolUiState(
     val loggedPoints: List<Pair<Double, Double>> = emptyList(),
     val loggedPointsMbar: List<Pair<Double, Double>> = emptyList(),
     val loggedWotRpmPoints: List<LoggedWotRpmPoint> = emptyList(),
+    /** MED17: the logs' full-pedal rows with a pressure before the throttle, of every map switch. */
+    val fullPedalRows: List<EngineLogSample> = emptyList(),
+    /** Those of the map switch shown, over engine speed, as the boost limit's chart plots them; null without any. */
+    val loggedLimit: RpmBoostRequestCurve? = null,
     val progressValue: Int = 0,
     val progressMax: Int = 1,
     val showProgress: Boolean = false,
@@ -135,6 +142,9 @@ data class PlsolUiState(
 
     companion object {
         const val BY_LOAD_SOURCE = "By load"
+
+        /** The curve of a MED17 boost limit among the request curves. */
+        const val LIMIT_REQUEST = "Request"
     }
 }
 
@@ -315,13 +325,12 @@ class PlsolViewModel(
     fun enterSwitchBoost(cells: List<MapCellCommit>) =
         entered { _uiState.value.request?.ds1?.let { editor.enterSwitchBoost(cells, it) } }
 
-    fun enterSwitchLoad(cells: List<MapCellCommit>) =
-        entered { _uiState.value.request?.ds1?.let { editor.enterSwitchLoad(cells, it) } }
+    fun enterBoostFill(text: String) = entered { editor.enterBoostFill(text) }
 
     fun enterCeilingPressure(text: String) = entered { editor.enterCeilingPressure(text) }
     fun selectMapSwitch(mapSwitch: Int) = entered { sessionState.request.mapSwitch = mapSwitch }
     fun setAllMapSwitches(all: Boolean) = entered { sessionState.request.allSwitches = all }
-    fun resetRequest() = entered { editor.reset() }
+    fun resetRequest(table: BoostRequestTable) = entered { editor.reset(table) }
 
     private fun entered(change: () -> Unit) {
         change()
@@ -431,6 +440,10 @@ class PlsolViewModel(
         val currentPrefs = session.settings.plsolSettings.value
         val parsed = value.parseDecimalOrNull()?.takeIf { it > 0.0 }
         val nextPrefs = if (parsed != null) {
+            // The file's injector constants are still for the displacement it had: keep it before it is replaced.
+            DisplacementCalculation.rememberBeforeChange(
+                session.calibration.state.value, session.settings, parsed, session.binWriter
+            )
             currentPrefs.copy(displacement = parsed).also { session.settings.savePlsolSettings(it) }
         } else currentPrefs
         _uiState.update { state ->
@@ -459,6 +472,7 @@ class PlsolViewModel(
                 loggedPoints = emptyList(),
                 loggedPointsMbar = emptyList(),
                 loggedWotRpmPoints = emptyList(),
+                fullPedalRows = emptyList(),
                 logProblem = null,
                 skippedNote = null,
                 parseDiagnostics = null,
@@ -488,12 +502,20 @@ class PlsolViewModel(
                 loggedPoints = emptyList(),
                 loggedPointsMbar = emptyList(),
                 loggedWotRpmPoints = emptyList(),
+                fullPedalRows = emptyList(),
                 showProgress = true,
                 progressValue = 0
             )
         }
         loadJob = viewModelScope.launch {
+            var fullPedal = emptyList<EngineLogSample>()
             try {
+                // The limit chart reads by signal: a log the load parser below refuses still has its points.
+                if (usesAdaptiveVe && files.isNotEmpty()) {
+                    fullPedal = fullPedalRows(files)
+                }
+                if (runId != loadGeneration.get()) return@launch
+
                 val parsed = session.logs.parsePlsolLogs(
                     ecuModule = session.ecuModule,
                     files = files,
@@ -649,6 +671,7 @@ class PlsolViewModel(
                         loggedPoints = if (parsed.problem == null) wotPoints else emptyList(),
                         loggedPointsMbar = if (parsed.problem == null) wotPointsMbar else emptyList(),
                         loggedWotRpmPoints = if (parsed.problem == null) rpmPoints else emptyList(),
+                        fullPedalRows = fullPedal,
                         showProgress = false
                     )
                     recomputeChart(updated, nextPrefs)
@@ -667,6 +690,7 @@ class PlsolViewModel(
                             loggedPoints = emptyList(),
                             loggedPointsMbar = emptyList(),
                             loggedWotRpmPoints = emptyList(),
+                            fullPedalRows = fullPedal,
                             logProblem = e.message ?: e::class.simpleName ?: "Failed to read logs",
                             skippedNote = null,
                             showProgress = false
@@ -680,6 +704,17 @@ class PlsolViewModel(
             }
         }
     }
+
+    /** The full-pedal rows of [files]. A file that cannot be read is left out; the load parser names it. */
+    private suspend fun fullPedalRows(files: List<File>): List<EngineLogSample> = files.flatMap { file ->
+        try {
+            session.logs.loadIntakeTempRows(listOf(file), session.workspace::hack5120Of).map { it.sample }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }.filter { it.isWot && it.actualMapMbar.isFinite() }
 
     override fun close() {
         loadGeneration.incrementAndGet()
@@ -757,6 +792,20 @@ class PlsolViewModel(
                 }
             }
         }
+        var loggedLimit: RpmBoostRequestCurve? = null
+        request?.ds1?.let { view ->
+            // A row without a logged map switch counts for every switch; a stock file has no switches to go by.
+            val rows = state.fullPedalRows
+                .filter { view.file.stock || it.mapSwitch < 0 || it.mapSwitch == view.mapSwitch }
+            if (rows.isNotEmpty()) {
+                loggedLimit = limitCurve(view, rows.map { it.rpm }, rows.map { it.actualMapMbar }, dispVal)
+            }
+            val shown = view.proposal.fuels.first()
+            shown.boost?.let { table ->
+                rpmCurves[PlsolUiState.LIMIT_REQUEST] = limitCurve(view, table.rpm, shown.requestMbar, dispVal)
+                fileCurves[PlsolUiState.LIMIT_REQUEST] = limitCurve(view, table.rpm, shown.fileMbar, dispVal)
+            }
+        }
         val activeSource = resolveActiveRequestSource(rpmCurves, sessionState.selectedRequestSource)
         return state.copy(
             chartData = PlsolUiMapper.computeChartData(
@@ -771,6 +820,7 @@ class PlsolViewModel(
             ),
             rpmCurves = rpmCurves,
             fileCurves = fileCurves,
+            loggedLimit = loggedLimit,
             request = request,
             kfurlEditedByUser = sessionState.kfurlEditedByUser,
             activeRequestSource = activeSource,
@@ -783,6 +833,26 @@ class PlsolViewModel(
                 usesAdaptiveVe = state.usesAdaptiveVe,
                 fallback = fallback,
             ),
+        )
+    }
+
+    /** A MED17 boost limit's sea-level boost over engine speed, with the airflow and power its load makes. */
+    private fun limitCurve(
+        view: Ds1RequestView,
+        rpm: List<Double>,
+        absoluteMbar: List<Double>,
+        displacement: Double,
+    ): RpmBoostRequestCurve {
+        val loads = absoluteMbar.map { view.conditions.loadAt(it) ?: Double.NaN }
+        val airflow = rpm.indices.map { EngineLoad.getAirflow(loads[it] * 0.01, rpm[it], displacement) }
+        return RpmBoostRequestCurve(
+            sourceName = PlsolUiState.LIMIT_REQUEST,
+            rpmAxis = rpm,
+            loadPct = loads,
+            requestedAbsoluteMbar = absoluteMbar,
+            requestedBaroMbar = Ds1LimitCalculator.SEA_LEVEL_MBAR,
+            requestedAirflowGs = airflow,
+            requestedHorsepower = airflow.map { it / 0.75 },
         )
     }
 

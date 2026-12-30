@@ -20,6 +20,7 @@ import domain.model.intaketemp.LoadCell
 import domain.port.BinWriteOutcome
 import domain.port.CalibrationMapSlot
 import domain.port.CalibrationState
+import ui.components.MapCellCommit
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -48,20 +49,20 @@ class IntakeTempViewModelTest {
         /** KFTARX at 5000 rpm in the [column]th temperature: -20.25, 0, 20.25 °C. */
         fun proposed(column: Int) = state.result!!.kftarx!!.proposed.zAxis[6][column]
 
-        fun edit(row: Int, column: Int, load: Double) {
-            vm.editTarget(Map3d(state.target!!).also { it.zAxis[row][column] = load })
+        fun type(map: IntakeTempMap, row: Int, column: Int, value: Double) {
+            vm.commitCells(map, listOf(MapCellCommit(row, column, value)))
             settle()
         }
 
-        /** Writes [map], and the file is read again with it. */
-        fun write(map: IntakeTempMap) {
-            vm.requestWrite(map)
-            assertEquals(BinWriteOutcome.Success, vm.confirmWrite())
-            val (definition, values) = writer.writtenSingles.last()
-            assertEquals(map.name, definition.tableName)
-            calibration.updateState { s -> s.copy(tables = s.tables.map { if (it.first == definition) definition to values else it }) }
+        /** Writes every changed table, and the file is read again with them. */
+        fun write() {
+            assertEquals(BinWriteOutcome.Success, vm.write())
+            val written = writer.writtenBatches.last().second.toMap()
+            calibration.updateState { s -> s.copy(tables = s.tables.map { (d, m) -> d to (written[d] ?: m) }) }
             settle()
         }
+
+        fun batch() = writer.writtenBatches.last().second.map { it.first.tableName }
 
         fun open(file: File) {
             calibration.updateState { it.copy(binFile = file, mapSource = file) }
@@ -91,7 +92,7 @@ class IntakeTempViewModelTest {
             val (scope, _) = MxTKoin.openCarScope(koin.koin, context, "intake-temp")
             val vm = scope.get<IntakeTempViewModel> { parametersOf(context) }
             assertTrue(vm.uiState.value.isAnalyzing)
-            assertTrue(IntakeTempMap.entries.none { vm.uiState.value.canWrite(it) }, "nothing can be written before the answer is there")
+            assertFalse(vm.uiState.value.canWrite, "nothing can be written before the answer is there")
             advanceUntilIdle()
             Car(this, vm, calibration, writer, logs, settings).test()
             vm.close()
@@ -105,15 +106,15 @@ class IntakeTempViewModelTest {
     fun `the peak load moves the proposal, and an impossible one stops the write but leaves the tables`(@TempDir tmp: File) = onStock(tmp) {
         assertEquals(1.0759, proposed(0), 5e-4)
         vm.updatePeakLoad("137,0")
-        assertFalse(state.canWrite(IntakeTempMap.KFTARX), "the values on screen are the old peak's until the new ones are there")
+        assertFalse(state.canWrite, "the values on screen are the old peak's until the new ones are there")
         settle()
-        assertTrue(state.canWrite(IntakeTempMap.KFTARX))
+        assertTrue(state.canWrite)
         assertEquals(137.0 / 135.003, proposed(0), 1e-4, "a decimal comma")
         for (text in listOf("20", "900", "abc")) {
             vm.updatePeakLoad(text)
             settle()
             assertFalse(state.validPeakLoad, text)
-            assertFalse(state.canWrite(IntakeTempMap.KFTARX), text)
+            assertFalse(state.canWrite, text)
             assertEquals(137.0 / 135.003, proposed(0), 1e-4, text)
         }
         vm.updatePeakLoad("")
@@ -122,77 +123,62 @@ class IntakeTempViewModelTest {
     }
 
     @Test
-    fun `each button writes its own map and says how that went`(@TempDir tmp: File) = onStock(tmp) {
-        assertEquals(listOf(true, true, false, false), IntakeTempMap.entries.map { state.canWrite(it) }, "KFLDRL and FWFTBRTA take logs")
-        vm.requestWrite(IntakeTempMap.KFLDRL)
-        assertNull(state.pendingWrite)
-        vm.requestWrite(IntakeTempMap.KFTARX)
-        // Six engine speeds at -20.25 and 0 °C.
-        assertEquals("Write 12 KFTARX cell(s) to the draft BIN? Axes remain untouched.", assertNotNull(state.pendingWrite).message)
-        vm.dismissWrite()
-        assertNull(vm.confirmWrite())
-        assertEquals(emptyList(), writer.writtenSingles.toList())
-
-        write(IntakeTempMap.KFTARX)
-        assertEquals(1.0759, writer.writtenSingles.single().second.zAxis[6][0], 5e-4)
-        assertEquals(mapOf<IntakeTempMap, BinWriteOutcome>(IntakeTempMap.KFTARX to BinWriteOutcome.Success), state.outcomes)
-        assertEquals(listOf(false, true, false, false), IntakeTempMap.entries.map { state.canWrite(it) }, "KFTARX is as proposed now")
-
-        writer.nextSingleOutcome = BinWriteOutcome.Error("the disk is full")
-        vm.requestWrite(IntakeTempMap.LDIATA)
-        vm.confirmWrite()
-        vm.clearSuccessOutcome(IntakeTempMap.KFTARX)
-        vm.clearSuccessOutcome(IntakeTempMap.LDIATA)
-        assertEquals(mapOf<IntakeTempMap, BinWriteOutcome>(IntakeTempMap.LDIATA to BinWriteOutcome.Error("the disk is full")), state.outcomes)
+    fun `one write takes the changed tables alone in one batch, and nothing when none changed`(@TempDir tmp: File) = onStock(tmp) {
+        // Without logs FWFTBRTA and KFZWWLNM stay: cold air changes KFTARX, its companion and LDIATA.
+        assertEquals(listOf(IntakeTempMap.KFTARX, IntakeTempMap.KFTARXZK, IntakeTempMap.LDIATA), state.changed)
+        write()
+        assertEquals(listOf("KFTARX", "KFTARXZK", "LDIATA"), batch())
+        assertEquals(1.0759, writer.writtenBatches.single().second.first().second.zAxis[6][0], 5e-4)
+        assertEquals(BinWriteOutcome.Success, state.outcome)
+        assertEquals(emptyList(), state.changed)
+        assertFalse(state.canWrite)
+        assertNull(vm.write())
+        assertEquals(1, writer.writtenBatches.size)
+        vm.clearSuccessOutcome()
+        assertNull(state.outcome)
     }
 
     @Test
-    fun `an edited load stays through a write, new logs and a new peak, and goes with Reset`(@TempDir tmp: File) = onStock(tmp) {
-        edit(6, 0, 140.0)
-        assertEquals(mapOf(LoadCell(5000.0, -20.25) to 140.0), state.edits)
-        assertEquals(140.0 / 135.003, proposed(0), 1e-4)
-        edit(6, 1, 137.0)
-        write(IntakeTempMap.KFTARX)
-        assertEquals(listOf(140.0, 137.0), state.target!!.zAxis[6].take(2).map { Math.round(it * 1000) / 1000.0 })
-        assertFalse(state.canWrite(IntakeTempMap.KFTARX))
+    fun `a failed write says why and writes nothing`(@TempDir tmp: File) = onStock(tmp) {
+        writer.nextBatchOutcome = BinWriteOutcome.Error("the disk is full")
+        assertEquals(BinWriteOutcome.Error("the disk is full"), vm.write())
+        vm.clearSuccessOutcome()
+        assertEquals(BinWriteOutcome.Error("the disk is full"), state.outcome)
+        assertTrue(state.canWrite)
+    }
+
+    @Test
+    fun `a typed KFTARX cell stays through a write, new logs and a new peak, and goes with Reset`(@TempDir tmp: File) = onStock(tmp) {
+        type(IntakeTempMap.KFTARX, 6, 0, 1.037)
+        assertEquals(mapOf(LoadCell(5000.0, -20.25) to 1.037), state.typed.kftarx)
+        assertEquals(1.037, proposed(0), 1e-9)
+        write()
         logs.nextIntakeTempRows = ColdLogs.rows(ColdLogs.density(-0.001))
         vm.onToolLogsChanged(listOf(File(tmp, "cold.csv")))
         settle()
         vm.updatePeakLoad("150")
         settle()
-        assertEquals(2, state.edits.size)
-        assertEquals(140.0 / 135.003, proposed(0), 1e-4)
-        vm.resetEdits()
+        assertEquals(1, state.typedCount(IntakeTempMap.KFTARX))
+        assertEquals(1.037, proposed(0), 1e-9)
+        vm.reset(IntakeTempMap.KFTARX)
         settle()
-        assertEquals(emptyMap(), state.edits)
-        assertEquals(1.0759, proposed(0), 5e-4)
-    }
-
-    /** A cell opened and closed again comes back as the table shows it, with one decimal. */
-    @Test
-    fun `a cell left as it was, or without a load, is no edit`(@TempDir tmp: File) = onStock(tmp) {
-        for (load in listOf(145.2, 145.3, 0.0, -5.0)) {
-            edit(6, 0, load)
-            assertEquals(emptyMap(), state.edits, "$load")
-        }
-        assertEquals(1.0759, proposed(0), 5e-4)
+        assertEquals(0, state.typedCount(IntakeTempMap.KFTARX))
+        assertTrue(proposed(0) > 1.04, "${proposed(0)}")
     }
 
     @Test
-    fun `what KFTARX cannot store is held to its range`(@TempDir tmp: File) = onStock(tmp) {
-        writer.encodableRangeResolver = { 0.0..1.5 }
-        edit(6, 0, 400.0)
-        assertEquals(1.5, proposed(0))
-        assertEquals(1.5 * 135.003, state.target!!.zAxis[6][0], 1e-3)
+    fun `a cell left as it was is not typed`(@TempDir tmp: File) = onStock(tmp) {
+        type(IntakeTempMap.KFTARX, 6, 0, Math.round(proposed(0) * 10000) / 10000.0)
+        assertEquals(0, state.typedCount(IntakeTempMap.KFTARX))
     }
 
     @Test
-    fun `edits go along into the draft of the file they were made on, and not into another file`(@TempDir tmp: File) = onStock(tmp) {
-        edit(6, 0, 140.0)
+    fun `typed cells go along into the draft of the file they were made on, and not into another file`(@TempDir tmp: File) = onStock(tmp) {
+        type(IntakeTempMap.KFTARX, 6, 0, 1.037)
         open(File(tmp, "R1.bin").copyTo(File(tmp, "draft.bin")))
-        assertEquals(140.0 / 135.003, proposed(0), 1e-4)
+        assertEquals(1.037, proposed(0), 1e-9)
         open(File(tmp, "other.bin").also { it.writeBytes(File(tmp, "R1.bin").readBytes().also { b -> b[0x20000] = (b[0x20000] + 1).toByte() }) })
-        assertEquals(emptyMap(), state.edits)
+        assertEquals(0, state.typedCount(IntakeTempMap.KFTARX))
         assertEquals(1.0759, proposed(0), 5e-4)
     }
 
@@ -203,47 +189,33 @@ class IntakeTempViewModelTest {
     }
 
     @Test
-    fun `edits go when the file's KFTARX is read through another definition`(@TempDir tmp: File) = onStock(tmp) {
-        edit(6, 0, 140.0)
+    fun `typed cells go when the file's KFTARX is read through another definition`(@TempDir tmp: File) = onStock(tmp) {
+        type(IntakeTempMap.KFTARX, 6, 0, 1.037)
         kftarx { definition, map -> definition.copy(tableDescription = "from another definition") to map }
-        assertEquals(emptyMap(), state.edits)
+        assertEquals(0, state.typedCount(IntakeTempMap.KFTARX))
         assertEquals(1.0759, proposed(0), 5e-4)
     }
 
     @Test
-    fun `an edit goes with its breakpoint when an axis of KFTARX changes, and the others stay`(@TempDir tmp: File) = onStock(tmp) {
-        edit(6, 4, 120.0)
-        edit(6, 0, 140.0)
-        kftarx { definition, map -> definition to Map3d(map).also { it.xAxis[4] = 55.0 } }
-        assertNull(state.failure)
-        assertEquals(mapOf(LoadCell(5000.0, -20.25) to 140.0), state.edits)
-        assertEquals(1.0, proposed(4), 1e-9)
-    }
+    fun `KFTARXZK is typed and written on a definition without KFTARX`(@TempDir tmp: File) = onStock(tmp) {
+        calibration.updateState { s -> s.copy(tables = s.tables.filterNot { it.first.tableName == "KFTARX" }) }
+        settle()
+        type(IntakeTempMap.KFTARXZK, 6, 1, 0.7)
 
-    @Test
-    fun `a write that was asked for before the values changed is not carried out`(@TempDir tmp: File) = onStock(tmp) {
-        vm.requestWrite(IntakeTempMap.KFTARX)
-        vm.updatePeakLoad("137")
-        assertNull(vm.confirmWrite(), "while the new values are worked out")
-        settle()
-        vm.requestWrite(IntakeTempMap.KFTARX)
-        vm.updatePeakLoad("")
-        settle()
-        assertNull(vm.confirmWrite(), "after")
-        assertEquals(emptyList(), writer.writtenSingles.toList())
-        vm.requestWrite(IntakeTempMap.KFTARX)
-        settings.setHack5120(true)
-        assertTrue(state.isAnalyzing, "the 5120 setting changes the pressures")
+        assertEquals(1, state.typedCount(IntakeTempMap.KFTARXZK))
+        assertTrue(IntakeTempMap.KFTARXZK in state.changed, "${state.changed}")
+        write()
+        assertTrue("KFTARXZK" in batch(), "${batch()}")
+        assertEquals(0.7, writer.writtenBatches.single().second.single { it.first.tableName == "KFTARXZK" }.second.zAxis[6][1], 1e-9)
     }
 
     /** The logs fill 5 °C air 1.5 % better than the file's curve, which its 0 °C breakpoint follows by 1.0205. */
     @Test
-    fun `the load follows FWFTBRTA's correction once that is in the file`(@TempDir tmp: File) =
+    fun `the load follows FWFTBRTA's correction, and both are written together`(@TempDir tmp: File) =
         onStock(tmp, logs = FakeLogSessionRepository().apply { nextIntakeTempRows = ColdLogs.rows(ColdLogs.density(-0.001)) }) {
-            assertTrue(state.canWrite(IntakeTempMap.FWFTBRTA))
-            assertEquals(1.0353, proposed(1), 5e-4)
-            write(IntakeTempMap.FWFTBRTA)
             assertEquals(1.0353 * 1.0205, proposed(1), 1e-3)
+            write()
+            assertTrue("FWFTBRTA" in batch(), "${batch()}")
         }
 
     /**
@@ -273,7 +245,7 @@ class IntakeTempViewModelTest {
         onStock(tmp, logs = logs) {
             assertEquals("cold.csv is gone", state.failure)
             assertNull(state.result)
-            assertTrue(IntakeTempMap.entries.none { state.canWrite(it) })
+            assertFalse(state.canWrite)
             logs.suspendGate = null
             vm.onToolLogsChanged(emptyList())
             settle()
@@ -284,101 +256,35 @@ class IntakeTempViewModelTest {
 
     @Test
     fun `a definition with the wrong KFTARX axis offers nothing to write`(@TempDir tmp: File) = onStock(tmp, xdf = ColdLogs.kftarxElsewhere(File(XDF), File(tmp, "elsewhere.xdf"))) {
-        assertTrue(IntakeTempMap.entries.none { state.canWrite(it) })
-        assertNull(state.target)
+        assertFalse(state.canWrite)
         assertTrue("0x1BDB6" in state.result!!.notes.single())
-        vm.requestWrite(IntakeTempMap.KFTARX)
-        assertNull(state.pendingWrite)
-    }
-
-    @Test
-    fun `a pasted map edit survives a calculation already in progress`(@TempDir tmp: File) = onStock(tmp) {
-        writer.encodableRangeResolver = { 0.0..1.99 }
-        val map = IntakeTempMap.KFTARX
-        val edited = Map3d(state.effectiveProposed(map)!!).also { it.zAxis[6][0] = 9.99 }
-        duringAnalysis {
-            assertNull(vm.pasteMap(map, edited))
-        }
-
-        assertTrue(state.isMapEdited(map))
-        assertEquals(9.99, state.effectiveProposed(map)!!.zAxis[6][0])
-        assertTrue("9.99" in state.writeBlockedReason(map).orEmpty())
-    }
-
-    @Test
-    fun `a reset map edit stays reset after a calculation already in progress`(@TempDir tmp: File) = onStock(tmp) {
-        val map = IntakeTempMap.KFTARX
-        val original = state.effectiveProposed(map)!!.zAxis[6][0]
-        val edited = Map3d(state.effectiveProposed(map)!!).also { it.zAxis[6][0] = 9.99 }
-        vm.editMap(map, edited)
-        assertTrue(state.isMapEdited(map))
-
-        duringAnalysis { vm.resetMapEdit(map) }
-
-        assertFalse(state.isMapEdited(map))
-        assertEquals(original, state.effectiveProposed(map)!!.zAxis[6][0])
-        assertTrue(state.canWrite(map))
-    }
-
-    private fun Car.duringAnalysis(action: () -> Unit) {
-        // Quantization is called after the job captures the map edits and before it publishes its result.
-        var called = false
-        writer.storedValueResolver = { _, value ->
-            if (!called) {
-                called = true
-                assertTrue(state.isAnalyzing)
-                action()
-            }
-            value
-        }
-        vm.updatePeakLoad("")
-        settle()
-        assertTrue(called)
-        assertFalse(state.isAnalyzing)
+        assertNull(vm.write())
+        assertEquals(0, writer.writtenBatches.size)
     }
 
     /** #294: the writer's own batch check, not only the cell encoding, is asked before the button is offered. */
     @Test
-    fun `a proposal the writer would refuse disables its own panel only, before the button`(@TempDir tmp: File) = onStock(tmp) {
-        assertTrue(state.canWrite(IntakeTempMap.KFTARX))
+    fun `a table the writer would refuse stops the write before the button, with its reason`(@TempDir tmp: File) = onStock(tmp) {
+        assertTrue(state.canWrite)
         writer.failingTableNames += "KFTARX"
         vm.updatePeakLoad("")
         settle()
 
-        assertEquals("Out of range on KFTARX", state.writeBlockedReason(IntakeTempMap.KFTARX))
-        assertTrue(state.canWrite(IntakeTempMap.LDIATA))
-        vm.requestWrite(IntakeTempMap.KFTARX)
-        assertNull(state.pendingWrite)
+        assertEquals("Out of range on KFTARX", state.writeBlockedReason)
+        assertNull(vm.write())
+        assertEquals(0, writer.writtenBatches.size)
     }
 
     @Test
-    fun `direct map edits and pastes validate storable range per panel without clamping and reset cleanly`(@TempDir tmp: File) = onStock(tmp) {
+    fun `a typed value out of range is refused as typed, never clamped`(@TempDir tmp: File) = onStock(tmp) {
         assertNotNull(state.boostChart)
-        assertTrue(state.boostChart!!.densityCurveMbar.isNotEmpty())
-
         writer.encodableRangeResolver = { 0.0..1.99 }
-        val base = state.effectiveProposed(IntakeTempMap.KFTARX)!!
-        val outOfRange = Map3d(base).also { it.zAxis[6][0] = 9.99 }
-        vm.editMap(IntakeTempMap.KFTARX, outOfRange)
-
-        assertTrue(state.isMapEdited(IntakeTempMap.KFTARX))
-        assertEquals(9.99, state.effectiveProposed(IntakeTempMap.KFTARX)!!.zAxis[6][0], 1e-9, "User map edit must never be silently clamped (W5)")
-        assertFalse(state.canWrite(IntakeTempMap.KFTARX))
-        assertTrue("9.99" in state.writeBlockedReason(IntakeTempMap.KFTARX).orEmpty())
-        assertTrue(state.canWrite(IntakeTempMap.LDIATA), "Refusal on KFTARX panel must not block LDIATA panel")
-
-        // Dimension mismatch paste is refused cleanly
-        val badPaste = vm.pasteMap(IntakeTempMap.KFTARX, Map3d(arrayOf(0.0), arrayOf(0.0), arrayOf(arrayOf(1.0))))
-        assertNotNull(badPaste)
-
-        // Valid paste updates cell and re-enables Write
-        val validPaste = Map3d(base).also { it.zAxis[6][0] = 1.05 }
-        assertNull(vm.pasteMap(IntakeTempMap.KFTARX, validPaste))
-        assertTrue(state.canWrite(IntakeTempMap.KFTARX))
-        assertEquals(1.05, state.effectiveProposed(IntakeTempMap.KFTARX)!!.zAxis[6][0], 1e-9)
-
-        vm.resetMapEdit(IntakeTempMap.KFTARX)
-        assertFalse(state.isMapEdited(IntakeTempMap.KFTARX))
-        assertEquals(1.0759, state.effectiveProposed(IntakeTempMap.KFTARX)!!.zAxis[6][0], 5e-4)
+        type(IntakeTempMap.KFTARX, 6, 0, 9.99)
+        assertEquals(9.99, proposed(0), 1e-9)
+        assertFalse(state.canWrite)
+        assertTrue("9.99" in state.writeBlockedReason.orEmpty(), state.writeBlockedReason)
+        vm.reset(IntakeTempMap.KFTARX)
+        settle()
+        assertTrue(state.canWrite)
     }
 }

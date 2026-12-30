@@ -6,6 +6,7 @@ import data.parser.kp.KpHintParser
 import data.project.MapAssignment
 import data.writer.BinWriter
 import domain.math.map.Map3d
+import domain.model.kfzw.Me7IatKnockSplit
 import data.model.EcuPlatform
 import domain.model.simulator.plant.EcuCalibrationSnapshot
 import domain.model.wdkugdn.WdkugdnSetup
@@ -58,6 +59,16 @@ class Bundled551mDefinitionsTest {
 
     private fun assertClose(expected: Double, actual: Double, tolerance: Double, what: String) =
         assertTrue(abs(expected - actual) <= tolerance, "$what: expected $expected, read $actual")
+
+    // FZWWLRLN's description mentions KFZWWLNM, and its table sorts first.
+    @Test
+    fun `KFZWWLNM and its weight FZWWLRLN are each looked up as themselves`() {
+        for (xdf in ALL) {
+            val tables = read(xdf).sortedBy { it.first.tableName }
+            assertEquals("KFZWWLNM", Me7IatKnockSplit.offsetMap(tables)?.first?.tableName, xdf)
+            assertEquals("FZWWLRLN", Me7IatKnockSplit.weightMap(tables)?.first?.tableName, xdf)
+        }
+    }
 
     @Test
     fun `the 2019 XDF in the screenshot folder is the same file as the bundled one`() {
@@ -220,6 +231,32 @@ class Bundled551mDefinitionsTest {
     fun `every bundled definition reads its axes where the ECU does`() {
         for (xdf in ALL) assertEcuAxes(read(xdf), xdf)
         assertEcuAxes(BinParser.parseToList(ByteArrayInputStream(bin), KpDefinitionAdapter.toTableDefinitions(KpHintParser.parseFileDefinitions(File(KP_2019)))), KP_2019)
+    }
+
+    // DAMOS FZWWLRLN: u8, /SPW 63 (1.992 at 255, so X/128), rpm from SNM12ESUB and load from SRL06ESUB (count, then
+    // the bytes: x 40 rpm and x 0.75 %). The ECU weighs KFZWWLNM with it, me7-raw.txt lines 151482 and 151556.
+    @Test
+    fun `FZWWLRLN weighs KFZWWLNM, on its rpm axis, in every bundled definition`() {
+        val xdfs = ALL + "binaries/me7/8D0907551M-0002.xdf" + "binaries/me7/8D0907551M-0002-5120-16bit-kfzw.xdf"
+        val bins = mapOf("binaries/me7/8D0907551M-0002-5120-16bit-kfzw.xdf" to "binaries/me7/8D0907551M-0002-5120-16bit-kfzw.bin")
+        assertEquals(12, bin[0x10096].toInt())
+        assertEquals(6, bin[0x100E1].toInt())
+        for (xdf in xdfs) {
+            val bytes = bins[xdf]?.let { File(it).readBytes() } ?: bin
+            val tables = BinParser.parseToList(ByteArrayInputStream(bytes), definitions(xdf))
+            val (def, map) = tables.single("FZWWLRLN")
+            assertEquals(0x11DF3, def.zAxis.address, xdf)
+            assertEquals(12, map.zAxis.size, "$xdf rpm rows")
+            assertEquals(6, map.zAxis[0].size, "$xdf load columns")
+            for (i in 0 until 6) assertClose((bytes[0x100E2 + i].toInt() and 0xff) * 0.75, map.xAxis[i], 1e-9, "$xdf load[$i]")
+            for (i in 0 until 12) assertClose((bytes[0x10097 + i].toInt() and 0xff) * 40.0, map.yAxis[i], 1e-9, "$xdf rpm[$i]")
+            for (r in 0 until 12) for (c in 0 until 6)
+                assertClose((bytes[0x11DF3 + r * 6 + c].toInt() and 0xff) / 128.0, map.zAxis[r][c], 1e-9, "$xdf [$r][$c]")
+            // The stock map weighs fully only at its highest load breakpoint, 90 %.
+            assertEquals(listOf(0.0, 0.0, 0.0, 0.5, 0.75, 1.0), map.zAxis[0].toList(), xdf)
+            assertEquals(90.0, map.xAxis[5], 1e-9, xdf)
+            assertEquals(def.yAxis!!.address, tables.single("KFZWWLNM").first.yAxis!!.address, "$xdf shared rpm axis")
+        }
     }
 
     // The words at 0x12AB6 are 4000, 6000, 8000, 10000, 12000, 16000, 20000 and 24000, in quarters of an rpm.

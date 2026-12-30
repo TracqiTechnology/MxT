@@ -1,5 +1,6 @@
 package domain.model.simulator.plant
 
+import data.logger.LoggedFlagColumn
 import data.logger.detectCsvDelimiter
 import data.logger.parseLogDouble
 import data.logs.LogDetector
@@ -235,6 +236,8 @@ object PlantLogLoader {
     private fun parseMe7Csv(file: File, hack5120Fallback: Boolean, camAngleColumn: String?): List<EngineLogSample> {
         val camColumns = listOfNotNull(camAngleColumn?.trim()?.lowercase(Locale.ROOT), "wnwsrm_w", "wnwi_w").toTypedArray()
         val result = mutableListOf<EngineLogSample>()
+        val closedLoopFlag = LoggedFlagColumn()
+        val knockFallbackFlag = LoggedFlagColumn()
         try {
             val delimiter = detectCsvDelimiter(file)
             file.bufferedReader(Charsets.ISO_8859_1).use { reader ->
@@ -284,6 +287,11 @@ object PlantLogLoader {
                         }
                         continue
                     }
+                    // Skip units and aliases above, but still take flags from ticks that lack RPM.
+                    val blr = rec.firstDouble(cm, delimiter, "b_lr")
+                    val kfzk = rec.firstDouble(cm, delimiter, "b_kfzk")
+                    closedLoopFlag.sample(blr)
+                    knockFallbackFlag.sample(kfzk)
                     val rpmIdx = cm["nmot"] ?: cm["nmot_w"] ?: continue
                     val rpm = rec.doubleAt(rpmIdx, delimiter)
                     if (!rpm.isFinite()) continue
@@ -318,7 +326,6 @@ object PlantLogLoader {
                     val wgdc = rec.firstDouble(cm, delimiter, "ldtvm", "ldtvm_w")
                     val stft = rec.firstDouble(cm, delimiter, "fr_w", "frm_w")
                     val ltft = rec.firstDouble(cm, delimiter, "fra_w")
-                    val blr = rec.firstDouble(cm, delimiter, "b_lr")
                     val targetLam = rec.firstDouble(cm, delimiter, "lamsbg_w")
                     val actualLam = rec.firstDouble(cm, delimiter, "lamsoni_w")
                     val mafV = rec.firstDouble(cm, delimiter, "uhfm_w")
@@ -366,7 +373,7 @@ object PlantLogLoader {
                         egtC = egt,
                         camFactor = rec.firstDouble(cm, delimiter, "fnwue", "fnwue_w"),
                         camAngleDeg = rec.firstDouble(cm, delimiter, *camColumns),
-                        knockFallback = rec.firstDouble(cm, delimiter, "b_kfzk").takeIf { it.isFinite() }?.let { it >= 0.5 },
+                        knockFallback = kfzk.takeIf { it.isFinite() }?.let { it >= 0.5 },
                         manifoldMbar = if (cm.containsKey("pvdks_w")) rec.firstDouble(cm, delimiter, "ps_w") * pScale else Double.NaN,
                         observed = RawObservations(
                             prePressureMbar = rec.firstDouble(cm, delimiter, "pvdks_w", "pvdk_w") * pScale,
@@ -385,6 +392,14 @@ object PlantLogLoader {
         } catch (_: Exception) {
             // Skip corrupt/unreadable logs safely
         }
+        if (closedLoopFlag.isWholeByte || knockFallbackFlag.isWholeByte) {
+            for ((index, sample) in result.withIndex()) {
+                result[index] = sample.copy(
+                    closedLoopActive = sample.closedLoopActive.takeUnless { closedLoopFlag.isWholeByte },
+                    knockFallback = sample.knockFallback.takeUnless { knockFallbackFlag.isWholeByte },
+                )
+            }
+        }
         return result
     }
 
@@ -392,6 +407,7 @@ object PlantLogLoader {
 
     private fun parseDs1Csv(file: File): List<EngineLogSample> {
         val result = mutableListOf<EngineLogSample>()
+        val liftFlag = LoggedFlagColumn()
         try {
             val delimiter = detectCsvDelimiter(file)
             val timeScale = detectDs1TimeScale(file, delimiter)
@@ -462,6 +478,7 @@ object PlantLogLoader {
                     val cm = colMap
                     val rawTime = rec.firstDouble(cm, delimiter, "time", "time(s)", "timestamp")
                     if (!rawTime.isFinite()) continue
+                    liftFlag.sample(rec.firstDouble(cm, delimiter, "ign_bvlvlexnxtias"))
                     val time = rawTime * timeScale
 
                     // Update sample-and-hold buffer for every populated cell in this tick
@@ -581,6 +598,11 @@ object PlantLogLoader {
             }
         } catch (_: Exception) {
             // Skip corrupt/unreadable logs safely
+        }
+        if (liftFlag.isWholeByte) {
+            for ((index, sample) in result.withIndex()) {
+                result[index] = sample.copy(valveLiftState = -1)
+            }
         }
         return result
     }

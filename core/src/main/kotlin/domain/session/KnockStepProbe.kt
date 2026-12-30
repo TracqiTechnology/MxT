@@ -63,10 +63,12 @@ private fun prepareKnock(inputs: StepInputs): StepProposal? {
     val session = inputs.session
     val module = session.ecuModule
     val useDs1 = module.workflow.capabilities.hasDs1FlexMapSwitch && maps.size > 1
+    val splits = Me7IatKnockSplit.applies(module.workflow.capabilities.intakeTempWritesKfzwwlnm, inputs.tables)
     return StepProposal(listOf(
         logs.logs.map(FlowLog::cacheKey), original, original.lastModified(), original.length(),
         inputs.workspace.logHeaders, inputs.workspace.med17LogHeaders,
         inputs.calibration.definitionsInBin,
+        Me7IatKnockSplit.inputsOf(inputs.tables).takeIf { splits },
     )) {
         val originals = withContext(session.dispatchers.io) {
             session.calibration.readTablesFromBin(original, maps.map { it.first }).getOrNull()
@@ -98,10 +100,9 @@ private fun prepareKnock(inputs: StepInputs): StepProposal? {
         } else {
             val before = originals.firstOrNull()?.second ?: return@StepProposal null
             val switched = originals.getOrNull(1)?.second
-            val splits = Me7IatKnockSplit.applies(module.workflow.capabilities.intakeTempWritesKfzwwlnm, inputs.tables)
             val overlays = if (splits) {
                 val samples = withContext(session.dispatchers.io) { PlantLogLoader.loadFiles(files, inputs.car.family) }
-                KfzwKnockOverlay.analyzeBoth(Me7IatKnockSplit.split(samples, before).baseSamples, before, switched, 1.0)
+                KfzwKnockOverlay.analyzeBoth(Me7IatKnockSplit.split(samples, before, inputs.tables).baseSamples, before, switched, 1.0)
             } else {
                 inputs.logReader.analyzeKfzwKnockFiles(files, inputs.car.family, before, switched, 1.0)
                     ?: return@StepProposal null
