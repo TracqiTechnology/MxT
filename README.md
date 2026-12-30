@@ -517,7 +517,7 @@ MED17 cars typically use Dyno Spectrum (DS1) for logging. The signal names diffe
 
 MxT detects DS1 logs and matches these names from the CSV headers by itself. No log header setup is needed for them.
 
-<img src="/documentation/images/med17/configuration_med17.png" alt="Setup on a MED17 car" width="800">
+<img src="/documentation/images/med17/configuration_med17.png" alt="Setup on the synthetic MED17 example with two maps read and written back" width="800">
 
 </details>
 

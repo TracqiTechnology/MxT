@@ -41,6 +41,7 @@ import data.project.Car
 import data.project.CarDefinitions
 import data.project.CarHardware
 import data.project.CarSetup
+import data.project.MapAssignment
 import data.project.ProjectMigration
 import data.project.ProjectStore
 import data.project.draft.DraftCar
@@ -551,6 +552,7 @@ private fun captureQuickCar() {
 private fun captureSetupCheckDocumentation() {
     data class SetupCar(val family: EcuPlatform, val bin: File, val xdf: File, val image: String)
 
+    // Keep private MED17 definition metadata out of the public guide image.
     val exampleDirectory = File(ProjectStore.appDataDir(), "docs-setup-med17-fixture").also { it.mkdirs() }
     val med17Bin = File(exampleDirectory, "med17-example.bin").apply { writeBytes(ByteArray(4096)) }
     val med17Xdf = File(exampleDirectory, "med17-example.xdf").apply {
@@ -576,9 +578,18 @@ private fun captureSetupCheckDocumentation() {
     for ((family, bin, xdf, image) in cars) {
         initProjectStore(File(ProjectStore.appDataDir(), "docs-setup-check-${family.name.lowercase()}"))
         try {
+            val syntheticMed17 = family == EcuPlatform.MED17
+            val setup = if (syntheticMed17) {
+                CarSetup(maps = mapOf(
+                    CalibrationMapSlot.KRKTE_PFI.storageKey to MapAssignment("KRKATEPFI", null, "-"),
+                    CalibrationMapSlot.KRKTE_GDI.storageKey to MapAssignment("KRKATE", null, "-"),
+                ))
+            } else CarSetup()
             openCarWithFiles(
                 ProjectMigration.CUSTOMER_NAME, "${family.displayName.substringBefore(' ')} example", family,
                 bin, xdf,
+                setup = setup,
+                profileName = Car.NO_PROFILE.takeIf { syntheticMed17 },
             )
             awaitParsed()
             fun capture(name: String, width: Int, height: Int, focused: Boolean) {
@@ -591,8 +602,14 @@ private fun captureSetupCheckDocumentation() {
                         check(waitFor(timeoutMs = 30_000) {
                             scene.render((frame[0]++) * 16_000_000L)
                             val nodes = scene.taggedNodes()
-                            nodes["config-map-count"]?.nodeTexts()?.any { it.endsWith("read and written back") } == true ||
-                                "config-map-check-unavailable" in nodes
+                            val count = nodes["config-map-count"]?.nodeTexts().orEmpty()
+                            if (syntheticMed17) {
+                                "2 of 2 read and written back" in count &&
+                                    "KRKATEPFI" in nodes["config-map-row-name-KRKATE (Port)"]?.nodeTexts().orEmpty() &&
+                                    "KRKATE" in nodes["config-map-row-name-KRKATE (Direct)"]?.nodeTexts().orEmpty()
+                            } else {
+                                count.any { it.endsWith("read and written back") } || "config-map-check-unavailable" in nodes
+                            }
                         }) { "Setup did not show the BIN check result for $family" }
                         if (focused) scene.requestFocus("setup-car-name", frame)
                     },
@@ -2352,6 +2369,7 @@ private fun openCarWithFiles(
     importTune: Boolean = false,
     partNumber: String? = null,
     setup: CarSetup = CarSetup(),
+    profileName: String? = null,
 ) {
     val customer = projectStore.customers.value.first { it.name == customerName }
     val defs = CarDefinitions(xdf = xdf?.absolutePath)
@@ -2362,7 +2380,7 @@ private fun openCarWithFiles(
             family = family,
             stockBin = bin,
             definitions = defs,
-            profileName = null,
+            profileName = profileName,
             partNumber = partNumber,
             workingBin = bin,
             setup = setup,
@@ -2374,7 +2392,7 @@ private fun openCarWithFiles(
             family = family,
             workingBin = null,
             definitions = defs,
-            profileName = null,
+            profileName = profileName,
             partNumber = null,
             setup = setup,
         )
