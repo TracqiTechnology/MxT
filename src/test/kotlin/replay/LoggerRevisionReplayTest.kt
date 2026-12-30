@@ -325,6 +325,7 @@ class LoggerRevisionReplayTest : ReplayTestBase() {
         val car = LogsCar.install(EcuPlatform.ME7, me7Bin, me7Xdf)
         val store = car.fixture.store
         store.importRevision(car.id, me7Bin, "Second tune", java.time.LocalDate.of(2026, 1, 2), onTheCar = false)
+        store.setOnTheCar(car.id, 0) // Rev. 0 is what is flashed, with Rev. 1 finished
         val nav = NavigationState()
         val mock = MockLoggerProcess(replayDelayMs = 60, holdAfterSamples = 5)
         run(nav, mock = mock) {
@@ -347,27 +348,151 @@ class LoggerRevisionReplayTest : ReplayTestBase() {
         }
     }
 
+    private fun LogsCar.stored(number: Int) = fixture.store.cars.value.single { it.id == id }.revisions.single { it.number == number }
+
+    /** Finishes a draft of the car, as the Finish button does. */
+    private fun SkikoComposeUiTest.finishDraft(car: LogsCar, name: String) {
+        val drafts = car.fixture.drafts
+        val draftCar = data.project.draft.DraftCar(car.id, car.fixture.store.carDir(car.id))
+        onUi { drafts.create(draftCar); drafts.finish(draftCar, name) }
+        waitUntil(timeoutMillis = 30_000) { car.fixture.openCar?.revisions?.any { it.name == name } == true }
+        waitForIdle()
+    }
+
     @Test
-    fun `without a revision on the car the Logger says so and does not start`() {
+    fun `after a draft is finished the recording is a log of Rev 1, which is then the one on the car`() {
+        val car = LogsCar.install(EcuPlatform.ME7, me7Bin, me7Xdf)
+        val nav = NavigationState()
+        val days = mutableSetOf(java.time.LocalDate.now().toString())
+        run(nav) {
+            onUi { nav.openCarSection(CarSection.Logger) }
+            finishDraft(car, "Stage 1")
+            awaitTag("logger-logs-go-to", "Rev. 1 · Stage 1")
+            assertEquals("0 logs", textUnderTag("logger-logs-count"))
+            assertTrue(car.stored(0).onTheCar, "finishing marks nothing")
+
+            record(withBothBoostChannels, 40)
+            awaitSavedRows(car, 1)
+            awaitLoggerSaved(1)
+            days += java.time.LocalDate.now().toString()
+            assertEquals(0, car.fixture.logLibrary.count(car.id, 0))
+            waitUntil(timeoutMillis = 30_000) { car.stored(1).onTheCar }
+            assertTrue(!car.stored(0).onTheCar)
+            assertTrue(car.stored(1).flashedOn in days, "dated by the recording: ${car.stored(1).flashedOn}")
+
+            // The correction pages read it as a log of the file on the car.
+            onUi { nav.openStep(CalibrationStepId.BOOST_CONTROL) }
+            waitUntil(timeoutMillis = 30_000) { toolLogsLabel()?.startsWith("1 log from Rev. 1") == true }
+        }
+        car.reopen()
+        assertTrue(car.stored(1).onTheCar, "still on the car after a restart")
+        assertTrue(car.stored(1).flashedOn in days)
+    }
+
+    @Test
+    fun `a recording that runs while a draft is finished is saved to and marks the revision it started on`() {
+        val car = LogsCar.install(EcuPlatform.ME7, me7Bin, me7Xdf)
+        val store = car.fixture.store
+        store.importRevision(car.id, me7Bin, "Second tune", null, onTheCar = false)
+        val nav = NavigationState()
+        val mock = MockLoggerProcess(replayDelayMs = 60, holdAfterSamples = 5)
+        run(nav, mock = mock) {
+            onUi { nav.openCarSection(CarSection.Logger) }
+            startRecording(withBothBoostChannels)
+            store.importRevision(car.id, me7Bin, "Third tune", null, onTheCar = false)
+            waitForIdle()
+            assertEquals("Rev. 1 · Second tune", textUnderTag("logger-logs-go-to"), "the destination does not move")
+            mock.release()
+            awaitSavedRows(car, 1)
+            awaitLoggerSaved(1)
+            assertEquals(0, car.fixture.logLibrary.count(car.id, 2))
+            waitUntil(timeoutMillis = 30_000) { car.stored(1).onTheCar }
+            // The next recording goes to Rev. 2, which has none.
+            awaitTag("logger-logs-go-to", "Rev. 2 · Third tune")
+        }
+    }
+
+    @Test
+    fun `a revision marked by hand on Revisions takes the logs until a newer one is finished, also after a restart`() {
+        val car = LogsCar.install(EcuPlatform.ME7, me7Bin, me7Xdf)
+        car.fixture.store.importRevision(car.id, me7Bin, "Second tune", null, onTheCar = false)
+        val nav = NavigationState()
+        run(nav) {
+            // Rev. 0 is flashed back: it is marked already, but Rev. 1 is what the logs would go to.
+            onUi { nav.openCarSection(CarSection.Logger) }
+            awaitTag("logger-logs-go-to", "Rev. 1 · Second tune")
+            onNodeWithTag("logger-change-revision").performClick()
+            waitForIdle()
+            onNodeWithTag("logger-revision-row-0").performClick()
+            waitForIdle()
+            awaitTag("logger-logs-go-to", "Rev. 0 · ")
+        }
+        car.reopen()
+        val nav2 = NavigationState()
+        run(nav2) {
+            onUi { nav2.openCarSection(CarSection.Logger) }
+            awaitTag("logger-logs-go-to", "Rev. 0 · ")
+            record(withBothBoostChannels, 40)
+            awaitSavedRows(car, 0)
+            awaitLoggerSaved()
+            assertEquals(0, car.fixture.logLibrary.count(car.id, 1))
+            assertTrue(car.stored(0).onTheCar)
+
+            // Mark on the car on Revisions does the same.
+            onUi { nav2.openCarSection(CarSection.Revisions) }
+            onNodeWithTag("revision-mark-1").performClick()
+            waitUntil(timeoutMillis = 30_000) { car.stored(1).onTheCar }
+            onNodeWithTag("revision-mark-0").performClick()
+            waitUntil(timeoutMillis = 30_000) { car.stored(0).onTheCar }
+            onUi { nav2.openCarSection(CarSection.Logger) }
+            awaitTag("logger-logs-go-to", "Rev. 0 · ")
+
+            finishDraft(car, "Stage 2")
+            awaitTag("logger-logs-go-to", "Rev. 2 · Stage 2")
+        }
+    }
+
+    @Test
+    fun `a saved recording that cannot mark the car says so, and Retry marks it without a second file`() {
+        val car = LogsCar.install(EcuPlatform.ME7, me7Bin, me7Xdf)
+        car.fixture.store.importRevision(car.id, me7Bin, "Second tune", null, onTheCar = false)
+        val nav = NavigationState()
+        val mock = MockLoggerProcess(replayDelayMs = 60, holdAfterSamples = 5)
+        run(nav, mock = mock) {
+            onUi { nav.openCarSection(CarSection.Logger) }
+            startRecording(withBothBoostChannels)
+            // A folder where car.json goes: nothing can be moved onto it, on any system.
+            val carJson = File(car.fixture.store.carDir(car.id), "car.json")
+            val kept = carJson.readBytes()
+            assertTrue(carJson.delete())
+            assertTrue(File(carJson, "in the way").mkdirs())
+            mock.release()
+            waitUntil(timeoutMillis = 30_000) {
+                textUnderTag("logger-state") == "Saved to Rev. 1, not marked on the car"
+            }
+            assertEquals(1, car.fixture.logLibrary.count(car.id, 1))
+
+            carJson.walkBottomUp().forEach { it.delete() }
+            carJson.writeBytes(kept)
+            onNodeWithTag("logger-retry-save").performClick()
+            awaitLoggerSaved(1)
+            assertTrue(car.stored(1).onTheCar)
+            assertEquals(1, car.fixture.logLibrary.count(car.id, 1), "no second file")
+        }
+    }
+
+    @Test
+    fun `an unmarked car logs to its newest revision`() {
         val car = LogsCar.install(EcuPlatform.ME7, me7Bin, me7Xdf)
         car.fixture.store.setOnTheCar(car.id, null)
         val nav = NavigationState()
         run(nav) {
             onUi { nav.openCarSection(CarSection.Logger) }
-            assertEquals(
-                "No revision is marked as on the car: mark one in Revisions to record logs",
-                textUnderTag("logger-logs-go-to"),
-            )
-            openLoggerConnection()
-            typeInto("ME7Logger.exe", "C:\\ME7Logger\\ME7Logger.exe")
-            typeInto(".ecu File", ecu.absolutePath)
-            typeInto(".cfg File", withBothBoostChannels.absolutePath)
-            click("Connect")
-            awaitTag("logger-state", "Connected")
-            backToLoggerPage()
-            onNodeWithTag("logger-start").assertIsNotEnabled()
-            onNodeWithTag("logger-change-revision").assertIsEnabled()
-            assertEquals(0, car.fixture.logLibrary.list(car.id, 0).size)
+            awaitTag("logger-logs-go-to", "Rev. 0 · ")
+            record(withBothBoostChannels, 40)
+            awaitSavedRows(car, 0)
+            awaitLoggerSaved()
+            waitUntil(timeoutMillis = 30_000) { car.stored(0).onTheCar }
         }
     }
 

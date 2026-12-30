@@ -1176,9 +1176,7 @@ class FakeLoggerGateway(
     private val _openCar = MutableStateFlow(initialCar)
     override val openCar: StateFlow<Car?> = _openCar.asStateFlow()
 
-    var canStartResolver: (Car?) -> Boolean = { car ->
-        car?.let { it.revisions.isEmpty() || it.revisions.any { r -> r.onTheCar } } ?: true
-    }
+    var canStartResolver: (Car?) -> Boolean = { true }
     var pcanEnv: PcanEnvironmentStatus = PcanEnvironmentStatus(
         driverLoaded = false,
         libraryName = null,
@@ -1590,7 +1588,7 @@ fun fakeMxTModule(
         scoped { (carContext: CarContext) ->
             LoggerDesk(
                 session = get { parametersOf(carContext) },
-                sniffer = get(), a2lTools = get(), projects = get(), connections = get(),
+                sniffer = get(), a2lTools = get(), projects = get(), connections = get(), logLibrary = get(),
             )
         } onClose { it?.close() }
     }

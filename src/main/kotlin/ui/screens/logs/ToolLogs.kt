@@ -183,6 +183,8 @@ class ToolLogs internal constructor(
     /** Count of eligible logs in the default scope (for single-log "Pick one of ..." wording). */
     private val defaultEligibleCount: Int = 0,
     private val onReload: () -> Unit = {},
+    /** The revision "Import logs into…" files into: where new logs go. null for a car without revisions. */
+    val importRevision: Int? = null,
     /** The revision the pooling compares with: the one on the car, else [defaultRevision]. */
     val referenceRevision: Int? = null,
     /** Revisions whose fueling maps are byte-identical to [referenceRevision]'s, itself included. */
@@ -203,6 +205,7 @@ class ToolLogs internal constructor(
     internal val definitionPlatforms: Map<String, CalibrationPlatform> = emptyMap(),
     internal val choiceKey: String = tool,
     internal val choiceRevision: Int = defaultRevision ?: RevisionLogStore.UNASSIGNED_REVISION,
+    internal val openRevision: Int? = defaultRevision,
     internal val autoImportedIds: Set<String> = emptySet(),
     internal val correctionExcluded: Set<String> = emptySet(),
     /** The open revision whose maps match the automatically selected correction source. */
@@ -433,8 +436,26 @@ fun resolveToolLogs(
     // Not the fallback: it is known only once the revisions are compared, and a pick made before that must stay.
     val choiceRevision = (if (scope == LogScope.ON_THE_CAR && tool != LogTool.PID_GAINS) reference else openRevision)
         ?: RevisionLogStore.UNASSIGNED_REVISION
+    val correctionGroup = when (tool) {
+        LogTool.MAF, LogTool.FKKVS -> CorrectionMapGroup.FUELING
+        LogTool.KFZW -> CorrectionMapGroup.IGNITION
+        LogTool.VE_MODEL -> CorrectionMapGroup.VE
+        LogTool.PID_GAINS -> CorrectionMapGroup.PID_GAINS
+        else -> null
+    }
+    // A pick made with another revision open would correct this one's maps with what that one's already hold.
+    fun outlived(pick: CarLogLibraryRepository.ToolLogChoice): Boolean {
+        val made = pick.openRevision ?: return false
+        val group = correctionGroup?.takeIf { it != CorrectionMapGroup.PID_GAINS } ?: return false
+        if (made == openRevision) return false
+        if (!snapshot.ready || snapshot.definitionsPending) return true
+        val maps = snapshot.correctionFingerprints[group].orEmpty()
+        val then = maps[made] ?: return false
+        val now = maps[openRevision] ?: return false
+        return then != now
+    }
     val choices = (listOf(tool.choiceKey) + tool.mirrorKeys).map { key ->
-        logLibrary.getChoice(car.id, key)?.takeIf { it.defaultRevision == choiceRevision }
+        logLibrary.getChoice(car.id, key)?.takeIf { it.defaultRevision == choiceRevision && !outlived(it) }
     }
     val choice = choices.filterNotNull().firstOrNull()
 
@@ -450,13 +471,6 @@ fun resolveToolLogs(
     }
     val outsideDateRange = toolLogs.filterNot { LogRange.inRange(it, range, zone) }.mapTo(HashSet()) { it.id }
 
-    val correctionGroup = when (tool) {
-        LogTool.MAF, LogTool.FKKVS -> CorrectionMapGroup.FUELING
-        LogTool.KFZW -> CorrectionMapGroup.IGNITION
-        LogTool.VE_MODEL -> CorrectionMapGroup.VE
-        LogTool.PID_GAINS -> CorrectionMapGroup.PID_GAINS
-        else -> null
-    }
     val comparesCorrection = correctionGroup != null && default != null && openRevision != null &&
         default != openRevision && !sameEcuByRev[default].isNullOrEmpty()
     val checkingCorrection = comparesCorrection && (!snapshot.ready || snapshot.definitionsPending)
@@ -483,6 +497,13 @@ fun resolveToolLogs(
             sameEcuByRev[default].orEmpty().mapTo(HashSet()) { it.id }
         else -> emptySet()
     }
+
+    // Fuel Trim corrects the open file's maps. Logs that ran other fueling than that file are left to a pick by hand,
+    // whatever is on the car: what they measured is corrected there already, or does not fit it.
+    val fueling = snapshot.correctionFingerprints[CorrectionMapGroup.FUELING].orEmpty()
+    val fuelOtherThanOpen: Set<Int> = if (tool == LogTool.FUEL_TRIM) {
+        fueling[openRevision]?.let { open -> fueling.filterValues { it != open }.keys }.orEmpty()
+    } else emptySet()
 
     val autoExclusionReasons = LinkedHashMap<Int, ExclusionReason>()
     if (default != null && correctionReason != null) autoExclusionReasons[default] = correctionReason
@@ -523,7 +544,12 @@ fun resolveToolLogs(
                         autoExclusionReasons[rev] = ExclusionReason.FUEL_DIFFERS
                     }
                 }
-                sameEcuByRev.keys.filter { it in agreeing }.toSet()
+                for (rev in fuelOtherThanOpen) {
+                    if (sameEcuByRev[rev].orEmpty().isNotEmpty()) {
+                        autoExclusionReasons.putIfAbsent(rev, ExclusionReason.CORRECTION_FUEL_DIFFERS)
+                    }
+                }
+                sameEcuByRev.keys.filter { it in agreeing && it !in fuelOtherThanOpen }.toSet()
             }
         }
     }
@@ -645,6 +671,7 @@ fun resolveToolLogs(
         defaultPickedIds = defaultPickedIds,
         defaultEligibleCount = defaultEligibleLogs.size,
         onReload = { logLibrary.bumpReload(car.id, tool.choiceKey) },
+        importRevision = CarLogLibraryRepository.logTarget(car, listing)?.number,
         referenceRevision = reference,
         sameFuelRevisions = snapshot.fuelAgreeingRevisions.orEmpty() + listOfNotNull(reference),
         pendingRevisions = pendingRevisions,
@@ -660,6 +687,7 @@ fun resolveToolLogs(
         definitionPlatforms = definitionPlatforms,
         choiceKey = tool.choiceKey,
         choiceRevision = choiceRevision,
+        openRevision = openRevision,
         // Automatic only where no name's pick ticked it by hand.
         autoImportedIds = choices.filterNotNull().flatMapTo(HashSet()) { it.autoImportedIds } -
             choices.filterNotNull().flatMapTo(HashSet()) { it.ids - it.autoImportedIds },
@@ -725,7 +753,7 @@ fun ToolLogsBar(logs: ToolLogs, modifier: Modifier = Modifier, facts: String? = 
     val chooser = LocalFileChooser.current
     val nav = LocalNavigationState.current
     var importMessages by remember { mutableStateOf<List<String>>(emptyList()) }
-    val revision = if (logs.scope == LogScope.ON_THE_CAR) logs.referenceRevision else logs.defaultRevision
+    val revision = logs.importRevision
     // Open Loop shows two bars (ME7 log, Zeitronix log): the second has its own tags.
     val tag = if (logs.tool == LogTool.OPEN_LOOP_AFR.key) "tool-logs-afr" else "tool-logs"
     val hasAnyAvailable = logs.logs.isNotEmpty() || logs.available.values.any { it.isNotEmpty() }
@@ -877,7 +905,8 @@ fun ToolLogsBar(logs: ToolLogs, modifier: Modifier = Modifier, facts: String? = 
 
 /**
  * Imports [files] into R[revision]. In a custom selection, same-ECU imports follow the page's per-log exclusions as
- * they are analysed. A single-log tool keeps its pick because a second id would leave it reading none.
+ * they are analysed. A single-log tool keeps its pick because a second id would leave it reading none, and so does a
+ * tool that reads the open revision alone when the files went to another one.
  */
 internal fun importInto(
     logs: ToolLogs,
@@ -888,6 +917,7 @@ internal fun importInto(
     val results = logLibrary.import(logs.car, revision, files)
     val added = results.importedFor(logs.car)
     if (logs.single || added.isEmpty()) return results
+    if (logs.scope == LogScope.THIS_REVISION && revision != logs.choiceRevision) return results
     // Each name's pick takes the import on its own: a name without one reads the default logs, which the import
     // joins by itself, and another name's narrower pick must not take its place.
     for (key in listOf(logs.choiceKey) + logs.mirrorKeys) {
@@ -955,10 +985,10 @@ internal fun ChangeLogsDialog(logs: ToolLogs, onDismiss: () -> Unit) {
         } else emptyList()
         car.revisions.sortedByDescending { it.number } + unassigned
     }
-    val visibleRevisions = remember(allRevsDesc, listing, logs.defaultRevision) {
+    val visibleRevisions = remember(allRevsDesc, listing, logs.importRevision) {
         val withLogs = allRevsDesc.filter { listing[it.number].orEmpty().isNotEmpty() }
         if (withLogs.isNotEmpty()) withLogs
-        else listOfNotNull(allRevsDesc.firstOrNull { it.number == logs.defaultRevision } ?: allRevsDesc.firstOrNull())
+        else listOfNotNull(allRevsDesc.firstOrNull { it.number == logs.importRevision } ?: allRevsDesc.firstOrNull())
     }
 
     // Initial expansion: expand single-revision dialogs, partially ticked revisions, or unpicked single-log tools.
@@ -1366,7 +1396,7 @@ internal fun ChangeLogsDialog(logs: ToolLogs, onDismiss: () -> Unit) {
                                 (listOf(logs.choiceKey) + logs.mirrorKeys).forEach { logLibrary.resetChoice(car.id, it) }
                             } else {
                                 val chosen = CarLogLibraryRepository.ToolLogChoice(
-                                    logs.choiceRevision, picked + stillAutomatic, stillAutomatic,
+                                    logs.choiceRevision, picked + stillAutomatic, stillAutomatic, logs.openRevision,
                                 )
                                 (listOf(logs.choiceKey) + logs.mirrorKeys).forEach { logLibrary.setChoice(car.id, it, chosen) }
                             }

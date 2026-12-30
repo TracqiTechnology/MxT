@@ -4,6 +4,7 @@ import domain.model.CalibrationDefaults
 import domain.model.simulator.plant.ClosedLoopEngineSimulator
 import domain.model.simulator.plant.EcuCalibrationSnapshot
 import domain.model.simulator.plant.EnginePlantModel
+import domain.model.simulator.plant.KnockInput
 import domain.model.simulator.plant.KnockRiskLevel
 import domain.model.simulator.plant.PlantCalibrationSummary
 import domain.model.simulator.plant.PullSimulationResult
@@ -31,7 +32,8 @@ data class CheckResult(
     val worstValue: Double,
     val worst: ConditionCase,
     val where: CheckLocation = CheckLocation(),
-    val missing: List<String> = emptyList()
+    val missing: List<String> = emptyList(),
+    val heldAsLogged: Set<KnockInput> = emptySet()
 )
 
 data class ConditionChecks(val cases: Int, val results: List<CheckResult>, val reference: ConditionCase)
@@ -135,7 +137,9 @@ object ConditionSweep {
             }
             val risky = steps.filter { it.knockRisk == KnockRiskLevel.HIGH }.maxByOrNull { it.expectedKnockRetardDeg }
             val knock = risky ?: steps.maxByOrNull { it.expectedKnockRetardDeg }
-            if (knock != null) add(check(CheckId.KNOCK, knock.expectedKnockRetardDeg, risky != null, knock.rpm))
+            if (knock != null) {
+                add(check(CheckId.KNOCK, knock.expectedKnockRetardDeg, risky != null, knock.rpm).copy(heldAsLogged = pull.knockHeldAsLogged))
+            }
         }
     }
 }

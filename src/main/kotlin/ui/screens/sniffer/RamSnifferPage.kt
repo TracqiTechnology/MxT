@@ -35,6 +35,8 @@ import data.parser.ecu.EcuFile
 import data.project.Car
 import data.project.revLabel
 import data.sniffer.SniffResult
+import di.rememberCarLogLibrary
+import domain.port.CarLogLibraryRepository
 import ui.components.LocalFileChooser
 import ui.components.tq.Plate
 import ui.components.tq.StatusDot
@@ -76,8 +78,12 @@ internal fun RamSnifferPage(desk: LoggerDesk, car: Car?, current: EcuFile?, onBa
     val swNumber = state.swNumber ?: current?.swNumber.orEmpty()
     val engineId = state.engineId ?: current?.engineId.orEmpty()
     val results = state.results
-    val onTheCar = car?.revisions?.firstOrNull { it.onTheCar }?.number
-    LaunchedEffect(onTheCar) { desk.followCar() }
+    val logLibrary = rememberCarLogLibrary()
+    val logChanges by logLibrary.changes.collectAsState()
+    val logTarget = remember(car, logChanges) {
+        car?.let { CarLogLibraryRepository.logTarget(it, logLibrary.listCarCached(it))?.number }
+    }
+    LaunchedEffect(logTarget) { desk.followCar() }
 
     Column(Modifier.fillMaxSize().padding(16.dp).testTag("sniffer-page"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         VariablesSubPageHeader("Find addresses in a BIN", onBack)
@@ -97,7 +103,7 @@ internal fun RamSnifferPage(desk: LoggerDesk, car: Car?, current: EcuFile?, onBa
                         fileChooser.open("Select Reference BIN/HEX")?.let(desk::chooseReferenceBin)
                     }
                 }
-                Labelled("Target BIN") { TargetPicker(car, state.target, desk::chooseTarget) }
+                Labelled("Target BIN") { TargetPicker(car, state.target, logTarget, desk::chooseTarget) }
             }
             if (state.building || state.scanning) {
                 Text(
@@ -178,9 +184,9 @@ private fun FilePill(file: File?, tag: String, onChoose: () -> Unit) {
     ) {}
 }
 
-/** The car's revisions, newest first; the one on the car is scanned unless another is chosen. */
+/** The car's revisions, newest first; the one logs go to is scanned unless another is chosen. */
 @Composable
-private fun TargetPicker(car: Car?, target: Int?, onChoose: (Int) -> Unit) {
+private fun TargetPicker(car: Car?, target: Int?, suggested: Int?, onChoose: (Int) -> Unit) {
     val revisions = car?.revisions.orEmpty().sortedByDescending { it.number }
     fun name(number: Int): String {
         val revision = revisions.firstOrNull { it.number == number } ?: return revLabel(number)
@@ -188,7 +194,7 @@ private fun TargetPicker(car: Car?, target: Int?, onChoose: (Int) -> Unit) {
         // A finished draft's BIN is named after its own number, which the label already says.
         return "${revLabel(number)} · ${if (file == "R$number") revision.name else file}"
     }
-    val chosen = target ?: revisions.firstOrNull { it.onTheCar }?.number
+    val chosen = target ?: suggested
     TqPicker<Int?>(
         options = revisions.map { it.number },
         selected = chosen,

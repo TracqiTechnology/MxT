@@ -441,6 +441,8 @@ class Wave5ViewModelTest {
         val offline = File("fake", "offline.csv").absoluteFile
         val gateway = FakeLoggerGateway(initialCar = carNoOnCar).apply {
             parsedLogs[offline.path] = offlineSession
+            // The page's Start follows whatever the gateway answers for the open car.
+            canStartResolver = { car -> car?.revisions?.any { it.onTheCar } == true }
         }
         val injected = FakeLoggerManager()
         val liveVars = listOf(

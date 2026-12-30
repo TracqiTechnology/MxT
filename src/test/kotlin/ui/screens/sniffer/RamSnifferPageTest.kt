@@ -202,6 +202,25 @@ class RamSnifferPageTest : ReplayTestBase() {
     }
 
     @Test
+    fun `a newer finished revision that waits for its first log is what the sniffer names and scans`() {
+        val sniffer = FakeSniffer()
+        run(sniffer) {
+            chooseReference()
+            awaitTag("sniffer-found", "5 of 7 found")
+            assertEquals(1, sniffer.scans)
+
+            val fixture = ReplayHarness.currentFixture()
+            fixture.store.importRevision(
+                fixture.openCar!!.id, File("example/me7/bin/8D0907551M-0002.bin").absoluteFile,
+                "Second tune", LocalDate.of(2026, 1, 2), onTheCar = false,
+            )
+            waitUntil(timeoutMillis = 30_000) { sniffer.scans == 2 }
+            waitForIdle()
+            assertEquals("Rev. 1 · 8D0907551M-0002", textsUnderTag("sniffer-target").first())
+        }
+    }
+
+    @Test
     fun `an A2L reference whose addresses MxT cannot read says so and is not scanned`() {
         val sniffer = FakeSniffer()
         val a2l = File(temp, "blocks.a2l").apply { writeText(OldStyleA2l.noReadableAddress) }

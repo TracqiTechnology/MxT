@@ -125,7 +125,7 @@ class StoreGatewayAndPlotterUnitTest {
             assertTrue(gateway.canStartLogging(noRevCar), "Logging allowed when car has no revisions yet")
 
             val revCar = controller.createCar(cust.id, "R0 Car", EcuPlatform.ME7, me7Bin, CarDefinitions(), null, null)
-            assertFalse(gateway.canStartLogging(revCar), "Car with revisions but none marked on-the-car must block logging")
+            assertTrue(gateway.canStartLogging(revCar), "A car with nothing marked records to its newest revision")
             controller.draftService.markFlashed(data.project.draft.DraftCar(revCar.id, controller.carDir(revCar.id)), 0, LocalDate.of(2026, 12, 15))
             val flashedCar = controller.cars.value.first { it.id == revCar.id }
             assertTrue(gateway.canStartLogging(flashedCar), "Car with R0 marked on-the-car must allow logging")

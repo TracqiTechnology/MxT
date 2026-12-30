@@ -55,9 +55,9 @@ You need the car's stock BIN. A definition file for it (XDF, WinOLS KP, WinOLS C
 
 1. Open MxT and choose **I Accept the Risk** on first launch.
 2. Drop the stock BIN on the window, or choose **Open a BIN** on the start screen. MxT works out the ECU family, copies the BIN into a new car as **Rev. 0**, starts draft Rev. 1 and opens **Fueling**. If it needs a definition, add one from **Revisions**. Your own file is never changed.
-3. In a tool's logs bar choose **Import logs into Rev. 0…**. To record using **Logger**, mark Rev. 0 on the car first.
+3. In a tool's logs bar choose **Import logs into Rev. 0…**. Or record with **Logger**. The first log marks Rev. 0 as the one on the car.
 4. Work through the groups in the rail (**Fueling**, **Air Model**, **Torque & Timing**, **Boost**). Each write button names the revision it will change.
-5. **Finish Rev. 1**, then **Export Rev. 1…** in its row on **Revisions** to get the BIN to flash. After flashing, choose **Mark Rev. 1 flashed** so that new recordings are filed on Rev. 1.
+5. **Finish Rev. 1**, then **Export Rev. 1…** in its row on **Revisions** to get the BIN to flash. Flash it and log: the new logs go to Rev. 1, which then counts as the one on the car.
 
 <table>
   <tr>
@@ -95,9 +95,11 @@ The car opens on **Revisions**: its definition files at the top, then **Rev. 0**
 
 ### 2. Put logs on the revision
 
-A log belongs to the revision that was on the car when it was recorded. That is how each tool knows which BIN the logs describe.
+A log belongs to the revision it was recorded or imported for. That is how each tool knows which BIN the logs describe.
 
-On **Revisions**, click the log count in the Rev. 0 row, then **Import logs into Rev. 0…** and pick your files. MxT reads ME7Logger, MxT Logger, Dyno Spectrum DS1 and Zeitronix logs. To record instead, use **Logger**: it saves each recording to the revision marked **On the car**. Choose **Mark on the car** on Rev. 0 if you are about to record on the stock BIN.
+New logs go to the newest finished revision while it has no logs, otherwise to the revision marked **On the car**. A draft never takes logs. The first logs to arrive on a revision, recorded or imported, mark it **On the car** and date it, unless it already has a date. A car with no revision marked takes its newest one. Flashed an older file back? Choose **Mark on the car** on it on **Revisions**: it keeps the logs until a newer revision is finished. An import into an older revision never moves the mark.
+
+On **Revisions**, click the log count in the Rev. 0 row, then **Import logs into Rev. 0…** and pick your files. MxT reads ME7Logger, MxT Logger, Dyno Spectrum DS1 and Zeitronix logs. To record instead, use **Logger**: it saves each recording to the revision new logs go to.
 
 <img src="/documentation/images/workflow/me7-logs.png" alt="Rev. 0 logs: three imported ME7Logger logs, each with Plot and Details">
 
@@ -175,7 +177,7 @@ Choose **Finish Rev. 1** and name the revision. It is frozen from then on, and t
 
 <img src="/documentation/images/workflow/me7-finish.png" alt="Finish Rev. 1: name the revision; ME7 checksums valid">
 
-**Export Rev. 1…** in the Rev. 1 row saves a copy of the BIN to flash with your own tool. Once it is on the car, choose **Mark Rev. 1 flashed**, so that the Logger files new logs on Rev. 1. The first write from Rev. 1 opens the draft for the next pass.
+**Export Rev. 1…** in the Rev. 1 row saves a copy of the BIN to flash with your own tool. Once it is on the car, log it: the logs are filed on Rev. 1, which then counts as the one on the car. The first write from Rev. 1 opens the draft for the next pass.
 
 <img src="/documentation/images/workflow/me7-revisions.png" alt="Revisions: Rev. 1 finished from Rev. 0, with Rev. 0 still locked">
 
@@ -251,14 +253,14 @@ Before you change a map, read [How ME7 Actually Works](#how-me7-actually-works-r
 
 ### Logger
 
-**Logger** records from the car into the revision marked **On the car**. On a car with no BIN yet, recordings are kept as **Car logs**.
+**Logger** records from the car into the newest finished revision while it has no logs, otherwise into the revision marked **On the car**. A recording marks that revision. On a car with no BIN yet, recordings are kept as **Car logs**.
 
 1. Press **Connection** and pick how to reach the ECU: the **ME7Logger.exe** wrapper (Windows), or MxT's own protocols, KWP2000 over K-line and UDS over CAN.
 2. Choose the files and the port the mode asks for, then **Connect**.
 3. Press **Edit signals** to pick what to record.
 4. **Start logging**. The page shows the live values, the boost chart and the pulls as they are found; **Stop** saves the recording.
 
-**Change**, beside *Logs go to*, lists the car's revisions: choose one to mark it as flashed and send the recordings to it.
+**Change**, beside *Logs go to*, lists the car's revisions: choose one to mark it on the car and send the recordings to it.
 
 <img src="/documentation/images/workflow/me7-logger.png" alt="Logger recording into Rev. 0, with live values">
 
@@ -291,7 +293,6 @@ The **Tools** rail item contains **Axis Rescaler** (move any map onto new axes a
 | *No logs yet* | Choose **Import logs into Rev. 0…** or **Open Logger** in the same bar. |
 | *No logs selected* | Choose **Change logs** in the same bar and tick the logs to read. |
 | A tool says it reads none of the revision's logs | The logs are of a kind that tool does not read. The message names the kinds it does. |
-| *No revision is marked as on the car* in the Logger | Open **Revisions** and choose **Mark on the car** on the revision that is flashed. |
 | **… checksums to fix** in the draft bar (ME7) | Choose **Fix**. |
 | *ME7 checksums NOT auto-updated* | MxT could not update this image's checksums and says why. Run ME7Sum on the exported BIN before flashing. |
 | A map shows values that make no sense | Check its definition and units in **Setup → Maps in the definition**. |
@@ -751,7 +752,7 @@ For the map definitions and log headers Signal Chain needs (assigned in **Setup*
 <details>
 <summary>ME7Logger setup, live data, charts, offline logs and the native protocols</summary>
 
-A built-in data logger that replaces external tools like VisualME7Logger. Connect to your ECU, log data in real time, and view results, all without leaving MxT. It is the **Logger** item of a car's rail, and each recording is saved to the revision marked **On the car** (or to the car, as **Car logs**, while it has no BIN).
+A built-in data logger that replaces external tools like VisualME7Logger. Connect to your ECU, log data in real time, and view results, all without leaving MxT. It is the **Logger** item of a car's rail, and each recording is saved to the newest finished revision while it has no logs, otherwise to the one marked **On the car** (or to the car, as **Car logs**, while it has no BIN).
 
 <img src="/documentation/images/tools/logger_connection.png" alt="Data Logger — Connection Tab" width="800">
 
@@ -835,7 +836,7 @@ The RAM Sniffer discovers RAM variable addresses in unknown ECU binaries using b
 
 1. Open a car, choose **Logger**, press **Edit signals** and choose **Find addresses in a BIN…**
 2. Choose the **Reference** (a DAMOS `.dam`, an `.ecu` or an A2L file) and **Its BIN**. The signatures are built from the instruction patterns around each known RAM address
-3. The **Target BIN** is the revision marked **On the car**; choose another revision if you want to. The page searches it and resolves the relocated addresses
+3. The **Target BIN** is the revision new logs go to; choose another revision if you want to. The page searches it and resolves the relocated addresses
 4. Choose the lowest **Confidence** to keep: rows below it stay listed, dimmed, and are not saved
 5. **Save .ecu + .cfg…**. The Logger opens the new `.ecu` and selects the car's step channels when there is no existing selection or `.cfg`
 

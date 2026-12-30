@@ -26,6 +26,7 @@ import androidx.compose.ui.semantics.stateDescription
 import domain.model.simulator.checks.CheckId
 import domain.model.simulator.checks.CheckResult
 import domain.model.simulator.checks.ConditionCase
+import domain.model.simulator.plant.KnockInput
 import ui.components.tq.ChipKind
 import ui.components.tq.Kicker
 import ui.components.tq.Plate
@@ -78,6 +79,7 @@ internal fun SimulatorChecks(state: ChecksState, opened: CheckId?, onCheck: (Che
 private fun CheckChip(result: CheckResult, reference: ConditionCase?, opened: CheckId?, onCheck: (CheckId) -> Unit) {
     val tag = "sim-check-${result.id.name.lowercase(Locale.ROOT)}"
     val available = result.worstValue.isFinite()
+    val heldLabel = result.heldAsLogged.heldAsLoggedLabel()
     val details = buildList {
         add(result.id.label)
         if (available) add(result.summary())
@@ -88,12 +90,18 @@ private fun CheckChip(result: CheckResult, reference: ConditionCase?, opened: Ch
                 if (gear != reference.gear) add(gearOrdinal(gear))
             }
         }
+        if (heldLabel != null) add(heldLabel)
     }.joinToString(" · ")
     val status = when {
         !available -> "Unavailable"
         result.fails -> "Fails"
         else -> "Passes"
     }
+    val stateDesc = listOfNotNull(
+        status,
+        "Beyond the logs".takeIf { available && reference != null && result.worst.beyondLogs },
+        heldLabel
+    ).joinToString(" · ")
     val kind = when {
         !available -> ChipKind.Neutral
         result.fails -> ChipKind.Bad
@@ -111,17 +119,24 @@ private fun CheckChip(result: CheckResult, reference: ConditionCase?, opened: Ch
                 tooltip = { TqChip("Beyond the logs", ChipKind.Info) },
                 state = rememberTooltipState()
             ) {
-                InteractiveChip("$label ◇", kind, tag, opened == result.id, "$status · Beyond the logs") { onCheck(result.id) }
+                InteractiveChip("$label ◇", kind, tag, opened == result.id, stateDesc) { onCheck(result.id) }
             }
         } else {
-            InteractiveChip(label, kind, tag, opened == result.id, status) { onCheck(result.id) }
+            InteractiveChip(label, kind, tag, opened == result.id, stateDesc) { onCheck(result.id) }
         }
     } else {
-        TqChip(label, kind, Modifier.testTag(tag).semantics { stateDescription = status })
+        TqChip(label, kind, Modifier.testTag(tag).semantics { stateDescription = stateDesc })
     }
     if (result.missing.isNotEmpty()) {
         TqChip("${result.missing.joinToString(", ")} not found", ChipKind.Neutral, small = true)
     }
+}
+
+internal fun Set<KnockInput>.heldAsLoggedLabel(): String? = when {
+    KnockInput.LAMBDA in this && KnockInput.ETHANOL in this -> "Same lambda and ethanol as logged"
+    KnockInput.LAMBDA in this -> "Same lambda as logged"
+    KnockInput.ETHANOL in this -> "Same ethanol as logged"
+    else -> null
 }
 
 @Composable

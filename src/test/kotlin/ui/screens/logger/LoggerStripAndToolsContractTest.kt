@@ -67,6 +67,7 @@ class LoggerStripAndToolsContractTest : ReplayTestBase() {
     fun `navigating every Logger tab and sub-page keeps the recording untouched, and Stop in the strip on Sniffer saves to frozen Rev 0 without R-labels`() {
         LogsCar.install(EcuPlatform.ME7, me7Bin, me7Xdf).use { car ->
             car.fixture.store.importRevision(car.id, me7Bin, "Stage 1", LocalDate.of(2026, 1, 2), onTheCar = false)
+            car.fixture.store.setOnTheCar(car.id, 0) // flashed: Rev. 0, so that is what records
             val mock = MockLoggerProcess(replayDelayMs = 3, holdAfterSamples = 20)
             val nav = NavigationState()
 
@@ -85,7 +86,7 @@ class LoggerStripAndToolsContractTest : ReplayTestBase() {
                 waitUntil(timeoutMillis = 30_000) { textUnderTag("logger-rows") == "20 rows" }
 
                 val watch = car.fixture.recorder.watch(mock, car.fixture.openCar!!)
-                // Mark Rev. 1 flashed mid-recording to verify frozen target Rev. 0 holds through strip Stop.
+                // Mark Rev. 1 on the car mid-recording to verify frozen target Rev. 0 holds through strip Stop.
                 car.fixture.store.setOnTheCar(car.id, 1)
                 waitForIdle()
 

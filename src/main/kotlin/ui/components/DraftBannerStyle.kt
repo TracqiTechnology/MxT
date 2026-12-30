@@ -81,7 +81,7 @@ internal fun DraftPrimaryAction(
     )
 }
 
-/** The bar's secondary action (Export…, Mark flashed, untouched Finish, Discard draft…). */
+/** The bar's secondary action (Export…, untouched Finish, Discard draft…). */
 @Composable
 internal fun DraftSecondaryAction(
     text: String,

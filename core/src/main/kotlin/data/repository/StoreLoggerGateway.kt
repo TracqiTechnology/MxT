@@ -35,13 +35,13 @@ import java.io.File
  */
 class StoreLoggerGateway(
     private val project: AppProjectRepository,
-    private val logLibrary: CarLogLibraryRepository,
+    logLibrary: CarLogLibraryRepository,
 ) : LoggerGateway {
 
     override val openCar: StateFlow<Car?> get() = project.openCar
 
-    override fun canStartLogging(car: Car?): Boolean =
-        car?.let { it.revisions.isEmpty() || logLibrary.onTheCar(it) != null } ?: true
+    /** Every car has somewhere for a recording to go: a revision, or its own log folder. */
+    override fun canStartLogging(car: Car?): Boolean = true
 
     override fun isSerialLibraryAvailable(): Boolean = JSerialCommProvider.isAvailable()
 

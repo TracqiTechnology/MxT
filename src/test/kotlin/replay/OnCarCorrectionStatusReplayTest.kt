@@ -4,6 +4,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextReplacement
 import data.logs.ImportResult
 import data.logs.LogDateRange
 import data.model.EcuPlatform
@@ -85,6 +86,59 @@ class OnCarCorrectionStatusReplayTest : ReplayTestBase() {
             "Ignition differs",
             onCar = { listOf(knock(it, "knock.csv", samples = 20)) },
             open = { listOf(knock(it, "knock again.csv", samples = 30)) })
+    }
+
+    @Test
+    fun `a pick made by hand before a MAF write is not carried to the revision holding that correction`() {
+        val bin = File("example/me7/bin/8D0907551M-0002.bin")
+        val xdf = File("example/me7/xdf/8D0907551M-20190711.xdf")
+        LogsCar.install(EcuPlatform.ME7, bin, xdf).use { car ->
+            val fixture = car.fixture
+            fixture.awaitTables()
+            fixture.applyBundledProfile("/profiles/MBox.mxtprofile.json")
+            val tables = fixture.awaitTables()
+            fixture.selectMap(CalibrationMapSlot.MLHFM, fixture.findMap(CalibrationMapSlot.MLHFM)?.first
+                ?: tables.first { (def, map) -> def.tableName == "MLHFM" && map.zAxis.any { it.isNotEmpty() } }.first)
+            val imported = fixture.logLibrary.import(
+                car.car, 0, listOf(File(ClosedOpenLoopW8.ME7_LOG), File(ClosedOpenLoopW8.ME7_LOG_2)),
+            ).map { assertIs<ImportResult.Imported>(it).log }
+
+            val nav = NavigationState()
+            val band = "maf-write-band"
+            runReplayUiTest(size = Size(1440f, 900f)) {
+                showCarApp(FakeFileChooser(), nav, fixture = fixture)
+                runOnUiThread { assertTrue(nav.openStep(MAF, "MLHFM")) }
+                waitUntil("both logs offer a write", timeoutMillis = 30_000) { isBandWriteEnabled(band) }
+                onNodeWithTag("tool-logs-change").performClick()
+                onNodeWithTag("change-logs-check-${imported.last().id}").performClick()
+                onNodeWithTag("change-logs-apply").performClick()
+                waitUntil("the log left ticked offers a write", timeoutMillis = 30_000) {
+                    textUnderTag("tool-logs-label")?.startsWith("1 log from Rev. 0") == true && isBandWriteEnabled(band)
+                }
+                onNode(FuelingBandTestHelpers.writeButtonMatcher(band)).performClick()
+                waitUntil("the draft holds the correction", timeoutMillis = 30_000) { tagExists("draft-finish") }
+                onNodeWithTag("draft-finish").performClick()
+                waitUntil("the name is asked", timeoutMillis = 30_000) { tagExists("draft-finish-name") }
+                onNodeWithTag("draft-finish-name").performTextReplacement("Corrected")
+                onNodeWithTag("draft-finish-confirm").performClick()
+                waitUntil("Rev. 1 is read", timeoutMillis = 60_000) {
+                    fixture.openCar?.activeRevision == 1 && !tagExists("draft-banner") &&
+                        fixture.calibration.state.value.let {
+                            !it.isReading && it.mapSource == fixture.store.revisionBin(car.id, 1)
+                        }
+                }
+
+                // Named rather than waited for alone, so that a failure says what the page shows.
+                runCatching {
+                    waitUntil("the pick is left behind", timeoutMillis = 30_000) {
+                        textUnderTag("tool-logs-label") == "No logs selected"
+                    }
+                }
+                assertEquals("No logs selected", textUnderTag("tool-logs-label"))
+                assertTrue(textUnderTag("tool-logs-warning-0")?.contains("Fueling differs") == true)
+                assertEquals(false, isBandWriteEnabled(band), "a second correction from the same drive")
+            }
+        }
     }
 
     @Test
@@ -312,6 +366,7 @@ class OnCarCorrectionStatusReplayTest : ReplayTestBase() {
             })
         }
         fixture.store.importRevision(car.id, changed, "Open revision", null, onTheCar = false)
+        fixture.store.setOnTheCar(car.id, 0) // flashed: Rev. 0, also once Rev. 1 is given logs of its own
         fixture.controller.openRevision(1)
         car.edit { it }
         awaitFlow(fixture.calibration.state, "open revision's calibration") {

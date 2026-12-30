@@ -15,6 +15,7 @@ import data.sniffer.SniffResult
 import data.sniffer.SnifferState
 import domain.port.A2lToolsGateway
 import domain.port.AppProjectRepository
+import domain.port.CarLogLibraryRepository
 import domain.port.RamSnifferGateway
 import domain.session.CarSession
 import kotlinx.coroutines.CancellationException
@@ -166,6 +167,7 @@ class LoggerDesk(
     private val a2lTools: A2lToolsGateway,
     private val projects: AppProjectRepository,
     val connections: LoggerConnections,
+    private val logLibrary: CarLogLibraryRepository,
 ) : Closeable {
 
     private val scope = CoroutineScope(SupervisorJob(session.scope.coroutineContext[Job]) + session.dispatchers.main)
@@ -273,11 +275,12 @@ class LoggerDesk(
     fun followCar() {
         val current = _sniffer.value
         if (current.database == null) return
-        val number = current.target ?: car()?.onTheCarNumber() ?: return
+        val number = current.target ?: car()?.logTargetNumber() ?: return
         if (number != current.scanned) scan()
     }
 
-    private fun Car.onTheCarNumber(): Int? = revisions.firstOrNull { it.onTheCar }?.number
+    private fun Car.logTargetNumber(): Int? =
+        CarLogLibraryRepository.logTarget(this, logLibrary.listCarCached(this))?.number
 
     /** The open car as it is now, or as it was when this scope opened. */
     private fun car(): Car? {
@@ -324,13 +327,13 @@ class LoggerDesk(
         }
     }
 
-    /** Scans the target revision's BIN (the one on the car unless another is chosen) once signatures exist. */
+    /** Scans the target revision's BIN (the one logs go to unless another is chosen) once signatures exist. */
     private fun scan() {
         val generation = ++scanGeneration
         _sniffer.update { it.copy(results = null, scanning = false, error = if (it.database == null) it.error else null) }
         val database = _sniffer.value.database ?: return
         val car = car() ?: return
-        val number = _sniffer.value.target ?: car.onTheCarNumber() ?: return
+        val number = _sniffer.value.target ?: car.logTargetNumber() ?: return
         val bin = runCatching { projects.revisionBin(car.id, number) }.getOrNull()
         if (bin == null || !bin.isFile) {
             _sniffer.update { it.copy(scanned = number, error = "The BIN of ${revLabel(number)} is missing") }

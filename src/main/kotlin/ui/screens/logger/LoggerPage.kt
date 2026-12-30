@@ -43,6 +43,7 @@ import data.logger.LoggerStatus
 import data.logger.UdsLoggingMethod
 import data.logger.uds.CanAdapterType
 import data.logs.LogPulls
+import data.logs.LogRange
 import data.project.Car
 import data.project.Revision
 import data.project.draft.DraftRefused
@@ -52,6 +53,7 @@ import di.rememberDraftRepository
 import di.rememberProjectWorkspace
 import domain.port.RecordingCoordinator
 import domain.port.RecordingSaveStatus
+import java.time.LocalDate
 import ui.components.tq.Kicker
 import ui.components.tq.Plate
 import ui.components.tq.PlateVariant
@@ -61,7 +63,6 @@ import ui.components.tq.TqOutlineButton
 import ui.components.tq.TqPrimaryButton
 import ui.navigation.LocalNavigationState
 import ui.navigation.currentCarContext
-import ui.screens.draft.FinishDraftDialog
 import ui.theme.TqTheme
 
 /** What the recording coordinator says about this page's logger. */
@@ -166,20 +167,19 @@ private fun LogsGoToPlate(car: Car, state: LoggerUiState, recording: LoggerRecor
     val draftRepo = rememberDraftRepository()
     val draftCar by draftRepo.car.collectAsState()
     val draftState by draftRepo.state.collectAsState()
-    val version by draftRepo.version.collectAsState()
     val mine = draftCar?.takeIf { it.id == car.id }
     val draft = (draftState as? DraftState.Open)?.draft?.takeIf { it.carId == car.id }
-    val markable = remember(mine, car, version) { mine?.let(draftRepo::markableRevision) }
 
     val busy = state.loggerStatus == LoggerStatus.LOGGING || recording.phase != RecordingCoordinator.Phase.IDLE
     var open by remember(car.id) { mutableStateOf(false) }
-    var finishing by remember(car.id) { mutableStateOf(false) }
     var refused by remember(car.id) { mutableStateOf<String?>(null) }
 
     fun markFlashed(number: Int) {
         val target = mine ?: return
+        // Choosing the file that is already marked keeps the day it was flashed.
+        val since = LogRange.parse(car.revisions.firstOrNull { it.number == number && it.onTheCar }?.flashedOn)
         refused = try {
-            draftRepo.markFlashed(target, number)
+            draftRepo.markFlashed(target, number, since ?: LocalDate.now())
             open = false
             null
         } catch (e: DraftRefused) {
@@ -216,11 +216,7 @@ private fun LogsGoToPlate(car: Car, state: LoggerUiState, recording: LoggerRecor
                                 "Logs go to ${car.name} · ${destination.countText()} (no BIN yet)",
                                 style = type.titleMedium, color = colors.text, modifier = Modifier.testTag("logger-logs-go-to"),
                             )
-                            revision == null -> Text(
-                                "No revision is marked as on the car: mark one in Revisions to record logs",
-                                style = type.titleMedium, color = colors.text, modifier = Modifier.testTag("logger-logs-go-to"),
-                            )
-                            else -> {
+                            revision != null -> {
                                 Kicker("Logs go to")
                                 FlowRow(
                                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -251,35 +247,18 @@ private fun LogsGoToPlate(car: Car, state: LoggerUiState, recording: LoggerRecor
                 }
             }
             if (open && !busy) {
-                RevisionMenu(car, draft?.number, ::markFlashed)
-                val toMark = draft?.number ?: markable?.number
-                if (toMark != null) {
-                    TqOutlineButton(
-                        "Mark ${revLabel(toMark)} flashed",
-                        onClick = { if (draft != null) finishing = true else markFlashed(toMark) },
-                        modifier = Modifier.testTag("logger-mark-flashed"), size = TqButtonSize.MEDIUM,
-                    )
-                }
+                RevisionMenu(car, draft?.number, destination.revision?.number, ::markFlashed)
             }
             refused?.let {
                 Text(it, style = type.bodySmall, color = colors.coral, modifier = Modifier.testTag("logger-revision-refused"))
             }
         }
     }
-
-    // A draft is finished before it can be marked as flashed.
-    if (finishing && mine != null) {
-        FinishDraftDialog(
-            car = mine,
-            onFinished = { finished -> finishing = false; markFlashed(finished.number) },
-            onDismiss = { finishing = false },
-        )
-    }
 }
 
-/** Every revision, newest first; choosing a finished one that is not on the car marks it as flashed. */
+/** Every revision, newest first, the one logs go to highlighted; choosing a finished one marks it on the car. */
 @Composable
-private fun RevisionMenu(car: Car, draftNumber: Int?, onChoose: (Int) -> Unit) {
+private fun RevisionMenu(car: Car, draftNumber: Int?, destination: Int?, onChoose: (Int) -> Unit) {
     val finished = car.revisions.filter { it.number != draftNumber }
     val numbers = (finished.map { it.number } + listOfNotNull(draftNumber)).sortedDescending()
     Column(Modifier.fillMaxWidth()) {
@@ -289,9 +268,10 @@ private fun RevisionMenu(car: Car, draftNumber: Int?, onChoose: (Int) -> Unit) {
                 number = number,
                 name = revision?.name ?: car.revisions.firstOrNull { it.number == number }?.name.orEmpty(),
                 state = revision?.menuState() ?: "Draft · not flashed",
-                selected = revision?.onTheCar == true,
+                selected = number == destination,
                 enabled = revision != null,
-                onClick = { if (revision != null && !revision.onTheCar) onChoose(number) },
+                // The marked file can be chosen when the logs would go to another.
+                onClick = { if (revision != null && !(revision.onTheCar && number == destination)) onChoose(number) },
             )
         }
     }

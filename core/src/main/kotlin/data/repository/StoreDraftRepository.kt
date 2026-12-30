@@ -38,7 +38,6 @@ class StoreDraftRepository(
     override fun draftOf(car: DraftCar): Draft? = draftService.draftOf(car)
     override fun baseRevision(car: DraftCar): DraftRevision? = draftService.baseRevision(car)
     override fun latest(car: DraftCar): DraftRevision? = draftService.latest(car)
-    override fun markableRevision(car: DraftCar): DraftRevision? = draftService.markableRevision(car)
     override fun onTheCar(car: DraftCar): Int? = draftService.onTheCar(car)
     override fun resolveWriteTarget(): WriteTarget = draftService.resolveWriteTarget()
 

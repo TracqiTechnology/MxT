@@ -3,7 +3,11 @@ package domain.model.simulator.checks
 import data.parser.bin.BinParser
 import domain.math.map.Map3d
 import domain.model.simulator.plant.ClosedLoopEngineSimulator
+import domain.model.simulator.plant.EnginePlantCalibrator
+import domain.model.simulator.plant.KnockInput
+import domain.model.simulator.plant.PlantLogLoader
 import domain.model.simulator.plant.Stock551m
+import java.io.File
 import org.junit.jupiter.api.Test
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -177,5 +181,25 @@ class ConditionSweepTest {
         assertEquals(100.0, over.where.pedalPct)
         assertFalse(check(weight = 0.7, delay = 0.0).fails)
         assertFalse(check(weight = 1.0, delay = 25.0).fails)
+    }
+
+    @Test
+    fun `expected knock check carries heldAsLogged only when lambda or ethanol differs from the logs`() {
+        val allLogs = File("example/me7/logs/me7").listFiles { f -> f.isFile && f.extension == "csv" }.orEmpty().sortedBy { it.name }
+        val plant = EnginePlantCalibrator.calibrate(PlantLogLoader.loadFiles(allLogs, Stock551m.snapshot.platform), Stock551m.snapshot)
+        val defaults = ClosedLoopEngineSimulator.defaultConditionsFor(plant)
+
+        val same = assertNotNull(ConditionSweep.run(plant, Stock551m.snapshot, listOf(3), conditions = defaults))
+        assertEquals(emptySet(), same.results.single { it.id == CheckId.KNOCK }.heldAsLogged)
+
+        val leaner = assertNotNull(
+            ConditionSweep.run(plant, Stock551m.snapshot, listOf(3), conditions = defaults.copy(hardwareInjectorFlowRatio = 0.85))
+        )
+        assertEquals(setOf(KnockInput.LAMBDA), leaner.results.single { it.id == CheckId.KNOCK }.heldAsLogged)
+
+        val ethanol = assertNotNull(
+            ConditionSweep.run(plant, Stock551m.snapshot, listOf(3), conditions = defaults.copy(ethanolPctOverride = 30.0))
+        )
+        assertTrue(KnockInput.ETHANOL in ethanol.results.single { it.id == CheckId.KNOCK }.heldAsLogged)
     }
 }
