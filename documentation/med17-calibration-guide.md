@@ -490,11 +490,21 @@ boost you typed is compared.
 **All 10 map switches** puts the picked switch's changes on every switch. It is refused unless all the tables are
 there on the same axes. The band writes one batch to the draft.
 
-MED17's **Boost Request** page displays **mbar absolute** only (pills **Request**, **Airflow**, and **Horsepower**). With a limit in the file, the chart over engine speed shows the sea-level request beside what the file asks for, and the **Airflow** and **Horsepower** pills read it. **Boost for the load** (`psrs_w = rlsol / fupsrls_w + pbrints_w`) stays for the logged points, with a **Target Load (%)** calculator underneath. `fupsrls_w` defaults to **0.1037 %/hPa** when no log is loaded and is automatically extracted from WOT DS1 logs; `pbrints_w` defaults to **0.0 hPa** with a warning that the curve reads low until logged or entered by hand.
+MED17's **Boost Request** page displays **mbar absolute** only (pills **Request**, **Airflow**, and **Horsepower**). Its chart depends on the file:
+
+- **With a boost limit** (`KFVNTUXS`), the chart over engine speed shows the sea-level request beside what the file asks for. **Airflow** and **Horsepower** read both.
+- **Without one**, the chart shows **Boost for the load** (`psrs_w = rlsol / fupsrls_w + pbrints_w`) over `% load`.
+
+The **Target Load (%)** calculator underneath gives the boost for one load. `fupsrls_w` defaults to **0.1037 %/hPa** when no log is loaded and is automatically extracted from WOT DS1 logs; `pbrints_w` defaults to **0.0 hPa** with a warning that the calculator and the load chart read low until it is logged or entered by hand.
 
 #### Log Overlay
 
-Boost Request overlays the WOT data points of the revision's DS1 logs on the **Boost for the load** chart (`mbar absolute` over `% load`); its logs bar names the logs it read, and **Change logs** picks others. On MED17, the overlay extracts the mean `fupsrls_w` and `pbrints_w` directly from the logs and auto-fills them into the calculator.
+Boost Request draws the full-throttle points of the revision's DS1 logs as **Logged (WOT)**; its logs bar names the logs it read, and **Change logs** picks others. On MED17, it also takes the mean `fupsrls_w` and `pbrints_w` from the logs and fills them into the calculator.
+
+- On the engine-speed chart, a point is the logged pressure before the throttle (`pvdg1_w`, or `psrg_w` in a log without it) at its engine speed, at full pedal from 1800 rpm. It reads through **Airflow** and **Horsepower** the same way as the request, so a point on the request lies on its line. On a DS1 file only rows of the picked **Map switch** are drawn; a log without `mapswitch` counts for every switch.
+- On the load chart, a point is the logged pressure over the logged load.
+
+The pictures below are of a file without a boost limit.
 
 <img src="/documentation/images/med17/plsol_med17.png" alt="MED17 PLSOL, Load: requested pressure over load with the logged WOT points" width="800">
 

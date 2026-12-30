@@ -1,5 +1,6 @@
 package ui.screens.plsol
 
+import domain.model.simulator.plant.EngineLogSample
 import domain.model.optimizer.KfurlSolver
 import domain.model.plsol.Airflow
 import domain.model.plsol.Horsepower
@@ -112,6 +113,10 @@ data class PlsolUiState(
     val loggedPoints: List<Pair<Double, Double>> = emptyList(),
     val loggedPointsMbar: List<Pair<Double, Double>> = emptyList(),
     val loggedWotRpmPoints: List<LoggedWotRpmPoint> = emptyList(),
+    /** MED17: the logs' full-pedal rows with a pressure before the throttle, of every map switch. */
+    val fullPedalRows: List<EngineLogSample> = emptyList(),
+    /** Those of the map switch shown, over engine speed, as the boost limit's chart plots them; null without any. */
+    val loggedLimit: RpmBoostRequestCurve? = null,
     val progressValue: Int = 0,
     val progressMax: Int = 1,
     val showProgress: Boolean = false,
@@ -467,6 +472,7 @@ class PlsolViewModel(
                 loggedPoints = emptyList(),
                 loggedPointsMbar = emptyList(),
                 loggedWotRpmPoints = emptyList(),
+                fullPedalRows = emptyList(),
                 logProblem = null,
                 skippedNote = null,
                 parseDiagnostics = null,
@@ -496,6 +502,7 @@ class PlsolViewModel(
                 loggedPoints = emptyList(),
                 loggedPointsMbar = emptyList(),
                 loggedWotRpmPoints = emptyList(),
+                fullPedalRows = emptyList(),
                 showProgress = true,
                 progressValue = 0
             )
@@ -519,6 +526,14 @@ class PlsolViewModel(
                     withContext(session.dispatchers.io) {
                         PlsolRpmCalculator.readWotRpmPoints(files, headers, session.workspace::hack5120Of)
                     }
+                } else {
+                    emptyList()
+                }
+                if (runId != loadGeneration.get()) return@launch
+
+                val fullPedal = if (usesAdaptiveVe && parsed.problem == null && files.isNotEmpty()) {
+                    session.logs.loadIntakeTempRows(files, session.workspace::hack5120Of).map { it.sample }
+                        .filter { it.isWot && it.actualMapMbar.isFinite() }
                 } else {
                     emptyList()
                 }
@@ -657,6 +672,7 @@ class PlsolViewModel(
                         loggedPoints = if (parsed.problem == null) wotPoints else emptyList(),
                         loggedPointsMbar = if (parsed.problem == null) wotPointsMbar else emptyList(),
                         loggedWotRpmPoints = if (parsed.problem == null) rpmPoints else emptyList(),
+                        fullPedalRows = fullPedal,
                         showProgress = false
                     )
                     recomputeChart(updated, nextPrefs)
@@ -675,6 +691,7 @@ class PlsolViewModel(
                             loggedPoints = emptyList(),
                             loggedPointsMbar = emptyList(),
                             loggedWotRpmPoints = emptyList(),
+                            fullPedalRows = emptyList(),
                             logProblem = e.message ?: e::class.simpleName ?: "Failed to read logs",
                             skippedNote = null,
                             showProgress = false
@@ -765,7 +782,14 @@ class PlsolViewModel(
                 }
             }
         }
+        var loggedLimit: RpmBoostRequestCurve? = null
         request?.ds1?.let { view ->
+            // A row without a logged map switch counts for every switch; a stock file has no switches to go by.
+            val rows = state.fullPedalRows
+                .filter { view.file.stock || it.mapSwitch < 0 || it.mapSwitch == view.mapSwitch }
+            if (rows.isNotEmpty()) {
+                loggedLimit = limitCurve(view, rows.map { it.rpm }, rows.map { it.actualMapMbar }, dispVal)
+            }
             val shown = view.proposal.fuels.first()
             shown.boost?.let { table ->
                 rpmCurves[PlsolUiState.LIMIT_REQUEST] = limitCurve(view, table.rpm, shown.requestMbar, dispVal)
@@ -786,6 +810,7 @@ class PlsolViewModel(
             ),
             rpmCurves = rpmCurves,
             fileCurves = fileCurves,
+            loggedLimit = loggedLimit,
             request = request,
             kfurlEditedByUser = sessionState.kfurlEditedByUser,
             activeRequestSource = activeSource,

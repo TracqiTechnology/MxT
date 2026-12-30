@@ -40,6 +40,7 @@ import ui.components.LocalFileChooser
 import ui.navigation.NavigationState
 import ui.screens.axisrescaler.InMemoryClipboard
 import java.io.File
+import java.nio.file.Files
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.test.Test
@@ -347,7 +348,7 @@ class InjectionW7ReplayTest {
      *    load 150 -> 1363.636 + 50 = 1413.636.
      */
     @Test
-    fun `404E PLSOL session - load DS1 logs, auto-fill, overlay the WOT points and keep typed inputs`() = eachPair { pair, s ->
+    fun `404E PLSOL session - load DS1 logs, auto-fill, overlay the WOT points and keep typed inputs`() = eachPair(noBoostLimit()) { pair, s ->
         val stock = s.bytes()
         val logs = InjectionW7.logDirectory()
         val rows = InjectionW7.wotRows(logs.listFiles()!!.sortedBy { it.name })
@@ -402,7 +403,7 @@ class InjectionW7ReplayTest {
         // ── And in a fresh session, without applying a profile over the saved inputs ──
         val typed = listOf("990.0", "35.0", "0.11", "50.0")
         val savedSetup = s.fixture.openCar!!.setup
-        DraftSessions.open(File(InjectionW7.XDF), s.binFile, family = EcuPlatform.MED17, setup = savedSetup).use { fresh ->
+        DraftSessions.open(noBoostLimit(), s.binFile, family = EcuPlatform.MED17, setup = savedSetup).use { fresh ->
             app {
                 openStep(CalibrationStepId.BOOST_REQUEST)
                 assertInputs("a new session after the logs", means, filledCurves)
@@ -478,11 +479,19 @@ class InjectionW7ReplayTest {
 
     // ── the session ───────────────────────────────────────────────────────
 
-    private fun eachPair(session: (Pair404E, ReplaySession) -> Unit) {
+    /** A copy of 404E's definition without the DS1 boost limit: see [InjectionW7.withoutBoostLimit]. */
+    private fun noBoostLimit(): File {
+        val source = File(InjectionW7.XDF)
+        ReplayFixtures.require(source)
+        val folder = Files.createTempDirectory("mxt-w7-no-limit-").toFile().also { it.deleteOnExit() }
+        return InjectionW7.withoutBoostLimit(source.copyTo(File(folder, source.name)).also { it.deleteOnExit() })
+    }
+
+    private fun eachPair(definition: File = File(InjectionW7.XDF), session: (Pair404E, ReplaySession) -> Unit) {
         val failures = InjectionW7.pairs.mapNotNull { pair ->
             runCatching {
                 onMed17 {
-                    open(pair, File(pair.bin)).use { s ->
+                    open(pair, File(pair.bin), definition).use { s ->
                         assertEquals(emptyList(), InjectionW7.premise(s.bytes()), "the BIN is not the one the expected values are derived from")
                         session(pair, s)
                     }
@@ -498,9 +507,9 @@ class InjectionW7ReplayTest {
         ClosedOpenLoopW8.onPlatform(EcuPlatform.MED17, block)
     }
 
-    private fun open(pair: Pair404E, bin: File): ReplaySession {
+    private fun open(pair: Pair404E, bin: File, definition: File = File(InjectionW7.XDF)): ReplaySession {
         ReplayFixtures.require(File(pair.bin))
-        return ClosedOpenLoopW8.open(File(InjectionW7.XDF), bin, InjectionW7.PROFILE)
+        return ClosedOpenLoopW8.open(definition, bin, InjectionW7.PROFILE)
     }
 
     private fun reopen(pair: Pair404E, written: ReplaySession, session: (ReplaySession) -> Unit) =

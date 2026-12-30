@@ -661,6 +661,9 @@ private fun LimitRequestChart(
             inFile?.let {
                 ChartSeries(name = "In ${state.request?.readLabel ?: "file"}", points = points(it), color = ChartRed)
             },
+            state.loggedLimit?.let(points)?.takeIf { it.isNotEmpty() }?.let {
+                ChartSeries(name = "Logged (WOT)", points = it, color = ChartGreen, showLine = false, showPoints = true)
+            },
         ),
         title = when (selectedPill) {
             BoostRequestPill.REQUEST -> "Boost limit"
@@ -688,8 +691,10 @@ private fun Med17BoostRequestBody(
 
     // ── Main chart plate (mbar absolute only, Med17BoostRequest artboard) ──
     Plate(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp)) {
+        val limit = state.rpmCurves[PlsolUiState.LIMIT_REQUEST]
         val noteText = state.pbrintsNoteText
-        if (noteText != null && selectedPill == BoostRequestPill.REQUEST) {
+        // The note is about the curve of boost for the load, which a definition with a limit does not draw.
+        if (noteText != null && limit == null && selectedPill == BoostRequestPill.REQUEST) {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -707,15 +712,12 @@ private fun Med17BoostRequestBody(
             }
         }
 
-        val limit = state.rpmCurves[PlsolUiState.LIMIT_REQUEST]
         if (limit != null) {
             Box(modifier = Modifier.fillMaxWidth().height(340.dp).testTag("plsol-limit-chart")) {
                 LimitRequestChart(limit, state, selectedPill)
             }
         }
-        // Boost against load is where the logs show: a log has no place on the limit's engine speed chart yet.
-        val loadChart = limit == null || selectedPill == BoostRequestPill.REQUEST
-        if (loadChart) Box(modifier = Modifier.fillMaxWidth().height(340.dp).testTag("plsol-load-chart")) {
+        if (limit == null) Box(modifier = Modifier.fillMaxWidth().height(340.dp).testTag("plsol-load-chart")) {
             when (selectedPill) {
                 BoostRequestPill.REQUEST -> {
                     val series = buildList {

@@ -271,12 +271,33 @@ object InjectionW7 {
         onNode(SemanticsMatcher.keyIsDefined(ChartSeriesKey), useUnmergedTree = true)
             .fetchSemanticsNode().config[ChartSeriesKey]
 
-    /** The series of MED17 Boost Request's chart of boost against load, where the logs are drawn. */
+    /**
+     * Cuts the DS1 boost limit and what lifts it out of [definition], a copy of 404E's. Boost Request then draws boost
+     * for the load against load, with the logged points, as on any file that defines no limit.
+     */
+    fun withoutBoostLimit(definition: File): File {
+        val limits = Regex("<description>(KFVNTUXS|KFRLXTSRN|KFVVTVATU|PVDSRXABS)\\b")
+        definition.writeText(
+            Regex("<XDFTABLE.*?</XDFTABLE>", RegexOption.DOT_MATCHES_ALL)
+                .replace(definition.readText(Charsets.ISO_8859_1)) { if (limits.containsMatchIn(it.value)) "" else it.value },
+            Charsets.ISO_8859_1,
+        )
+        return definition
+    }
+
+    /** The series of MED17 Boost Request's chart of boost against load, drawn where the file has no boost limit. */
     @OptIn(ExperimentalTestApi::class)
     fun ComposeUiTest.loadChartSeries(): List<ChartSeries> = onNode(
         SemanticsMatcher.keyIsDefined(ChartSeriesKey) and hasAnyAncestor(hasTestTag("plsol-load-chart")),
         useUnmergedTree = true,
     ).fetchSemanticsNode().config[ChartSeriesKey]
+
+    /** The series of MED17 Boost Request's chart of the boost limit over engine speed; empty before it is drawn. */
+    @OptIn(ExperimentalTestApi::class)
+    fun ComposeUiTest.limitChartSeries(): List<ChartSeries> = onAllNodes(
+        SemanticsMatcher.keyIsDefined(ChartSeriesKey) and hasAnyAncestor(hasTestTag("plsol-limit-chart")),
+        useUnmergedTree = true,
+    ).fetchSemanticsNodes().flatMap { it.config[ChartSeriesKey] }
 
     /** The [index]th text field labelled [label], in screen order. */
     @OptIn(ExperimentalTestApi::class)

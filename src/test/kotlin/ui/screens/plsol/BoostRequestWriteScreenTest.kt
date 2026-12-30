@@ -20,6 +20,10 @@ import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.SemanticsMatcher
+import ui.components.ChartSeries
+import ui.components.ChartSeriesKey
+import org.junit.jupiter.api.io.TempDir
 import data.model.EcuPlatform
 import data.parser.bin.BinParser
 import data.parser.xdf.TableDefinition
@@ -736,6 +740,81 @@ class BoostRequestWriteScreenTest {
         }
     }
 
+    /**
+     * A logger file of full-pedal and part-pedal rows: (rpm, pedal %, pvdg1_w mbar, map switch or none). The manifold
+     * pressure psrg_w reads 40 mbar under it, behind the throttle, where the limit does not act.
+     */
+    private fun wotLog(dir: File, name: String, switched: Boolean, vararg rows: List<Int>) = File(dir, name).apply {
+        writeText(
+            (listOf("; MxT Logger Export", "TIME,nmot_w,wped_w,wdkba,rl_w,pu_w,psrg_w,pvdg1_w" + if (switched) ",mapswitch" else "") +
+                rows.mapIndexed { i, row ->
+                    "${i * 0.1},${row[0]},${row[1]},${row[1]},120,990,${row[2] - 40},${row[2]}" + if (switched) ",${row[3]}" else ""
+                }).joinToString("\n") + "\n"
+        )
+    }
+
+    private fun SkikoComposeUiTest.limitSeries(): List<ChartSeries> {
+        waitForIdle()
+        return onNode(
+            SemanticsMatcher.keyIsDefined(ChartSeriesKey) and hasAnyAncestor(hasTestTag("plsol-limit-chart")),
+            useUnmergedTree = true,
+        ).fetchSemanticsNode().config[ChartSeriesKey]
+    }
+
+    private fun SkikoComposeUiTest.loggedPoints() =
+        limitSeries().singleOrNull { it.name == "Logged (WOT)" }?.points?.sortedBy { it.first }
+
+    private fun SkikoComposeUiTest.awaitLogged(expected: List<Pair<Double, Double>>?) {
+        runCatching { waitUntil(timeoutMillis = 10_000) { loggedPoints() == expected } }
+        assertEquals(expected, loggedPoints())
+    }
+
+    @Test
+    @RequiresPrivateTestData
+    fun `the limit chart shows the logged full-pedal points of the shown map switch, and new logs replace them`(
+        @TempDir dir: File
+    ) = onDs1({ emptyList() }) { _, vm, _ ->
+        val first = wotLog(
+            dir, "switched.csv", switched = true,
+            listOf(3000, 100, 2100, 0), listOf(4000, 100, 2250, 0), listOf(5000, 100, 2400, 3),
+            listOf(3500, 40, 1500, 0),
+        )
+        vm.loadLogFiles(listOf(first), "switched")
+        awaitLogged(listOf(3000.0 to 2100.0, 4000.0 to 2250.0))
+        onNodeWithTag("plsol-load-chart").assertDoesNotExist()
+
+        click("plsol-switch-3")
+        awaitLogged(listOf(5000.0 to 2400.0))
+
+        // A log without the map switch counts for every switch.
+        vm.loadLogFiles(listOf(wotLog(dir, "plain.csv", switched = false, listOf(2500, 100, 1900))), "plain")
+        awaitLogged(listOf(2500.0 to 1900.0))
+
+        vm.loadLogFiles(listOf(wotLog(dir, "cruise.csv", switched = false, listOf(2500, 30, 1100))), "cruise")
+        awaitLogged(null)
+    }
+
+    @Test
+    @RequiresPrivateTestData
+    fun `a logged row on the requested boost lies on the request line in airflow and power too`(@TempDir dir: File) =
+        onDs1({ emptyList() }) { _, vm, _ ->
+            // The limit's highest engine speed row is 5000 rpm, so a boost of 2600 is what it asks for there.
+            typeBoost("2600")
+            vm.loadLogFiles(listOf(wotLog(dir, "on-target.csv", switched = false, listOf(5000, 100, 2600))), "on-target")
+            awaitLogged(listOf(5000.0 to 2600.0))
+            vm.updateKfurl("0.1")
+            vm.updatePbrints("100")
+            for (pill in listOf("Airflow", "Horsepower")) {
+                onNodeWithText(pill).performScrollTo().performClick()
+                waitForIdle()
+                val requested = limitSeries().single { it.name == "Requested" }.points.toMap().getValue(5000.0)
+                val (rpm, value) = assertNotNull(loggedPoints(), pill).single()
+                assertEquals(5000.0, rpm)
+                // Within the step the limit is stored in.
+                assertEquals(requested, value, requested * 0.001, pill)
+            }
+        }
+
     /** The stock 404E on the page, with [prepare] written into its draft first. */
     private fun onDs1(
         prepare: (TestCarFixture) -> List<Pair<TableDefinition, Map3d>>,
@@ -758,8 +837,10 @@ class BoostRequestWriteScreenTest {
                 waitForIdle()
                 val writes = prepare(car)
                 val commits = car.binWriter.commitCount.value
-                car.binWriter.writeBatchToDraft(writes)
-                assertEquals(commits + 1, car.binWriter.commitCount.value)
+                if (writes.isNotEmpty()) {
+                    car.binWriter.writeBatchToDraft(writes)
+                    assertEquals(commits + 1, car.binWriter.commitCount.value)
+                }
                 car.awaitCalibrationState { state ->
                     !state.isReading && !state.isRereadPending && writes.all { (definition, map) ->
                         val read = state.tables.single { it.first.tableDescription == definition.tableDescription }

@@ -83,11 +83,12 @@ class Med17CornerAndInvalidCasesReplayTest : ProjectReplayTest() {
     private fun draftBin(store: ProjectStore, carId: String, number: Int): File =
         File(File(store.carDir(carId), "draft"), "R$number.bin")
 
-    private fun prepare404eCarFiles(): File {
+    private fun prepare404eCarFiles(boostLimit: Boolean = true): File {
         val carDir = tempDir("mxt-med17-corner-car")
         val binSrc = PrivateTestData.file(BIN_404E_STOCK)
         val xdfSrc = PrivateTestData.file(XDF_404E)
-        xdfSrc.copyTo(File(carDir, xdfSrc.name))
+        val definition = xdfSrc.copyTo(File(carDir, xdfSrc.name))
+        if (!boostLimit) InjectionW7.withoutBoostLimit(definition)
         return binSrc.copyTo(File(carDir, binSrc.name))
     }
 
@@ -153,7 +154,7 @@ class Med17CornerAndInvalidCasesReplayTest : ProjectReplayTest() {
         }
         val realNoPbrintsLog = PrivateTestData.file(DS1_NO_RLSOL_LOG).copyTo(File(synthDir, File(DS1_NO_RLSOL_LOG).name))
 
-        val stockBin = prepare404eCarFiles()
+        val stockBin = prepare404eCarFiles(boostLimit = false)
         val storeRoot = tempDir("mxt-med17-bug2-store")
         firstStart(storeRoot)
         val chooser = FakeFileChooser()
