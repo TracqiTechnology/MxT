@@ -256,4 +256,34 @@ class UnderboostFaultTest {
         val refused = UnderboostFault.planWrite(maps, null, null, "99.0", null, null, gateway, null)
         assertIs<UnderboostFault.WritePlan.Refused>(refused)
     }
+
+    @Test
+    fun `keeps NDLDRAPU at file threshold and sizes TDLDRA from worst short duration at that threshold when no shift clears`() {
+        val maps = sampleMaps(tdldra = 1.50, edldrp = 100.0)
+        // Tight ceiling on NDLDRAPU (max 3000 rpm): shift cannot raise [3000, 2600] above 3000,
+        // even though starting at 3000 rpm would give a shorter short duration (1.60 s -> TDLDRA 2.40 s)
+        // than starting at the file threshold 2600 rpm (2.00 s -> TDLDRA 3.00 s).
+        val tightGateway = LinearGateway(
+            mapOf(
+                "40.0*X" to (40.0 to 0.0..3000.0),
+                "0.05*X" to (0.05 to 0.0..12.75),
+                "10.0*X" to (10.0 to 0.0..2550.0),
+                "0.75*X" to (0.75 to 0.0..191.25)
+            )
+        )
+        // Pull 2600..4800 rpm (0.10 s per 100 rpm), recovers at 4600 rpm.
+        // At 2600 rpm: 2.00 s short -> TDLDRA = ceil(2.00 / (2/3)) = 3.00 s.
+        // At 3000 rpm: 1.60 s short -> would have given 2.40 s, which would trip at the untouched 2600 rpm threshold.
+        val rpms = (26..48).map { it * 100.0 }
+        val log = pullLog(rpms, dt = 0.10, recoverAtRpm = 4600.0, baro = 1000.0)
+
+        val result = UnderboostFault.analyze(log, maps, tightGateway)
+
+        assertFalse(result.ndldrapuMoved)
+        assertTrue(result.tdldraMoved)
+        assertEquals(listOf(3000.0, 2600.0), result.proposedNdldrapu!!.zAxis[0].toList())
+        assertEquals(2600.0, result.checkedFromRpm!!, 1e-6)
+        assertEquals(2.00, result.worstShortSeconds!!, 1e-6)
+        assertEquals(3.00, result.proposedTdldraSeconds!!, 1e-6)
+    }
 }

@@ -116,7 +116,9 @@ internal object AgentOptimizerRunner {
         val requested = requestedBoostMode(args.str("boost_control_mode"))
 
         val ecuModule = engine.ecuModule
-        val minThrottleAngle = args.dbl("min_throttle_pct") ?: 80.0
+        val setupOptimizer = engine.activeCar()?.setup?.settings?.optimizer
+        val minThrottleAngle = args.dbl("min_throttle_pct") ?: setupOptimizer?.minThrottleAngle ?: 80.0
+        val toleranceMbar = args.dbl("tolerance_mbar") ?: setupOptimizer?.mapToleranceMbar ?: 30.0
         val (parsedLogs, effectiveHack5120) = readOptimizerLogs(engine, minThrottleAngle)
         if (parsedLogs.fatalError != null) {
             throw IllegalStateException(parsedLogs.fatalError)
@@ -180,6 +182,7 @@ internal object AgentOptimizerRunner {
                     carIs5120 = engine.hack5120,
                     onProgress = { _, _ -> },
                     headers = engine.currentLogHeaderConfig(),
+                    minThrottleAngle = minThrottleAngle,
                 )
             } catch (e: IllegalArgumentException) {
                 boostUnreadable = e.message
@@ -222,7 +225,7 @@ internal object AgentOptimizerRunner {
                     kfmirlMap = kfmirlPair?.second,
                     kfmirlDefinition = kfmirlPair?.first,
                     ldrxnTarget = args.dbl("ldrxn_target") ?: 191.0,
-                    toleranceMbar = args.dbl("tolerance_mbar") ?: 30.0,
+                    toleranceMbar = toleranceMbar,
                     minThrottleAngle = minThrottleAngle,
                     kfldimxOverheadPercent = args.dbl("kfldimx_overhead_pct") ?: 8.0,
                     kfurlMap = norm.kfurlForAnalysis,

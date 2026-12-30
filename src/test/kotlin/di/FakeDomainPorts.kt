@@ -225,9 +225,12 @@ class FakeCalibrationRepository(
     override fun findMapByStorageKey(
         storageKey: String,
         tables: List<Pair<TableDefinition, Map3d>>,
-    ): Pair<TableDefinition, Map3d>? =
-        domain.model.calibration.MapSlotResolver.resolve(selectedMapAssignments()[storageKey], tables)
-            .also { afterMapLookup?.invoke() }
+    ): Pair<TableDefinition, Map3d>? {
+        val resolved = domain.model.calibration.MapSlotResolver.resolve(selectedMapAssignments()[storageKey], tables)
+        val assigned = CalibrationMapSlot.fromStorageKey(storageKey)?.let(slotMaps::get)
+        val result = if (resolved != null && assigned != null && resolved.first == assigned.first) assigned else resolved
+        return result.also { afterMapLookup?.invoke() }
+    }
 
     override fun selectMap(slot: CalibrationMapSlot, definition: TableDefinition) {
         val found = _state.value.tables.firstOrNull {

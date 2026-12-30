@@ -61,8 +61,9 @@ internal fun FixedDutyMapView(
         MapNotInDefinition(title, openSetup)
         return
     }
-    val edited = state.sweepEdits[map]
-    val calculated = edited ?: remember(state) { state.sweepProducts()[map] }
+    val lockedBaseBoost = map == FixedDutyMap.BASE_BOOST && 0 !in state.sweep.runs
+    val edited = if (lockedBaseBoost) null else state.sweepEdits[map]
+    val calculated = if (lockedBaseBoost) null else (edited ?: remember(state) { state.sweepProducts()[map] })
     val factor = state.fixedDuty?.current?.baseBoostFactor?.second
     if (map == FixedDutyMap.BASE_BOOST && factor?.zAxis?.any { row -> row.any { it != 1.0 } } == true) {
         Text("KLFKTAVV is not 1 in this file.", color = TqTheme.colors.warn, style = TqTheme.typography.bodySmall)
@@ -70,10 +71,10 @@ internal fun FixedDutyMapView(
     Plate(Modifier.fillMaxWidth()) {
         OriginalAndCalculated(
             title, original, calculated,
-            onEdited = { vm.editSweepMap(map, it) },
+            onEdited = if (lockedBaseBoost) ({}) else ({ vm.editSweepMap(map, it) }),
             onReset = if (edited == null) null else ({ vm.editSweepMap(map, null) }),
             tag = tag,
-            onMapPasted = { pasted ->
+            onMapPasted = if (lockedBaseBoost) null else { pasted ->
                 if (calculated == null || pasted.zAxis.size != calculated.zAxis.size ||
                     pasted.zAxis.indices.any { pasted.zAxis[it].size != calculated.zAxis[it].size }
                 ) "The pasted map does not match the calculated table's size."
@@ -83,7 +84,8 @@ internal fun FixedDutyMapView(
                 }
             },
             ringed = { row, col ->
-                original.zAxis.getOrNull(row)?.getOrNull(col) != calculated?.zAxis?.getOrNull(row)?.getOrNull(col)
+                calculated != null &&
+                    original.zAxis.getOrNull(row)?.getOrNull(col) != calculated.zAxis.getOrNull(row)?.getOrNull(col)
             }
         )
     }

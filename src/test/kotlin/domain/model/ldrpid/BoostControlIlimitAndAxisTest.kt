@@ -233,10 +233,118 @@ class BoostControlIlimitAndAxisTest {
         assertEquals(0, steady.rowsWithoutBatteryVoltage)
 
         // Row 1 = 3000 rpm, Col 3 = 800 hPa
-        // Steady: 50.0 - 13.0 = 37.0 %
-        assertEquals(37.0, steady.kfldimx.zAxis[1][3], 1e-6, "steady-duty KFLDIMX subtracts terms")
+        // Steady (invert off): invertKfldrl(50.0) = 60.0, subtract 13.0 -> 47.0, forward through KFLDRL:
+        // KFLDRL segment [40->25, 60->50]: 25 + (47 - 40) / 20 * 25 = 33.75 %
+        assertEquals(33.75, steady.kfldimx.zAxis[1][3], 1e-6, "steady-duty KFLDIMX subtracts terms in controller domain and maps back through KFLDRL")
         // Inverted: invertKfldrl(50.0) = 60.0, then 60.0 - 13.0 = 47.0 %
         assertEquals(47.0, inverted.kfldimx.zAxis[1][3], 1e-6, "inverted KFLDIMX inverts through KFLDRL then subtracts terms")
+    }
+
+    @Test
+    fun `steady-duty without invert matches direct subtraction across ends and signs on identity KFLDRL`() {
+        // Identity KFLDRL has breakpoints [20, 40, 60, 80, 95].
+        // Exercise: above last breakpoint (98 - 5 = 93), below first breakpoint (22 - 5 = 17),
+        // negative terms (50 - (-5) = 55; 92 - (-5) = 97), and zero terms (98 -> 98; 12 -> 12).
+        data class Case(val duty: Double, val terms: Double, val expected: Double, val label: String)
+        val cases = listOf(
+            Case(duty = 98.0, terms = 5.0, expected = 93.0, label = "above last breakpoint"),
+            Case(duty = 22.0, terms = 5.0, expected = 17.0, label = "result below first breakpoint"),
+            Case(duty = 50.0, terms = -5.0, expected = 55.0, label = "negative terms inside range"),
+            Case(duty = 92.0, terms = -5.0, expected = 97.0, label = "negative terms above last breakpoint"),
+            Case(duty = 98.0, terms = 0.0, expected = 98.0, label = "zero terms above last breakpoint"),
+            Case(duty = 12.0, terms = 0.0, expected = 12.0, label = "zero terms below first breakpoint"),
+        )
+        for (c in cases) {
+            val rows = List(12) {
+                Row(rpm = 3000.0, duty = c.duty, boost = 800.0, request = 800.0, baro = 1000.0, tans = 20.0)
+            }
+            val maps = if (c.terms == 0.0) IlimitMaps.EMPTY else IlimitMaps(
+                ldiata = ldiataMap(atMinus10 = c.terms, at20 = c.terms, at60 = c.terms)
+            )
+            val result = BoostControlProposal.propose(
+                BoostControlProposal.Inputs(
+                    values = buildLog(rows),
+                    kfldrl = identityKfldrl,
+                    kfldimx = pidKfldimx,
+                    options = BoostControlProposal.Options(
+                        mode = BoostControlMode.BOSCH_LINEARIZED_PID,
+                        kfldimxFromSteadyDuty = true,
+                        overheadPercent = 0.0,
+                    ),
+                    ilimitMaps = maps,
+                )
+            )
+            assertTrue(result.proposesKfldimx, "case ${c.label} must propose KFLDIMX")
+            assertEquals(c.expected, result.kfldimx.zAxis[1][3], 1e-6, "identity KFLDRL ${c.label}")
+        }
+    }
+
+    @Test
+    fun `steady-duty without invert scales controller terms by local KFLDRL slope and falls back when KFLDRL is degenerate`() {
+        // Slope = 2.0 on [40, 60] (z: [30, 70]): logged 60% inverts to 55%, minus 5% terms = 50%,
+        // forward through KFLDRL gives 50% (a 10% actuator shift, not 5%).
+        val slope2Kfldrl = Map3d(duty, rpm, Array(rpm.size) { arrayOf(10.0, 30.0, 70.0, 90.0, 95.0) })
+        val degenerateKfldrl = Map3d(arrayOf(50.0), rpm, Array(rpm.size) { arrayOf(50.0) })
+        val rows = List(12) {
+            Row(rpm = 3000.0, duty = 60.0, boost = 800.0, request = 800.0, baro = 1000.0, tans = 20.0)
+        }
+        val maps = IlimitMaps(ldiata = ldiataMap(atMinus10 = 5.0, at20 = 5.0, at60 = 5.0))
+
+        val scaled = BoostControlProposal.propose(
+            BoostControlProposal.Inputs(
+                values = buildLog(rows),
+                kfldrl = slope2Kfldrl,
+                kfldimx = pidKfldimx,
+                options = BoostControlProposal.Options(
+                    mode = BoostControlMode.BOSCH_LINEARIZED_PID,
+                    kfldimxFromSteadyDuty = true,
+                    overheadPercent = 8.0,
+                ),
+                ilimitMaps = maps,
+            )
+        )
+        assertEquals(50.0 * 1.08, scaled.kfldimx.zAxis[1][3], 1e-6, "slope-2 KFLDRL turns 5% controller term into 10% actuator shift")
+
+        val fallback = BoostControlProposal.propose(
+            BoostControlProposal.Inputs(
+                values = buildLog(rows),
+                kfldrl = degenerateKfldrl,
+                kfldimx = pidKfldimx,
+                options = BoostControlProposal.Options(
+                    mode = BoostControlMode.BOSCH_LINEARIZED_PID,
+                    kfldimxFromSteadyDuty = true,
+                    overheadPercent = 8.0,
+                ),
+                ilimitMaps = maps,
+            )
+        )
+        assertEquals((60.0 - 5.0) * 1.08, fallback.kfldimx.zAxis[1][3], 1e-6, "degenerate KFLDRL falls back to direct subtraction")
+    }
+
+    @Test
+    fun `steady-duty without invert checks zero-duty on logged duty before subtracting terms`() {
+        // Logged duty is 4.0 % (non-zero!), while terms are +5.0 %, clamping adjusted duty to 0.0 %.
+        // Must NOT be misclassified as a 0 % wastegate log (proposal must still be produced with no zero-duty note).
+        val rows = List(12) {
+            Row(rpm = 3000.0, duty = 4.0, boost = 800.0, request = 800.0, baro = 1000.0, tans = 20.0)
+        }
+        val maps = IlimitMaps(ldiata = ldiataMap(atMinus10 = 5.0, at20 = 5.0, at60 = 5.0))
+        val result = BoostControlProposal.propose(
+            BoostControlProposal.Inputs(
+                values = buildLog(rows),
+                kfldrl = identityKfldrl,
+                kfldimx = pidKfldimx,
+                options = BoostControlProposal.Options(
+                    mode = BoostControlMode.BOSCH_LINEARIZED_PID,
+                    kfldimxFromSteadyDuty = true,
+                    overheadPercent = 0.0,
+                ),
+                ilimitMaps = maps,
+            )
+        )
+        assertTrue(result.proposesKfldimx, "low non-zero logged duty clamped by terms must not be treated as a 0 % log")
+        assertEquals(null, result.kfldimxNote)
+        assertEquals(0.0, result.kfldimx.zAxis[1][3], 1e-6)
     }
 
     @Test

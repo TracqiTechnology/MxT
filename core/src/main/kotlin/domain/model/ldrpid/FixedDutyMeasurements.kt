@@ -128,7 +128,7 @@ object FixedDutyMeasurements {
             val isOffGridRun = commanded != null && nativeDuties.none { abs(it - commanded) < 0.01 }
             for (i in 0 until listOf(x, wg, p, baro, tps).minOf { it.size }) {
                 val matches = commanded != null && holds(commanded, wg[i])
-                val qualifies = tps[i] >= BoostAgreement.WOT_TPS_THRESHOLD && x[i].isFinite() && wg[i].isFinite() && p[i] > baro[i] &&
+                val qualifies = tps[i] >= minThrottle && x[i].isFinite() && wg[i].isFinite() && p[i] > baro[i] &&
                     p[i].isFinite() && baro[i].isFinite() &&
                     (!filterTransients || !LdrpidCalculator.isSpoolTransient(i, p, wg, time))
                 if (canGuideSweep && qualifies && rpm.isNotEmpty() && (commanded == null || matches)) {

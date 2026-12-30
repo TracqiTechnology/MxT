@@ -152,6 +152,7 @@ object Med17LogAdapter : EcuLogAdapter {
         carIs5120: Boolean,
         onProgress: (Int, Int) -> Unit,
         headers: LogHeaderConfig,
+        minThrottleAngle: Double,
     ): EcuLogAdapter.ParsedLdrpidLogs {
         require(files.isNotEmpty()) { emptyMessage ?: "No CSV log files to read" }
         val validFiles = mutableListOf<File>()
@@ -181,7 +182,7 @@ object Med17LogAdapter : EcuLogAdapter {
                 skipped.joinToString("; ") { "${it.first} (${it.second})" } + ")"
         } else null
 
-        val consistencyWarning = LdrpidCalculator.checkLogConsistency(perFileData)
+        val consistencyWarning = LdrpidCalculator.checkLogConsistency(perFileData, minThrottleAngle)
         val med17Parser = Med17LogParser(headers.med17)
         val med17Values = med17Parser.parseLogFiles(Med17LogParser.LogType.LDRPID, validFiles) { _, _ -> }
 

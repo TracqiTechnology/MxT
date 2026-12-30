@@ -348,4 +348,67 @@ class BoostControlProposalTest {
         )
         assertEquals(41.6, read(stepped.kfldrl, rpm, duty), 0.5)
     }
+
+    @Test
+    fun `minThrottleAngle governs measured boost, derived rpm axis, log diagnostics, and fixed-duty sweep`() {
+        fun sweepGroup(commanded: Int, actualDuty: Double, boost: Double) = FixedDutyMeasurements.LogGroup(
+            FixedDutyMeasurements.LogProvenance.HeldRun(commanded),
+            mapOf(
+                Header.RPM_COLUMN_HEADER to listOf(2000.0, 3000.0, 4000.0).flatMap { r -> List(4) { r } },
+                Header.THROTTLE_PLATE_ANGLE_HEADER to List(12) { 70.0 },
+                Header.WASTEGATE_DUTY_CYCLE_HEADER to List(12) { actualDuty },
+                Header.BAROMETRIC_PRESSURE_HEADER to List(12) { 1000.0 },
+                Header.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER to List(12) { 1000.0 + boost },
+                Header.REQUESTED_PRESSURE_HEADER to List(12) { 1000.0 + boost },
+            )
+        )
+        val groups = listOf(
+            sweepGroup(0, 1.0, 350.0),
+            sweepGroup(20, 20.0, 500.0),
+            sweepGroup(40, 40.0, 750.0),
+        )
+        val pooled = groups.first().values.keys.associateWith { key -> groups.flatMap { it.values.getValue(key) } }
+        val degenerateDrl = Map3d(arrayOf(0.0, 20.0, 40.0), arrayOf(9000.0), arrayOf(arrayOf(0.0, 20.0, 40.0)))
+        val imx = Map3d(load, arrayOf(2000.0, 3000.0, 4000.0), Array(3) { r -> Array(load.size) { c -> 10.0 + c * 10.0 + r * 5.0 } })
+
+        val at60 = BoostControlProposal.propose(
+            pooled, degenerateDrl, imx,
+            BoostControlProposal.Options(minThrottleAngle = 60.0, correctTo20C = false),
+            sweepLogs = groups,
+        )
+        val at80 = BoostControlProposal.propose(
+            pooled, degenerateDrl, imx,
+            BoostControlProposal.Options(minThrottleAngle = 80.0, correctTo20C = false),
+            sweepLogs = groups,
+        )
+
+        assertTrue(at60.measured.nonLinearOutput.yAxis.size >= 2, "RPM axis should derive from 70 deg rows at 60 deg floor")
+        assertTrue(at60.measured.nonLinearSampleCounts.sumOf { it.sum() } > 0, "Measured boost should fill from 70 deg rows")
+        assertTrue(at60.measured.logDiagnostics.sumOf { it.sampleCount } > 0, "Diagnostics should count 70 deg rows")
+        assertEquals(listOf(0, 20, 40), at60.sweepCurve?.sweep()?.runs, "Sweep runs should qualify at 60 deg")
+
+        assertEquals(0, at80.measured.nonLinearSampleCounts.sumOf { it.sum() }, "80 deg floor must exclude 70 deg rows")
+        assertEquals(0, at80.measured.logDiagnostics.sumOf { it.sampleCount }, "Diagnostics must exclude 70 deg rows at 80 deg")
+        assertTrue(at80.sweepCurve?.sweep()?.runs.orEmpty().isEmpty(), "Sweep runs must exclude 70 deg rows at 80 deg")
+    }
+
+    @Test
+    fun `steady-duty and inverted KFLDIMX use Setup toleranceMbar instead of fixed 50 mbar`() {
+        // Every row sits 40 hPa short of request: inside 50 mbar, outside 30 mbar.
+        val offBy40 = rpm.flatMap { at ->
+            List(12) { Row(at, duty = 60.0, boost = 760.0, request = 800.0) }
+        }
+        val values = log(offBy40)
+
+        for (base in listOf(fromSteadyDuty, BoostControlProposal.Options(invertThroughKfldrl = true))) {
+            val at50 = BoostControlProposal.propose(values, kfldrl, pidKfldimx, base.copy(toleranceMbar = 50.0))
+            val at30 = BoostControlProposal.propose(values, kfldrl, pidKfldimx, base.copy(toleranceMbar = 30.0))
+
+            assertTrue(at50.proposesKfldimx, "40 hPa error should fit at 50 mbar tolerance ($base)")
+            assertEquals(60.0 * 1.08, at50.kfldimx.zAxis[0][3], 1e-6)
+            assertFalse(at30.proposesKfldimx, "40 hPa error should be excluded at 30 mbar tolerance ($base)")
+            assertEquals(0, at30.kfldimxSampleCounts.sumOf { it.sum() })
+            assertSameMap(pidKfldimx, at30.kfldimx)
+        }
+    }
 }

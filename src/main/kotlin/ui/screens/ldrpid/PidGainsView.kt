@@ -131,6 +131,7 @@ internal fun PidGainsView(
     Spacer(Modifier.height(MxtDimens.space3))
 
     val missing = when {
+        !state.binLoaded || state.binReading -> null
         entries.isEmpty() -> state.gain
         !state.hasKfldrl -> "KFLDRL"
         !state.hasKfldimx -> "KFLDIMX"

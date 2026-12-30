@@ -386,6 +386,9 @@ internal object AgentMe7Calibrators {
         val kfldimxWorking = if (imxStoredRpmOnX) Map3d.transpose(kfldimxPair.second) else kfldimxPair.second
         val imxPressureAxis = if (imxStoredRpmOnX) kfldimxPair.first.yAxis else kfldimxPair.first.xAxis
 
+        val minThrottleAngle = args.dbl("min_throttle_pct")
+            ?: engine.activeCar()?.setup?.settings?.optimizer?.minThrottleAngle
+            ?: 80.0
         val kfldimxSlope = domain.model.me7.Hack5120Mode.linearSlope(imxPressureAxis)
         val log = ecuModule.logs.parseLdrpidLogs(
             files = engine.loadedLogFiles,
@@ -393,8 +396,9 @@ internal object AgentMe7Calibrators {
             kfldimxXSlope = kfldimxSlope,
             carIs5120 = engine.hack5120,
             headers = engine.currentLogHeaderConfig(),
+            minThrottleAngle = minThrottleAngle,
         ).me7FormatValues
-        val pooled = LdrpidTansCorrection.apply(log)
+        val pooled = LdrpidTansCorrection.apply(log, minThrottleAngle = minThrottleAngle)
         val maxEncX = imxPressureAxis?.let { engine.binWriteGateway.encodableRange(it)?.endInclusive }
         val res = LdrpidCalculator.calculateWithCounts(
             pooled.values,
@@ -410,8 +414,11 @@ internal object AgentMe7Calibrators {
             filterTransients = args.bool("filter_transients", default = true),
             allowExpandPastNative = args.bool("allow_expand_kfldimx_axis", default = true),
             maxEncodableX = maxEncX,
+            minThrottleAngle = minThrottleAngle,
         )
-        val diag = LdrpidCalculator.analyzeLogDiagnostics(log, res.kfldrl.yAxis, res.nonLinearSampleCounts)
+        val diag = LdrpidCalculator.analyzeLogDiagnostics(
+            log, res.kfldrl.yAxis, res.nonLinearSampleCounts, minThrottleAngle = minThrottleAngle
+        )
         val outKfldrl = if (drlStoredRpmOnX) Map3d.transpose(res.kfldrl) else res.kfldrl
         val outKfldimx = if (imxStoredRpmOnX) Map3d.transpose(res.kfldimx) else res.kfldimx
 

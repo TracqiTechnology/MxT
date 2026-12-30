@@ -452,8 +452,8 @@ class MxTMcpServer(
             description = "Run the 6-phase boost/load Optimizer (KFLDRL, KFLDIMX, KFPBRK, KFURL, KFPRG) on ME7 or MED17 logs with optional dry_run or apply_to_draft. KFLDRL and KFLDIMX are Boost Control's proposal for boost_control_mode; without the argument it is the open car's saved choice, else Bosch PID. The result names it and boost_control_mode_source (argument, saved_choice or default).",
             properties = {
                 prop("ldrxn_target", "number", "Target LDRXN load % (default 191)")
-                prop("tolerance_mbar", "number", "Boost tracking tolerance mbar (default 30)")
-                prop("min_throttle_pct", "number", "Minimum WOT throttle % (default 80)")
+                prop("tolerance_mbar", "number", "Boost tracking tolerance mbar (default: car Setup MAP tolerance, else 30)")
+                prop("min_throttle_pct", "number", "Minimum WOT throttle % (default: car Setup Min Throttle Angle, else 80)")
                 prop("kfldimx_overhead_pct", "number", "KFLDIMX headroom % above KFLDRL (default 8)")
                 prop("boost_control_mode", "string", "BOSCH (also BOSCH_LINEARIZED_PID, KFLDIMX) or FEED_FORWARD (also FEED_FORWARD_PRECONTROL, KFLDRL). Without it: the open car's saved choice, else BOSCH")
                 prop("kfldimx_from_steady_duty", "boolean", "Take KFLDIMX from the duty the logs held on request and keep the file's KFLDRL, as the tick on Boost Control does (default false; no effect under FEED_FORWARD)")

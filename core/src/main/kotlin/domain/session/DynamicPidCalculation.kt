@@ -253,7 +253,8 @@ private fun lowerDynamicP(
 
 fun pidOperatingPoints(
     values: Map<Header, List<Double>>,
-    pressureScale: Double
+    pressureScale: Double,
+    minThrottleAngle: Double = 80.0,
 ): List<GainFactors.OperatingPoint> {
     val rpm = values[Header.RPM_COLUMN_HEADER].orEmpty()
     val throttle = values[Header.THROTTLE_PLATE_ANGLE_HEADER].orEmpty()
@@ -262,7 +263,7 @@ fun pidOperatingPoints(
     val n = minOf(rpm.size, throttle.size)
     return buildList {
         for (i in 0 until n) {
-            if (throttle[i] < 80.0 || !rpm[i].isFinite()) continue
+            if (throttle[i] < minThrottleAngle || !rpm[i].isFinite()) continue
             val g = gear.getOrNull(i)?.takeIf { it.isFinite() }
             val b = baro.getOrNull(i)?.takeIf { it.isFinite() && it > 0.0 }?.times(pressureScale)
             add(GainFactors.OperatingPoint(rpm[i], g, b))
