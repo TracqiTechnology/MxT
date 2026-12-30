@@ -10,11 +10,10 @@ import domain.model.sharedaxis.SharedAxisWritePlan
 import domain.session.calculateBoostSweepProducts
 
 enum class FixedDutyMap(val symbol: String) {
-    BASE_BOOST("KFDPVDPU"), LOW_LIFT("KFLDRLAVS"), CUT("KFDLULS");
+    BASE_BOOST("KFDPVDPU"), CUT("KFDLULS");
 
     fun table(maps: BoostRunMaps?): Pair<TableDefinition, Map3d>? = when (this) {
         BASE_BOOST -> maps?.baseBoost
-        LOW_LIFT -> maps?.kfldrlLowLift
         CUT -> maps?.cut?.table
     }
 }
@@ -75,7 +74,6 @@ internal fun LdrpidUiState.sweepProducts(): Map<FixedDutyMap, Map3d> {
     return buildMap {
         products.cut?.let { put(FixedDutyMap.CUT, it) }
         products.baseBoost?.let { put(FixedDutyMap.BASE_BOOST, it) }
-        products.lowLift?.let { put(FixedDutyMap.LOW_LIFT, it) }
     }
 }
 

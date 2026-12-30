@@ -46,8 +46,18 @@ object ComposeInteractions {
      * text, commit with Enter. Works for both MapTable and MapAxis cells.
      */
     fun ComposeUiTest.editCell(cellTag: String, text: String) {
+        val rootTag = when {
+            "-cell-" in cellTag -> "${cellTag.substringBefore("-cell-")}-root"
+            "_cell_" in cellTag -> "${cellTag.substringBefore("_cell_")}_root"
+            else -> null
+        }
+        if (rootTag != null) {
+            runCatching { onNodeWithTag(rootTag).performScrollTo() }
+            waitForIdle()
+        }
         val cell = onNodeWithTag(cellTag)
         runCatching { cell.performScrollTo() }   // a wide table shows its last columns only once it is scrolled
+        waitForIdle()
         cell.performClick()          // select
         waitForIdle()
         cell.performClick()          // enter edit mode

@@ -7,15 +7,31 @@ import domain.model.simulator.plant.EcuCalibrationSnapshot
 import kotlin.math.ceil
 
 object OverboostCut {
-    /** Each row is predicted only from measured, contiguous sweep duties. Pressure is physical hPa over ambient. */
+    /**
+     * Predicts full-throttle boost over ambient at [duty] for each RPM row.
+     *
+     * Each RPM row uses the last two logged duties at or below the anchor that have at least 3 rows, carried on in
+     * a straight line (slope clamped >= 0). With only one logged duty having at least 3 rows, the prediction is
+     * flat at that duty's boost — a threshold too low ends the run early, while one too high protects less, so no
+     * slope is guessed from a single duty. Pressure is physical hPa over ambient.
+     */
     fun predictedByRpm(
         duty: Int,
         measured: Map3d,
         counts: Array<IntArray>,
         sweep: FixedDutySweep.State
     ): Map<Double, Double> {
-        if (sweep.reach < 0) return emptyMap()
-        val measuredDuties = (sweep.runs + 0).distinct().filter { it <= sweep.reach }.sorted()
+        val anchor = if (sweep.reach >= 0 && duty <= sweep.reach + FixedDutySweep.MAX_RUN_GAP) {
+            sweep.reach
+        } else {
+            sweep.highestLogged
+        }
+        if (anchor < 0) return emptyMap()
+        val measuredDuties = if (anchor == sweep.reach) {
+            (sweep.runs + 0).distinct().filter { it <= anchor }.sorted()
+        } else {
+            sweep.columns.keys.filter { it <= anchor }.sorted()
+        }
         return buildMap {
             measured.yAxis.forEachIndexed { row, rpm ->
                 fun boost(at: Int): Double? {
@@ -23,11 +39,30 @@ object OverboostCut {
                     if (counts[row][column] < 3) return null
                     return measured.zAxis[row][column].takeIf { it.isFinite() }
                 }
-                val last = boost(sweep.reach) ?: return@forEachIndexed
-                val prior = measuredDuties.lastOrNull { it < sweep.reach && boost(it) != null }
-                val slope = if (prior == null) 0.0 else (last - requireNotNull(boost(prior))) / (sweep.reach - prior)
-                put(rpm, last + slope.coerceAtLeast(0.0) * (duty - sweep.reach))
+                val baseDuty = measuredDuties.lastOrNull { it <= duty && boost(it) != null }
+                    ?: anchor.takeIf { boost(it) != null }
+                    ?: return@forEachIndexed
+                val last = requireNotNull(boost(baseDuty))
+                val prior = measuredDuties.lastOrNull { it < baseDuty && boost(it) != null }
+                val slope = if (prior == null) 0.0 else (last - requireNotNull(boost(prior))) / (baseDuty - prior)
+                put(rpm, last + slope.coerceAtLeast(0.0) * (duty - baseDuty))
             }
+        }
+    }
+
+    fun hasPrediction(
+        duty: Int,
+        measured: Map3d,
+        counts: Array<IntArray>,
+        request: List<BoostTracking.Row>,
+        sweep: FixedDutySweep.State,
+    ): Boolean {
+        if (duty == 0 || sweep.highestLogged < 0) return false
+        val prediction = predictedByRpm(duty, measured, counts, sweep)
+        return request.any { row ->
+            val actual = prediction[row.rpm] ?: return@any false
+            val target = row.requested ?: return@any false
+            (actual - target).isFinite()
         }
     }
 
@@ -42,7 +77,7 @@ object OverboostCut {
         hpaPerUnit: Double = 1.0,
         storeAtLeast: (Double) -> Double
     ): CutChange? {
-        if (duty == 0 || sweep.reach < 0) return null
+        if (duty == 0 || sweep.highestLogged < 0) return null
         val prediction = predictedByRpm(duty, measured, counts, sweep)
         val overRequest = request.mapNotNull { row ->
             val actual = prediction[row.rpm] ?: return@mapNotNull null

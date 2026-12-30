@@ -94,12 +94,15 @@ class LdrpidCalculatorSampleCountTest {
         }
         assertTrue(zeroCellCount > 0, "There should be interpolated cells")
 
-        // Unsupported RPM rows stay zero instead of receiving synthetic 0.10,
-        // 0.11... placeholder values.
-        assertTrue(map3d.zAxis[0].all { it == 0.0 })
-        assertTrue(map3d.zAxis[2].all { it == 0.0 })
-        assertTrue(map3d.zAxis[3].all { it == 0.0 })
-        assertTrue(map3d.zAxis[1].all { it > 0.0 }, "The measured RPM row may interpolate across duty")
+        // Unsupported RPM rows and cells outside a row's logged duty span stay empty (NaN)
+        // instead of receiving synthetic 0.10, 0.11... placeholder values.
+        assertTrue(map3d.zAxis[0].all { it.isNaN() })
+        assertTrue(map3d.zAxis[2].all { it.isNaN() })
+        assertTrue(map3d.zAxis[3].all { it.isNaN() })
+        assertTrue(map3d.zAxis[1][2] > 0.0, "The measured cell holds its boost")
+        for (c in listOf(0, 1, 3, 4)) {
+            assertTrue(map3d.zAxis[1][c].isNaN(), "Outside-span cell [1][$c] stays empty (NaN)")
+        }
     }
 
     // ── 3. KFLDRL counts propagate from nonLinearTable ──────────────

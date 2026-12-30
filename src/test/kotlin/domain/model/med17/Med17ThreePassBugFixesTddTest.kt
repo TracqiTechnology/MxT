@@ -236,9 +236,10 @@ class Med17ThreePassBugFixesTddTest {
             kfldrlMap = Map3d(arrayOf(0.0, 50.0, 95.0), arrayOf(2000.0, 3500.0), arrayOf(arrayOf(0.0, 50.0, 95.0), arrayOf(0.0, 50.0, 95.0))),
             kfldimxMap = Map3d(arrayOf(0.0, 1000.0, 2000.0), arrayOf(2000.0, 3500.0), arrayOf(arrayOf(10.0, 40.0, 70.0), arrayOf(10.0, 40.0, 70.0))),
         )
-        // Observed boost ~ [137.9..1379 mbar] -> floor=100, ceil=1400 -> [100, 750, 1400]; row 1 interpolated linearly along 10 + 0.03*x:
-        assertEquals(13.0, rescaledImx.zAxis[1][0], 0.01)
-        assertEquals(32.5, rescaledImx.zAxis[1][1], 0.01)
+        // Flat prefix ends at 0 mbar; observed boost ~ [137.9..1379 mbar] -> floor=100, ceil=1400 -> [0, 100, 1400];
+        // row 1 interpolated linearly along 10 + 0.03*x:
+        assertEquals(10.0, rescaledImx.zAxis[1][0], 0.01)
+        assertEquals(13.0, rescaledImx.zAxis[1][1], 0.01)
         assertEquals(52.0, rescaledImx.zAxis[1][2], 0.01)
 
         // Full Agent + BinWriter disk-readback workflow on 404H with repeated KFLDIMX/KFLDRL breakpoints:

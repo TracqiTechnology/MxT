@@ -168,12 +168,15 @@ class FixedDutyLogProvenanceReplayTest : ReplayTestBase() {
             assertEquals(emptyList(), state.sweep.runs, "No positively identified run was selected")
             assertEquals(reach, state.sweep.reach, "The selected logs' baseline eligibility")
             assertEquals(goal, state.sweep.goal, "The selected logs' older coverage")
-            assertEquals(band, state.bandMode)
+            // Default band is always Finish; enabling the Fixed-duty run tick opens Next.
+            assertEquals(FixedDutyBandMode.Finish, state.bandMode)
             val withinBand = hasAnyAncestor(hasTestTag("ldrpid-write-band"))
+            onNode(withinBand and hasText("Next run")).assertDoesNotExist()
             if (band is FixedDutyBandMode.Next) {
+                runOnIdle { vm.setFixedDutyRun(true) }
+                waitForIdle()
+                assertEquals(band, vm.uiState.value.bandMode)
                 onNode(withinBand and hasText("Write ${band.duty} % run to Rev. ${draft.number}")).assertIsDisplayed()
-            } else {
-                onNode(withinBand and hasText("Next run")).assertDoesNotExist()
             }
         }
     }

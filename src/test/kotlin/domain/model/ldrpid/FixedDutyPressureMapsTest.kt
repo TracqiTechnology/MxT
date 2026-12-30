@@ -4,8 +4,10 @@ import domain.math.map.Map3d
 import domain.model.ldrpid.BoostRunMaps.CutKind
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class FixedDutyPressureMapsTest {
     @Test
@@ -28,6 +30,29 @@ class FixedDutyPressureMapsTest {
         assertNull(OverboostCut.forRun(0, measured, arrayOf(intArrayOf(3, 3)), request, sweep, original) {
             error("A baseline run never needs a raised cut")
         })
+    }
+
+    @Test
+    fun `OverboostCut hasPrediction is false when request is absent or every row has fewer than 3 samples`() {
+        val measured = Map3d(arrayOf(0.0, 10.0), arrayOf(3000.0), arrayOf(arrayOf(350.0, 400.0)))
+        val sweep = FixedDutySweep.State(10, 50, false, listOf(0, 10), mapOf(0 to 0, 10 to 1), 15, 20, 20)
+        val request = listOf(BoostTracking.Row(3000.0, 200.0, null, 1000.0))
+        val noRequest = listOf(BoostTracking.Row(3000.0, null, null, 1000.0))
+
+        assertTrue(OverboostCut.hasPrediction(20, measured, arrayOf(intArrayOf(3, 3)), request, sweep))
+        // Single logged duty (>=3 rows) still gives a flat prediction.
+        assertTrue(OverboostCut.hasPrediction(20, measured, arrayOf(intArrayOf(3, 0)), request, sweep))
+        assertEquals(mapOf(3000.0 to 350.0), OverboostCut.predictedByRpm(20, measured, arrayOf(intArrayOf(3, 0)), sweep))
+
+        // No logged request -> no prediction.
+        assertFalse(OverboostCut.hasPrediction(20, measured, arrayOf(intArrayOf(3, 3)), noRequest, sweep))
+        assertFalse(OverboostCut.hasPrediction(20, measured, arrayOf(intArrayOf(3, 3)), emptyList(), sweep))
+
+        // Fewer than 3 rows at every duty -> no prediction.
+        assertFalse(OverboostCut.hasPrediction(20, measured, arrayOf(intArrayOf(2, 2)), request, sweep))
+
+        // 0 % run never needs an overboost-cut prediction.
+        assertFalse(OverboostCut.hasPrediction(0, measured, arrayOf(intArrayOf(3, 3)), request, sweep))
     }
 
     @Test

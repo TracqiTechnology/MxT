@@ -30,6 +30,15 @@ object Me7LogFileContract {
     const val SETPOINT_BYTE_LABEL = "plsol"
     // Relative boost setpoint (hPa): the x axis quantity of KFLDIMX (ME7 FR, LDR block diagram).
     const val RELATIVE_REQUESTED_PRESSURE_LABEL = "plsolr_w"
+    // Optional coolant, battery voltage, and integrator-limit channels read by Boost Control when present.
+    // Fixed names, not profile columns (like SETPOINT_WORD_LABEL).
+    const val ENGINE_TEMPERATURE_LABEL = "tmot"
+    const val BATTERY_VOLTAGE_LABEL = "wub"
+    const val BATTERY_VOLTAGE_ALT_LABEL = "ubsq"
+    const val ILIMIT_REF_LABEL = "ldimxr_w"
+    const val ILIMIT_CORR_LABEL = "ldimxrk_w"
+    const val ILIMIT_LABEL = "ldimx_w"
+    const val BASE_BOOST_PRESSURE_LABEL = "plgru_w"
 
     // Optional channels for the additive-adaptation-aware fuel-trim corrections and
     // the closed-loop sample-quality filters. Names are the exact ME7 channel names

@@ -1,8 +1,6 @@
 package ui.screens.ldrpid
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -19,12 +17,11 @@ import ui.components.BinWriteStatus
 import ui.components.LabelledCheckbox
 import ui.components.PageWithWriteBand
 import ui.components.SharedAxisConfirmationText
-import ui.components.WriteBand
-import ui.components.isWritable
 import ui.components.rememberWriteTarget
 import ui.components.tq.StatusDot
 import ui.components.tq.StatusKind
 import ui.components.tq.TqOutlineButton
+import ui.components.tq.TqPillField
 import ui.components.tq.TqSegmented
 import ui.components.tq.TqViewPills
 import ui.navigation.CarSection
@@ -33,7 +30,9 @@ import ui.screens.logs.LogTool
 import ui.screens.logs.ToolLogs
 import ui.screens.logs.ToolLogsBar
 import ui.screens.logs.rememberToolLogs
+import ui.theme.MxtDimens
 import ui.theme.TqTheme
+import java.util.Locale
 
 internal fun BinWriteOutcome?.toWriteStatus(): BinWriteStatus = when (this) {
     null -> BinWriteStatus.Idle
@@ -62,7 +61,7 @@ fun LdrpidScreen(viewModel: LdrpidViewModel? = null, pidGainsViewModel: PidGains
     val openSetup: (() -> Unit)? = nav?.let { { it.openCarSection(CarSection.Setup) } }
 
     // The view model stays with the car; a question left open does not.
-    DisposableEffect(vm) { onDispose { vm.dismissWrite(); vm.dismissSweepWrite() } }
+    DisposableEffect(vm) { onDispose { vm.dismissWrite(); vm.dismissSweepWrite(); vm.dismissFaultWrite() } }
 
     LaunchedEffect(vm, toolLogs?.signature, toolLogs?.available, logsByRevision) {
         vm.onToolLogsChanged(
@@ -80,11 +79,21 @@ fun LdrpidScreen(viewModel: LdrpidViewModel? = null, pidGainsViewModel: PidGains
             vm.clearWriteSuccessOutcome()
         }
     }
+    LaunchedEffect(state.faultWriteOutcome) {
+        if (state.faultWriteOutcome is BinWriteOutcome.Success) {
+            delay(SUCCESS_SHOWN_MS)
+            vm.clearFaultWriteSuccess()
+        }
+    }
 
     state.pendingWrite?.let { ConfirmWrite(it, onConfirm = { vm.confirmWrite() }, onDismiss = vm::dismissWrite) }
 
     state.pendingSweepWrite?.let {
         ConfirmSweepWrite(it, onConfirm = { vm.confirmSweepWrite(writeTarget) }, onDismiss = vm::dismissSweepWrite)
+    }
+
+    state.pendingFaultWrite?.let {
+        ConfirmFaultWrite(it, onConfirm = { vm.confirmFaultWrite() }, onDismiss = vm::dismissFaultWrite)
     }
 
     val display = if (state.absoluteBoost) BoostDisplay.MBAR_ABSOLUTE else BoostDisplay.PSI_OVER_AMBIENT
@@ -119,7 +128,7 @@ fun LdrpidScreen(viewModel: LdrpidViewModel? = null, pidGainsViewModel: PidGains
                 }
             }
             PageWithWriteBand(
-                modifier = Modifier.fillMaxSize().padding(16.dp),
+                modifier = Modifier.fillMaxSize().padding(MxtDimens.space4),
                 band = { OscillationBand(gainsState, state, writeTarget, gains, pidLogs) }
             ) {
                 BoostHeader(state, pidLogs, vm)
@@ -127,43 +136,62 @@ fun LdrpidScreen(viewModel: LdrpidViewModel? = null, pidGainsViewModel: PidGains
                 EmptyLogs(pidLogs)
                 PidGainsView(
                     gainsState, display, gains, openSetup,
-                    onOpenMeasured = { vm.selectView(BoostControlView.MEASURED) }
+                    onOpenMeasured = { vm.selectView(BoostControlView.LINEARIZATION) }
                 )
             }
         }
-        BoostControlView.TRACKING -> Column(
-            Modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState())
+        BoostControlView.FAULTS -> PageWithWriteBand(
+            modifier = Modifier.fillMaxSize().padding(MxtDimens.space4),
+            band = { FaultsWriteBand(state, writeTarget, vm, toolLogs) }
         ) {
             views()
-            MissingMaps(state, openSetup)
-            EmptyLogs(toolLogs, state)
-            if (state.logDiagnostics.isNotEmpty()) TrackingView(state, display)
+            EmptyLogs(toolLogs)
+            FaultsView(state, vm)
         }
-        else -> PageWithWriteBand(
-            modifier = Modifier.fillMaxSize().padding(16.dp),
+        BoostControlView.LINEARIZATION -> PageWithWriteBand(
+            modifier = Modifier.fillMaxSize().padding(MxtDimens.space4),
             band = { FixedDutyBand(state, writeTarget, vm, toolLogs) }
         ) {
             views()
-            // The band hides its choices when it cannot write; they still change what is on the page.
-            if (state.writeBlockReason != null || !writeTarget.isWritable) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    itemVerticalAlignment = Alignment.CenterVertically
-                ) { MapChoices(state, vm) }
-            }
             MissingMaps(state, openSetup)
             EmptyLogs(toolLogs, state)
             KeptRows(state)
-            when (state.view) {
-                BoostControlView.MEASURED -> MeasuredBoostView(state, display, vm::selectRpmRow, vm::recomputeFromNonLinear)
-                BoostControlView.KFLDRL -> KfldrlView(state, vm::editKfldrl, vm::resetKfldrl)
-                BoostControlView.KFDLULS -> FixedDutyMapView(state, vm, FixedDutyMap.CUT, "KFDLULS", "ldrpid-kfdluls", openSetup)
-                BoostControlView.KFDPVDPU -> FixedDutyMapView(state, vm, FixedDutyMap.BASE_BOOST, "KFDPVDPU", "ldrpid-kfdpvdpu", openSetup)
-                BoostControlView.KFLDRL_LOW_LIFT ->
-                    FixedDutyMapView(state, vm, FixedDutyMap.LOW_LIFT, "KFLDRL low lift", "ldrpid-kfldrl-lowlift", openSetup)
-                BoostControlView.PROTECTION ->
-                    FixedDutyMapView(state, vm, FixedDutyMap.CUT, "KLDLUL", "ldrpid-kldlul", openSetup)
-                else -> KfldimxView(state, vm::editKfldimx, vm::resetKfldimx)
+            Column(verticalArrangement = Arrangement.spacedBy(MxtDimens.space4)) {
+                MeasuredBoostView(state, display, vm::selectRpmRow, vm::recomputeFromNonLinear)
+                val runMaps = state.fixedDuty?.current
+                if (runMaps?.baseBoost != null) {
+                    FixedDutyMapView(state, vm, FixedDutyMap.BASE_BOOST, "KFDPVDPU", "ldrpid-kfdpvdpu", openSetup)
+                }
+                if (state.kfldrlPair != null) {
+                    KfldrlView(state, vm::editKfldrl, vm::resetKfldrl)
+                }
+                if (runMaps?.kfldrlLowLift != null) {
+                    BoostTwinMapView(
+                        original = runMaps.kfldrlLowLift,
+                        source = state.kfldrlPair?.let { pair -> state.kfldrlMap?.let { pair.first to it } },
+                        title = "KFLDRL low lift",
+                        tag = "ldrpid-kfldrl-lowlift",
+                        openSetup = openSetup
+                    )
+                }
+                if (state.kfldimxPair != null) {
+                    KfldimxView(state, vm::editKfldimx, vm::resetKfldimx)
+                }
+                if (runMaps?.kfldimxLowLift != null) {
+                    BoostTwinMapView(
+                        original = runMaps.kfldimxLowLift,
+                        source = state.kfldimxScaled?.let { pair -> state.kfldimxMap?.let { pair.first to it } },
+                        title = "KFLDIMX low lift",
+                        tag = "ldrpid-kfldimx-lowlift",
+                        openSetup = openSetup
+                    )
+                }
+                runMaps?.cut?.let { cut ->
+                    FixedDutyMapView(
+                        state, vm, FixedDutyMap.CUT,
+                        cut.symbol, "ldrpid-${cut.symbol.lowercase(Locale.ROOT)}", openSetup
+                    )
+                }
             }
         }
     }
@@ -186,26 +214,39 @@ private fun BoostHeader(state: LdrpidUiState, toolLogs: ToolLogs?, vm: LdrpidVie
             selected = state.view,
             onSelect = vm::selectView,
             label = { it.label },
-            dividerBefore = { it == BoostControlView.TRACKING },
             optionTag = { "ldrpid-view-${it.ordinal}" },
             modifier = Modifier.testTag("ldrpid-views")
         )
-        val pidView = state.view == BoostControlView.PID_GAINS
-        toolLogs?.let { ToolLogsBar(it, Modifier.widthIn(max = 640.dp), facts = state.ldrpidFacts.takeUnless { pidView }) }
-        if (!pidView && state.rowsWithoutTans > 0) {
+        val linView = state.view == BoostControlView.LINEARIZATION
+        toolLogs?.let { ToolLogsBar(it, Modifier.widthIn(max = 640.dp), facts = state.ldrpidFacts.takeIf { linView }) }
+        if (linView && state.rowsWithoutTans > 0) {
             Warning("${state.rowsWithoutTans} without tans", Modifier.testTag("ldrpid-without-tans"))
         }
-        TqOutlineButton(
-            text = if (showOptions) "Hide options" else "Options",
-            onClick = { showOptions = !showOptions },
-            modifier = Modifier.testTag("ldrpid-options-toggle")
-        )
+        if (linView && state.rowsWithoutWarmCoolant > 0) {
+            Warning("${state.rowsWithoutWarmCoolant} without warm coolant", Modifier.testTag("ldrpid-without-warm-coolant"))
+        }
+        if (linView && state.rowsWithoutBatteryVoltage > 0) {
+            Warning("${state.rowsWithoutBatteryVoltage} without battery voltage", Modifier.testTag("ldrpid-without-battery-voltage"))
+        }
+        if (linView && state.proposal != null && state.ilimitWarnings.isNotEmpty()) {
+            Warning(state.ilimitWarnings.joinToString(" · "), Modifier.testTag("ldrpid-ilimit-warning"))
+        }
+        if (linView) {
+            TqOutlineButton(
+                text = if (showOptions) "Hide options" else "Options",
+                onClick = { showOptions = !showOptions },
+                modifier = Modifier.testTag("ldrpid-options-toggle")
+            )
+        }
     }
-    if (showOptions) {
+    if (showOptions && state.view == BoostControlView.LINEARIZATION) {
+        Spacer(Modifier.height(MxtDimens.space2))
         FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(MxtDimens.space4),
+            verticalArrangement = Arrangement.spacedBy(MxtDimens.space2),
             itemVerticalAlignment = Alignment.CenterVertically
         ) {
+            MapChoices(state, vm)
             LabelledCheckbox("At 20 °C", state.correctAt20C, vm::setCorrectAt20C, Modifier.testTag("ldrpid-at-20c"))
             LabelledCheckbox(
                 "Expand KFLDIMX axis past stock max", state.allowExpandKfldimxAxis, vm::setAllowExpandKfldimxAxis,
@@ -215,14 +256,19 @@ private fun BoostHeader(state: LdrpidUiState, toolLogs: ToolLogs?, vm: LdrpidVie
                 "Filter spool transients", state.filterSpoolTransients, vm::setFilterSpoolTransients,
                 Modifier.testTag("ldrpid-filter-transients")
             )
-            OutlinedTextField(
-                value = state.wastegateSpringPsiText,
-                onValueChange = vm::updateWastegateSpringPsi,
-                label = { Text("WG Spring (psi)") },
-                placeholder = { Text("Auto") },
-                singleLine = true,
-                modifier = Modifier.width(150.dp).testTag("ldrpid-wg-spring-psi")
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(MxtDimens.space2)
+            ) {
+                Text("WG Spring", style = TqTheme.typography.bodySmall, color = TqTheme.colors.text2)
+                TqPillField(
+                    value = state.wastegateSpringPsiText,
+                    onValueChange = vm::updateWastegateSpringPsi,
+                    placeholder = "Auto",
+                    trailing = { Text("psi", style = TqTheme.typography.monoNumbers, color = TqTheme.colors.text3) },
+                    modifier = Modifier.width(150.dp).testTag("ldrpid-wg-spring-psi")
+                )
+            }
         }
     }
     state.consistencyWarning?.let { Warning(it) }

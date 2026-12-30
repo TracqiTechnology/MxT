@@ -375,7 +375,8 @@ internal object AgentMe7Calibrators {
         val kfldrlPair = engine.findMap("KFLDRL") ?: throw engine.mapNotFound("KFLDRL")
         val kfldimxPair = engine.findMap("KFLDIMX") ?: throw engine.mapNotFound("KFLDIMX")
         val ecuModule = ecu.registry.EcuModules.forPlatform(engine.platform)
-        ecuModule.workflow.ldrpidWriteBlockedReason(kfldrlPair.first, kfldimxPair.first)?.let {
+        (ecuModule.workflow.ldrpidWriteBlockedReason(kfldrlPair.first, kfldimxPair.first)
+            ?: domain.model.ldrpid.BaseBoostRatio.refusal(engine.mapList))?.let {
             throw IllegalStateException(it)
         }
         require(engine.loadedLogFiles.isNotEmpty()) { "No log files loaded." }

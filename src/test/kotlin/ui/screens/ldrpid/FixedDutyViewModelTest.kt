@@ -53,6 +53,8 @@ class FixedDutyViewModelTest {
     fun `writer failure leaves the draft and band intact and shows the gateway error`(@TempDir dir: File) = runTest {
         page(dir) { vm, _, _, writer, draft, _ ->
             advanceUntilIdle()
+            assertEquals(FixedDutyBandMode.Finish, vm.uiState.value.bandMode)
+            vm.setFixedDutyRun(true)
             val mode = FixedDutyBandMode.Next(0)
             assertEquals(mode, vm.uiState.value.bandMode)
             val before = draft.binFile.readBytes()
@@ -104,7 +106,7 @@ class FixedDutyViewModelTest {
             val edited = Map3d(arrayOf(800.0), arrayOf(3000.0), arrayOf(arrayOf(850.0)))
             vm.editSweepMap(FixedDutyMap.CUT, edited)
             vm.tickSweepMap(FixedDutyMap.CUT, false)
-            vm.useTheseLogs()
+            vm.setFixedDutyRun(true)
             val next = previous.copy(number = 2, binFile = File(dir, "R2.bin").apply { writeBytes(byteArrayOf(2)) })
             workspace.updateState {
                 it.copy(binFile = next.binFile, openDraft = WorkspaceOpenDraft(next.number, 0, next.binFile))
@@ -122,7 +124,7 @@ class FixedDutyViewModelTest {
             assertEquals(2, reloaded.fixedDuty?.revision)
             assertEquals(edited, reloaded.sweepEdits[FixedDutyMap.CUT])
             assertEquals(false, reloaded.sweepTicks[FixedDutyMap.CUT])
-            assertTrue(reloaded.useTheseLogs)
+            assertTrue(reloaded.fixedDutyRun)
         }
     }
 
@@ -141,23 +143,23 @@ class FixedDutyViewModelTest {
         }
     }
 
-    // Verify-Guard: ui.screens.ldrpid.FixedDutyViewModelTest#Use these logs resets when selection changes - pins the editor reset on another log selection
+    // Verify-Guard: ui.screens.ldrpid.FixedDutyViewModelTest#Fixed-duty run tick resets when selection changes - pins the editor reset on another log selection
     @Test
-    fun `Use these logs resets when selection changes`(@TempDir dir: File) = runTest {
+    fun `Fixed-duty run tick resets when selection changes`(@TempDir dir: File) = runTest {
         page(dir) { vm, _, _, _, _, _ ->
             val first = File(dir, "baseline.csv")
             val second = File(dir, "steady-duty.csv")
             vm.onToolLogsChanged("baseline", listOf(first), "Baseline", hasLogs = true)
             advanceUntilIdle()
-            assertEquals(FixedDutyBandMode.Next(0), vm.uiState.value.bandMode)
-            vm.useTheseLogs()
             assertEquals(FixedDutyBandMode.Finish, vm.uiState.value.bandMode)
+            vm.setFixedDutyRun(true)
+            assertEquals(FixedDutyBandMode.Next(0), vm.uiState.value.bandMode)
             vm.onToolLogsChanged("baseline", listOf(first), "Baseline", hasLogs = true)
-            assertTrue(vm.uiState.value.useTheseLogs)
+            assertTrue(vm.uiState.value.fixedDutyRun)
             vm.onToolLogsChanged("steady-duty", listOf(second), "Steady duty", hasLogs = true)
             advanceUntilIdle()
-            assertEquals(false, vm.uiState.value.useTheseLogs)
-            assertEquals(FixedDutyBandMode.Next(0), vm.uiState.value.bandMode)
+            assertEquals(false, vm.uiState.value.fixedDutyRun)
+            assertEquals(FixedDutyBandMode.Finish, vm.uiState.value.bandMode)
         }
     }
 
@@ -265,6 +267,85 @@ class FixedDutyViewModelTest {
             advanceUntilIdle()
             assertEquals(false, vm.uiState.value.showProgress, "The page still says that it reads the logs")
             assertNotNull(vm.uiState.value.proposal)
+        }
+    }
+
+    @Test
+    fun `unpredicted positive run reports cut map symbol without blocking the write`(@TempDir dir: File) = runTest {
+        val draft = Draft("me7", 1, 0, File(dir, "R1.bin").apply { writeBytes(byteArrayOf(1)) }, Instant.EPOCH)
+        val stock = File(dir, "R0.bin").apply { writeBytes(byteArrayOf(0)) }
+        val car = Car("me7", "owner", "551M", EcuPlatform.ME7, createdAt = Instant.EPOCH.toString(), revisions = listOf(
+            Revision(0, "Stock", binFileName = stock.name, sourceFileName = stock.name, createdAt = Instant.EPOCH.toString())
+        ))
+        val drl = fakeTableDef("KFLDRL", "KFLDRL", "%", rows = 3, cols = 3, xUnit = "%", yUnit = "1/min")
+        val imx = fakeTableDef("KFLDIMX", "KFLDIMX", "%", rows = 3, cols = 3, xUnit = "mbar", yUnit = "1/min")
+        val cut = fakeTableDef("KFDLULS", "KFDLULS", "hPa", rows = 3, cols = 2, xUnit = "hPa", yUnit = "1/min")
+        val codeword = fakeTableDef("CWMDAPP", "CWMDAPP", "", rows = 1, cols = 1, xUnit = "", yUnit = "")
+        val limit = fakeTableDef("TVLDMX", "TVLDMX", "%", rows = 1, cols = 1, xUnit = "", yUnit = "")
+        val rpms = arrayOf(2500.0, 3500.0, 4500.0)
+        val drlMap = Map3d(arrayOf(0.0, 10.0, 20.0), rpms, Array(3) { arrayOf(0.0, 10.0, 20.0) })
+        val imxMap = Map3d(arrayOf(200.0, 500.0, 800.0), rpms, Array(3) { arrayOf(15.0, 25.0, 40.0) })
+        val cutMap = Map3d(arrayOf(1200.0, 2000.0), rpms, Array(3) { arrayOf(300.0, 300.0) })
+        val tables = listOf(
+            drl to drlMap,
+            imx to imxMap,
+            cut to cutMap,
+            codeword to Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(0.0))),
+            limit to Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(95.0))),
+        )
+        val calibration = FakeCalibrationRepository(CalibrationState(
+            binFile = draft.binFile, mapSource = draft.binFile, tables = tables, tableDefinitions = tables.map { it.first }
+        )).apply {
+            assignSlot(CalibrationMapSlot.KFLDRL, drl to drlMap)
+            assignSlot(CalibrationMapSlot.KFLDIMX, imx to imxMap)
+            revisionBins[car.id to 0] = stock
+            binTables[stock] = tables
+        }
+        val workspace = FakeProjectWorkspaceRepository(ProjectWorkspaceState(
+            openCarId = car.id,
+            binFile = draft.binFile,
+            revisions = listOf(WorkspaceRevisionBin(0, "Stock", false, stock)),
+            openDraft = WorkspaceOpenDraft(1, 0, draft.binFile)
+        ))
+        val writer = FakeBinWriteGateway(WriteTarget.ToDraft(draft))
+        val dispatchers = TestDispatcherProvider(StandardTestDispatcher(testScheduler))
+        // Logged 10 % duty across 3 RPM rows (>=3 rows each), but NO requested pressure -> no overboost prediction for 20 %.
+        val logRpms = rpms.flatMap { r -> List(4) { r } }
+        val logs = FakeLogSessionRepository().apply {
+            nextLdrpidLogs = EcuLogAdapter.ParsedLdrpidLogs(me7FormatValues = mapOf(
+                Header.TIME_STAMP_COLUMN_HEADER to List(logRpms.size) { it * 0.1 },
+                Header.RPM_COLUMN_HEADER to logRpms,
+                Header.THROTTLE_PLATE_ANGLE_HEADER to List(logRpms.size) { 95.0 },
+                Header.WASTEGATE_DUTY_CYCLE_HEADER to List(logRpms.size) { 10.0 },
+                Header.BAROMETRIC_PRESSURE_HEADER to List(logRpms.size) { 1000.0 },
+                Header.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER to List(logRpms.size) { 1500.0 },
+            ))
+        }
+        val koin = MxTKoin.createApplication(listOf(fakeMxTModule(
+            dispatchers, calibration, binWriter = writer, workspace = workspace, logsFactory = { logs }
+        )))
+        val context = CarContext.forCar(car)
+        val (scope, _) = MxTKoin.openCarScope(koin.koin, context, "unpredicted-cut-vm")
+        try {
+            val session = scope.get<CarSession> { parametersOf(context) }
+            LdrpidViewModel(session).use { vm ->
+                val logFile = File(dir, "pull.csv").apply { writeText("stub") }
+                vm.onToolLogsChanged("rev0:pull.csv", listOf(logFile), "1 log", hasLogs = true, mapOf(logFile to 0))
+                vm.setFixedDutyRun(true)
+                advanceUntilIdle()
+                val state = vm.uiState.value
+                assertNull(vm.previewRunCut(state, 20))
+                assertEquals("KFDLULS", vm.previewRunCutUnpredictedSymbol(state, 20))
+                assertNull(vm.previewRunCutUnpredictedSymbol(state, 0))
+                // Notice must not block the write: 20 % run writes KFLDRL and leaves KFDLULS untouched.
+                vm.requestRunWrite(WriteTarget.ToDraft(draft), 20)
+                val pending = assertNotNull(vm.uiState.value.pendingSweepWrite, vm.uiState.value.writeOutcome.toString())
+                assertEquals(listOf("KFLDRL"), pending.names)
+                assertEquals(BinWriteOutcome.Success, vm.confirmSweepWrite())
+            }
+        } finally {
+            scope.close()
+            koin.close()
         }
     }
 

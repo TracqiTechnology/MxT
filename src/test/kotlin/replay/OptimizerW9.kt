@@ -57,8 +57,8 @@ import data.model.EcuPlatform
  * breakpoint, column = nearest x breakpoint of plsolr_w. The steady-state duty of
  * a cell is its largest tracking-row duty (ldtvm / ldtvm_w). Only cells whose
  * maximum, mean and median agree within 1.5 % duty are asserted.
- * raw word = duty * (1 + overhead) / 0.005 with the fraction dropped (the app
- * truncates a value the scale cannot hold); duty is capped at 100 % (word 20000).
+ * raw word = duty * (1 + overhead) / 0.005 rounded to the nearest count (#452);
+ * duty is capped at 100 % (word 20000).
  *
  * ── MED17 actual boost ──────────────────────────────────────────────────────
  * The setpoint pvds_w is the pressure before the throttle. MED17 Funktionsrahmen
@@ -184,18 +184,19 @@ object OptimizerW9 {
     private val ME7_X_5120 = listOf(3200, 3840, 4480, 5120, 7040, 8960, 10880, 12800)
 
     /**
-     * 551M, 250..1000 hPa columns.
-     * (7,1) 2750 rpm / 300 hPa: 20180722 t 280.770 and 280.820, pssol - pus 320.7 and
-     *   319.9, duty 21.0938 both. By actual pressure (271.5) t 280.770 is a 250 hPa row.
-     * (8,2) 3000 / 350: 20200922 t 576.459 and 576.509, plsolr_w 329.2 and 332.2, duty
-     *   8.20313 and 10.1563. By actual pressure (296.3, 301.1) both are 300 hPa rows,
-     *   and the rows that actual pressure puts in 350 hPa have duty 0.
-     * (9,6) 3500 / 850: 20180722 t 152.442, pssol - pus 799.9, duty 94.9219 (x 1.08 > 100).
+     * 551M, 250..1000 hPa columns. Logged duties minus the file's I-limit terms (KFLDIOPU + LDIATA at the
+     * row's logged pus_w and tans, #525), stored to the nearest count (#452):
+     * (7,1) 2750 rpm / 300 hPa: 20180722 t 280.770 (pus 839.0 hPa, tans 42.0 C, KFLDIOPU 7.246 + LDIATA 0.071 = 7.317)
+     *   and 280.820 (7.341); duty 21.0938 -> net 13.7767 (word 2755, +8 % -> 2976).
+     * (8,2) 3000 / 350: 20200922 t 576.509 (pus 837.7 hPa, tans 32.25 C, KFLDIOPU 7.467 + LDIATA -0.246 = 7.221);
+     *   duty 10.1563 -> net 2.9353 (word 587, +8 % -> 634).
+     * (9,6) 3500 / 850: 20180722 t 152.442 (pus 842.7 hPa, tans 47.25 C, KFLDIOPU 6.676 + LDIATA 0.237 = 6.913);
+     *   duty 94.9219 -> net 88.0085 (word 17602, +8 % -> 19010).
      */
     private val ME7_STOCK_CELLS = listOf(
-        Cell(7, 1, 21.0938, 0, 4219, 4556),
-        Cell(8, 2, 10.1563, 0, 2031, 2194),
-        Cell(9, 6, 94.9219, 9300, 18984, 20000),
+        Cell(7, 1, 13.7767, 0, 2755, 2976),
+        Cell(8, 2, 2.9353, 0, 587, 634),
+        Cell(9, 6, 88.0085, 9300, 17602, 19010),
         unlogged(12, 6, 11200)                    // 5000 rpm / 850 hPa
     )
 
@@ -265,25 +266,30 @@ object OptimizerW9 {
      * limit). On the Stage 1..3 axes it is the only tracking row of 4500 rpm /
      * 1800 hPa; under psrg_w that cell has none and keeps its word 12600.
      */
+    /*
+     * Net duties after subtracting I-limit terms (#525):
+     *   - 404E stock (CWLDIMX = 0): ldimxr_w - stock KFLDIMX(pvds - pu, rpm) (plus ldimxrk_w - ldimxr_w = 0).
+     *   - 404E Stage 1..4 (CWLDIMX > 0, logs lack plsolr_w and plgru_w): map fallback KFLDIOPU + KFLDIWL + LDIATA + KFLDIBS.
+     */
     private val STOCK_404E_CELLS = listOf(
-        Cell(7, 7, 40.135, 17043, 8027, 8669),   // A, 3800 rpm / 1600 hPa
-        Cell(8, 7, 53.49, 15105, 10698, 11554),  // B, 4000 / 1600
-        Cell(9, 7, 52.08, 17058, 10416, 11249),  // C, 4300 / 1600
-        unlogged(3, 3, 9304)                     // 2000 / 600
+        Cell(7, 7, 69.8746, 17043, 13975, 15093),   // A, 3800 rpm / 1600 hPa
+        Cell(8, 7, 79.1985, 15105, 15840, 17107),   // B, 4000 / 1600
+        Cell(9, 7, 84.9790, 17058, 16996, 18355),   // C, 4300 / 1600
+        unlogged(3, 3, 9304)                        // 2000 / 600
     )
     private val STAGE1_CELLS = listOf(
-        Cell(7, 5, 40.135, 10800, 8027, 8669),   // A, 3800 / 1500
-        Cell(8, 5, 53.49, 10000, 10698, 11554),  // B, 4000 / 1500
-        Cell(9, 5, 52.08, 10400, 10416, 11249),  // C, 4300 / 1500
-        Cell(10, 5, 53.165, 10400, 10633, 11484), // D, 4500 / 1500
-        Cell(10, 6, 53.61, 12600, 10722, 11580), // E, 4500 / 1800: pvdg1_w only
-        unlogged(3, 3, 9600)                      // 2000 / 900
+        Cell(7, 5, 39.3725, 10800, 7874, 8504),     // A, 3800 / 1500
+        Cell(8, 5, 52.7287, 10000, 10546, 11389),   // B, 4000 / 1500
+        Cell(9, 5, 51.5659, 10400, 10313, 11138),   // C, 4300 / 1500
+        Cell(10, 5, 52.8393, 10400, 10568, 11413),  // D, 4500 / 1500
+        Cell(10, 6, 52.9705, 12600, 10594, 11442),  // E, 4500 / 1800: pvdg1_w only
+        unlogged(3, 3, 9600)                        // 2000 / 900
     )
     private val STAGE4_CELLS = listOf(
-        Cell(7, 2, 40.135, 3000, 8027, 8669),    // A, 3800 / 1600
-        Cell(8, 2, 53.49, 3000, 10698, 11554),   // B, 4000 / 1600
-        Cell(9, 2, 52.08, 3000, 10416, 11249),   // C, 4300 / 1600
-        unlogged(3, 3, 4000)                     // 2000 / 1800
+        Cell(7, 2, 39.3725, 3000, 7874, 8504),      // A, 3800 / 1600
+        Cell(8, 2, 52.7287, 3000, 10546, 11389),    // B, 4000 / 1600
+        Cell(9, 2, 51.5659, 3000, 10313, 11138),    // C, 4300 / 1600
+        unlogged(3, 3, 4000)                        // 2000 / 1800
     )
 
     private val STOCK_404E_X = listOf(0, 2560, 10240, 15360, 20480, 25600, 33280, 40960)

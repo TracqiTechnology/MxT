@@ -56,6 +56,12 @@ object LdrpidCalculator {
 
     private const val DEFAULT_RPM_ROWS = 8
     private const val DEFAULT_DUTY_COLS = 10
+    /** Tolerance (hPa) for comparing breakpoints against a row's lowest logged boost (absorbs psi↔hPa round-trip). */
+    private const val LOW_PRESSURE_EPS_HPA = 1e-2
+    /** Default stored duty resolution (%) for KFLDIMX when the caller does not supply a table definition. */
+    const val DEFAULT_KFLDIMX_DUTY_STEP = 0.005
+    private const val AXIS_DEDUP_EPS_HPA = 1e-12
+    private const val ERROR_TIE_EPS = 1e-9
 
     /**
      * Derive a sensible RPM axis from log data when the map's axis is degenerate.
@@ -237,9 +243,10 @@ object LdrpidCalculator {
     }
 
     /**
-     * Fills the duty cells a row has no samples for (they hold 0) from its measured cells:
-     * interior gaps by monotone cubic (linear below three points), the ends by extrapolation.
-     * A row without a measured cell is left alone.
+     * Fills interior unmeasured duty gaps of a row from its measured cells (monotone cubic with
+     * three or more points, linear with two). Cells outside the logged duty span are left empty
+     * ([Double.NaN]) so boost is never extrapolated beyond logged duties, except below the lowest
+     * logged duty when [wastegateSpringPsi] explicitly anchors 0 % duty.
      */
     private fun fillUnmeasuredCells(
         row: Array<Double>,
@@ -248,7 +255,10 @@ object LdrpidCalculator {
         wastegateSpringPsi: Double? = null
     ) {
         val filledIndices = row.indices.filter { counts[it] > 0 }
-        if (filledIndices.isEmpty()) return
+        if (filledIndices.isEmpty()) {
+            for (i in row.indices) row[i] = Double.NaN
+            return
+        }
         val firstFilled = filledIndices.first()
         val lastFilled = filledIndices.last()
 
@@ -257,13 +267,13 @@ object LdrpidCalculator {
             val knownX = filledIndices.map { dutyAxis[it] }.toDoubleArray()
             val knownY = filledIndices.map { row[it] }.toDoubleArray()
             for (i in (firstFilled + 1) until lastFilled) {
-                if (row[i] == 0.0) {
+                if (counts[i] == 0) {
                     row[i] = MonotoneCubicInterpolator.interpolate(knownX, knownY, dutyAxis[i])
                 }
             }
         } else {
             for (i in (firstFilled + 1) until lastFilled) {
-                if (row[i] == 0.0) {
+                if (counts[i] == 0) {
                     val left = filledIndices.lastOrNull { it < i }
                     val right = filledIndices.firstOrNull { it > i }
                     if (left != null && right != null) {
@@ -276,46 +286,35 @@ object LdrpidCalculator {
             }
         }
 
-        // Extrapolation beyond rightmost data
+        // Above the highest logged duty: leave empty (NaN) — never extrapolate above logged duties.
         for (i in (lastFilled + 1) until row.size) {
-            if (row[i] == 0.0) {
-                val prevFilled = filledIndices.lastOrNull { it < lastFilled }
-                row[i] = if (prevFilled != null) {
-                    val span = dutyAxis[lastFilled] - dutyAxis[prevFilled]
-                    val slope = if (span == 0.0) 0.0 else
-                        (row[lastFilled] - row[prevFilled]) / span
-                    (row[lastFilled] + slope * (dutyAxis[i] - dutyAxis[lastFilled]))
-                        .coerceAtLeast(row[lastFilled])
-                } else {
-                    row[lastFilled] * (1.0 + 0.02 * (i - lastFilled))
-                }
-            }
+            if (counts[i] == 0) row[i] = Double.NaN
         }
 
-        // Extrapolation before leftmost data:
-        // When wastegateSpringPsi is provided, anchor 0% duty at cracking/spring pressure instead of 0 PSI.
+        // Below the lowest logged duty: anchor 0% at wastegate spring when provided, else leave empty (NaN).
+        val useSpring = wastegateSpringPsi != null && wastegateSpringPsi > 0.0
         for (i in 0 until firstFilled) {
-            if (row[i] == 0.0) {
-                val dutyThere = dutyAxis[firstFilled].coerceAtLeast(1.0)
-                row[i] = if (wastegateSpringPsi != null && wastegateSpringPsi > 0.0) {
-                    val spring = minOf(wastegateSpringPsi, row[firstFilled] * 0.95).coerceAtLeast(0.1)
+            if (counts[i] == 0) {
+                row[i] = if (useSpring) {
+                    val dutyThere = dutyAxis[firstFilled].coerceAtLeast(1.0)
+                    val spring = minOf(wastegateSpringPsi!!, row[firstFilled] * 0.95).coerceAtLeast(0.1)
                     val t = (dutyAxis[i] / dutyThere).coerceIn(0.0, 1.0)
                     (spring + t * (row[firstFilled] - spring)).coerceAtLeast(0.1)
                 } else {
-                    val dutyHere = dutyAxis[i].coerceAtLeast(1.0)
-                    (row[firstFilled] * dutyHere / dutyThere).coerceAtLeast(0.1)
+                    Double.NaN
                 }
             }
         }
 
-        // Enforce minimum and monotonicity on the filled cells
-        for (i in row.indices) {
+        // Enforce minimum and monotonicity strictly on the filled interior/spring cells.
+        val fillStart = if (useSpring) 0 else firstFilled
+        for (i in fillStart..lastFilled) {
             if (counts[i] == 0 && (row[i] <= 0.0 || !row[i].isFinite())) {
                 row[i] = 0.1
             }
         }
-        for (i in 1 until row.size) {
-            if (counts[i] == 0 && row[i] < row[i - 1]) {
+        for (i in (fillStart + 1)..lastFilled) {
+            if (counts[i] == 0 && row[i - 1].isFinite() && row[i] < row[i - 1]) {
                 row[i] = row[i - 1] + 0.01
             }
         }
@@ -323,19 +322,28 @@ object LdrpidCalculator {
 
     /**
      * Whether one row of the non-linear table is a curve KFLDRL can linearize. Linearizing inverts
-     * pvd = f(ldtvm) (FR LDRPID, APP 1.), which needs boost to rise with duty: at least two measured
-     * duty cells, each above the one before, and no cell of the row below its left neighbour.
-     * A row that fails keeps the BIN's KFLDRL and KFLDIMX rows.
+     * pvd = f(ldtvm) (ME7 LDRPID 25.10, APP 1., me7-raw.txt:144436-144440), which needs boost to
+     * rise with duty: at least two measured duty cells, each above the one before, and no finite
+     * cell of the row below its left finite neighbour. A row that fails keeps the BIN's KFLDRL
+     * and KFLDIMX rows.
      */
     fun isLinearizable(row: Array<Double>, counts: IntArray): Boolean {
         val measured = row.indices.filter { counts.getOrElse(it) { 0 } > 0 }
         return measured.size >= 2 &&
+            measured.all { row[it].isFinite() && row[it] > 0.0 } &&
             measured.zipWithNext().all { (lower, higher) -> row[higher] > row[lower] } &&
             neverFalls(row)
     }
 
-    private fun neverFalls(row: Array<Double>): Boolean =
-        (1 until row.size).all { row[it] >= row[it - 1] }
+    private fun neverFalls(row: Array<Double>): Boolean {
+        var previous = Double.NaN
+        for (value in row) {
+            if (!value.isFinite()) continue
+            if (previous.isFinite() && value < previous) return false
+            previous = value
+        }
+        return true
+    }
 
     /**
      * The linear table, KFLDRL and KFLDIMX of a non-linear table with [counts] samples per cell.
@@ -348,20 +356,34 @@ object LdrpidCalculator {
         kfldrlMap: Map3d,
         kfldimxMap: Map3d,
         storedLoad: (Double) -> Double,
+        wastegateSpringPsi: Double? = null,
         allowExpandPastNative: Boolean = false,
-        maxEncodableX: Double? = null
+        maxEncodableX: Double? = null,
+        maxRequestMbar: Double? = null,
+        baseBoostOverAmbientByRpm: List<Double>? = null,
+        ilimitOffsetByRpm: List<Double> = emptyList(),
+        dutyStep: Double = DEFAULT_KFLDIMX_DUTY_STEP,
     ): LdrpidResult {
         val measuredRows = counts.indices.filter { counts[it].sum() > 0 }
         val rising = measuredRows.filter { isLinearizable(nonLinear.zAxis[it], counts[it]) }.toSet()
-        val betweenRising = counts.indices.filter { row ->
-            row !in measuredRows &&
-                measuredRows.lastOrNull { it < row }?.let { it in rising } == true &&
-                measuredRows.firstOrNull { it > row }?.let { it in rising } == true
+        val useSpring = wastegateSpringPsi != null && wastegateSpringPsi > 0.0
+        val risingSpans = rising.associateWith { row ->
+            val measured = counts[row].indices.filter { counts[row][it] > 0 }
+            val lo = if (useSpring) 0 else measured.first()
+            lo..measured.last()
         }
-        // A row between two computed rows that holds nothing yet is read off them.
+        val betweenRising = counts.indices.filter { row ->
+            if (row in measuredRows) return@filter false
+            val lowerRow = measuredRows.lastOrNull { it < row }?.takeIf { it in rising } ?: return@filter false
+            val upperRow = measuredRows.firstOrNull { it > row }?.takeIf { it in rising } ?: return@filter false
+            val lowerSpan = risingSpans.getValue(lowerRow)
+            val upperSpan = risingSpans.getValue(upperRow)
+            maxOf(lowerSpan.first, upperSpan.first) < minOf(lowerSpan.last, upperSpan.last)
+        }
+        // A row between two computed rows that holds nothing yet is read off them over their overlapping span.
         val interpolated = interpolateUnsupportedRpmRows(nonLinear.zAxis, nonLinear.yAxis, rising.sorted())
         val shown = Array(nonLinear.zAxis.size) { row ->
-            if (row in betweenRising && nonLinear.zAxis[row].all { it == 0.0 }) interpolated[row]
+            if (row in betweenRising && nonLinear.zAxis[row].all { !it.isFinite() || it == 0.0 }) interpolated[row]
             else nonLinear.zAxis[row].copyOf()
         }
         val outcomes = shown.indices.map { row ->
@@ -373,23 +395,43 @@ object LdrpidCalculator {
                 else -> RowOutcome.KEPT_NOT_RISING
             }
         }
+        val spans = shown.indices.map { row ->
+            when {
+                outcomes[row].isKept -> null
+                row in risingSpans -> risingSpans.getValue(row)
+                else -> {
+                    val lower = rising.filter { it < row }.maxOrNull()?.let { risingSpans[it] }
+                    val upper = rising.filter { it > row }.minOrNull()?.let { risingSpans[it] }
+                    if (lower != null && upper != null) {
+                        val lo = maxOf(lower.first, upper.first)
+                        val hi = minOf(lower.last, upper.last)
+                        if (hi > lo) lo..hi else null
+                    } else null
+                }
+            }
+        }
         // A kept row is empty to the calculations below, which then take the BIN's row for it.
         val curves = Array(shown.size) { row ->
-            if (outcomes[row].isKept) Array(shown[row].size) { 0.0 } else shown[row]
+            if (outcomes[row].isKept) Array(shown[row].size) { Double.NaN } else shown[row]
         }
-        val linear = calculateLinearTable(curves, kfldrlMap, nonLinear.xAxis, nonLinear.yAxis)
-        val kfldrl = calculateKfldrl(curves, linear.zAxis, kfldrlMap, nonLinear.xAxis, nonLinear.yAxis)
+        val linear = calculateLinearTable(curves, kfldrlMap, nonLinear.xAxis, nonLinear.yAxis, spans = spans)
+        val kfldrl = calculateKfldrl(curves, linear.zAxis, kfldrlMap, nonLinear.xAxis, nonLinear.yAxis, spans = spans)
         val kfldimx = calculateKfldimx(
             curves, linear.zAxis, kfldrlMap, kfldimxMap, nonLinear.xAxis, nonLinear.yAxis, storedLoad,
             allowExpandPastNative = allowExpandPastNative,
-            maxEncodableX = maxEncodableX
+            maxEncodableX = maxEncodableX,
+            spans = spans,
+            maxRequestMbar = maxRequestMbar,
+            baseBoostOverAmbientByRpm = baseBoostOverAmbientByRpm,
+            ilimitOffsetByRpm = ilimitOffsetByRpm,
+            dutyStep = dutyStep,
         )
 
         val sourceCounts = Array(counts.size) { row ->
             if (outcomes[row].isKept) IntArray(counts[row].size) else counts[row]
         }
         val kfldrlCounts = deriveKfldrlSampleCounts(shown, linear.zAxis, sourceCounts, kfldrlMap)
-        val kfldimxCounts = deriveKfldimxSampleCounts(kfldrlCounts, kfldrl, kfldimx, linear)
+        val kfldimxCounts = deriveKfldimxSampleCounts(kfldrlCounts, kfldrl, kfldimx, linear, baseBoostOverAmbientByRpm)
 
         return LdrpidResult(
             nonLinearOutput = Map3d(nonLinear.xAxis, nonLinear.yAxis, shown),
@@ -404,9 +446,10 @@ object LdrpidCalculator {
     }
 
     /**
-     * The tables after the user edited the non-linear table from [previous] to [edited]. Where a
-     * measured cell changed, the row's filled cells follow it (a filled cell the user had typed
-     * over stays), so that correcting an outlier gives the curve the correction describes.
+     * The tables after the user edited the non-linear table from [previous] to [edited].
+     * A finite positive value typed into an empty cell counts as a duty of that row so the line
+     * runs to it; where a measured cell changed, interior filled cells follow it while any filled
+     * cell the user had typed over stays.
      */
     fun recompute(
         previous: Map3d,
@@ -417,56 +460,127 @@ object LdrpidCalculator {
         storedLoad: (Double) -> Double = { it },
         wastegateSpringPsi: Double? = null,
         allowExpandPastNative: Boolean = false,
-        maxEncodableX: Double? = null
+        maxEncodableX: Double? = null,
+        maxRequestMbar: Double? = null,
+        baseBoostOverAmbientByRpm: List<Double>? = null,
+        ilimitOffsetByRpm: List<Double> = emptyList(),
+        dutyStep: Double = DEFAULT_KFLDIMX_DUTY_STEP,
     ): LdrpidResult {
         val z = Array(edited.zAxis.size) { edited.zAxis[it].copyOf() }
+        val updatedCounts = Array(counts.size) { counts[it].copyOf() }
         for (row in z.indices) {
             val before = previous.zAxis[row]
-            if (z[row].indices.none { counts[row][it] > 0 && z[row][it] != before[it] }) continue
-            fun filledFrom(source: Array<Double>) =
-                Array(source.size) { if (counts[row][it] > 0) source[it] else 0.0 }
-                    .also { fillUnmeasuredCells(it, counts[row], edited.xAxis, wastegateSpringPsi) }
-            val oldFill = filledFrom(before)
-            val newFill = filledFrom(z[row])
+            var newlyTyped = false
             for (column in z[row].indices) {
-                if (counts[row][column] == 0 && z[row][column] == oldFill[column]) {
-                    z[row][column] = newFill[column]
+                if (updatedCounts[row][column] == 0 &&
+                    (!before[column].isFinite() || before[column] == 0.0) &&
+                    z[row][column].isFinite() && z[row][column] > 0.0
+                ) {
+                    updatedCounts[row][column] = 1
+                    newlyTyped = true
+                }
+            }
+            val measuredChanged = z[row].indices.any {
+                counts[row][it] > 0 && z[row][it] != before[it] &&
+                    (z[row][it].isFinite() || before[it].isFinite())
+            }
+            if (!newlyTyped && !measuredChanged) continue
+            fun filledFrom(source: Array<Double>, rowCounts: IntArray) =
+                Array(source.size) { if (rowCounts[it] > 0) source[it] else Double.NaN }
+                    .also { fillUnmeasuredCells(it, rowCounts, edited.xAxis, wastegateSpringPsi) }
+            val oldFill = filledFrom(before, counts[row])
+            val newFill = filledFrom(z[row], updatedCounts[row])
+            for (column in z[row].indices) {
+                if (updatedCounts[row][column] == 0) {
+                    val unchangedFill = (!z[row][column].isFinite() && !oldFill[column].isFinite()) ||
+                        z[row][column] == oldFill[column]
+                    if (unchangedFill) {
+                        z[row][column] = newFill[column]
+                    }
                 }
             }
         }
         return deriveTables(
-            Map3d(edited.xAxis, edited.yAxis, z), counts, kfldrlMap, kfldimxMap, storedLoad,
+            Map3d(edited.xAxis, edited.yAxis, z), updatedCounts, kfldrlMap, kfldimxMap, storedLoad,
+            wastegateSpringPsi = wastegateSpringPsi,
             allowExpandPastNative = allowExpandPastNative,
-            maxEncodableX = maxEncodableX
+            maxEncodableX = maxEncodableX,
+            maxRequestMbar = maxRequestMbar,
+            baseBoostOverAmbientByRpm = baseBoostOverAmbientByRpm,
+            ilimitOffsetByRpm = ilimitOffsetByRpm,
+            dutyStep = dutyStep,
         )
     }
 
     /**
-     * The linearised boost of each RPM row: the straight line through the row's first and last
-     * duty points, read at each duty breakpoint of [xAxis] (FR LDRPID, APP 1.: in pvd = f(ldtvm)
-     * a line through the 0 % and the last measuring point, its pressure taken at each KFLDRL
-     * breakpoint). The line spans the row's smallest to largest value.
+     * The linearised boost of each RPM row: the straight line through the row's lowest and highest
+     * logged duty points (or 0 % when a wastegate spring anchors it), read at each duty breakpoint
+     * of [xAxis] (ME7 LDRPID 25.10, APP 1., me7-raw.txt:144436-144440). Cells outside [spans] are
+     * left empty ([Double.NaN]).
      */
     fun calculateLinearTable(
         nonLinearTable: Array<Array<Double>>,
         kfldrlMap: Map3d,
         xAxis: Array<Double> = kfldrlMap.xAxis,
-        yAxis: Array<Double> = kfldrlMap.yAxis
+        yAxis: Array<Double> = kfldrlMap.yAxis,
+        spans: List<IntRange?>? = null
     ): Map3d {
         if (nonLinearTable.isEmpty() || nonLinearTable[0].isEmpty()) {
             return Map3d(xAxis, yAxis, emptyArray())
         }
-        val linearTable = Array(nonLinearTable.size) { Array(nonLinearTable[0].size) { 0.0 } }
+        val linearTable = Array(nonLinearTable.size) { Array(nonLinearTable[0].size) { Double.NaN } }
 
         for (rowIndex in nonLinearTable.indices) {
             val row = nonLinearTable[rowIndex]
-            val supported = row.filter { it > 0.0 && it.isFinite() }
-            if (supported.isEmpty()) continue
-            val min = supported.min()
-            val max = supported.max()
-            val fractions = dutyFractions(xAxis, row.size)
-            for (columnIndex in row.indices) {
-                linearTable[rowIndex][columnIndex] = min + (max - min) * fractions[columnIndex]
+            if (spans != null) {
+                val span = spans.getOrNull(rowIndex) ?: continue
+                val lo = span.first.coerceIn(0, row.lastIndex)
+                val hi = span.last.coerceIn(0, row.lastIndex)
+                if (hi <= lo) continue
+                val min = row[lo]
+                val max = row[hi]
+                if (!min.isFinite() || !max.isFinite() || min <= 0.0 || max <= min) continue
+                val usableAxis = xAxis.size == row.size && xAxis[hi] > xAxis[lo] &&
+                    (lo + 1..hi).all { xAxis[it] >= xAxis[it - 1] }
+                for (columnIndex in lo..hi) {
+                    val t = when {
+                        columnIndex == lo -> 0.0
+                        columnIndex == hi -> 1.0
+                        usableAxis -> ((xAxis[columnIndex] - xAxis[lo]) / (xAxis[hi] - xAxis[lo])).coerceIn(0.0, 1.0)
+                        else -> (columnIndex - lo).toDouble() / (hi - lo)
+                    }
+                    linearTable[rowIndex][columnIndex] = min + (max - min) * t
+                }
+            } else {
+                val lo = row.indexOfFirst { it > 0.0 && it.isFinite() }
+                val hi = row.indexOfLast { it > 0.0 && it.isFinite() }
+                if (lo < 0) continue
+                if (lo == 0 && hi == row.lastIndex) {
+                    val supported = row.filter { it > 0.0 && it.isFinite() }
+                    val min = supported.min()
+                    val max = supported.max()
+                    val fractions = dutyFractions(xAxis, row.size)
+                    for (columnIndex in row.indices) {
+                        linearTable[rowIndex][columnIndex] = min + (max - min) * fractions[columnIndex]
+                    }
+                } else if (hi > lo) {
+                    val supported = (lo..hi).map { row[it] }.filter { it > 0.0 && it.isFinite() }
+                    if (supported.size < 2) continue
+                    val min = row[lo]
+                    val max = row[hi]
+                    if (!min.isFinite() || !max.isFinite() || max <= min) continue
+                    val usableAxis = xAxis.size == row.size && xAxis[hi] > xAxis[lo] &&
+                        (lo + 1..hi).all { xAxis[it] >= xAxis[it - 1] }
+                    for (columnIndex in lo..hi) {
+                        val t = when {
+                            columnIndex == lo -> 0.0
+                            columnIndex == hi -> 1.0
+                            usableAxis -> ((xAxis[columnIndex] - xAxis[lo]) / (xAxis[hi] - xAxis[lo])).coerceIn(0.0, 1.0)
+                            else -> (columnIndex - lo).toDouble() / (hi - lo)
+                        }
+                        linearTable[rowIndex][columnIndex] = min + (max - min) * t
+                    }
+                }
             }
         }
 
@@ -490,17 +604,42 @@ object LdrpidCalculator {
         }
     }
 
+    /**
+     * Linearized KFLDRL per RPM row (ME7 LDRPID 25.10, APP 1., me7-raw.txt:144436-144440).
+     * Inside a row's logged duty span, maps linear controller duty to actuator duty through the
+     * inverted measured curve; outside the span, passes controller duty straight through
+     * (`cell = dutyAxis[j]`), joining at both ends with no column falling below the one before.
+     */
     fun calculateKfldrl(
         nonLinearTable: Array<Array<Double>>,
         linearTable: Array<Array<Double>>,
         kfldrlMap: Map3d,
         dutyAxis: Array<Double> =
             if (kfldrlMap.xAxis.size >= 2) kfldrlMap.xAxis else deriveDutyAxis(kfldrlMap.xAxis),
-        rpmAxis: Array<Double> = kfldrlMap.yAxis
+        rpmAxis: Array<Double> = kfldrlMap.yAxis,
+        spans: List<IntRange?>? = null
     ): Map3d {
         val kfldrl = Array(nonLinearTable.size) { i ->
+            val explicitSpan = spans?.getOrNull(i)
+            if (spans != null && (explicitSpan == null || explicitSpan.last <= explicitSpan.first)) {
+                return@Array Array(linearTable[i].size) { column ->
+                    kfldrlMap.zAxis.getOrNull(i)?.getOrNull(column) ?: 0.0
+                }
+            }
+            val span = explicitSpan ?: run {
+                val lo = linearTable[i].indexOfFirst { it > 0.0 && it.isFinite() }
+                val hi = linearTable[i].indexOfLast { it > 0.0 && it.isFinite() }
+                if (lo >= 0 && hi > lo) lo..hi else null
+            }
+            if (span == null) {
+                return@Array Array(linearTable[i].size) { column ->
+                    kfldrlMap.zAxis.getOrNull(i)?.getOrNull(column) ?: 0.0
+                }
+            }
+            val lo = span.first.coerceIn(0, nonLinearTable[i].lastIndex)
+            val hi = span.last.coerceIn(0, nonLinearTable[i].lastIndex)
             // Pair boost→duty and sort by boost so interpolation x-axis is ascending
-            val pairs = nonLinearTable[i].zip(dutyAxis)
+            val pairs = (lo..hi).map { c -> nonLinearTable[i][c] to dutyAxis[c] }
                 .filter { it.first > 0.0 && it.first.isFinite() }
                 .sortedBy { it.first }
             if (pairs.size < 2) {
@@ -510,14 +649,37 @@ object LdrpidCalculator {
             }
             val sortedBoost = pairs.map { it.first }.toDoubleArray()
             val sortedDuty = pairs.map { it.second }.toDoubleArray()
-            Array(nonLinearTable[i].size) { j ->
-                val result = MonotoneCubicInterpolator.interpolate(sortedBoost, sortedDuty, linearTable[i][j])
-                if (result.isNaN()) 0.0 else result
+            val rowOut = Array(nonLinearTable[i].size) { j ->
+                when {
+                    j <= lo || j >= hi -> dutyAxis[j]
+                    else -> {
+                        val result = MonotoneCubicInterpolator.interpolate(sortedBoost, sortedDuty, linearTable[i][j])
+                        if (result.isFinite()) result.coerceIn(dutyAxis[lo], dutyAxis[hi]) else dutyAxis[j]
+                    }
+                }
             }
+            for (j in 1 until rowOut.size) {
+                if (rowOut[j] < rowOut[j - 1]) rowOut[j] = rowOut[j - 1]
+            }
+            rowOut
         }
         return Map3d(dutyAxis, rpmAxis, kfldrl)
     }
 
+    /**
+     * KFLDIMX over the new pressure breakpoints (ME7 LDRPID 25.10, APP 1., me7-raw.txt:144436-144440).
+     *
+     * Axis: fixed anchors are the file's flat-prefix end (when the logs start above it), the lowest
+     * and highest logged boost (rounded out to 100 hPa), and the file's highest boost request. Each
+     * remaining column is placed one at a time at the candidate point (file breakpoints between
+     * start and top, plus each computed row's line start and end) where the rows' desired values
+     * differ most from linear interpolation over the breakpoints chosen so far (lower pressure wins
+     * ties; when no candidate differs by a stored count or more, the widest gap is halved).
+     *
+     * Cells: below a row's lowest logged boost, takes the file's value read at the new breakpoint,
+     * capped at the line's start (never subtracting I-limit corrections from a file cell). Inside
+     * and above the logged boost, applies [ilimitOffsetByRpm] to the line and holds above the end.
+     */
     fun calculateKfldimx(
         nonLinearTable: Array<Array<Double>>,
         linearTable: Array<Array<Double>>,
@@ -528,7 +690,12 @@ object LdrpidCalculator {
         rpmAxis: Array<Double> = kfldimxMap.yAxis,
         storedLoad: (Double) -> Double = { it },
         allowExpandPastNative: Boolean = false,
-        maxEncodableX: Double? = null
+        maxEncodableX: Double? = null,
+        spans: List<IntRange?>? = null,
+        maxRequestMbar: Double? = null,
+        baseBoostOverAmbientByRpm: List<Double>? = null,
+        ilimitOffsetByRpm: List<Double> = emptyList(),
+        dutyStep: Double = DEFAULT_KFLDIMX_DUTY_STEP,
     ): Map3d {
         if (linearTable.isEmpty() || linearTable[0].isEmpty() || nonLinearTable.isEmpty()) {
             return Map3d(kfldimxMap.xAxis, kfldimxMap.yAxis, emptyArray())
@@ -536,67 +703,354 @@ object LdrpidCalculator {
         if (kfldimxMap.xAxis.size < 2 && dutyAxis.size < 2) {
             return Map3d(kfldimxMap.xAxis, kfldimxMap.yAxis, emptyArray())
         }
-        val supportedBoost = linearTable.flatMap { row ->
-            row.filter { it > 0.0 && it.isFinite() }.map { it * 68.9476 }
+        val supportedBoost = linearTable.indices.flatMap { i ->
+            val shift = baseBoostOverAmbientByRpm?.getOrNull(i)?.takeIf { it.isFinite() } ?: 0.0
+            linearTable[i].filter { it > 0.0 && it.isFinite() }.map { (it * 68.9476 - shift).coerceAtLeast(0.0) }
         }
         if (supportedBoost.isEmpty()) {
             return Map3d(kfldimxMap.xAxis, kfldimxMap.yAxis, kfldimxMap.zAxis)
         }
 
         val targetXAxisSize = if (kfldimxMap.xAxis.size >= 2) kfldimxMap.xAxis.size else DEFAULT_DUTY_COLS
-        val kfldimxXAxis = Array(targetXAxisSize) { 0.0 }
-        val observedMin = floor(supportedBoost.min() / 100.0) * 100
-        val observedMax = ceil(supportedBoost.max() / 100.0) * 100
+        val observedMin = floor(supportedBoost.min() / 100.0) * 100.0
+        val observedMax = ceil(supportedBoost.max() / 100.0) * 100.0
         // The linked KFLDIMX pressure axis has a fixed binary representation.
         // Keep log-derived breakpoints inside the existing calibration envelope
         // so high-boost logs cannot generate an axis the ECU cannot encode.
         val nativeMin = kfldimxMap.xAxis.minOrNull()
         val nativeMax = kfldimxMap.xAxis.maxOrNull()
         val nativeEnvelopeIsUsable = nativeMin != null && nativeMax != null && nativeMax > nativeMin
-        val nativeHasRepeatedBreakpoint = kfldimxMap.xAxis.size == kfldimxXAxis.size &&
+        val nativeHasRepeatedBreakpoint = kfldimxMap.xAxis.size == targetXAxisSize &&
             nativeEnvelopeIsUsable &&
             (1 until kfldimxMap.xAxis.size).all { kfldimxMap.xAxis[it] >= kfldimxMap.xAxis[it - 1] } &&
             (1 until kfldimxMap.xAxis.size).any { kfldimxMap.xAxis[it] == kfldimxMap.xAxis[it - 1] }
         val observedRangeOverlapsNative = nativeEnvelopeIsUsable &&
             observedMax > nativeMin && observedMin < nativeMax
-        val min = if (observedRangeOverlapsNative) maxOf(observedMin, nativeMin) else observedMin
+        val requestMax = maxRequestMbar?.takeIf { it.isFinite() && it > 0.0 }?.let { ceil(it / 100.0) * 100.0 }
+        val loggedLowRaw = if (observedRangeOverlapsNative) maxOf(observedMin, nativeMin) else observedMin
         val rawMax = when {
-            allowExpandPastNative && nativeEnvelopeIsUsable -> maxOf(observedMax, nativeMax)
-            observedRangeOverlapsNative -> minOf(observedMax, nativeMax)
-            else -> observedMax
+            allowExpandPastNative && nativeEnvelopeIsUsable ->
+                maxOf(observedMax, nativeMax, requestMax ?: Double.NEGATIVE_INFINITY)
+            requestMax != null && nativeEnvelopeIsUsable && requestMax > nativeMax ->
+                requestMax
+            observedRangeOverlapsNative ->
+                maxOf(minOf(observedMax, nativeMax), minOf(requestMax ?: Double.NEGATIVE_INFINITY, nativeMax))
+            else ->
+                maxOf(observedMax, requestMax ?: Double.NEGATIVE_INFINITY)
         }
-        val max = if (maxEncodableX != null && maxEncodableX.isFinite() && maxEncodableX > min) {
+        val topRaw = if (maxEncodableX != null && maxEncodableX.isFinite() && maxEncodableX > loggedLowRaw) {
             minOf(rawMax, maxEncodableX)
         } else rawMax
-        if (nativeHasRepeatedBreakpoint || (nativeEnvelopeIsUsable && !observedRangeOverlapsNative)) {
-            for (i in kfldimxXAxis.indices) {
-                kfldimxXAxis[i] = kfldimxMap.xAxis[i]
-            }
+        val loggedHighRaw = observedMax.coerceIn(loggedLowRaw, topRaw)
+        val requestExceedsNative = requestMax != null && nativeEnvelopeIsUsable && requestMax > nativeMax
+
+        val rowSpecs = List(nonLinearTable.size) { i ->
+            buildKfldimxRowSpec(
+                row = i,
+                linearRow = linearTable[i],
+                kfldimxMap = kfldimxMap,
+                dutyAxis = dutyAxis,
+                spans = spans,
+                baseBoostOverAmbientByRpm = baseBoostOverAmbientByRpm,
+                ilimitOffsetByRpm = ilimitOffsetByRpm,
+            )
+        }
+
+        val kfldimxXAxis = if ((nativeHasRepeatedBreakpoint && !requestExceedsNative) ||
+            (nativeEnvelopeIsUsable && !observedRangeOverlapsNative && !requestExceedsNative)
+        ) {
+            Array(targetXAxisSize) { kfldimxMap.xAxis[it] }
         } else {
-            val interval = if (kfldimxXAxis.size > 1) (max - min) / (kfldimxXAxis.size - 1) else 0.0
-            for (i in kfldimxXAxis.indices) {
-                kfldimxXAxis[i] = storedLoad(min + interval * i)
-            }
+            val flatPrefixEnd = if (nativeEnvelopeIsUsable) flatPrefixEndBreakpoint(kfldimxMap) else null
+            buildKfldimxXAxis(
+                size = targetXAxisSize,
+                flatPrefixEnd = flatPrefixEnd,
+                loggedLowRaw = loggedLowRaw,
+                loggedHighRaw = loggedHighRaw,
+                topRaw = topRaw,
+                storedLoad = storedLoad,
+                fileBreakpoints = kfldimxMap.xAxis,
+                rowSpecs = rowSpecs,
+                dutyStep = dutyStep,
+            )
         }
 
         val kfldimx = Array(nonLinearTable.size) { i ->
-            // Each RPM row uses its own boost→duty relationship.
-            val rowBoost = linearTable[i].map { it * 68.9476 }
-            val pairs = rowBoost.zip(dutyAxis)
-                .filter { it.first.isFinite() && it.first > 0.0 && it.second.isFinite() }
-                .sortedBy { it.first }
-            if (pairs.size < 2) {
-                return@Array keptKfldimxRow(kfldimxMap, i, kfldimxXAxis)
-            }
-            val sortedBoost = pairs.map { it.first }.toDoubleArray()
-            val sortedDuty = pairs.map { it.second }.toDoubleArray()
-            Array(kfldimxXAxis.size) { j ->
-                val v = MonotoneCubicInterpolator.interpolate(sortedBoost, sortedDuty, kfldimxXAxis[j])
-                if (v.isFinite()) v else 0.0
+            when (val spec = rowSpecs[i]) {
+                is KfldimxRowSpec.Kept -> keptKfldimxRow(kfldimxMap, i, kfldimxXAxis)
+                is KfldimxRowSpec.Computed -> {
+                    val keptRow = keptKfldimxRow(kfldimxMap, i, kfldimxXAxis)
+                    Array(kfldimxXAxis.size) { j ->
+                        spec.evaluateAt(kfldimxXAxis[j], keptRow[j])
+                    }
+                }
             }
         }
 
         return Map3d(kfldimxXAxis, rpmAxis, kfldimx)
+    }
+
+    private sealed interface KfldimxRowSpec {
+        fun desiredAt(x: Double): Double
+
+        class Kept(
+            private val fileX: Array<Double>,
+            private val fileZ: Array<Double>?,
+            private val fileReadable: Boolean,
+        ) : KfldimxRowSpec {
+            override fun desiredAt(x: Double): Double =
+                if (fileReadable && fileZ != null) lookupFileRow(fileX, fileZ, x) else 0.0
+        }
+
+        class Computed(
+            private val fileX: Array<Double>,
+            private val fileZ: Array<Double>?,
+            private val fileReadable: Boolean,
+            private val sortedBoost: DoubleArray,
+            private val sortedDuty: DoubleArray,
+            val lowPressure: Double,
+            val highPressure: Double,
+            private val lineStart: Double,
+            private val offset: Double,
+        ) : KfldimxRowSpec {
+            override fun desiredAt(x: Double): Double {
+                val fileValue = if (fileReadable && fileZ != null) lookupFileRow(fileX, fileZ, x) else 0.0
+                return evaluateAt(x, fileValue)
+            }
+
+            fun evaluateAt(x: Double, fileValue: Double): Double =
+                if (x < lowPressure - LOW_PRESSURE_EPS_HPA) {
+                    minOf(fileValue, lineStart).coerceIn(0.0, 100.0)
+                } else {
+                    val v = MonotoneCubicInterpolator.interpolate(sortedBoost, sortedDuty, x)
+                    if (v.isFinite()) (v - offset).coerceIn(0.0, 100.0) else 0.0
+                }
+        }
+    }
+
+    private fun buildKfldimxRowSpec(
+        row: Int,
+        linearRow: Array<Double>,
+        kfldimxMap: Map3d,
+        dutyAxis: Array<Double>,
+        spans: List<IntRange?>?,
+        baseBoostOverAmbientByRpm: List<Double>?,
+        ilimitOffsetByRpm: List<Double>,
+    ): KfldimxRowSpec {
+        val fileX = kfldimxMap.xAxis
+        val fileZ = kfldimxMap.zAxis.getOrNull(row)
+        val fileReadable = fileZ != null && isStrictlyRisingFileAxis(fileX, fileZ.size)
+        val explicitSpan = spans?.getOrNull(row)
+        if (spans != null && (explicitSpan == null || explicitSpan.last <= explicitSpan.first)) {
+            return KfldimxRowSpec.Kept(fileX, fileZ, fileReadable)
+        }
+        val span = explicitSpan ?: run {
+            val lo = linearRow.indexOfFirst { it > 0.0 && it.isFinite() }
+            val hi = linearRow.indexOfLast { it > 0.0 && it.isFinite() }
+            if (lo >= 0 && hi > lo) lo..hi else null
+        } ?: return KfldimxRowSpec.Kept(fileX, fileZ, fileReadable)
+
+        val indices = span.first.coerceIn(0, linearRow.lastIndex)..span.last.coerceIn(0, linearRow.lastIndex)
+        // Each RPM row uses its own boost→duty relationship strictly over its fit span.
+        // When CWLDIMX > 0, KFLDIMX columns measure boost over base boost rather than ambient.
+        val shift = baseBoostOverAmbientByRpm?.getOrNull(row)?.takeIf { it.isFinite() } ?: 0.0
+        val offset = ilimitOffsetByRpm.getOrNull(row)?.takeIf { it.isFinite() } ?: 0.0
+        val pairs = indices.mapNotNull { c ->
+            val raw = linearRow[c]
+            if (!raw.isFinite() || raw <= 0.0 || !dutyAxis[c].isFinite()) return@mapNotNull null
+            (raw * 68.9476 - shift) to dutyAxis[c]
+        }.sortedBy { it.first }
+        if (pairs.size < 2) {
+            return KfldimxRowSpec.Kept(fileX, fileZ, fileReadable)
+        }
+        val sortedBoost = pairs.map { it.first }.toDoubleArray()
+        val sortedDuty = pairs.map { it.second }.toDoubleArray()
+        val lowPressure = sortedBoost.first()
+        val highPressure = sortedBoost.last()
+        val lineStart = (sortedDuty.first() - offset).coerceIn(0.0, 100.0)
+        return KfldimxRowSpec.Computed(
+            fileX = fileX,
+            fileZ = fileZ,
+            fileReadable = fileReadable,
+            sortedBoost = sortedBoost,
+            sortedDuty = sortedDuty,
+            lowPressure = lowPressure,
+            highPressure = highPressure,
+            lineStart = lineStart,
+            offset = offset,
+        )
+    }
+
+    /**
+     * The last file breakpoint up to which every row of [kfldimxMap] still holds its first value.
+     * The ECU holds column 0 below the first breakpoint, so starting the new axis here keeps every
+     * row's low-request limit identical to the file's when the logs start above it.
+     */
+    private fun flatPrefixEndBreakpoint(kfldimxMap: Map3d): Double? {
+        val x = kfldimxMap.xAxis
+        val z = kfldimxMap.zAxis
+        if (x.size < 2 || z.isEmpty() || z.any { it.size != x.size }) return null
+        var lastFlat = 0
+        for (col in 1 until x.size) {
+            val allMatchFirst = z.all { row -> kotlin.math.abs(row[col] - row[0]) <= 1e-9 }
+            if (allMatchFirst) lastFlat = col else break
+        }
+        return x[lastFlat]
+    }
+
+    /**
+     * Places [size] strictly rising KFLDIMX breakpoints in stored values:
+     * - Fixed anchors: [flatPrefixEnd] (when the logs start above it), [loggedLowRaw], [loggedHighRaw],
+     *   and [topRaw]. Equal anchors count once; with too few columns start, lowest logged boost, and top win.
+     * - Spare columns are added one at a time where the rows' desired values differ most from linear
+     *   interpolation over the breakpoints chosen so far (held at the ends). Candidates are the file's
+     *   breakpoints between the first and last anchor plus each computed row's line start and end.
+     *   Lower pressure wins ties; when no candidate differs by at least [dutyStep], the widest gap is
+     *   halved.
+     */
+    private fun buildKfldimxXAxis(
+        size: Int,
+        flatPrefixEnd: Double?,
+        loggedLowRaw: Double,
+        loggedHighRaw: Double,
+        topRaw: Double,
+        storedLoad: (Double) -> Double,
+        fileBreakpoints: Array<Double>,
+        rowSpecs: List<KfldimxRowSpec>,
+        dutyStep: Double = DEFAULT_KFLDIMX_DUTY_STEP,
+    ): Array<Double> {
+        val low = storedLoad(loggedLowRaw)
+        val top = storedLoad(topRaw)
+        val high = storedLoad(loggedHighRaw).coerceIn(low, top)
+        val start = flatPrefixEnd
+            ?.takeIf { it < loggedLowRaw }
+            ?.let(storedLoad)
+            ?.takeIf { it < low }
+
+        if (size <= 1) return arrayOf(start ?: low)
+        if (size == 2) return arrayOf(start ?: low, top)
+
+        val hasStart = start != null
+        val hasDistinctHigh = high > low
+        val hasTopAboveHigh = top > high
+
+        // Too few columns for 4 distinct anchors: start, lowest logged boost, and top win.
+        if (size == 3 && hasStart && hasDistinctHigh && hasTopAboveHigh) {
+            return arrayOf(start!!, low, top)
+        }
+
+        val axis = mutableListOf<Double>()
+        if (hasStart) axis += start!!
+        axis += low
+        if (hasDistinctHigh) axis += high
+        if (hasTopAboveHigh) axis += top
+
+        if (axis.size < 2 || axis.last() <= axis.first()) {
+            while (axis.size < size) axis += top
+            return axis.toTypedArray()
+        }
+
+        val loBound = axis.first()
+        val hiBound = axis.last()
+        val rawCandidates = mutableListOf<Double>()
+        for (x in fileBreakpoints) {
+            if (x.isFinite()) rawCandidates += x
+        }
+        for (spec in rowSpecs) {
+            if (spec is KfldimxRowSpec.Computed) {
+                if (spec.lowPressure.isFinite()) rawCandidates += spec.lowPressure
+                if (spec.highPressure.isFinite()) rawCandidates += spec.highPressure
+            }
+        }
+        val candidates = mutableListOf<Double>()
+        for (stored in rawCandidates.map(storedLoad).sorted()) {
+            if (!stored.isFinite()) continue
+            if (stored <= loBound + AXIS_DEDUP_EPS_HPA || stored >= hiBound - AXIS_DEDUP_EPS_HPA) continue
+            if (candidates.isEmpty() || stored - candidates.last() > AXIS_DEDUP_EPS_HPA) {
+                candidates += stored
+            }
+        }
+
+        val minSignificantError = dutyStep.takeIf { it.isFinite() && it > 0.0 } ?: DEFAULT_KFLDIMX_DUTY_STEP
+        while (axis.size < size) {
+            val axisValues = Array(rowSpecs.size) { r ->
+                DoubleArray(axis.size) { k -> rowSpecs[r].desiredAt(axis[k]) }
+            }
+            var bestCandidate: Double? = null
+            var bestError = -1.0
+            for (cand in candidates) {
+                if (axis.any { kotlin.math.abs(it - cand) <= AXIS_DEDUP_EPS_HPA }) continue
+                var maxErr = 0.0
+                for (r in rowSpecs.indices) {
+                    val desired = rowSpecs[r].desiredAt(cand)
+                    val approx = linearInterpolateClamped(axis, axisValues[r], cand)
+                    val err = kotlin.math.abs(desired - approx)
+                    if (err > maxErr) maxErr = err
+                }
+                if (maxErr > bestError + ERROR_TIE_EPS) {
+                    bestError = maxErr
+                    bestCandidate = cand
+                }
+            }
+            val nextPoint = if (bestCandidate != null && bestError >= minSignificantError - ERROR_TIE_EPS) {
+                bestCandidate
+            } else {
+                halveWidestGap(axis, storedLoad)
+            }
+            if (nextPoint == null) {
+                while (axis.size < size) axis += top
+                break
+            }
+            val insertAt = axis.indexOfFirst { it > nextPoint }.let { if (it < 0) axis.size else it }
+            axis.add(insertAt, nextPoint)
+        }
+        return axis.toTypedArray()
+    }
+
+    private fun halveWidestGap(axis: List<Double>, storedLoad: (Double) -> Double): Double? {
+        var bestGap = -1.0
+        var bestMid: Double? = null
+        for (i in 0 until axis.lastIndex) {
+            val lo = axis[i]
+            val hi = axis[i + 1]
+            val mid = storedLoad((lo + hi) / 2.0)
+            if (mid.isFinite() && mid > lo + AXIS_DEDUP_EPS_HPA && mid < hi - AXIS_DEDUP_EPS_HPA) {
+                val width = hi - lo
+                if (width > bestGap + AXIS_DEDUP_EPS_HPA) {
+                    bestGap = width
+                    bestMid = mid
+                }
+            }
+        }
+        return bestMid
+    }
+
+    private fun linearInterpolateClamped(xs: List<Double>, ys: DoubleArray, x: Double): Double {
+        if (x <= xs.first()) return ys.first()
+        if (x >= xs.last()) return ys.last()
+        val upper = xs.indexOfFirst { it > x }
+        if (upper <= 0) return ys.last()
+        val lower = upper - 1
+        val fraction = (x - xs[lower]) / (xs[upper] - xs[lower])
+        return ys[lower] + fraction * (ys[upper] - ys[lower])
+    }
+
+    private fun isStrictlyRisingFileAxis(from: Array<Double>, storedSize: Int): Boolean =
+        from.size == storedSize && from.size >= 2 &&
+            from.last() > from.first() &&
+            (1 until from.size).all { from[it] > from[it - 1] }
+
+    private fun lookupFileRow(from: Array<Double>, stored: Array<Double>, x: Double): Double {
+        val upper = from.indexOfFirst { it > x }
+        return when {
+            x <= from.first() -> stored.first()
+            upper < 0 -> stored.last()
+            else -> {
+                val lower = upper - 1
+                val fraction = (x - from[lower]) / (from[upper] - from[lower])
+                stored[lower] + fraction * (stored[upper] - stored[lower])
+            }
+        }
     }
 
     /**
@@ -610,23 +1064,8 @@ object LdrpidCalculator {
         if (from.size == stored.size && from.size == xAxis.size && xAxis.indices.all { xAxis[it] == from[it] }) {
             return stored.copyOf()
         }
-        val readable = from.size == stored.size && from.size >= 2 &&
-            from.last() > from.first() &&
-            (1 until from.size).all { from[it] > from[it - 1] }
-        if (!readable) return Array(xAxis.size) { stored.getOrNull(it) ?: 0.0 }
-        return Array(xAxis.size) { column ->
-            val x = xAxis[column]
-            val upper = from.indexOfFirst { it > x }
-            when {
-                x <= from.first() -> stored.first()
-                upper < 0 -> stored.last()
-                else -> {
-                    val lower = upper - 1
-                    val fraction = (x - from[lower]) / (from[upper] - from[lower])
-                    stored[lower] + fraction * (stored[upper] - stored[lower])
-                }
-            }
-        }
+        if (!isStrictlyRisingFileAxis(from, stored.size)) return Array(xAxis.size) { stored.getOrNull(it) ?: 0.0 }
+        return Array(xAxis.size) { column -> lookupFileRow(from, stored, xAxis[column]) }
     }
 
     /**
@@ -645,11 +1084,13 @@ object LdrpidCalculator {
         }
         return Array(nonLinearTable.size) { rpmIdx ->
             val boostValues = nonLinearTable[rpmIdx]
+            val finiteCols = boostValues.indices.filter { boostValues[it].isFinite() && boostValues[it] > 0.0 }
             IntArray(linearTable[rpmIdx].size) { colIdx ->
                 val targetBoost = linearTable[rpmIdx][colIdx]
-                val nearestDutyIdx = boostValues.indices.minByOrNull {
+                if (!targetBoost.isFinite() || targetBoost <= 0.0 || finiteCols.isEmpty()) return@IntArray 0
+                val nearestDutyIdx = finiteCols.minByOrNull {
                     kotlin.math.abs(boostValues[it] - targetBoost)
-                } ?: 0
+                } ?: return@IntArray 0
                 if (rpmIdx < nonLinearCounts.size && nearestDutyIdx < nonLinearCounts[rpmIdx].size) {
                     nonLinearCounts[rpmIdx][nearestDutyIdx]
                 } else 0
@@ -659,13 +1100,14 @@ object LdrpidCalculator {
 
     /**
      * Derive KFLDIMX sample counts from KFLDRL counts.
-     * For each KFLDIMX cell, find the corresponding KFLDRL column via index lookup.
+     * Cells outside a row's logged boost span (below the line's start or above its end) carry count 0.
      */
     fun deriveKfldimxSampleCounts(
         kfldrlCounts: Array<IntArray>,
         kfldrlMap: Map3d,
         kfldimxMap: Map3d,
-        linearTable: Map3d? = null
+        linearTable: Map3d? = null,
+        baseBoostOverAmbientByRpm: List<Double>? = null
     ): Array<IntArray> {
         if (kfldrlCounts.isEmpty()) {
             return Array(kfldimxMap.yAxis.size) { IntArray(kfldimxMap.xAxis.size) }
@@ -674,13 +1116,27 @@ object LdrpidCalculator {
             val kfldrlRpmIdx = if (kfldrlMap.yAxis.isNotEmpty()) {
                 Index.getInsertIndex(kfldrlMap.yAxis.toList(), kfldimxMap.yAxis.getOrElse(rpmIdx) { 0.0 })
             } else rpmIdx
+            val shift = baseBoostOverAmbientByRpm?.getOrNull(kfldrlRpmIdx)?.takeIf { it.isFinite() } ?: 0.0
+            val pressureRow = linearTable?.zAxis?.getOrNull(kfldrlRpmIdx)
+            val finiteCols = pressureRow?.indices?.filter { pressureRow[it].isFinite() && pressureRow[it] > 0.0 }.orEmpty()
+            val spanPressures = finiteCols.map { pressureRow!![it] * 68.9476 - shift }
+            val lowP = spanPressures.minOrNull()
+            val highP = spanPressures.maxOrNull()
+            val loggedFiniteCols = finiteCols.filter { index ->
+                kfldrlRpmIdx < kfldrlCounts.size &&
+                    index < kfldrlCounts[kfldrlRpmIdx].size &&
+                    kfldrlCounts[kfldrlRpmIdx][index] > 0
+            }
             IntArray(kfldimxMap.xAxis.size) { colIdx ->
                 val targetPressureMbar = kfldimxMap.xAxis.getOrElse(colIdx) { 0.0 }
-                val pressureRow = linearTable?.zAxis?.getOrNull(kfldrlRpmIdx)
-                val kfldrlColIdx = if (!pressureRow.isNullOrEmpty()) {
-                    pressureRow.indices.minByOrNull { index ->
-                        kotlin.math.abs(pressureRow[index] * 68.9476 - targetPressureMbar)
-                    } ?: 0
+                val kfldrlColIdx = if (pressureRow != null) {
+                    if (lowP == null || highP == null ||
+                        targetPressureMbar < lowP - LOW_PRESSURE_EPS_HPA ||
+                        targetPressureMbar > highP + LOW_PRESSURE_EPS_HPA
+                    ) return@IntArray 0
+                    loggedFiniteCols.minByOrNull { index ->
+                        kotlin.math.abs((pressureRow[index] * 68.9476 - shift) - targetPressureMbar)
+                    } ?: return@IntArray 0
                 } else if (kfldrlMap.xAxis.isNotEmpty()) {
                     Index.getInsertIndex(kfldrlMap.xAxis.toList(), targetPressureMbar)
                 } else {
@@ -706,15 +1162,24 @@ object LdrpidCalculator {
         filterTransients: Boolean = false,
         allowExpandPastNative: Boolean = false,
         maxEncodableX: Double? = null,
-        sweepCurve: FixedDutyMeasurements.Curve? = null
+        sweepCurve: FixedDutyMeasurements.Curve? = null,
+        maxRequestMbar: Double? = null,
+        baseBoostOverAmbientByRpm: List<Double>? = null,
+        ilimitOffsetByRpm: List<Double> = emptyList(),
+        dutyStep: Double = DEFAULT_KFLDIMX_DUTY_STEP,
     ): LdrpidResult {
         val pooled = pool(values, kfldrlMap, wastegateSpringPsi, filterTransients, sweepCurve)
         val measuredNonLinear = pooled.table
         val nonLinearCounts = pooled.counts
         val result = deriveTables(
             measuredNonLinear, nonLinearCounts, kfldrlMap, kfldimxMap, storedLoad,
+            wastegateSpringPsi = wastegateSpringPsi,
             allowExpandPastNative = allowExpandPastNative,
-            maxEncodableX = maxEncodableX
+            maxEncodableX = maxEncodableX,
+            maxRequestMbar = maxRequestMbar,
+            baseBoostOverAmbientByRpm = baseBoostOverAmbientByRpm,
+            ilimitOffsetByRpm = ilimitOffsetByRpm,
+            dutyStep = dutyStep,
         )
         return result.copy(
             logDiagnostics = analyzeLogDiagnostics(values, result.nonLinearOutput.yAxis, nonLinearCounts),

@@ -3,19 +3,27 @@ package ui.screens.ldrpid
 import domain.session.PidGainMap
 import domain.session.optimizePidGains
 
+import data.contract.LogHeaderConfig
 import data.contract.Me7LogFileContract
 import data.parser.xdf.TableDefinition
 import data.project.Revision
 import data.project.draft.WriteTarget
 import domain.math.map.Map3d
+import domain.math.storedAtOrBelow
+import domain.model.ldrpid.BaseBoostRatio
 import domain.model.ldrpid.BoostControlProposal
 import domain.model.ldrpid.BoostTracking
 import domain.model.ldrpid.BoostRunMaps
+import domain.model.ldrpid.FileBoostRequest
 import domain.model.ldrpid.FixedDutyMeasurements
 import domain.model.ldrpid.FixedDutyMeasurements.LogProvenance
 import domain.model.ldrpid.FixedDutyRevision
 import domain.model.ldrpid.FixedDutyRun
 import domain.model.ldrpid.FixedDutySweep
+import domain.model.ldrpid.IlimitChannels
+import domain.model.ldrpid.IlimitMaps
+import domain.model.ldrpid.UnderboostFault
+import domain.model.ldrpid.UnderboostFaultMaps
 import domain.model.pidgains.OscillationRun
 import domain.model.me7.Hack5120Mode
 import domain.model.ldrpid.KfldimxAxisConflict
@@ -38,7 +46,11 @@ import domain.session.BoostRevisionReader
 import domain.session.boostRunCutScale
 import domain.session.boostRunCutAxisScale
 import domain.session.calculateBoostRunCut
+import domain.session.copyBoostTwin
+import domain.session.planKfldimxWithTwin
+import domain.session.readBoostIlimitChannelsWithFiles
 import domain.session.restoreBoostOrientation
+import domain.session.unpredictedRunCutSymbol
 import domain.session.CarSession
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -65,7 +77,7 @@ import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
 
 internal const val LDRPID_NOTHING_TO_WRITE =
-    "no RPM row of these logs can be linearized. A row needs at least two measured duty cells, " +
+    "no RPM row of these logs can be linearized. A row needs at least 2 duties, " +
         "with boost rising from each to the next."
 
 internal const val LDRPID_NOTHING_ON_REQUEST =
@@ -76,16 +88,27 @@ internal const val LDRPID_NOTHING_STEADY =
 
 /** The views of the Boost Control page, in the order of its pills. */
 enum class BoostControlView(val label: String) {
-    MEASURED("Measured"),
-    KFLDRL("KFLDRL"),
-    KFLDIMX("KFLDIMX"),
-    TRACKING("Tracking"),
+    LINEARIZATION("Linearization"),
     PID_GAINS("PID gains"),
-    KFDLULS("KFDLULS"),
-    KFDPVDPU("KFDPVDPU"),
-    KFLDRL_LOW_LIFT("KFLDRL low lift"),
-    PROTECTION("Protection")
+    FAULTS("Faults");
+
+    companion object {
+        fun fromPersisted(name: String?): BoostControlView = when (name) {
+            PID_GAINS.name -> PID_GAINS
+            FAULTS.name -> FAULTS
+            else -> LINEARIZATION
+        }
+    }
 }
+
+/** Prepared confirmation dialog payload for writing underboost-fault maps (`NDLDRAPU`, `TDLDRA`, `EDLDRP`, `SDLDRL`). */
+data class PendingFaultWrite(
+    val target: WriteTarget,
+    val names: List<String>,
+    val batch: List<Pair<TableDefinition, Map3d>>,
+    val title: String,
+    val message: String
+)
 
 /** The two maps the page's one write can take. */
 enum class BoostMap { KFLDRL, KFLDIMX }
@@ -101,7 +124,8 @@ sealed interface LdrpidPendingWrite {
         override val title: String,
         override val message: String,
         val definition: TableDefinition,
-        val map: Map3d
+        val map: Map3d,
+        val twin: Pair<TableDefinition, Map3d>? = null
     ) : LdrpidPendingWrite
 
     data class Kfldimx(
@@ -120,7 +144,8 @@ sealed interface LdrpidPendingWrite {
         override val message: String,
         val axisWarnings: List<String>,
         val kfldrl: Pair<TableDefinition, Map3d>?,
-        val kfldimx: SharedAxisWritePlan?
+        val kfldimx: SharedAxisWritePlan?,
+        val kfldrlTwin: Pair<TableDefinition, Map3d>? = null
     ) : LdrpidPendingWrite
 }
 
@@ -133,7 +158,7 @@ sealed interface LdrpidPendingWrite {
  * `EcuPlatformPreference`, `EcuModules`, or `CurrentProject`.
  */
 data class LdrpidUiState(
-    val view: BoostControlView = BoostControlView.MEASURED,
+    val view: BoostControlView = BoostControlView.LINEARIZATION,
     /** Boost is drawn in mbar absolute instead of psi over ambient. */
     val absoluteBoost: Boolean = false,
     val writeKfldrlTicked: Boolean = true,
@@ -185,13 +210,23 @@ data class LdrpidUiState(
     val fixedDuty: FixedDutyContext? = null,
     val fixedDutyLoading: Boolean = false,
     val chosenDuty: Int? = null,
-    val useTheseLogs: Boolean = false,
+    val fixedDutyRun: Boolean = false,
     val loggedRevisions: Set<Int> = emptySet(),
     val lastWrittenRun: Pair<Int, Int>? = null,
     val measuredBaselineEdits: Map<Double, Double> = emptyMap(),
     val sweepEdits: Map<FixedDutyMap, Map3d> = emptyMap(),
     val sweepTicks: Map<FixedDutyMap, Boolean> = emptyMap(),
-    val pendingSweepWrite: PendingSweepWrite? = null
+    val pendingSweepWrite: PendingSweepWrite? = null,
+    // ME7 underboost-fault view (Faults)
+    val faultMaps: UnderboostFaultMaps = UnderboostFaultMaps.EMPTY,
+    val faultAnalysis: UnderboostFault.Analysis? = null,
+    val editedNdldrapu: Map3d? = null,
+    val tdldraText: String? = null,
+    val edldrpText: String? = null,
+    val sdldrlText: String? = null,
+    val faultWritePlan: UnderboostFault.WritePlan = UnderboostFault.WritePlan.Unchanged,
+    val pendingFaultWrite: PendingFaultWrite? = null,
+    val faultWriteOutcome: BinWriteOutcome? = null
 ) {
     val sweep: FixedDutySweep.State get() = proposal?.sweepCurve?.sweep(chosenDuty)
         ?: FixedDutySweep.of(emptyMap(), IntArray(0), emptyArray())
@@ -207,28 +242,33 @@ data class LdrpidUiState(
                     FixedDutyBandMode.Written(duty, revision)
                 revision != null && duty != null && !context.draft && revision !in loggedRevisions ->
                     FixedDutyBandMode.Import(duty, revision)
-                showsBoostStrategy && !feedForward && !invertThroughKfldrl && !kfldimxFromSteadyDuty &&
-                    !sweep.complete && !useTheseLogs -> FixedDutyBandMode.Next(sweep.next)
+                fixedDutyRun && showsBoostStrategy && !feedForward && !invertThroughKfldrl && !kfldimxFromSteadyDuty ->
+                    FixedDutyBandMode.Next(sweep.next)
                 else -> FixedDutyBandMode.Finish
             }
         }
     val views: List<BoostControlView>
         get() = buildList {
-            add(BoostControlView.MEASURED)
-            if (fixedDuty?.current?.baseBoost != null) add(BoostControlView.KFDPVDPU)
-            add(BoostControlView.KFLDRL)
-            if (fixedDuty?.current?.kfldrlLowLift != null) add(BoostControlView.KFLDRL_LOW_LIFT)
-            add(BoostControlView.KFLDIMX)
-            val maps = fixedDuty?.current
-            add(if (maps?.cut?.symbol == "KLDLUL" || maps?.fallbackDuty != null ||
-                (maps?.cut == null && maps?.missingCutName == "KLDLUL")
-            ) BoostControlView.PROTECTION else BoostControlView.KFDLULS)
-            add(BoostControlView.TRACKING)
+            add(BoostControlView.LINEARIZATION)
             add(BoostControlView.PID_GAINS)
+            if (faultMaps.hasAny) add(BoostControlView.FAULTS)
         }
+    val currentNdldrapu: Map3d?
+        get() = editedNdldrapu ?: faultAnalysis?.proposedNdldrapu ?: faultMaps.ndldrapu?.second
+    val currentTdldraSeconds: Double?
+        get() = tdldraText?.let(UnderboostFault::parseScalar)
+            ?: faultAnalysis?.proposedTdldraSeconds
+            ?: faultMaps.tdldra?.second?.let(UnderboostFault::scalarValue)
+    val currentEdldrpHpa: Double?
+        get() = edldrpText?.let(UnderboostFault::parseScalar)
+            ?: faultAnalysis?.proposedEdldrpHpa
+            ?: faultMaps.edldrp?.second?.let(UnderboostFault::scalarValue)
+    val currentSdldrlPct: Double?
+        get() = sdldrlText?.let(UnderboostFault::parseScalar)
+            ?: faultAnalysis?.proposedSdldrlPct
+            ?: faultMaps.sdldrl?.second?.let(UnderboostFault::scalarValue)
     fun forces(map: FixedDutyMap): Boolean = when (map) {
         FixedDutyMap.CUT -> fixedDuty?.forceCut == true
-        FixedDutyMap.LOW_LIFT -> fixedDuty?.forceCut == true
         else -> false
     }
     fun includes(map: FixedDutyMap): Boolean = forces(map) ||
@@ -244,6 +284,9 @@ data class LdrpidUiState(
     val kfldimxSampleCounts: Array<IntArray>? get() = proposal?.kfldimxSampleCounts
     val rowOutcomes: List<LdrpidCalculator.RowOutcome> get() = proposal?.measured?.rowOutcomes.orEmpty()
     val rowsWithoutTans: Int get() = proposal?.rowsWithoutTans ?: 0
+    val rowsWithoutWarmCoolant: Int get() = proposal?.rowsWithoutWarmCoolant ?: 0
+    val rowsWithoutBatteryVoltage: Int get() = proposal?.rowsWithoutBatteryVoltage ?: 0
+    val ilimitWarnings: List<String> get() = proposal?.ilimitWarnings.orEmpty()
     /** The shape of KFLDIMX says nothing about how the car runs, so every car with both maps has the choice. */
     val showsBoostStrategy: Boolean get() = kfldrlPair != null && kfldimxPair != null
     /** The maps are the linearization of the measured table, so what became of its rows is what the tuner sees. */
@@ -385,8 +428,10 @@ class LdrpidViewModel(
     private var lastSweepSource: SweepSource? = null
     private var lastLoadTriggerKey: String? = null
     private var lastTableEditorInputs: Pair<Boolean, List<Any?>>? = null
-    private var chosenAtReach: Int? = null
+    private var chosenAtSweep: Pair<Int, Int>? = null
     private var sweepWriteInProgress = false
+    private var lastFaultMaps: UnderboostFaultMaps = UnderboostFaultMaps.EMPTY
+    private var lastParsedValues: Map<Me7LogFileContract.Header, List<Double>>? = null
     private val parked = mutableMapOf<Boolean, Parked>()
 
     private val _uiState: MutableStateFlow<LdrpidUiState>
@@ -494,6 +539,186 @@ class LdrpidViewModel(
         _uiState.update { it.copy(editedKfldimx = null, writeOutcome = null) }
     }
 
+    // ── Underboost Fault (Faults view) edits & writes ─────────────────────
+
+    fun editNdldrapu(edited: Map3d) {
+        synchronized(stateLock) {
+            _uiState.update { prev ->
+                refreshFaultPlan(prev.copy(editedNdldrapu = edited, faultWriteOutcome = null))
+            }
+        }
+    }
+
+    fun resetNdldrapu() {
+        synchronized(stateLock) {
+            _uiState.update { prev ->
+                refreshFaultPlan(prev.copy(editedNdldrapu = null, faultWriteOutcome = null))
+            }
+        }
+    }
+
+    fun editTdldra(text: String) {
+        synchronized(stateLock) {
+            _uiState.update { prev ->
+                refreshFaultPlan(prev.copy(tdldraText = text, faultWriteOutcome = null))
+            }
+        }
+    }
+
+    fun resetTdldra() {
+        synchronized(stateLock) {
+            _uiState.update { prev ->
+                refreshFaultPlan(prev.copy(tdldraText = null, faultWriteOutcome = null))
+            }
+        }
+    }
+
+    fun editEdldrp(text: String) {
+        synchronized(stateLock) {
+            val override = UnderboostFault.parseScalar(text)
+            _uiState.update { prev ->
+                val recomputed = recomputeFaultAnalysisLocked(prev.faultMaps, override)
+                refreshFaultPlan(prev.copy(edldrpText = text, faultAnalysis = recomputed, faultWriteOutcome = null))
+            }
+        }
+    }
+
+    fun resetEdldrp() {
+        synchronized(stateLock) {
+            _uiState.update { prev ->
+                val recomputed = recomputeFaultAnalysisLocked(prev.faultMaps, null)
+                refreshFaultPlan(prev.copy(edldrpText = null, faultAnalysis = recomputed, faultWriteOutcome = null))
+            }
+        }
+    }
+
+    fun editSdldrl(text: String) {
+        synchronized(stateLock) {
+            _uiState.update { prev ->
+                refreshFaultPlan(prev.copy(sdldrlText = text, faultWriteOutcome = null))
+            }
+        }
+    }
+
+    fun resetSdldrl() {
+        synchronized(stateLock) {
+            _uiState.update { prev ->
+                refreshFaultPlan(prev.copy(sdldrlText = null, faultWriteOutcome = null))
+            }
+        }
+    }
+
+    fun requestFaultWrite(writeTarget: WriteTarget = session.binWriter.resolveWriteTarget()) {
+        synchronized(stateLock) {
+            val state = _uiState.value
+            (state.writeBlockReason ?: baseBoostRatioRefusal(writeTarget))?.let { reason ->
+                _uiState.update { it.copy(faultWriteOutcome = BinWriteOutcome.Error(reason)) }
+                return
+            }
+            val binFile = session.calibration.state.value.binFile
+            when (val plan = UnderboostFault.planWrite(
+                maps = state.faultMaps,
+                analysis = state.faultAnalysis,
+                editedNdldrapu = state.editedNdldrapu,
+                tdldraText = state.tdldraText,
+                edldrpText = state.edldrpText,
+                sdldrlText = state.sdldrlText,
+                gateway = session.binWriter,
+                binFile = binFile
+            )) {
+                is UnderboostFault.WritePlan.Unchanged -> return
+                is UnderboostFault.WritePlan.Refused -> {
+                    _uiState.update { it.copy(faultWritePlan = plan, faultWriteOutcome = BinWriteOutcome.Error(plan.reason)) }
+                }
+                is UnderboostFault.WritePlan.Ready -> {
+                    val what = plan.names.joinToString(" and ")
+                    _uiState.update {
+                        it.copy(
+                            faultWritePlan = plan,
+                            faultWriteOutcome = null,
+                            pendingFaultWrite = PendingFaultWrite(
+                                target = writeTarget,
+                                names = plan.names,
+                                batch = plan.batch,
+                                title = writeTarget.writeQuestion(what),
+                                message = "Are you sure you want to write $what to the binary?"
+                            )
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun dismissFaultWrite() {
+        _uiState.update { it.copy(pendingFaultWrite = null) }
+    }
+
+    fun confirmFaultWrite(): BinWriteOutcome? {
+        val pending = synchronized(stateLock) {
+            val p = _uiState.value.pendingFaultWrite ?: return null
+            _uiState.update { it.copy(pendingFaultWrite = null) }
+            p
+        }
+        val kfvplguRefusal = baseBoostRatioRefusal(pending.target)
+        val outcome = if (kfvplguRefusal != null) {
+            BinWriteOutcome.Error(kfvplguRefusal)
+        } else try {
+            session.binWriter.writeBatchToDraft(pending.batch, asked = pending.target)
+        } catch (e: Exception) {
+            BinWriteOutcome.Error(e.message ?: e.javaClass.simpleName)
+        }
+        synchronized(stateLock) {
+            _uiState.update { prev ->
+                val cleared = if (outcome == BinWriteOutcome.Success) {
+                    prev.copy(
+                        editedNdldrapu = null,
+                        tdldraText = null,
+                        edldrpText = null,
+                        sdldrlText = null,
+                        faultWriteOutcome = outcome
+                    )
+                } else {
+                    prev.copy(faultWriteOutcome = outcome)
+                }
+                refreshFaultPlan(cleared)
+            }
+        }
+        return outcome
+    }
+
+    fun clearFaultWriteSuccess() {
+        _uiState.update { if (it.faultWriteOutcome is BinWriteOutcome.Success) it.copy(faultWriteOutcome = null) else it }
+    }
+
+    private fun recomputeFaultAnalysisLocked(
+        maps: UnderboostFaultMaps,
+        edldrpOverrideHpa: Double?
+    ): UnderboostFault.Analysis? {
+        if (!maps.hasAny) return null
+        val values = lastParsedValues ?: return null
+        val minThrottle = session.settings.optimizerSettings.value.minThrottleAngle
+        return UnderboostFault.analyze(values, maps, session.binWriter, edldrpOverrideHpa, minThrottle)
+    }
+
+    private fun refreshFaultPlan(state: LdrpidUiState): LdrpidUiState {
+        val plan = if (!state.faultMaps.hasAny) {
+            UnderboostFault.WritePlan.Unchanged
+        } else {
+            UnderboostFault.planWrite(
+                maps = state.faultMaps,
+                analysis = state.faultAnalysis,
+                editedNdldrapu = state.editedNdldrapu,
+                tdldraText = state.tdldraText,
+                edldrpText = state.edldrpText,
+                sdldrlText = state.sdldrlText,
+                gateway = session.binWriter,
+                binFile = null
+            )
+        }
+        return state.copy(faultWritePlan = plan)
+    }
+
     fun setAllowExpandKfldimxAxis(enabled: Boolean) {
         _uiState.update { it.copy(allowExpandKfldimxAxis = enabled) }
         maybeTriggerLogLoad()
@@ -519,12 +744,14 @@ class LdrpidViewModel(
     ) {
         synchronized(stateLock) {
             if (signature != activeLogSignature || files != activeLogFiles) {
-                chosenAtReach = null
+                chosenAtSweep = null
                 _uiState.update {
                     it.copy(
-                        useTheseLogs = false, chosenDuty = null,
+                        fixedDutyRun = false, chosenDuty = null,
                         editedKfldrl = null, editedKfldimx = null,
-                        measuredBaselineEdits = emptyMap(), sweepEdits = emptyMap(), sweepTicks = emptyMap()
+                        measuredBaselineEdits = emptyMap(), sweepEdits = emptyMap(), sweepTicks = emptyMap(),
+                        editedNdldrapu = null, tdldraText = null, edldrpText = null, sdldrlText = null,
+                        pendingFaultWrite = null
                     )
                 }
             }
@@ -583,11 +810,17 @@ class LdrpidViewModel(
     fun requestWrite(writeTarget: WriteTarget = session.binWriter.resolveWriteTarget()) {
         val state = _uiState.value
         fun refuse(reason: String) = _uiState.update { it.copy(writeOutcome = BinWriteOutcome.Error(reason)) }
-        state.writeBlockReason?.let { return refuse(it) }
+        (state.writeBlockReason ?: baseBoostRatioRefusal(writeTarget))?.let { return refuse(it) }
         if (state.nothingToWrite) return refuse(state.nothingToWriteReason)
         val kfldrl = if (state.writesKfldrl) kfldrlWrite(state) else null
+        val kfldrlTwin = kfldrl?.let { kfldrlTwin(state, it) }
         val kfldimx = if (state.writesKfldimx) kfldimxPlan(state) else null
-        val names = listOfNotNull(kfldrl?.let { "KFLDRL" }, kfldimx?.let { "KFLDIMX" })
+        val names = listOfNotNull(
+            kfldrl?.let { "KFLDRL" },
+            kfldrlTwin?.let { "KFLDRLAVS" },
+            kfldimx?.let { "KFLDIMX" },
+            if (kfldimx != null && state.fixedDuty?.current?.kfldimxLowLift != null) "KFLDIAVSMX" else null
+        )
         if (names.isEmpty()) return
         _uiState.update {
             it.copy(
@@ -598,7 +831,8 @@ class LdrpidViewModel(
                     message = "Are you sure you want to write ${names.joinToString(" and ")} to the binary?",
                     axisWarnings = if (kfldimx == null) emptyList() else axisWarnings(state),
                     kfldrl = kfldrl,
-                    kfldimx = kfldimx
+                    kfldimx = kfldimx,
+                    kfldrlTwin = kfldrlTwin
                 )
             )
         }
@@ -613,11 +847,17 @@ class LdrpidViewModel(
         if (state.nothingToWrite) return StepWrite.Nothing(state.nothingToWriteReason)
         state.writeBlockReason?.let { return StepWrite.Refused(it) }
         val kfldrl = if (state.writesKfldrl) kfldrlWrite(state) else null
+        val kfldrlTwin = kfldrl?.let { kfldrlTwin(state, it) }
         val kfldimx = if (state.writesKfldimx) kfldimxPlan(state) else null
-        val names = listOfNotNull(kfldrl?.let { "KFLDRL" }, kfldimx?.let { "KFLDIMX" })
+        val names = listOfNotNull(
+            kfldrl?.let { "KFLDRL" },
+            kfldrlTwin?.let { "KFLDRLAVS" },
+            kfldimx?.let { "KFLDIMX" },
+            if (kfldimx != null && state.fixedDuty?.current?.kfldimxLowLift != null) "KFLDIAVSMX" else null
+        )
         if (names.isEmpty()) return StepWrite.Nothing()
         val batch = try {
-            listOfNotNull(kfldrl) + kfldimx?.buildBatch().orEmpty()
+            listOfNotNull(kfldrl, kfldrlTwin) + kfldimx?.buildBatch().orEmpty()
         } catch (e: Exception) {
             return StepWrite.Refused(e.message ?: e.javaClass.simpleName)
         }
@@ -627,12 +867,14 @@ class LdrpidViewModel(
         }
     }
 
-    fun useTheseLogs() = _uiState.update { it.copy(useTheseLogs = true, writeOutcome = null) }
+    fun setFixedDutyRun(enabled: Boolean) = _uiState.update { it.copy(fixedDutyRun = enabled, writeOutcome = null) }
+
+    fun useTheseLogs() = setFixedDutyRun(false)
 
     fun stepDuty(step: Int) {
         synchronized(stateLock) {
             val sweep = _uiState.value.sweep
-            chosenAtReach = sweep.reach
+            chosenAtSweep = sweep.reach to sweep.highestLogged
             _uiState.update { it.copy(chosenDuty = (sweep.next + step).coerceIn(sweep.lo, sweep.hi), writeOutcome = null) }
         }
     }
@@ -669,7 +911,8 @@ class LdrpidViewModel(
 
     private fun sweepWrite(state: LdrpidUiState, target: WriteTarget, duty: Int?): PendingSweepWrite {
         check(target.isWritable) { (target as WriteTarget.Refused).reason }
-        check(state.writeBlockReason == null) { state.writeBlockReason.orEmpty() }
+        val blockReason = state.writeBlockReason ?: baseBoostRatioRefusal(target)
+        check(blockReason == null) { blockReason.orEmpty() }
         check(!state.showProgress && !state.fixedDutyLoading) { "Reading the logs and sweep's original maps." }
         check(target == session.binWriter.resolveWriteTarget()) { WriteTarget.DRAFT_CHANGED }
         val reading = "Reading the calibration. Nothing was written."
@@ -704,6 +947,7 @@ class LdrpidViewModel(
             val result = FixedDutyRun.plan(
                 duty, state.sweep, maps,
                 cutChange = { runCut(state, duty) },
+                storedValue = session.binWriter::storedValue,
                 validate = { batch ->
                     val withRestore = mergeRestoreBatch(batch, oscillationRestoreExtras(state).map { it.second })
                     runCatching { validate(withRestore) }.exceptionOrNull()?.let { it.message ?: it.javaClass.simpleName }
@@ -729,9 +973,11 @@ class LdrpidViewModel(
             val selected = state.proposal?.kfldrlToWrite(state.editedKfldrl, normalized, true) ?: normalized
             original.first to if (transposed) Map3d.transpose(selected) else selected
         } else if (state.writesKfldrl) kfldrlWrite(state) else null
+        val drlTwin = drl?.let { kfldrlTwin(state, it) }
+        val hasImxTwin = plan != null && context?.current?.kfldimxLowLift != null
         val extras = finishingExtras(state)
-        val names = finishingNames(drl != null, plan != null, extras.map { it.first })
-        val batch = listOfNotNull(drl) + plan?.buildBatch().orEmpty() + extras.map { it.second }
+        val names = finishingNames(drl != null, drlTwin != null, plan != null, hasImxTwin, extras.map { it.first })
+        val batch = listOfNotNull(drl, drlTwin) + plan?.buildBatch().orEmpty() + extras.map { it.second }
         require(batch.isNotEmpty()) { state.nothingToWriteReason }
         validate(batch)
         val warnings = if (plan == null) emptyList() else axisWarnings(state)
@@ -748,6 +994,13 @@ class LdrpidViewModel(
 
     fun previewRunCut(state: LdrpidUiState, duty: Int): FixedDutyRun.CutChange? =
         runCatching { runCut(state, duty) }.getOrNull()
+
+    fun previewRunCutUnpredictedSymbol(state: LdrpidUiState, duty: Int): String? {
+        val context = state.fixedDuty ?: return null
+        return unpredictedRunCutSymbol(
+            duty, context.current, state.proposal?.sweepCurve, state.tracking, state.sweep, context.pressureHpaPerUnit
+        )
+    }
 
     private fun oscillationRestoreExtras(state: LdrpidUiState): List<Pair<String, Pair<TableDefinition, Map3d>>> {
         val context = state.fixedDuty ?: return emptyList()
@@ -782,18 +1035,32 @@ class LdrpidViewModel(
         return sweepExtras + oscExtras.filterNot { it.second.first in existing }
     }
 
-    private fun finishingNames(drl: Boolean, imx: Boolean, extras: List<String>) = buildList {
+    private fun finishingNames(
+        drl: Boolean,
+        drlTwin: Boolean,
+        imx: Boolean,
+        imxTwin: Boolean,
+        extras: List<String>
+    ) = buildList {
         if ("KFDPVDPU" in extras) add("KFDPVDPU")
         if (drl) add("KFLDRL")
-        if ("KFLDRLAVS" in extras) add("KFLDRLAVS")
+        if (drl && drlTwin) add("KFLDRLAVS")
         if (imx) add("KFLDIMX")
-        addAll(extras.filterNot { it == "KFDPVDPU" || it == "KFLDRLAVS" })
+        if (imx && imxTwin) add("KFLDIAVSMX")
+        addAll(extras.filterNot { it == "KFDPVDPU" })
     }
 
-    fun finishingNames(state: LdrpidUiState): List<String> = finishingNames(
-        state.writesKfldrl || state.fixedDuty?.activeDuty != null, state.writesKfldimx,
-        finishingExtras(state).map { it.first }
-    )
+    fun finishingNames(state: LdrpidUiState): List<String> {
+        val writesDrl = state.writesKfldrl || state.fixedDuty?.activeDuty != null
+        val writesImx = state.writesKfldimx
+        return finishingNames(
+            writesDrl,
+            state.fixedDuty?.current?.kfldrlLowLift != null,
+            writesImx,
+            state.fixedDuty?.current?.kfldimxLowLift != null,
+            finishingExtras(state).map { it.first }
+        )
+    }
 
     fun dismissSweepWrite() = _uiState.update { it.copy(pendingSweepWrite = null) }
 
@@ -827,11 +1094,12 @@ class LdrpidViewModel(
 
         synchronized(stateLock) {
             sweepWriteInProgress = false
-            if (outcome == BinWriteOutcome.Success) chosenAtReach = null
+            if (outcome == BinWriteOutcome.Success) chosenAtSweep = null
             _uiState.update {
                 it.copy(
                     writeOutcome = outcome,
                     chosenDuty = if (outcome == BinWriteOutcome.Success) null else it.chosenDuty,
+                    fixedDutyRun = if (outcome == BinWriteOutcome.Success && pending.duty != null) false else it.fixedDutyRun,
                     lastWrittenRun = if (outcome == BinWriteOutcome.Success) pending.duty?.let { duty ->
                         pending.revision to duty
                     } else it.lastWrittenRun
@@ -847,17 +1115,22 @@ class LdrpidViewModel(
         return restoreBoostOrientation(stored, map)
     }
 
+    private fun kfldrlTwin(state: LdrpidUiState, drl: Pair<TableDefinition, Map3d>): Pair<TableDefinition, Map3d>? =
+        copyBoostTwin(drl, state.fixedDuty?.current?.kfldrlLowLift)
+
     private fun kfldimxPlan(state: LdrpidUiState): SharedAxisWritePlan? {
         val (definition, stored) = state.kfldimxScaled ?: return null
         val shown = state.kfldimxMap ?: return null
         val map = if (EcuCalibrationSnapshot.isRpmOnXAxis(stored)) Map3d.transpose(shown) else shown
         val cal = session.calibration.state.value
-        return SharedAxisWritePlanner.planSingleWithSiblings(
+        return planKfldimxWithTwin(
             tableDefinitions = cal.definitionsInBin,
             tables = cal.tables,
             binFile = cal.binFile,
             primary = definition to map,
             currentPrimary = stored,
+            kfldimxLowLift = state.fixedDuty?.current?.kfldimxLowLift,
+            families = cal.axisFamilies,
             checkBatch = { file, batch -> session.binWriter.checkBatch(file, batch) }
         )
     }
@@ -869,7 +1142,7 @@ class LdrpidViewModel(
     /** KFLDRL alone, for a caller without the page: the page writes both through [requestWrite]. */
     fun requestWriteKfldrl(writeTarget: WriteTarget = session.binWriter.resolveWriteTarget()) {
         val state = _uiState.value
-        state.writeBlockReason?.let { reason ->
+        (state.writeBlockReason ?: baseBoostRatioRefusal(writeTarget))?.let { reason ->
             _uiState.update { it.copy(writeKfldrlOutcome = BinWriteOutcome.Error(reason)) }
             return
         }
@@ -878,14 +1151,17 @@ class LdrpidViewModel(
             return
         }
         val (def, map) = kfldrlWrite(state) ?: return
+        val twin = kfldrlTwin(state, def to map)
+        val what = if (twin != null) "KFLDRL and KFLDRLAVS" else "KFLDRL"
         _uiState.update {
             it.copy(
                 pendingWrite = LdrpidPendingWrite.Kfldrl(
                     target = writeTarget,
-                    title = writeTarget.writeQuestion("KFLDRL"),
-                    message = "Are you sure you want to write KFLDRL to the binary?",
+                    title = writeTarget.writeQuestion(what),
+                    message = "Are you sure you want to write $what to the binary?",
                     definition = def,
-                    map = map
+                    map = map,
+                    twin = twin
                 )
             )
         }
@@ -893,7 +1169,7 @@ class LdrpidViewModel(
 
     fun requestWriteKfldimx(writeTarget: WriteTarget = session.binWriter.resolveWriteTarget()) {
         val state = _uiState.value
-        state.writeBlockReason?.let { reason ->
+        (state.writeBlockReason ?: baseBoostRatioRefusal(writeTarget))?.let { reason ->
             _uiState.update { it.copy(writeKfldimxOutcome = BinWriteOutcome.Error(reason)) }
             return
         }
@@ -902,12 +1178,13 @@ class LdrpidViewModel(
             return
         }
         val plan = kfldimxPlan(state) ?: return
+        val what = if (state.fixedDuty?.current?.kfldimxLowLift != null) "KFLDIMX and KFLDIAVSMX" else "KFLDIMX"
         _uiState.update {
             it.copy(
                 pendingWrite = LdrpidPendingWrite.Kfldimx(
                     target = writeTarget,
-                    title = writeTarget.writeQuestion("KFLDIMX"),
-                    message = "Are you sure you want to write KFLDIMX to the binary?",
+                    title = writeTarget.writeQuestion(what),
+                    message = "Are you sure you want to write $what to the binary?",
                     axisWarnings = axisWarnings(state),
                     plan = plan
                 )
@@ -924,10 +1201,33 @@ class LdrpidViewModel(
         val pending = state.pendingWrite ?: return null
         _uiState.update { it.copy(pendingWrite = null) }
         if (state.writeBlockReason != null) return null
+        val target = when (pending) {
+            is LdrpidPendingWrite.Kfldrl -> pending.target
+            is LdrpidPendingWrite.Kfldimx -> pending.target
+            is LdrpidPendingWrite.Both -> pending.target
+        }
+        baseBoostRatioRefusal(target)?.let { reason ->
+            val err = BinWriteOutcome.Error(reason)
+            _uiState.update {
+                when (pending) {
+                    is LdrpidPendingWrite.Kfldrl -> it.copy(writeKfldrlOutcome = err)
+                    is LdrpidPendingWrite.Kfldimx -> it.copy(writeKfldimxOutcome = err)
+                    is LdrpidPendingWrite.Both -> it.copy(writeOutcome = err)
+                }
+            }
+            return err
+        }
 
         return when (pending) {
             is LdrpidPendingWrite.Kfldrl -> {
-                val outcome = session.binWriter.writeToDraft(pending.definition, pending.map, asked = pending.target)
+                val outcome = if (pending.twin != null) {
+                    session.binWriter.writeBatchToDraft(
+                        listOf(pending.definition to pending.map, pending.twin),
+                        asked = pending.target
+                    )
+                } else {
+                    session.binWriter.writeToDraft(pending.definition, pending.map, asked = pending.target)
+                }
                 _uiState.update { it.copy(writeKfldrlOutcome = outcome) }
                 outcome
             }
@@ -943,7 +1243,7 @@ class LdrpidViewModel(
             is LdrpidPendingWrite.Both -> {
                 val outcome = try {
                     session.binWriter.writeBatchToDraft(
-                        listOfNotNull(pending.kfldrl) + pending.kfldimx?.buildBatch().orEmpty(),
+                        listOfNotNull(pending.kfldrl, pending.kfldrlTwin) + pending.kfldimx?.buildBatch().orEmpty(),
                         asked = pending.target,
                     )
                 } catch (e: Exception) {
@@ -990,6 +1290,8 @@ class LdrpidViewModel(
         val kfldrq0Pair: Pair<TableDefinition, Map3d>?,
         val kfldrq1Pair: Pair<TableDefinition, Map3d>?,
         val kfldrq2Pair: Pair<TableDefinition, Map3d>?,
+        val faultMaps: UnderboostFaultMaps,
+        val faultMapsChanged: Boolean,
         val conflicts: List<KfldimxAxisConflict>,
         val writeBlockReason: String?,
         val feedForward: Boolean,
@@ -1009,7 +1311,7 @@ class LdrpidViewModel(
                 loadJob?.cancel()
             }
             if (restart) lastLoadTriggerKey = null
-            if (snap.sourcesChanged) chosenAtReach = null
+            if (snap.sourcesChanged) chosenAtSweep = null
             if (snap.pairsChanged || snap.sourcesChanged) parked.clear()
             else if (snap.feedForward != _uiState.value.feedForward) park(_uiState.value)
             _uiState.update { prev ->
@@ -1087,6 +1389,9 @@ class LdrpidViewModel(
         val kfldrq0Pair = session.calibration.findMap(CalibrationMapSlot.KFLDRQ0)
         val kfldrq1Pair = session.calibration.findMap(CalibrationMapSlot.KFLDRQ1)
         val kfldrq2Pair = session.calibration.findMap(CalibrationMapSlot.KFLDRQ2)
+        val faultMaps = UnderboostFaultMaps.resolve(cal.tables, session.settings.hack5120.value)
+        val faultMapsChanged = lastFaultMaps != faultMaps
+        lastFaultMaps = faultMaps
 
         val identity = BoostCalibrationIdentity.of(
             cal, listOf(kfldrlPair, kfldimxPair, kfldrq0Pair, kfldrq1Pair, kfldrq2Pair)
@@ -1101,7 +1406,7 @@ class LdrpidViewModel(
         val writeBlockReason = session.ecuModule.workflow.ldrpidWriteBlockedReason(
             kfldrlDef = kfldrlPair?.first,
             kfldimxDef = kfldimxPair?.first
-        )
+        ) ?: BaseBoostRatio.refusal(cal.tables, cal.allTableDefinitions)
         return CalibrationSnapshot(
             binLoaded = cal.binLoaded,
             binFileName = if (cal.binLoaded) cal.binFile?.name else null,
@@ -1110,12 +1415,32 @@ class LdrpidViewModel(
             kfldrq0Pair = kfldrq0Pair,
             kfldrq1Pair = kfldrq1Pair,
             kfldrq2Pair = kfldrq2Pair,
+            faultMaps = faultMaps,
+            faultMapsChanged = faultMapsChanged,
             conflicts = conflicts,
             writeBlockReason = writeBlockReason,
             feedForward = feedForward,
             pairsChanged = pairsChanged,
             sourcesChanged = sourcesChanged
         )
+    }
+
+    private fun targetBinFile(target: WriteTarget): File? = when (target) {
+        is WriteTarget.ToDraft -> target.draft.binFile
+        is WriteTarget.ToNewDraft -> session.workspace.state.value.revisions.firstOrNull { it.number == target.parent }?.file
+            ?: session.calibration.state.value.binFile
+        is WriteTarget.Refused -> null
+    }
+
+    private fun baseBoostRatioRefusal(target: WriteTarget): String? {
+        val cal = session.calibration.state.value
+        val def = BaseBoostRatio.definitionIn(cal.allTableDefinitions) ?: return null
+        val file = targetBinFile(target) ?: cal.binFile
+        if (file != null && file.isFile) {
+            val fromFile = session.calibration.readTablesFromBin(file, listOf(def)).getOrNull()
+            if (fromFile != null) return BaseBoostRatio.refusal(fromFile, listOf(def))
+        }
+        return BaseBoostRatio.refusal(cal.tables, cal.allTableDefinitions)
     }
 
     /** Pure, side-effect-free state transform safe under `MutableStateFlow.update` CAS retries. */
@@ -1128,10 +1453,31 @@ class LdrpidViewModel(
             kfldrq0Pair = snap.kfldrq0Pair,
             kfldrq1Pair = snap.kfldrq1Pair,
             kfldrq2Pair = snap.kfldrq2Pair,
+            faultMaps = snap.faultMaps,
             kfldimxConflicts = snap.conflicts,
             writeBlockReason = snap.writeBlockReason,
             feedForward = snap.feedForward
         )
+        if (snap.faultMapsChanged || snap.sourcesChanged) {
+            val recomputed = if (snap.sourcesChanged) null
+                else recomputeFaultAnalysisLocked(snap.faultMaps, null)
+            next = next.copy(
+                faultAnalysis = recomputed,
+                editedNdldrapu = null,
+                tdldraText = null,
+                edldrpText = null,
+                sdldrlText = null,
+                pendingFaultWrite = null
+            )
+            if (snap.sourcesChanged) {
+                lastParsedValues = null
+                next = next.copy(faultWriteOutcome = null)
+            }
+        }
+        if (next.view !in next.views) {
+            next = next.copy(view = BoostControlView.LINEARIZATION)
+        }
+        next = refreshFaultPlan(next)
         if (snap.pairsChanged || snap.sourcesChanged) {
             // A confirmation still open was built from the maps that are gone.
             next = clearDerivedState(next).copy(kfldimxAxisChoice = 0, pendingWrite = null)
@@ -1291,11 +1637,13 @@ class LdrpidViewModel(
             loadJob?.cancel()
             if (state.writeBlockReason != null) {
                 loadRun.incrementAndGet()
+                lastParsedValues = null
                 _uiState.update { clearStaleNothingToWriteRefusal(clearDerivedState(it)) }
                 return
             }
             if (!activeHasLogs || activeLogSignature == null || !mapsKnown) {
                 val runId = loadRun.incrementAndGet()
+                lastParsedValues = null
                 _uiState.update {
                     clearStaleNothingToWriteRefusal(
                         clearDerivedState(it, keepTableEdits).copy(
@@ -1311,6 +1659,7 @@ class LdrpidViewModel(
             if (restoreParked(state)) return
 
             val runId = loadRun.incrementAndGet()
+            lastParsedValues = null
             val chosenAxis = state.kfldimxChosen
             val derivedChoice = state.kfldimxAxisChoice
             val kfldrlPair = state.kfldrlPair!!
@@ -1474,11 +1823,46 @@ class LdrpidViewModel(
                     boostFiles.isEmpty() -> null
                     else -> try { read(kfldimxSlope, boostFiles) { _, _ -> } } catch (_: IllegalArgumentException) { null }
                 }
+                val ilimitRead = withContext(session.dispatchers.io) {
+                    val targetFiles = if (boostLogs != null) boostFiles else req.files
+                    val ws = session.workspace.state.value
+                    readBoostIlimitChannelsWithFiles(
+                        platform = session.context.family,
+                        files = targetFiles,
+                        headers = LogHeaderConfig(me7 = ws.logHeaders, med17 = ws.med17LogHeaders),
+                    )
+                }
+                val runFileKfldimxByRow = withContext(session.dispatchers.io) {
+                    val carId = req.source?.workspace?.openCarId
+                    val revisions = req.source?.workspace?.revisions.orEmpty().associateBy { it.number }
+                    val kfldimxDef = req.kfldimxScaled.first
+                    val byRevision = mutableMapOf<Int, Map3d?>()
+                    buildList<Map3d?> {
+                        for ((file, rowCount) in ilimitRead.rowsPerFile) {
+                            val rev = req.logsByRevision[file]
+                            val map = if (carId != null && rev != null && rev != UNASSIGNED_REVISION &&
+                                revisions[rev]?.hasOpenDefinition != false
+                            ) {
+                                byRevision.getOrPut(rev) {
+                                    session.calibration.findRevisionBin(carId, rev)?.let { bin ->
+                                        session.calibration.readTablesFromBin(bin, listOf(kfldimxDef))
+                                            .getOrNull()?.firstOrNull()?.second?.let { m ->
+                                                if (EcuCalibrationSnapshot.isRpmOnXAxis(m)) Map3d.transpose(m) else m
+                                            }
+                                    }
+                                }
+                            } else null
+                            repeat(rowCount) { add(map) }
+                        }
+                    }
+                }
+                val calSnapshot = session.calibration.state.value
+                val ilimitMaps = IlimitMaps.resolve(req.source?.tables ?: calSnapshot.tables)
                 val computed = withContext(session.dispatchers.default) {
                     val normalizedValues = parsedLogs.me7FormatValues
                     val boostValues = boostLogs?.me7FormatValues
                     val setup = session.settings.optimizerSettings.value
-                    val inputs = BoostControlProposal.inputs(
+                    val baseInputs = BoostControlProposal.inputs(
                         values = boostValues ?: normalizedValues,
                         kfldrl = if (context?.activeDuty != null) requireNotNull(context.originals).kfldrl.second
                             else req.kfldrlPair.second,
@@ -1499,9 +1883,23 @@ class LdrpidViewModel(
                             minThrottleAngle = setup.minThrottleAngle
                         )
                     )
+                    val maxFileRequestMbar = FileBoostRequest.maxRelativeMbar(
+                        platform = session.context.family,
+                        tables = req.source?.tables ?: calSnapshot.tables,
+                        selectedMaps = session.calibration.selectedMapAssignments(),
+                        hack5120 = req.carIs5120,
+                        pressureUnit = baseInputs.pressureUnit,
+                    )
+                    val inputs = baseInputs.copy(
+                        sweepLogs = sweepGroups,
+                        ilimitMaps = ilimitMaps,
+                        ilimitChannels = ilimitRead.channels,
+                        runFileKfldimxByRow = runFileKfldimxByRow,
+                        maxFileRequestMbar = maxFileRequestMbar,
+                    )
                     val drlWorking = inputs.kfldrl
                     val imxWorking = inputs.kfldimx
-                    val rawProposal = BoostControlProposal.propose(inputs.copy(sweepLogs = sweepGroups))
+                    val rawProposal = BoostControlProposal.propose(inputs)
                     val result = if (boostLogs == null) {
                         rawProposal.copy(
                             proposesKfldrl = false,
@@ -1520,13 +1918,29 @@ class LdrpidViewModel(
                             q2 = req.q2Map?.let { m -> PidGainMap(m, req.q2MaxEncodable) },
                             kfldrl = drlWorking,
                             kfldimx = imxWorking,
-                            platform = session.context.family
+                            platform = session.context.family,
+                            ilimitMaps = ilimitMaps,
+                            ilimitChannels = ilimitRead.channels,
+                            runFileKfldimxByRow = runFileKfldimxByRow,
+                            pressureUnit = baseInputs.pressureUnit,
+                            dutyStepPct = Hack5120Mode.linearSlope(req.kfldimxScaled.first.zAxis) ?: 0.005,
                         )
                     }
-                    Triple(
+                    val faultAnalysis = if (_uiState.value.faultMaps.hasAny) {
+                        UnderboostFault.analyze(
+                            values = normalizedValues,
+                            maps = _uiState.value.faultMaps,
+                            gateway = session.binWriter,
+                            edldrpOverrideHpa = _uiState.value.edldrpText?.let(UnderboostFault::parseScalar),
+                            minThrottleAngle = setup.minThrottleAngle
+                        )
+                    } else null
+                    listOf(
                         result,
                         pidOpt,
-                        BoostTracking.perRpm(normalizedValues, result.measured.nonLinearOutput.yAxis)
+                        BoostTracking.perRpm(normalizedValues, result.measured.nonLinearOutput.yAxis),
+                        faultAnalysis,
+                        normalizedValues
                     )
                 }
                 ensureActive()
@@ -1534,7 +1948,14 @@ class LdrpidViewModel(
                 var readAgain = false
                 synchronized(stateLock) {
                     if (req.runId != loadRun.get()) return@synchronized
-                    val (result, pidOpt, tracking) = computed
+                    val result = computed[0] as BoostControlProposal.Proposal
+                    val pidOpt = computed[1] as PidGainOptimizer.PidOptimizationResult?
+                    @Suppress("UNCHECKED_CAST")
+                    val tracking = computed[2] as List<BoostTracking.Row>
+                    val faultAnalysis = computed[3] as UnderboostFault.Analysis?
+                    @Suppress("UNCHECKED_CAST")
+                    val parsedValues = computed[4] as Map<Me7LogFileContract.Header, List<Double>>
+                    lastParsedValues = parsedValues
                     val choiceChanged = _uiState.value.kfldimxAxisChoice != req.derivedChoice
                     val linearized = result.strategy == BoostControlMode.BOSCH_LINEARIZED_PID &&
                         !req.invertThroughKfldrl && !req.kfldimxFromSteadyDuty
@@ -1545,16 +1966,21 @@ class LdrpidViewModel(
                         return@synchronized
                     }
                     _uiState.update { prev ->
-                        val updated = prev.withSweepContext(context).copy(
-                            chosenDuty = prev.chosenDuty.takeIf { chosenAtReach == result.sweepCurve?.sweep()?.reach },
-                            skippedNote = parsedLogs.skippedNote,
-                            logDirName = parsedLogs.skippedNote ?: prev.logDirName,
-                            proposal = result,
-                            tracking = tracking,
-                            logDiagnostics = result.measured.logDiagnostics,
-                            pidOptimization = pidOpt.takeUnless { choiceChanged },
-                            logReadingFollowsAxis = readingFollowsAxis,
-                            showProgress = false
+                        val updated = refreshFaultPlan(
+                            prev.withSweepContext(context).copy(
+                                chosenDuty = prev.chosenDuty.takeIf {
+                                    result.sweepCurve?.sweep()?.let { s -> s.reach to s.highestLogged } == chosenAtSweep
+                                },
+                                skippedNote = parsedLogs.skippedNote,
+                                logDirName = parsedLogs.skippedNote ?: prev.logDirName,
+                                proposal = result,
+                                tracking = tracking,
+                                logDiagnostics = result.measured.logDiagnostics,
+                                pidOptimization = pidOpt.takeUnless { choiceChanged },
+                                faultAnalysis = faultAnalysis,
+                                logReadingFollowsAxis = readingFollowsAxis,
+                                showProgress = false
+                            )
                         )
                         clearStaleNothingToWriteRefusal(updated)
                     }
@@ -1587,6 +2013,7 @@ class LdrpidViewModel(
                 }
                 synchronized(stateLock) {
                     if (req.runId != loadRun.get()) return@synchronized
+                    lastParsedValues = null
                     _uiState.update { prev ->
                         val next = if (context != null) prev.withSweepContext(context)
                         else prev.copy(fixedDutyLoading = false)
@@ -1603,11 +2030,15 @@ class LdrpidViewModel(
     }
 
     private fun LdrpidUiState.withSweepContext(context: FixedDutyContext?): LdrpidUiState {
-        val latest = lastWrittenRun?.takeIf { it.first == context?.revision &&
-            context?.current?.kfldrl?.second?.let { map -> FixedDutyRun.heldDuty(map) }?.let { held -> kotlin.math.abs(held - it.second) < 0.1 } == true
+        val latest = lastWrittenRun?.takeIf { run ->
+            run.first == context?.revision &&
+                context?.current?.kfldrl?.let { (def, map) ->
+                    val expected = storedAtOrBelow(def.zAxis, run.second.toDouble()) { session.binWriter.storedValue(def.zAxis, it) }
+                    FixedDutyRun.heldDuty(map)?.let { held -> kotlin.math.abs(held - expected) < 0.1 } == true
+                } == true
         }
         val next = copy(fixedDuty = context, fixedDutyLoading = false, lastWrittenRun = latest)
-        return if (next.view in next.views) next else next.copy(view = BoostControlView.MEASURED)
+        return if (next.view in next.views) next else next.copy(view = BoostControlView.LINEARIZATION)
     }
 
     private fun Map3d.withTypedBaseline(edits: Map<Double, Double>): Map3d {
@@ -1651,7 +2082,8 @@ class LdrpidViewModel(
         val baselineChanges = if (zero < 0) emptyMap() else buildMap {
             for (row in editedNonLinear.yAxis.indices) {
                 val now = editedNonLinear.zAxis[row][zero]
-                if (now != proposal.measured.nonLinearOutput.zAxis[row][zero]) {
+                val prev = proposal.measured.nonLinearOutput.zAxis[row][zero]
+                if (now.isFinite() && (!prev.isFinite() || now != prev)) {
                     put(editedNonLinear.yAxis[row], now / 0.0145038)
                 }
             }
@@ -1678,6 +2110,19 @@ class LdrpidViewModel(
         tracking = emptyList(),
         logDiagnostics = emptyList(),
         pidOptimization = null,
+        faultAnalysis = null,
+        faultWritePlan = if (state.faultMaps.hasAny) {
+            UnderboostFault.planWrite(
+                maps = state.faultMaps,
+                analysis = null,
+                editedNdldrapu = state.editedNdldrapu,
+                tdldraText = state.tdldraText,
+                edldrpText = state.edldrpText,
+                sdldrlText = state.sdldrlText,
+                gateway = session.binWriter,
+                binFile = null
+            )
+        } else UnderboostFault.WritePlan.Unchanged,
         logReadingFollowsAxis = false,
         consistencyWarning = null,
         skippedNote = null,

@@ -268,6 +268,7 @@ class BoostControlProposalTest {
     fun `steady duty and KFLDRL inversion keep on-target cold-air pulls as logged while measured boost corrects to 20 degrees`() {
         // At -10 °C, 1100 mbar over ambient shifts by ~58 mbar (> 50 mbar tracking tolerance) if corrected alone;
         // steady-duty KFLDIMX must compare actual and requested as logged so on-target cold pulls still count (#525).
+        // The ECU's additive I-limit terms now come out of the duty first before fitting KFLDIMX.
         val cold = log(rising.map { it.copy(tans = -10.0) }, withTans = true)
         for (opts in listOf(fromSteadyDuty, BoostControlProposal.Options(invertThroughKfldrl = true))) {
             val corrected = BoostControlProposal.propose(cold, kfldrl, pidKfldimx, opts.copy(correctTo20C = true))

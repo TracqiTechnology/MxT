@@ -121,6 +121,9 @@ object CalibrationDefaults {
     /** MED17 KLTAIKRBTS exhaust-temperature threshold (°C) proposed when any file point exceeds it. */
     const val MED17_LAMBDA_EXHAUST_C = 300.0
 
+    /** Spare time fraction left below TDLDRA when setting ME7 underboost fault NDLDRAPU / TDLDRA (1/3 spare). */
+    const val UNDERBOOST_SPARE_TIME_FRACTION = 1.0 / 3.0
+
     /** Throttle Handoff (mine): how long after the request the dynamic map counts the boost that is there, as opened. */
     const val THROTTLE_HANDOFF_WINDOW_SECONDS = 0.5
 

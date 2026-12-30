@@ -123,11 +123,15 @@ fun calculateDynamicPid(
                 }
             }
             PidGainRole.DYNAMIC_I -> {
-                val is2dMap = is2d(entry.table.second)
-                if (is2dMap && state.optimization?.suggestedKfldrq1 != null) {
-                    suggest(entry.symbol, stored(entry, state.optimization.suggestedKfldrq1!!), PidGainMethod.OPTIMIZER)
+                if (state.optimization?.suggestedKfldrq1 != null) {
+                    val axis = entry.table.first.zAxis
+                    val suggestion = PidGainOptimizer.storeWithUpperLimits(
+                        axis = axis,
+                        suggested = state.optimization.suggestedKfldrq1!!,
+                        upperLimits = state.optimization.kfldrq1UpperLimits,
+                    ) { storedValue(axis, it) }
+                    suggest(entry.symbol, suggestion, PidGainMethod.OPTIMIZER)
                 } else {
-                    // 1D LDRQ1DY has no FR formula: file-only, never suggested or written.
                     methods[entry.symbol] = PidGainMethod.FILE_ONLY
                 }
             }
@@ -189,13 +193,16 @@ fun storedPidGain(
     return Map3d(
         map.xAxis.clone(),
         map.yAxis.clone(),
-        Array(map.zAxis.size) { r -> Array(map.zAxis[r].size) { c -> storedValue(axis, map.zAxis[r][c]) } }
+        Array(map.zAxis.size) { r ->
+            Array(map.zAxis[r].size) { c -> storedValue(axis, map.zAxis[r][c]) }
+        }
     )
 }
 
 /**
- * Floors each cell to the highest storable count at or below it so an FR stability cap
- * (`LDRQ0DY <= frP`, `KFLDRQ2 <= 0.6 * LDRQ0DY`) is never exceeded when [BinWriter] rounds to nearest.
+ * Floors each cell to the highest storable count at or below it so an upper cap
+ * (`LDRQ0DY <= frP`, `KFLDRQ2 <= 0.6 * LDRQ0DY`, I-limit hold/trim, or load-step change cap)
+ * is never exceeded when [BinWriter] rounds to nearest.
  */
 private fun flooredPidGain(
     entry: PidGainEntry,

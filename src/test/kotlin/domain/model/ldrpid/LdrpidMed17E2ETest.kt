@@ -237,13 +237,20 @@ class LdrpidMed17E2ETest {
         val linear = result.linearOutput.zAxis
 
         for (row in linear.indices) {
-            if (linear[row].size < 3 || linear[row].all { it == 0.0 }) continue
-            val slope = (linear[row].last() - linear[row].first()) / (95.0 - 10.0)
-            for (column in 1 until linear[row].size) {
+            val lo = linear[row].indexOfFirst { it.isFinite() && it > 0.0 }
+            val hi = linear[row].indexOfLast { it.isFinite() && it > 0.0 }
+            if (lo < 0 || hi - lo < 2) continue
+            val slope = (linear[row][hi] - linear[row][lo]) / (dutyAxis[hi] - dutyAxis[lo])
+            for (column in (lo + 1)..hi) {
                 val step = slope * (dutyAxis[column] - dutyAxis[column - 1])
                 val actual = linear[row][column] - linear[row][column - 1]
                 assertEquals(step, actual, 0.01,
                     "RPM row $row should step $step to column $column, got $actual")
+            }
+            for (column in linear[row].indices) {
+                if (column < lo || column > hi) {
+                    assertTrue(linear[row][column].isNaN(), "RPM row $row outside span col $column should be empty (NaN)")
+                }
             }
         }
     }
@@ -266,10 +273,10 @@ class LdrpidMed17E2ETest {
         assertEquals(rpmAxis.size, result.nonLinearOutput.zAxis.size)
         assertEquals(dutyAxis.size, result.nonLinearOutput.zAxis[0].size)
 
-        // All values should be non-negative
+        // All cells stay empty (NaN) or non-negative with no WOT data
         for (row in result.nonLinearOutput.zAxis) {
             for (v in row) {
-                assertTrue(v >= 0.0, "Boost values should be non-negative even with no WOT data")
+                assertTrue(v.isNaN() || v >= 0.0, "Boost values should be empty (NaN) or non-negative even with no WOT data")
             }
         }
     }
@@ -368,11 +375,12 @@ class LdrpidMed17E2ETest {
         // After fix, real boost data should NOT all be crammed into the last 4-5 columns.
         val row5000 = result.nonLinearOutput.zAxis[2]
 
-        // Count columns with filler-level values (< 0.5 PSI)
-        val fillerCount = row5000.count { it < 0.5 }
+        // Count finite columns with filler-level values (< 0.5 PSI); outside-span cells stay empty (NaN)
+        val fillerCount = row5000.count { it.isFinite() && it < 0.5 }
+        val realBoostCount = row5000.count { it.isFinite() && it >= 0.5 }
+        assertTrue(realBoostCount >= 2, "RPM=5000 row should contain real boost values, got: ${row5000.map { "%.2f".format(it) }}")
 
-        // With the sort bug, 5 of 10 columns are filler (0.10-0.12).
-        // After fix, at most 2-3 columns should be filler (duty ranges with no WOT data)
+        // With the sort bug, 5 of 10 columns were synthetic filler (0.10-0.12).
         assertTrue(fillerCount <= 4,
             "RPM=5000 row should not have >4 filler columns. Got $fillerCount filler in: ${row5000.map { "%.2f".format(it) }}")
     }

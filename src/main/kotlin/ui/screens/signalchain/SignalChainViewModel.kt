@@ -173,7 +173,7 @@ class SignalChainViewModel(
         when (link) {
             SignalChain.LinkId.TORQUE -> _uiState.value.kfmiop?.let(torque::takeSignalChainKfmiop)
             SignalChain.LinkId.PLSOL -> veModel.selectView(VeModelView.KFURL)
-            SignalChain.LinkId.BOOST -> boost.selectView(BoostControlView.MEASURED)
+            SignalChain.LinkId.BOOST -> boost.selectView(BoostControlView.LINEARIZATION)
             SignalChain.LinkId.VE -> veModel.selectView(VeModelView.KFPBRK)
         }
     }
