@@ -12,6 +12,7 @@ import agent.AgentJson.reqDbl
 import agent.AgentJson.reqStr
 import agent.AgentJson.str
 import data.contract.Med17LogFileContract.Header
+import data.parser.bin.BinParser
 import data.parser.med17log.Med17LogParser
 import data.parser.xdf.TableDefinition
 import data.profile.ConfigurationProfile
@@ -20,8 +21,8 @@ import data.project.withHardware
 import domain.math.map.Map3d
 import domain.model.calibration.MapSlotResolver
 import domain.model.fueltrim.FuelTrimAnalyzer
+import domain.model.fueltrim.FuelTrimAxes
 import domain.model.fueltrim.FuelTrimBulkApply
-import domain.model.fueltrim.FuelTrimRowWeights
 import domain.model.fueltrim.FuelTrimSettings
 import domain.model.injector.InjectorScalingSolver
 import domain.model.injector.InjectorSpec
@@ -33,6 +34,8 @@ import domain.model.med17.rows.FuelWeights
 import domain.model.med17.rows.Med17LogRow
 import domain.model.med17.rows.Med17RowWeights
 import domain.model.med17.switches.Med17FuelBank
+import domain.model.med17.switches.Med17FuelSwitchSelection
+import domain.model.platform.PlatformPair
 import domain.model.pfi.FuelRailDiagnostics
 import domain.model.pfi.InjectionPressureContext
 import domain.model.pfi.Med17InjectorCalculator
@@ -40,10 +43,14 @@ import domain.model.pfi.PfiShareCalculator
 import domain.model.pfi.PressureCompensationMode
 import domain.model.presets.FuelPresets
 import domain.model.simulator.plant.EcuCalibrationSnapshot
+import domain.port.BinWriteGateway
 import domain.port.CalibrationMapSlot
+import domain.port.CalibrationState
+import domain.session.analyzeFuelTrimData
 import domain.session.formatInjectorInput
 import domain.session.krkateValue
 import domain.session.normalizeReferenceGdiPressureBar
+import domain.session.planFuelTrim
 import domain.session.planPfiShareWriteBatch
 import ecu.api.MapWriteTargetPolicy
 import ecu.api.MapWriteTargetPolicy.CalibrationMapFamily
@@ -56,6 +63,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
+import java.io.File
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -266,7 +274,6 @@ internal object AgentMed17Calibrators {
         val logData = engine.ensureMed17LogMap(Med17LogParser.LogType.FUEL_TRIM)
         val activeSwitch = FuelTrimAnalyzer.detectActiveMapSwitchDetailed(logData)
         val ethDetection = FuelTrimAnalyzer.detectLoggedEthanol(logData)
-        val autoEthanolPct = ethDetection?.takeIf { it.maxPercent - it.minPercent <= 25.0 }?.medianPercent
         val policy = engine.ecuModule.writeTargetPolicy
         val rkwCatalog = policy.discoverTargets(CalibrationMapFamily.RKW_TRIM, engine.mapList)
         val nativeWarning = policy.nativeWriteOverwriteWarning(CalibrationMapFamily.RKW_TRIM, engine.mapList)
@@ -275,19 +282,23 @@ internal object AgentMed17Calibrators {
             return errorObj(it.message ?: "Invalid fuel_type")
         }
         val mapSwitchArg = args.int("map_switch") ?: activeSwitch?.index
-        val ethanolArg = args.dbl("ethanol_pct") ?: fuelKind?.bankEthanolPct ?: autoEthanolPct
+        // A request names a fuel, or the whole log is one; a blend goes by each row's share.
+        val oneFuel = args.dbl("ethanol_pct") ?: fuelKind?.bankEthanolPct ?: ethDetection?.let {
+            when {
+                it.maxPercent <= 0.0 -> 0.0
+                it.minPercent >= 100.0 -> 100.0
+                else -> null
+            }
+        }
         val selectedRkw = policy.resolveActiveTargets(
             family = CalibrationMapFamily.RKW_TRIM,
             maps = engine.mapList,
             mapSwitch = mapSwitchArg,
-            ethanolPercent = ethanolArg,
+            ethanolPercent = oneFuel,
         )
         val (erasedRkw, initializedRkw) = selectedRkw.partition { (def, map) ->
             FuelTrimBulkApply.isUninitializedErasedFlash(def, map)
         }
-        val refMap = (initializedRkw.firstOrNull() ?: selectedRkw.firstOrNull())?.second
-        val rpmBins = refMap?.yAxis?.takeIf { it.size >= 2 }?.toDoubleArray() ?: FuelTrimAnalyzer.DEFAULT_RPM_BINS
-        val loadBins = refMap?.xAxis?.takeIf { it.size >= 2 }?.toDoubleArray() ?: FuelTrimAnalyzer.DEFAULT_LOAD_BINS
 
         val settings = FuelTrimSettings(
             trimThresholdPercent = args.dbl("trim_threshold_pct") ?: 3.0,
@@ -295,11 +306,62 @@ internal object AgentMed17Calibrators {
             outlierTolerancePercent = args.dbl("outlier_tolerance_pct") ?: 5.0,
             includeWotWideband = args.bool("include_wot_wideband", default = false),
         )
-        val switches = setOfNotNull(mapSwitchArg)
-        val rows = FuelTrimRowWeights.from(logData, null)
-        val diag = FuelTrimAnalyzer.analyzeMed17TrimsWithDiagnostics(logData, rpmBins, loadBins, settings,
-            rowWeight = { if (switches.isEmpty() || rows[it].onSwitches(switches)) 1.0 else 0.0 },
+
+        // The Fuel Trim page's own plan, over the rk_w tables asked for. The agent writes those tables alone: it moves
+        // no axis, and leaves the injector constants the page scales for the second fuel, naming them instead.
+        val maxTables = args.int("max_tables")
+        val asked = initializedRkw.take(maxTables ?: initializedRkw.size)
+        val targets = asked.mapTo(HashSet()) { it.first.zAxis.address }
+        val rkw = FuelTrimBulkApply.enumerateRkwTables(engine.mapList)
+        val constantSlots = listOf(CalibrationMapFamily.KRKATE_GDI, CalibrationMapFamily.KRKATE_PFI).flatMap {
+            val catalog = policy.discoverTargets(it, engine.mapList)
+            catalog.gasolineSlots + catalog.ethanolSlots
+        }
+        val constants = constantSlots.mapTo(HashSet()) { it.definition.zAxis.address }
+        // A constant of 0 cannot be scaled, and the plan would fail over a table the agent does not write.
+        val unused = constantSlots.filter { slot -> slot.map.zAxis.any { row -> row.any { it <= 0.0 } } }
+            .map { it.definition.zAxis.address } +
+            rkw.map { it.tableDefinition.zAxis.address }.filterNot { it in targets }
+        val gateway = engine.binWriteGateway
+        val rkwOnly = object : BinWriteGateway by gateway {
+            override fun changedCellCount(file: File, definition: TableDefinition, values: Map3d): Result<Int> =
+                if (definition.zAxis.address in constants) Result.success(1)
+                else gateway.changedCellCount(file, definition, values)
+        }
+        val calibration = CalibrationState(
+            tables = engine.mapList.filterNot { it.first.zAxis.address in unused },
+            tableDefinitions = engine.definitionsInBin,
+            binFile = engine.writableDraftBin() ?: engine.activeBinFile,
+            axisFamilies = engine.axisFamilies,
+            platformPair = engine.resolvedPlatform?.pair ?: PlatformPair(engine.binaryPlatform, engine.binaryPlatform),
         )
+        val switch = mapSwitchArg ?: 0.takeIf { rkw.any { it.metadata.isMapSwitch } }
+        val plan = planFuelTrim(
+            calibration = calibration,
+            configured = asked.firstOrNull()?.first,
+            fileMaxLoad = null,
+            logData = logData,
+            settings = settings,
+            selection = switch?.let { Med17FuelSwitchSelection(all = false, selected = setOf(it)) }
+                ?: Med17FuelSwitchSelection(),
+            policy = policy,
+            gateway = rkwOnly,
+            baseBin = engine.baseBinFile ?: engine.activeBinFile,
+            readBase = { file, definitions ->
+                runCatching {
+                    if (file == engine.activeBinFile) {
+                        val read = engine.mapList.associateBy { it.first.zAxis.address }
+                        definitions.mapNotNull { def -> read[def.zAxis.address]?.let { def to it.second } }
+                    } else {
+                        file.inputStream().use { BinParser.parseToList(it, definitions) }
+                    }
+                }
+            },
+            axisPlan = FuelTrimAxes(emptyList(), emptyList()),
+        )
+        // A value the draft cannot store stops the call, as it did at the write. Anything else is said and not written.
+        plan.problem?.let { if ((apply || dryRun) && it.startsWith("Refusing to write")) return errorObj(it) }
+        val diag = plan.grid?.diagnostics ?: analyzeFuelTrimData(logData, settings, null)
         val res = diag.toFuelTrimResult()
 
         val modifiedBins = mutableListOf<JsonObject>()
@@ -317,19 +379,30 @@ internal object AgentMed17Calibrators {
             }
         }
 
+        val writes = plan.writes.filter { it.first.zAxis.address in targets }
         val warnings = res.warnings.toMutableList()
+        // Tables left out of this request are not missing ones, and the erased slots are named below.
+        val narrowed = oneFuel != null || maxTables != null
+        warnings += plan.notes.filterNot { "erased flash" in it || narrowed && "fuel trim table" in it }
+        warnings += listOfNotNull(plan.problem)
+        val namedFuel = fuelKind?.bankEthanolPct ?: args.dbl("ethanol_pct")
+        val fuelName = namedFuel?.let { if (it <= 0.0) "gasoline" else if (it >= 100.0) "ethanol" else null }
+        val enoughRows = diag.diagnostics.any { row -> row.any { it.effectiveSampleWeight > 0.0 && !it.rejected } }
+        if (fuelName != null && plan.problem == null && asked.isNotEmpty() && writes.isEmpty() && !enoughRows) {
+            warnings += "Too few $fuelName rows in the log for the $fuelName rk_w tables; nothing written"
+        }
+        val constantsLeft = plan.constants?.scalars.orEmpty().map { it.first.tableName }
+        if (constantsLeft.isNotEmpty()) {
+            warnings += "Injector constants left as they are (the Fuel Trim page also scales them): " +
+                constantsLeft.joinToString(", ")
+        }
         if (erasedRkw.isNotEmpty()) {
             warnings += "Skipped ${erasedRkw.size} uninitialized erased-flash (0xFFFF) rk_w slot(s): " +
                 erasedRkw.joinToString(", ") { it.first.tableName }
         }
 
         var writeRes: JsonObject? = null
-        if ((apply || dryRun) && initializedRkw.isNotEmpty() && modifiedBins.isNotEmpty()) {
-            val maxTables = args.int("max_tables") ?: initializedRkw.size
-            val writes = initializedRkw.take(maxTables).map { (def, map) ->
-                val corrected = FuelTrimBulkApply.applyCorrections(map, res.corrections, res.rpmBins, res.loadBins)
-                def to Map3d(emptyArray(), emptyArray(), corrected.zAxis)
-            }
+        if ((apply || dryRun) && writes.isNotEmpty()) {
             writeRes = engine.commitMultiTableBatch(writes, dryRun = dryRun)
         }
 
@@ -345,6 +418,9 @@ internal object AgentMed17Calibrators {
             }
             putJsonArray("rkw_targets") { initializedRkw.forEach { (def, _) -> add(def.tableName) } }
             nativeWarning?.let { put("native_overwrite_warning", it) }
+            if (constantsLeft.isNotEmpty()) {
+                putJsonArray("injector_constants_not_written") { constantsLeft.forEach { add(it) } }
+            }
             put("modified_bins_count", modifiedBins.size)
             put("modified_bins", JsonArray(modifiedBins.take(40)))
             put("warnings", JsonArray(warnings.map { JsonPrimitive(it) }))
