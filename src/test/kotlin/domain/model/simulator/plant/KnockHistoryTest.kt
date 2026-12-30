@@ -3,6 +3,7 @@ package domain.model.simulator.plant
 import data.model.EcuPlatform
 import domain.math.map.Map3d
 import org.junit.jupiter.api.Test
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -12,11 +13,19 @@ import kotlin.test.assertTrue
 /** Pulls of an engine that takes 10° at 200 % load and 25 °C and loses 1° to knock for every degree over it, on every cylinder. */
 class KnockHistoryTest {
 
-    private fun pull(asked: Double, load: Double = 200.0, iat: Double = 25.0): LoggedWotPull {
-        val retard = max(0.0, asked - 10.0)
+    private fun pull(
+        asked: Double,
+        load: Double = 200.0,
+        iat: Double = 25.0,
+        lambda: Double = Double.NaN,
+        ethanolPct: Double = Double.NaN,
+        retardOverride: Double? = null
+    ): LoggedWotPull {
+        val retard = retardOverride ?: max(0.0, asked - 10.0)
         val rows = (0..90).map { i ->
             EngineLogSample(
                 timeSec = i * 0.05, rpm = 2500.0 + 45.0 * i, throttlePct = 100.0, iatC = iat, actualLoadPct = load,
+                actualLambda = lambda, ethanolPct = ethanolPct,
                 timingDeg = asked - retard, maxKnockRetardDeg = retard, meanKnockRetardDeg = retard, gear = 3
             )
         }
@@ -165,5 +174,85 @@ class KnockHistoryTest {
         val cells = Array(2) { r -> Array(2) { l -> KnockCellStats(4000.0 + 1000 * r, 120.0 + 40 * l, 20, 0, 0.0, 8.0) } }
         val model = KnockEnvelopeModel(doubleArrayOf(4000.0, 5000.0), doubleArrayOf(120.0, 160.0), cells, doubleArrayOf(160.0, 160.0), history)
         assertEquals(KnockRiskLevel.HIGH, model.assess(5000.0, 160.0, 8.0, 12.0).level)
+    }
+
+    @Test
+    fun `no measured lambda still flags a lambda shift over threshold without changing the retard`() {
+        val baseline = assertNotNull(history.expectedRetard(5000.0, 200.0, 0.0, 25.0))
+        val leaner = assertNotNull(history.expectedRetard(5000.0, 200.0, 0.0, 25.0, lambdaChange = 0.05))
+        assertEquals(baseline.retardDeg, leaner.retardDeg, 0.0)
+        assertEquals(setOf(KnockInput.LAMBDA), leaner.heldAsLogged)
+        val richer = assertNotNull(history.expectedRetard(5000.0, 200.0, 0.0, 25.0, lambdaChange = -0.05))
+        assertEquals(baseline.retardDeg, richer.retardDeg, 0.0)
+        assertEquals(setOf(KnockInput.LAMBDA), richer.heldAsLogged)
+        val atThreshold = assertNotNull(history.expectedRetard(5000.0, 200.0, 0.0, 25.0, lambdaChange = KnockHistory.LAMBDA_THRESHOLD))
+        assertEquals(baseline.retardDeg, atThreshold.retardDeg, 0.0)
+        assertEquals(emptySet(), atThreshold.heldAsLogged)
+    }
+
+    @Test
+    fun `ethanol what-if compares against logged ethanol or reference ethanol and stays silent without override`() {
+        val e50History = KnockHistory.of(List(8) { listOf(pull(12.0, ethanolPct = 50.0)) })
+        val e50Base = assertNotNull(e50History.expectedRetard(5000.0, 200.0, 0.0, 25.0))
+        assertEquals(emptySet(), e50Base.heldAsLogged)
+        val e54 = assertNotNull(e50History.expectedRetard(5000.0, 200.0, 0.0, 25.0, ethanolPct = 54.0, refEthanolPct = 10.0))
+        assertEquals(e50Base.retardDeg, e54.retardDeg, 0.0)
+        assertEquals(emptySet(), e54.heldAsLogged, "within 5 % of logged E50 even though >5 % off ref E10")
+        val e85OnE50 = assertNotNull(e50History.expectedRetard(5000.0, 200.0, 0.0, 25.0, ethanolPct = 85.0, refEthanolPct = 10.0))
+        assertEquals(e50Base.retardDeg, e85OnE50.retardDeg, 0.0)
+        assertEquals(setOf(KnockInput.ETHANOL), e85OnE50.heldAsLogged)
+
+        val unloggedBase = assertNotNull(history.expectedRetard(5000.0, 200.0, 0.0, 25.0))
+        val e85 = assertNotNull(history.expectedRetard(5000.0, 200.0, 0.0, 25.0, ethanolPct = 85.0, refEthanolPct = 10.0))
+        assertEquals(unloggedBase.retardDeg, e85.retardDeg, 0.0)
+        assertEquals(setOf(KnockInput.ETHANOL), e85.heldAsLogged)
+        val e12 = assertNotNull(history.expectedRetard(5000.0, 200.0, 0.0, 25.0, ethanolPct = 12.0, refEthanolPct = 10.0))
+        assertEquals(unloggedBase.retardDeg, e12.retardDeg, 0.0)
+        assertEquals(emptySet(), e12.heldAsLogged)
+        val both = assertNotNull(history.expectedRetard(5000.0, 200.0, 0.0, 25.0, lambdaChange = 0.05, ethanolPct = 85.0, refEthanolPct = 10.0))
+        assertEquals(unloggedBase.retardDeg, both.retardDeg, 0.0)
+        assertEquals(setOf(KnockInput.LAMBDA, KnockInput.ETHANOL), both.heldAsLogged)
+    }
+
+    /** Same BIN on both sides, no what-if, on a plant whose modelled lambda is >0.02 off the logs: nothing flagged. */
+    @Test
+    fun `same BIN with modelled lambda off the logs reports nothing held as logged`() {
+        fun map(z: Double) = Map3d(arrayOf(50.0, 200.0), arrayOf(3000.0, 5000.0), Array(2) { arrayOf(z, z) })
+        fun tune(krkte: Double = 0.08) = EcuCalibrationSnapshot(
+            label = "base", platform = EcuPlatform.ME7, kfzw = map(12.0), krkte = krkte, displacementLiters = 2.7, cylinders = 6
+        )
+        fun file(p: LoggedWotPull, n: Int) = p.samples.map {
+            it.copy(sourceFile = "$n.csv", actualMapMbar = 2000.0, wgdcPct = 40.0, pedalPct = 100.0, targetLambda = 0.80)
+        }
+        val base = tune()
+        val earlier = listOf(16.0, 8.0, 14.0, 10.0, 15.0, 11.0).mapIndexed { i, asked ->
+            RevisionPulls(5 - i, listOf(pull(asked, lambda = 0.80), pull(asked, lambda = 0.80)))
+        }
+        val rawPlant = EnginePlantCalibrator.calibrate(file(pull(12.0, lambda = 0.80), 1) + file(pull(12.0, lambda = 0.80), 2), base, earlier)
+        // Skew baseTrimFactorGrid so open-loop predictedLambda is 0.80 * 1.15 = 0.92 (+0.12 off logged 0.80).
+        val skewedTrim = Array(rawPlant.fueling.baseTrimFactorGrid.size) { row ->
+            DoubleArray(rawPlant.fueling.baseTrimFactorGrid[row].size) { 1.15 }
+        }
+        val plant = rawPlant.copy(
+            fueling = rawPlant.fueling.copy(baseTrimFactorGrid = skewedTrim, hasWidebandClosedLoopWot = false)
+        )
+
+        val same = ClosedLoopEngineSimulator.compareBins(plant, base, base, SimulationConditions(iatC = 25.0))
+        assertTrue(same.candidateResult.steps.any { abs(it.predictedLambda - 0.80) > KnockHistory.LAMBDA_THRESHOLD * 3 })
+        assertTrue(same.candidateResult.steps.any { it.expectedKnockRetardDeg > 0.0 })
+        assertEquals(emptySet(), same.candidateResult.knockHeldAsLogged)
+        assertEquals(emptySet(), same.baseResult.knockHeldAsLogged)
+
+        // Car with no measured lambda whose candidate runs leaner than threshold flags LAMBDA with unchanged retard.
+        val noLambdaPlant = EnginePlantCalibrator.calibrate(
+            file(pull(12.0), 1) + file(pull(12.0), 2), base,
+            listOf(16.0, 8.0, 14.0, 10.0, 15.0, 11.0).mapIndexed { i, asked -> RevisionPulls(5 - i, listOf(pull(asked), pull(asked))) }
+        ).let { p -> p.copy(fueling = p.fueling.copy(hasWidebandClosedLoopWot = false)) }
+        val leaner = ClosedLoopEngineSimulator.compareBins(noLambdaPlant, base, tune(krkte = 0.07), SimulationConditions(iatC = 25.0))
+        assertEquals(setOf(KnockInput.LAMBDA), leaner.candidateResult.knockHeldAsLogged)
+        assertEquals(
+            leaner.baseResult.steps.map { it.expectedKnockRetardDeg },
+            leaner.candidateResult.steps.map { it.expectedKnockRetardDeg }
+        )
     }
 }
