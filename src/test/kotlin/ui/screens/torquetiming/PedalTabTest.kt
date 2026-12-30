@@ -23,6 +23,7 @@ import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.koin.core.parameter.parametersOf
+import replay.BinPair
 import replay.BinSweepPairs
 import support.PrivateTestData
 import support.RequiresPrivateTestData
@@ -39,6 +40,10 @@ import kotlin.test.assertTrue
 class PedalTabTest {
     private val xdf = File("example/me7/xdf/8D0907551M-20190711.xdf")
     private val bin = File("example/me7/bin/8D0907551M-0002.bin")
+
+    /** The ME7 definitions under this folder are private test data; the BINs they open are public. */
+    private val privateMe7 = "example/me7/s4/"
+    private val me7Examples = BinSweepPairs.all.filter { it.platform == "ME7" && it.binPath.startsWith("example/") }
 
     private fun <T> onCar(
         family: EcuPlatform,
@@ -106,12 +111,11 @@ class PedalTabTest {
             }
         }
 
-    @Test
-    fun `every public ME7 file opens Pedal with no count, no tick and nothing to write`(@TempDir dir: File) {
-        val pairs = BinSweepPairs.all.filter { it.platform == "ME7" && it.binPath.startsWith("example/") }
+    /** Opens every one of [pairs], definition and BIN from [file], and returns how many of them hold KFPED. */
+    private fun assertOpenUntouched(pairs: List<BinPair>, dir: File, file: (String) -> File): Int {
         var held = 0
         for ((index, pair) in pairs.withIndex()) {
-            onCar(EcuPlatform.ME7, File(pair.xdfPath), File(pair.binPath), File(dir, "case-$index")) { _, vm, pedal, _ ->
+            onCar(EcuPlatform.ME7, file(pair.xdfPath), file(pair.binPath), File(dir, "case-$index")) { _, vm, pedal, _ ->
                 if (TorqueTimingPill.PEDAL !in pills(vm)) return@onCar
                 held++
                 val state = pedal.uiState.value
@@ -120,7 +124,24 @@ class PedalTabTest {
                 assertTrue(state.maps.single().changed.isEmpty(), pair.label)
             }
         }
-        assertTrue(held >= 10, "only $held of ${pairs.size} hold KFPED")
+        return held
+    }
+
+    @Test
+    fun `every public ME7 file opens Pedal with no count, no tick and nothing to write`(@TempDir dir: File) {
+        val pairs = me7Examples.filterNot { it.xdfPath.startsWith(privateMe7) }
+        val held = assertOpenUntouched(pairs, dir) { path ->
+            File(path).also { assertTrue(it.isFile, "$it is missing") }
+        }
+        assertTrue(held >= 8, "only $held of ${pairs.size} hold KFPED")
+    }
+
+    @Test
+    @RequiresPrivateTestData
+    fun `every private ME7 definition opens Pedal with no count, no tick and nothing to write`(@TempDir dir: File) {
+        val pairs = me7Examples.filter { it.xdfPath.startsWith(privateMe7) }
+        val held = assertOpenUntouched(pairs, dir, PrivateTestData::file)
+        assertTrue(held >= 2, "only $held of ${pairs.size} hold KFPED")
     }
 
     @Test
