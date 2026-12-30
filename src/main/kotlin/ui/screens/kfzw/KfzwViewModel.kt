@@ -313,6 +313,8 @@ class KfzwViewModel(
     private val knockGeneration = AtomicLong(0L)
     private var knockJob: Job? = null
     private var lastKnockFiles: List<File> = emptyList()
+    /** What the knock overlay was read with besides the logs and its target: the maps the knock split goes by. */
+    private var knockSplitRead: List<Any?>? = null
 
     // Mode toggle state
     private var lastHasSwitchMaps: Boolean = session.calibration.kfzwSwitchMapCount() > 0
@@ -422,6 +424,11 @@ class KfzwViewModel(
         viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
             session.calibration.state.collect {
                 rebuildState()
+                if (lastKnockFiles.isNotEmpty() && knockSplitInputs(it.tables) != knockSplitRead) {
+                    knockOverlay = null
+                    switchedKnock = null
+                    refreshKnockOverlay(lastKnockFiles)
+                }
             }
         }
         viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
@@ -901,6 +908,11 @@ class KfzwViewModel(
         refreshKnockOverlay(lastKnockFiles)
     }
 
+    private fun knockSplitInputs(tables: List<Pair<TableDefinition, Map3d>>): List<Any?>? =
+        Me7IatKnockSplit.inputsOf(tables).takeIf {
+            session.ecuModule.workflow.capabilities.intakeTempWritesKfzwwlnm
+        }
+
     fun refreshKnockOverlay(files: List<File>) {
         lastKnockFiles = files
         val gen = knockGeneration.incrementAndGet()
@@ -936,6 +948,7 @@ class KfzwViewModel(
         val margin = knockMarginFactor
         val useDs1Partition = isDs1MapSwitch && state.useMultiSwitchMode
         val calTables = session.calibration.state.value.tables
+        knockSplitRead = knockSplitInputs(calTables)
         val policy = session.ecuModule.writeTargetPolicy
         val chosenSwitches = selectedKnockSwitches
         val carriedPicks = tunerKnockPicks.takeIf { knockPicksAwaitLogs }

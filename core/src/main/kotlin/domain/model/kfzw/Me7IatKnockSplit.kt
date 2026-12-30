@@ -70,6 +70,14 @@ object Me7IatKnockSplit {
     fun applies(intakeTempWritesKfzwwlnm: Boolean, tables: List<Pair<TableDefinition, Map3d>>): Boolean =
         intakeTempWritesKfzwwlnm && find(tables, KFZWWLNM) != null
 
+    /** What of [tables] a split reads: it gives the same parts for as long as this stays equal. */
+    fun inputsOf(tables: List<Pair<TableDefinition, Map3d>>): List<Any?> = listOf(
+        weightMap(tables)?.second?.let { map ->
+            listOf(map.xAxis.toList(), map.yAxis.toList(), map.zAxis.map { it.toList() })
+        },
+        offsetMap(tables)?.second?.let { listOf(it.xAxis.toList(), it.yAxis.toList()) },
+    )
+
     /** The warm-up offset of this definition, and the weight the ECU reads it with. */
     fun offsetMap(tables: List<Pair<TableDefinition, Map3d>>): Pair<TableDefinition, Map3d>? = find(tables, KFZWWLNM)
 
