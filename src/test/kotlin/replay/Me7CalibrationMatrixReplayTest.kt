@@ -392,7 +392,7 @@ class Me7CalibrationMatrixReplayTest : ProjectReplayTest() {
                 fun steadyDutyProposal(minThrottle: String): List<String?> {
                     setInSetup("setup-min-throttle" to minThrottle)
                     return OptimizerW9Interactions.run {
-                        awaitSteadyDutyAnalysis(1488)
+                        awaitSteadyDutyAnalysis(wotRows(listOf(ME7_WOT_LOG1, ME7_WOT_LOG2), minThrottle.toDouble()))
                         openView("KFLDIMX")
                         settledProposal("ldrpid-kfldimx-calculated")
                     }

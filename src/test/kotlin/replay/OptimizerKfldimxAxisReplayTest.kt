@@ -67,7 +67,9 @@ class OptimizerKfldimxAxisReplayTest {
                     .also { logs = it }
                 OptimizerW9Interactions.openCarWithLogs(directory)
                 val settings = session.fixture.settings
-                settings.saveOptimizerSettings(settings.optimizerSettings.value.copy(kfldimxOverheadPercent = 0.0))
+                settings.saveOptimizerSettings(
+                    settings.optimizerSettings.value.copy(kfldimxOverheadPercent = 0.0, mapToleranceMbar = OptimizerW9.STEADY_TOLERANCE_HPA)
+                )
                 runReplayUiTest(testTimeout = 10.minutes) {
                     setContent {
                         val navigation = remember { NavigationState(initialEcuPlatform = pair.platform, initialCarOpen = true) }

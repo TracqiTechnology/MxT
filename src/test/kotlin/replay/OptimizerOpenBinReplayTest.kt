@@ -175,6 +175,8 @@ class OptimizerOpenBinReplayTest {
                 applyProfile(stock)
                 logs = OptimizerW9Interactions.logDirectory(stock.logs.map { ReplayFixtures.file(it) })
                 OptimizerW9Interactions.openCarWithLogs(logs!!)
+                val settings = open.fixture.settings
+                settings.saveOptimizerSettings(settings.optimizerSettings.value.copy(mapToleranceMbar = OptimizerW9.STEADY_TOLERANCE_HPA))
                 val second = File(dir, "opened.bin")
                 val at = OptimizerW9.cellAddress(opened, 12, 6)
                 second.writeBytes(ReplayFixtures.file(opened.bin).readBytes().apply {

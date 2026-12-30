@@ -420,10 +420,10 @@ class OptimizerFeedForwardKfldrlTest {
         assertEquals(listOf(0.0, 55.0, 60.0), delta.suggested.zAxis[1].map { Math.round(it * 1e4) / 1e4 })
     }
 
-    /** The same cell beside a column that twenty rows held at 30 %: the duty may not fall, so 30 % is all it can have, 25 under the 55. */
+    /** The same cell with 50 % in the file, beside a column that twenty rows held at 30 %: the duty may not fall, so it goes below 50 - 15 = 35, to 30. */
     @Test
     fun `the order of duties goes before the 15 percent a thin cell may move`() {
-        val file = twoSpeeds(arrayOf(0.0, 40.0, 60.0), arrayOf(0.0, 40.0, 60.0))
+        val file = twoSpeeds(arrayOf(0.0, 40.0, 60.0), arrayOf(0.0, 50.0, 60.0))
         val rows = spoolUp(7) + held(5000.0, 40.0, 30.0, 20)
         val row = OptimizerCalculator.suggestKfldrlFeedForwardDelta(rows, file, dutyIsHundredthOfRequest()).suggested.zAxis[1]
 

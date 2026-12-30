@@ -111,7 +111,7 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
         // Step 4: PLSOL FR curve at log WOT means 1002.4 / 30.2 / 0.1045 / 336.1
         val PLSOL_MEANS_HPA = listOf(814.569, 1293.038, 1771.507)
 
-        // Step 9: LDRPID 404E addresses & new KFLDIMX x-axis per BIN (derive_med17_full_e2e.py Step 10 /
+        // Step 9: LDRPID 404E addresses & new KFLDIMX x-axis per BIN (derive_med17_full_e2e.py Step 9 /
         // LdrpidW4Literals: fixed anchors at flat-prefix start 0 hPa, logged boost 400..900 hPa, and
         // file boost-request top 1700 hPa stock / 2100 hPa stage-1, with spare columns placed greedily
         // at the file breakpoint or computed-line endpoint of largest error).
@@ -124,40 +124,6 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
         val LDRPID_NEW_IMX_X = mapOf(
             "404E stock" to listOf(0, 2560, 10240, 15360, 20480, 23040, 33280, 43520),
             "404E OTS stage-1" to listOf(0, 7680, 10240, 12797, 23040, 30720, 38400, 53760),
-        )
-
-        // Step 10: Optimizer KFLDIMX cells computed ON TOP OF LDRPID's new KFLDIMX x-axis
-        // (derive_med17_full_e2e.py Step 10: 8% overhead, after subtracting MED17 I-limit terms —
-        // logged ldimxr_w - R0 KFLDIMX on CWLDIMX=0 stock; KFLDIOPU + KFLDIWL + LDIATA + KFLDIBS
-        // map fallback on CWLDIMX=1 stage-1 without plsolr_w/plgru_w).
-        val CHAINED_OPT_IMX_CELLS = mapOf(
-            "404E stock" to mapOf(
-                (7 to 7) to 15093,
-                (8 to 7) to 17107,
-                (9 to 7) to 18355,
-                (10 to 7) to 20000,
-                (11 to 7) to 20000,
-                (12 to 7) to 20000,
-                (13 to 7) to 20000,
-                (14 to 7) to 20000,
-                (15 to 7) to 20000,
-            ),
-            "404E OTS stage-1" to mapOf(
-                (7 to 6) to 8504,
-                (8 to 6) to 11389,
-                (9 to 6) to 11138,
-                (10 to 6) to 11442,
-                (11 to 6) to 20000,
-                (11 to 7) to 18003,
-                (12 to 6) to 20000,
-                (12 to 7) to 20000,
-                (13 to 6) to 19996,
-                (13 to 7) to 18564,
-                (14 to 6) to 20000,
-                (14 to 7) to 18347,
-                (15 to 6) to 20000,
-                (15 to 7) to 18647,
-            ),
         )
     }
 
@@ -575,7 +541,6 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
                 editCell("ldrpid-nonlinear-cell-10-5", "8.7")
 
                 val expectedNewImxX = LDRPID_NEW_IMX_X.getValue(pairLabel)
-                val expectedChainedOptCells = CHAINED_OPT_IMX_CELLS.getValue(pairLabel)
                 openView("KFLDIMX")
                 val beforeImx = r1.readBytes()
                 assertEquals("Written", writeLdrpidMap("KFLDIMX"), "Step 9 KFLDIMX status")
@@ -606,11 +571,9 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
                 assertEquals("Written", writeLdrpidMap("KFLDIMX"), "Step 10 KFLDIMX from the steady duty")
                 val afterOpt = r1.readBytes()
                 assertChangedOnly("Step 10 Optimizer KFLDIMX", beforeOpt, afterOpt, KFLDIMX_Z until KFLDIMX_Z + KFLDIMX_BYTES)
-                for ((rc, expectedWord) in expectedChainedOptCells) {
-                    val (r, c) = rc
-                    val actualWord = u16(afterOpt, KFLDIMX_Z + (r * 8 + c) * 2)
-                    assertEquals(expectedWord, actualWord, "Step 10 chained Optimizer KFLDIMX($r,$c) on LDRPID x-axis")
-                }
+                OptimizerW9Interactions.assertSteadyDutyWritten(
+                    "MED17", "$pairLabel, step 10", xdfSrc, stockBin, listOf(wotLog1, wotLog2), KFLDIMX_Z, KFLDRL_Z, beforeOpt, afterOpt, stockBytes
+                )
                 kfldimxAfterOptBytes = afterOpt.copyOfRange(KFLDIMX_Z, KFLDIMX_Z + KFLDIMX_BYTES)
 
                 // ── STEP 11: Finish R1 & Global 10-step integrity audit ───

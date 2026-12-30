@@ -131,20 +131,6 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
         // KFLDIMX's new load axis, with boost at 20 °C, by src/test/resources/e2e/derive_me7_full_e2e.py: 250 hPa (where the file's
         // rows leave their first value), 400 and 1000 (the logged boost), and the points the kept and computed rows need most.
         val LDRPID_NEW_IMX_X = listOf(6400, 7680, 10240, 10833, 14080, 16396, 21760, 25600)
-
-        // Step 12: Optimizer KFLDIMX cells computed ON TOP OF LDRPID's new KFLDIMX x-axis (8% overhead),
-        // after KFLDIOPU and LDIATA, which the ECU adds to KFLDIMX itself, come off each logged duty.
-        // Independently derived by src/test/resources/e2e/derive_me7_full_e2e.py
-        val CHAINED_OPT_IMX_CELLS = mapOf(
-            (7 to 0) to 2241,
-            (7 to 1) to 2976,
-            (8 to 0) to 0,
-            (8 to 1) to 634,
-            (9 to 6) to 19010,
-            (13 to 7) to 16719,
-            (14 to 7) to 16703,
-            (15 to 7) to 17219,
-        )
     }
 
     private fun u16(b: ByteArray, at: Int): Int =
@@ -551,11 +537,9 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
                 assertEquals("Written", writeLdrpidMap("KFLDIMX"), "Step 12 KFLDIMX from the steady duty")
                 val afterOpt = r1.readBytes()
                 assertChangedOnly("Step 12 Optimizer KFLDIMX", beforeOpt, afterOpt, KFLDIMX_Z until KFLDIMX_Z + KFLDIMX_BYTES)
-                for ((rc, expectedWord) in CHAINED_OPT_IMX_CELLS) {
-                    val (r, c) = rc
-                    val actualWord = u16(afterOpt, KFLDIMX_Z + (r * 8 + c) * 2)
-                    assertEquals(expectedWord, actualWord, "Step 12 chained Optimizer KFLDIMX($r,$c) on LDRPID x-axis")
-                }
+                OptimizerW9Interactions.assertSteadyDutyWritten(
+                    "ME7", "551M, step 12", xdfSrc, stockBin, listOf(wotLog1, wotLog2), KFLDIMX_Z, KFLDRL_Z, beforeOpt, afterOpt, stockBytes
+                )
                 kfldimxAfterOptBytes = afterOpt.copyOfRange(KFLDIMX_Z, KFLDIMX_Z + KFLDIMX_BYTES)
 
                 // ── STEP 13: Finish R1 & freeze ───────────────────────────

@@ -10,6 +10,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import org.junit.jupiter.api.Tag
 import replay.OptimizerW9Interactions.applyProfile
+import replay.OptimizerW9Interactions.awaitAnalysis
 import replay.OptimizerW9Interactions.awaitSteadyDutyAnalysis
 import replay.OptimizerW9Interactions.openView
 import support.runReplayUiTest
@@ -22,9 +23,8 @@ import kotlin.time.Duration.Companion.minutes
 /**
  * A parameter set in Setup is what the open Boost Control analyses with, and leaves a stored LDRXN and KFURL alone.
  *
- * Min Throttle Angle shows in the KFLDIMX that Boost Control takes from steady duty: with 80 and 99 it reads different rows
- * (from the CSVs, 1910 and 1747 rows of the three logs), so the suggestion changes and comes back with 80. The logs bar
- * counts 1910 throughout: its rows are Boost Control's measured ones, from 80 up.
+ * Min Throttle Angle picks the rows of the whole page (#664): the logs bar counts 1910 of the three logs' rows at 80 and
+ * 1747 at 99, both counted in the CSVs, and with 80 back the suggestion is the one from before.
  */
 @Tag("replay")
 @OptIn(ExperimentalTestApi::class)
@@ -64,14 +64,13 @@ class SetupOptimizerParametersReplayTest {
 
                     setInSetup("setup-min-throttle" to "99")
                     openView("KFLDIMX")
-                    waitUntil("Min Throttle Angle 99 changes the suggestion", timeoutMillis = 180_000) {
-                        suggested().let { now -> now.none { it == null } && now != fromEighty }
-                    }
+                    awaitAnalysis(1747)
 
                     assertEquals(99.0, settings.optimizerSettings.value.minThrottleAngle)
 
                     setInSetup("setup-min-throttle" to "80")
                     openView("KFLDIMX")
+                    awaitAnalysis(1910)
                     waitUntil("Min Throttle Angle 80 brings the suggestion back", timeoutMillis = 180_000) {
                         suggested() == fromEighty
                     }

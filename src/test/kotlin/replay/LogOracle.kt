@@ -12,9 +12,9 @@ import kotlin.test.fail
  * rules of Bosch's Funktionsrahmen. The rules and their sources are written out in [LdrpidW4], [OptimizerW9] and
  * [ThrottleW10], which hold hand-derived tables for a few BINs; this works for every BIN. No code here is MxT's.
  * [pressureUnit] is what the BIN calls one logged hPa: 0.5 where it counts in halves for a bigger sensor, 1 again
- * where the definition shows those halves doubled.
+ * where the definition shows those halves doubled. [tolerance] is Setup's MAP tolerance in hPa, 30 on a new car.
  */
-class LogOracle(private val proof: TuneProof, private val logs: List<File>, private val pressureUnit: Double) {
+class LogOracle(private val proof: TuneProof, private val logs: List<File>, private val pressureUnit: Double, private val tolerance: Double = 30.0) {
 
     /** One full-throttle row: engine speed, pressure before the throttle, ambient, the two duties and the requested boost over ambient. */
     private class Row(val rpm: Double, val pressure: Double, val ambient: Double, val duty: Double?, val steadyDuty: Double?, val request: Double?,
@@ -227,8 +227,8 @@ class LogOracle(private val proof: TuneProof, private val logs: List<File>, priv
     private fun setpoint(row: Row) = if (me7) row.setpoint else row.askedPressure
     private fun boostAsked(row: Row) = if (me7) row.loggedRequest ?: row.setpoint?.let { it - row.ambient } else row.request
 
-    /** The rows on which boost was within 30 hPa of the request, the MAP tolerance Setup has on a new car (#664): what the duty that holds a request is read from. */
-    private val steady by lazy { rows.filter { it.steadyDuty != null && boostAsked(it) != null && setpoint(it) != null && abs(setpoint(it)!! - it.pressure) <= 30 * pressureUnit && it.pressure > it.ambient } }
+    /** The rows on which boost was within Setup's MAP tolerance of the request (#664): what the duty that holds a request is read from. */
+    private val steady by lazy { rows.filter { it.steadyDuty != null && boostAsked(it) != null && setpoint(it) != null && abs(setpoint(it)!! - it.pressure) <= tolerance * pressureUnit && it.pressure > it.ambient } }
 
     /**
      * Whether the logs say what duty [asked] mbar of boost takes at this speed: they held a request that low, or more duty gave more boost from there up.
@@ -241,6 +241,19 @@ class LogOracle(private val proof: TuneProof, private val logs: List<File>, priv
             rising(cells, r) && cells.filterKeys { it.first == r }.values.min() <= asked * pressureUnit
     }
 
+    /** The highest duty that held a request in each KFLDIMX cell of [bin], by row and column, less what the ECU adds: [steadyDuty] without its margin. */
+    fun steadyDuties(imx: RawXdf.Table, drl: RawXdf.Table, bin: ByteArray, stock: ByteArray, throughKfldrl: Boolean): Map<Pair<Int, Int>, Double> {
+        val map = Upright(imx, bin); val line = Upright(drl, bin)
+        return steady.groupBy { nearest(map.rpm, it.rpm) to nearest(map.x, boostAsked(it)!!) }.mapValues { (_, samples) ->
+            samples.maxOf { s ->
+                val row = line.z[nearest(line.rpm, s.rpm)]
+                val terms = added(s, bin, stock, imx)
+                val duty = if (throughKfldrl) back(row, line.x, s.steadyDuty!!) - terms else less(row, line.x, s.steadyDuty!!, terms)
+                if (duty.isNaN()) duty else duty.coerceIn(0.0, 100.0)
+            }
+        }.filterValues { !it.isNaN() }
+    }
+
     /**
      * the written KFLDIMX: where the logs held a boost request steadily, the highest duty that held it plus 8 %,
      * its margin on screen. With [throughKfldrl] that is the controller's own duty, which KFLDRL turns into the logged
@@ -248,21 +261,14 @@ class LogOracle(private val proof: TuneProof, private val logs: List<File>, priv
      * comes off through KFLDRL's line ([less], #651). [stock] is the file the logs were recorded with. Returns how many cells the logs reach.
      */
     fun steadyDuty(imx: RawXdf.Table, drl: RawXdf.Table, before: ByteArray, after: ByteArray, stock: ByteArray, throughKfldrl: Boolean): Int {
-        val new = Upright(imx, after); val old = Upright(imx, before); val line = Upright(drl, before)
+        val new = Upright(imx, after)
         var checked = 0
-        for ((cell, samples) in steady.groupBy { nearest(old.rpm, it.rpm) to nearest(old.x, boostAsked(it)!!) }) {
+        for ((cell, duty) in steadyDuties(imx, drl, before, stock, throughKfldrl)) {
             val (r, c) = cell
-            val asked = samples.map { s ->
-                val row = line.z[nearest(line.rpm, s.rpm)]
-                val terms = added(s, before, stock, imx)
-                val duty = if (throughKfldrl) back(row, line.x, s.steadyDuty!!) - terms else less(row, line.x, s.steadyDuty!!, terms)
-                if (duty.isNaN()) duty else duty.coerceIn(0.0, 100.0)
-            }
-            if (asked.any { it.isNaN() }) continue
-            val want = minOf(asked.max() * 1.08, 100.0)
+            val want = minOf(duty * 1.08, 100.0)
             // The ECU reads the first of equal breakpoints below them and the last above: the duty belongs in every one.
             for (same in new.x.indices) if (new.x[same] == new.x[c]) {
-                assertEquals(want, new.z[r][same], 0.02 + new.count, "$who: the written KFLDIMX at ${new.rpm[r]} rpm and ${new.x[c]} hPa (column $same), from ${samples.size} steady rows")
+                assertEquals(want, new.z[r][same], 0.02 + new.count, "$who: the written KFLDIMX at ${new.rpm[r]} rpm and ${new.x[c]} hPa (column $same), from the steady rows")
             }
             checked++
         }

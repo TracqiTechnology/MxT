@@ -14,8 +14,8 @@ Files (all public, committed in example/me7/):
     - example/me7/logs/ziet/zeitronix.csv                   (Open Loop wideband AFR, recorded with it)
 
 Which AFR belongs to which ME7 sample: ../openloop/open_loop_pairing.py.
-    - example/me7/logs/me7/log_typical_20180722_131032.csv  (WOT: KFVPDKSD, LDRPID, Optimizer)
-    - example/me7/logs/me7/log_typical_20200922_105012.csv  (WOT: KFVPDKSD, LDRPID, Optimizer)
+    - example/me7/logs/me7/log_typical_20180722_131032.csv  (WOT: LDRPID)
+    - example/me7/logs/me7/log_typical_20200922_105012.csv  (WOT: LDRPID)
 """
 import bisect
 import hashlib
@@ -36,10 +36,6 @@ XDF_PATH = ROOT / "example/me7/xdf/8D0907551M-20190711.xdf"
 CL_LOG = ROOT / "example/me7/logs/me7/me7logger.csv"
 OL_LOG = ROOT / "example/me7/logs/me7/log_typical_20181230_101420.csv"
 AFR_LOG = ROOT / "example/me7/logs/ziet/zeitronix.csv"
-WOT_LOGS = [
-    ROOT / "example/me7/logs/me7/log_typical_20180722_131032.csv",
-    ROOT / "example/me7/logs/me7/log_typical_20200922_105012.csv",
-]
 
 
 def u16(b, at): return struct.unpack_from("<H", b, at)[0]
@@ -210,44 +206,6 @@ def main():
     w4.me7_samples = as_logged
     ldrpid_imx_x_words = [int(w) for w in re.findall(r"\d+", dict(blocks)["newImxX"][-1])]
     print(f"\n[Step 11] LDRPID's new KFLDIMX x-axis, boost at 20 C: {ldrpid_imx_x_words}")
-
-    # ── Step 12: Optimizer KFLDIMX chained AFTER LDRPID writes KFLDIMX x-axis ──
-    imx_y = [u16(img, 0x12AE2 + 2 * i) * 0.25 for i in range(16)]
-    ldrpid_imx_x = [w * 0.039063 for w in ldrpid_imx_x_words]
-    # What the ECU adds to KFLDIMX itself comes off each logged duty: KFLDIOPU at pus_w and LDIATA at tans (no KFLDIWL
-    # or KFLDIBS in this definition, and these logs hold no ldimxr_w). The steady duty is read as logged, not at 20 C.
-    doc = w4.XdfDocument(XDF_PATH)
-    kfldiopu = w4.read_table_2d(doc.find_symbol_table("KFLDIOPU", 2), bytes(img), orient_rpm_on_y=True)
-    ldiata = w4.read_table_1d(doc.find_symbol_table("LDIATA", 1), bytes(img))
-    half = max(kfldiopu[0]) < 650.0
-    assert doc.find_symbol_table("KFLDIWL", 2) is None and doc.find_symbol_table("KFLDIBS", 2) is None
-
-    wot_rows = []
-    for lp in WOT_LOGS:
-        c = parse_me7_csv(lp)
-        assert "ldimxr_w" not in c
-        has_plsolr = "plsolr_w" in c
-        for i in range(len(c["nmot"])):
-            if c["wdkba"][i] >= 80.0:
-                plsolr = c["plsolr_w"][i] if has_plsolr else (c["pssol_w"][i] - c["pus_w"][i])
-                added = (w4.lookup_2d(*kfldiopu, c["pus_w"][i] * (0.5 if half else 1.0), c["nmot"][i])
-                         + w4.lookup_1d(*ldiata, c["tans"][i]))
-                net = min(max(c["ldtvm"][i] - added, 0.0), 100.0)
-                wot_rows.append((c["nmot"][i], c["pssol_w"][i], c["pvdks_w"][i], c["pus_w"][i], net, plsolr))
-    tracking = [r for r in wot_rows if abs(r[1] - r[2]) <= 50.0 and r[2] > r[3]]
-
-    cell_duties = {}
-    for rpm, pssol, pvdks, pus, net, plsolr in tracking:
-        ri = insert_index(imx_y, rpm)
-        ci = insert_index(ldrpid_imx_x, plsolr)
-        cell_duties.setdefault((ri, ci), []).append(net)
-
-    print("\n[Step 12] ME7 Optimizer KFLDIMX cells ON LDRPID's new x-axis (overhead 8%, the ECU's corrections off):")
-    for (ri, ci), duties in sorted(cell_duties.items()):
-        mx = max(duties)
-        mn = sum(duties) / len(duties)
-        w8 = round(min(100.0, mx * 1.08) / 0.005)
-        print(f"  ({ri:2d},{ci}) rpm={imx_y[ri]:4.0f} x={ldrpid_imx_x[ci]:7.2f} hPa n={len(duties):2d} max={mx:6.2f} mean={mn:6.2f} raw8={w8}")
 
 
 if __name__ == "__main__":
