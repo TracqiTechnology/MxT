@@ -22,10 +22,16 @@ runs:
         if command -v cygpath > /dev/null; then dir=$(cygpath -m "$dir"); fi
         echo "dir=$dir" >> "$GITHUB_OUTPUT"
 
-    # Only compile tasks: no private test data is installed, and no test result is stored.
+    # Anybody can download the artifact, so it holds nothing but this compile: not what
+    # setup-gradle restored, which can have test results on private data. The compile tasks
+    # don't install that data.
     - if: inputs.save == 'true'
       shell: bash
-      run: ./gradlew compileTestKotlin compileScreenshotsKotlin
+      env:
+        CACHE_DIR: ${{ steps.cache.outputs.dir }}
+      run: |
+        rm -rf "${CACHE_DIR:?}"
+        ./gradlew compileTestKotlin compileScreenshotsKotlin
 
     - if: inputs.save == 'true'
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

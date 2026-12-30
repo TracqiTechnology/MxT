@@ -22,7 +22,8 @@ on:
 concurrency:
   # One run at a time on develop. Merges that land during a run are tested together in the next
   # one, so the run of a merge that a newer one overtook in the queue shows as cancelled.
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref_name == 'develop' && 'develop') || github.sha }}
+  # A run that is started again goes by itself: in the queue it could take the newest merge's place.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref_name == 'develop' && github.run_attempt == 1 && 'develop') || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:

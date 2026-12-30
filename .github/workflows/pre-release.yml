@@ -5,9 +5,10 @@ on:
     branches: [develop]
 
 # One run at a time, each to its end. Merges that land during a run are tested and published together in the next one,
-# so the run of a merge that a newer one overtook in the queue shows as cancelled.
+# so the run of a merge that a newer one overtook in the queue shows as cancelled. A run that is started again goes by
+# itself: in the queue it could take the newest merge's place.
 concurrency:
-  group: pre-release-develop
+  group: pre-release-${{ github.run_attempt == 1 && 'develop' || github.sha }}
   cancel-in-progress: false
 
 permissions:
