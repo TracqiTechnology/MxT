@@ -17,6 +17,8 @@ import domain.model.platform.CalibrationPlatform
 import domain.model.platform.CalibrationPlatformService
 import domain.model.platform.PlatformPair
 import domain.model.sharedaxis.AxisFamilies
+import domain.model.carcheck.CAR_CHECK_TEMP_PREFIX
+import domain.port.BinCopyRefused
 import domain.port.BinWriteGateway
 import domain.port.BinWriteOutcome
 import ecu.registry.EcuModules
@@ -25,6 +27,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import java.io.File
+import java.nio.file.Files
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
@@ -57,6 +60,7 @@ class FileBinWriteGateway(
     private val isReadingFirstDraft: (Draft) -> Boolean = { false },
     private val standaloneFamily: () -> EcuPlatform? = { null },
     private val axisFamilies: () -> AxisFamilies = { AxisFamilies.NONE },
+    private val activeCarDirectory: () -> File? = { null },
 ) : BinWriteGateway, WriteCommitObservable {
 
     /** Pre/post file freshness stamp captured synchronously around each committed BIN write. */
@@ -156,7 +160,7 @@ class FileBinWriteGateway(
         val targets = writes.map { it.first }
         val refusal = policy.platformWriteRefusal(platform, known + followers(targets, known), targets)
             ?: "Its definition does not fit this BIN.".takeIf { targets.any { it in foreign } }
-        check(refusal == null) { "Refusing to write '${writes.firstOrNull()?.first?.tableName}'. $refusal" }
+        if (refusal != null) throw BinCopyRefused("Refusing to write '${writes.firstOrNull()?.first?.tableName}'. $refusal")
         return known
     }
 
@@ -171,6 +175,20 @@ class FileBinWriteGateway(
 
     override fun writeBatchToFile(file: File, writes: List<Pair<TableDefinition, Map3d>>) {
         announceCommit(commitBatch(file, writes))
+    }
+
+    override fun writeBatchToCheckCopy(file: File, writes: List<Pair<TableDefinition, Map3d>>) {
+        val copy = file.canonicalFile
+        lockedReasonForFile(copy)?.let { throw BinCopyRefused(it) }
+        val carDir = activeCarDirectory()?.canonicalFile?.toPath()
+        val activeBin = activeCar()?.workingBin?.let(::File)?.canonicalFile
+        if (copy == activeBin || targetsOpenDraftBin(copy) || carDir?.let(copy.toPath()::startsWith) == true ||
+            copy.parentFile != File(System.getProperty("java.io.tmpdir")).canonicalFile ||
+            !copy.name.startsWith(CAR_CHECK_TEMP_PREFIX) || Files.isSymbolicLink(file.toPath())
+        ) {
+            throw BinCopyRefused("The BIN check requires a temporary copy outside the car's folder.")
+        }
+        commitBatch(copy, writes)
     }
 
     private data class CommittedWrite(val stamp: WriteCommitStamp, val checksumStatus: BinWriter.ChecksumWriteStatus?)

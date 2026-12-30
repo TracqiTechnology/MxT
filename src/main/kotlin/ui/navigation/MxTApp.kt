@@ -14,6 +14,7 @@ import di.rememberAppProjectRepository
 import di.rememberCalibrationRepository
 import di.rememberProjectWorkspace
 import domain.port.isSetUp
+import domain.session.CarCheckState
 import domain.session.CarFlow
 import domain.session.CarFlowHistory
 import domain.session.currentFlow
@@ -47,6 +48,10 @@ fun MxTApp(
     val koin = LocalMxTKoin.current
     val flowHistory = remember(koin) { koin.getOrNull<CarFlowHistory>() }
     val scans = flowHistory?.scans?.collectAsState()?.value.orEmpty()
+    val checkService = flowHistory?.activeCheck?.collectAsState()?.value
+    val carCheck = key(checkService) {
+        checkService?.let { it.visibleState(car, calState, it.state.collectAsState().value) }
+    } ?: CarCheckState()
 
     // The open car carries the ECU family; Calibration, Tools, Simulate and Logger follow it.
     remember(family) { navState.syncEcuFamily(family) }
@@ -70,6 +75,7 @@ fun MxTApp(
         LocalCarContext provides appCarContext,
         LocalQuickStart provides quickStart,
         LocalCarFlow provides visibleFlow,
+        LocalCarCheck provides carCheck,
     ) {
         ui.screens.logger.RecordingGuardDialog()
         ScreenGround(modifier = Modifier.fillMaxSize().quickStartDropTarget(quickStart)) {

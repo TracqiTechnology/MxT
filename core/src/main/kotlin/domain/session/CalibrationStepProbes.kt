@@ -1,12 +1,14 @@
 package domain.session
 
 import domain.model.boostrequest.Ds1LimitFile
+import domain.model.boostrequest.LoadRequestFile
+import domain.model.boostrequest.Resolved
+import domain.model.boostrequest.valueOrNull
 import domain.model.med17.torque.Med17TorqueMaps
 import domain.model.injector.InjectorTables
+import domain.model.me7settings.Me7Settings
 import domain.model.krkte.InjectorConsumption
 import domain.model.krkte.KrkteCalculator
-import domain.model.me7.Me7ProtectionMaps
-import domain.model.me7.Me7ProtectionMaps.Me7MapSpec
 import domain.port.CalibrationMapSlot
 import domain.port.CalibrationMapSlot.*
 import ecu.api.EcuWorkflowDescriptor
@@ -20,54 +22,58 @@ internal fun calibrationStepProbes(
     workflow: EcuWorkflowDescriptor,
     mafTyped: MafTypedCells = MafTypedCells(),
 ): List<StepProbe> = buildList {
+    fun addMapped(probe: StepProbe) {
+        add(probe.copy(requiresMap = true))
+    }
+
     if (workflow.capabilities.hasDualInjection) {
-        add(injectorProbe("Port Injector", KRKTE_PFI, CalibrationMapFamily.KRKATE_PFI))
-        add(injectorProbe("Direct Injector", KRKTE_GDI, CalibrationMapFamily.KRKATE_GDI))
-        add(injectorDeadTimeProbe())
-        add(pfiShareProbe())
+        addMapped(injectorProbe("Port Injector", KRKTE_PFI, CalibrationMapFamily.KRKATE_PFI))
+        addMapped(injectorProbe("Direct Injector", KRKTE_GDI, CalibrationMapFamily.KRKATE_GDI))
+        addMapped(injectorDeadTimeProbe())
+        addMapped(pfiShareProbe())
     } else {
         if (workflow.capabilities.usesFgat0InsteadOfKrkte) {
-            add(ownership(INJECTORS, workflow.nomenclature.fuelingPrimaryTabLabel, emptyList(), "FGAT0", "KHFM"))
+            addMapped(ownership(INJECTORS, workflow.nomenclature.fuelingPrimaryTabLabel, emptyList(), "FGAT0", "KHFM"))
         } else {
-            add(krkteProbe(workflow.nomenclature.fuelingPrimaryTabLabel))
+            addMapped(krkteProbe(workflow.nomenclature.fuelingPrimaryTabLabel))
         }
-        add(injectorOwnership("TVUB", listOf("TVUB", "TVUBAT")))
-        add(injectorOwnership("TEMIN", listOf("TEMIN"), companions = listOf("TEMINVA")))
-        add(injectorOwnership("FKKVS", listOf("FKKVS")))
+        addMapped(injectorOwnership("TVUB", listOf("TVUB", "TVUBAT")))
+        addMapped(injectorOwnership("TEMIN", listOf("TEMIN"), companions = listOf("TEMINVA")))
+        addMapped(injectorOwnership("FKKVS", listOf("FKKVS")))
     }
     if (workflow.capabilities.hasMlhfmTable) {
-        add(mafProbe(mafTyped))
+        addMapped(mafProbe(mafTyped))
     }
-    lambdaTargetProbe(workflow)?.let(::add)
-    add(fuelTrimProbe())
-    add(mapSensorProbe())
-    add(pressureSensorsProbe())
-    add(veModelProbe())
-    add(alphaNProbe())
-    add(displacementProbe())
-    add(torqueTimingProbe(workflow))
-    add(ownership(TORQUE_TIMING, "KFMIRL", listOf(KFMIRL)))
+    lambdaTargetProbe(workflow)?.let(::addMapped)
+    addMapped(fuelTrimProbe())
+    addMapped(mapSensorProbe())
+    addMapped(pressureSensorsProbe())
+    addMapped(veModelProbe())
+    addMapped(alphaNProbe())
+    addMapped(displacementProbe())
+    addMapped(torqueTimingProbe(workflow))
+    addMapped(ownership(TORQUE_TIMING, "KFMIRL", listOf(KFMIRL)))
     if (workflow.platform != data.model.EcuPlatform.MED17) {
-        add(ownership(TORQUE_TIMING, "KFZWOP", listOf(KFZWOP), "KFZWOP2", "KFZW_UM"))
+        addMapped(ownership(TORQUE_TIMING, "KFZWOP", listOf(KFZWOP), "KFZWOP2", "KFZW_UM"))
     }
-    add(ownership(TORQUE_TIMING, "KFZW", listOf(KFZW), "KFZW2"))
-    add(knockProbe())
-    add(ownership(TORQUE_TIMING, "Torque Monitor", emptyList(), "KFMI_UM", "KFMIZUFIL", "KFMIZUOF", "KFZW_UM"))
-    add(StepProbe(FlowStop(TORQUE_TIMING, "Pedal"), { inputs ->
+    addMapped(ownership(TORQUE_TIMING, "KFZW", listOf(KFZW), "KFZW2"))
+    addMapped(knockProbe())
+    addMapped(ownership(TORQUE_TIMING, "Torque Monitor", emptyList(), "KFMI_UM", "KFMIZUFIL", "KFMIZUOF", "KFZW_UM"))
+    addMapped(StepProbe(FlowStop(TORQUE_TIMING, "Pedal"), { inputs ->
         // MED17 names its driver pedal maps otherwise; ME7 has the monitor's map behind the Pedal tab's tick.
         Med17TorqueMaps.driverPedals(inputs.tables).map { it.first } +
             inputs.definitionsNamed("KFPED", "KFPEDR", "KFPEDL", "KFMPED_UM")
     }))
-    add(StepProbe(FlowStop(BOOST_REQUEST), { inputs ->
-        listOf(Me7MapSpec.LDRXN, Me7MapSpec.LDRXNZK, Me7MapSpec.KFLDHBN).mapNotNull {
-            Me7ProtectionMaps.resolve(inputs.tables, it, inputs.workspace.openCarHack5120)?.first
-        } + inputs.definitionsNamed("LDRXN", "LDRXNZK", "KFLDHBN", "KLDLMX", "KFVNTUXS")
-    }))
-    add(throttleHandoffProbe())
-    add(boostLinearizationProbe())
-    add(pidGainProbe())
-    add(ownership(BOOST_CONTROL, "Faults", emptyList(), "NDLDRAPU", "TDLDRA", "EDLDRP", "SDLDRL"))
-    add(StepProbe(FlowStop(INTAKE_TEMP), { inputs ->
+    addMapped(StepProbe(
+        FlowStop(BOOST_REQUEST),
+        maps = { boostRequestMaps(it).maps },
+        inspectMaps = ::boostRequestMaps,
+    ))
+    addMapped(throttleHandoffProbe())
+    addMapped(boostLinearizationProbe())
+    addMapped(pidGainProbe())
+    addMapped(ownership(BOOST_CONTROL, "Faults", emptyList(), "NDLDRAPU", "TDLDRA", "EDLDRP", "SDLDRL"))
+    addMapped(StepProbe(FlowStop(INTAKE_TEMP), { inputs ->
         inputs.definitionsNamed(
             "KFTARX", "KFTARXZK", "LDIATA", "FWFTBRTA", "KFZWWLNM", "BSTCTL_RINTGLLIMAMBT_M"
         ) +
@@ -75,13 +81,60 @@ internal fun calibrationStepProbes(
             Ds1LimitFile.resolve(inputs.tables).load.values.map { it.definition }
     }))
     workflow.settingsPages.forEach { page ->
-        add(ownership(page.step, null, emptyList(), *page.names.toTypedArray()))
+        val probe = StepProbe(FlowStop(page.step), maps = { inputs ->
+            Me7Settings.resolve(inputs.calibration.definitionsInBin, page).values.toList()
+        })
+        // Wheel, gear and traction settings remain usable as car hardware settings without these constants.
+        when (page.step) {
+            WHEELS_GEARS, TRACTION -> add(probe)
+            else -> addMapped(probe)
+        }
     }
+}
+
+private fun boostRequestMaps(inputs: StepInputs): StepMapAvailability {
+    val session = inputs.session
+    if (session.ecuModule.workflow.capabilities.hasDs1FlexMapSwitch &&
+        session.ecuModule.writeTargetPolicy.supportsMapSwitching
+    ) {
+        val file = Ds1LimitFile.resolve(inputs.tables)
+        val boost = file.boost.values.map { it.definition }
+        val load = file.load.values.map { it.definition }
+        val compressor = file.compressor.values.map { it.definition }
+        val ceiling = file.ceiling.valueOrNull()?.definition
+        return StepMapAvailability(
+            boost + load + compressor + listOfNotNull(ceiling),
+            holdsUnusable = file.ceiling is Resolved.Unusable ||
+                listOf(Ds1LimitFile.BOOST, Ds1LimitFile.LOAD, Ds1LimitFile.COMPRESSOR).any { symbol ->
+                    file.holds(symbol) && file.fuels.any { fuel ->
+                        (0 until Ds1LimitFile.SWITCH_COUNT).any { index ->
+                            file.problem(symbol, fuel, index)?.endsWith("is not in this definition") == false
+                        }
+                    }
+                },
+        )
+    }
+    val file = LoadRequestFile.resolve(
+        session.context.family, inputs.tables, inputs.selectedMaps, session.settings.hack5120.value,
+    )
+    return StepMapAvailability(
+        listOfNotNull(
+            file.ldrxn.valueOrNull()?.definition,
+            file.knock.valueOrNull()?.definition,
+            file.ceiling.valueOrNull()?.definition,
+        ),
+        holdsUnusable = listOf(file.ldrxn, file.knock, file.ceiling).any { it is Resolved.Unusable },
+    )
 }
 
 private fun krkteProbe(view: String) = StepProbe(
     stop = FlowStop(INJECTORS, view),
-    maps = { listOfNotNull(it.map(KRKTE)?.first, InjectorConsumption.find(it.tables)?.first) },
+    maps = { inputs ->
+        listOfNotNull(
+            (inputs.map(KRKTE) ?: InjectorTables.find(inputs.tables, "KRKTE", "KRKATE"))?.first,
+            InjectorConsumption.find(inputs.tables)?.first,
+        )
+    },
     prepare = prepare@{ inputs ->
         val definition = inputs.map(KRKTE)?.first ?: return@prepare null
         val settings = inputs.session.settings.loadPrimaryFuelingSettings()

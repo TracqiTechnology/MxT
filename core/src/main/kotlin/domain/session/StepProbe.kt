@@ -2,6 +2,7 @@ package domain.session
 
 import data.parser.xdf.TableDefinition
 import data.project.Car
+import data.project.MapAssignment
 import data.project.draft.Draft
 import data.project.draft.WriteTarget
 import domain.math.map.Map3d
@@ -54,6 +55,8 @@ class StepInputs internal constructor(
     val logReader: LogSessionRepository,
     internal val session: CarSession,
     private val logSelection: FlowLogSelection,
+    private val resolveSlot: ((CalibrationMapSlot) -> FlowTable?)? = null,
+    val selectedMaps: Map<String, MapAssignment> = session.calibration.selectedMapAssignments(),
 ) {
     private val selections = mutableMapOf<String, FlowLogs>()
     internal val boostReaders = mutableMapOf<FlowTable, BoostRevisionReader>()
@@ -61,7 +64,8 @@ class StepInputs internal constructor(
     internal val waitingForLogs: Boolean get() = selections.values.any { it.pending }
 
     fun map(slot: CalibrationMapSlot): FlowTable? =
-        session.calibration.findMapByStorageKey(slot.storageKey, tables)
+        if (resolveSlot == null) session.calibration.findMapByStorageKey(slot.storageKey, tables)
+        else resolveSlot.invoke(slot)
 
     private var requested: MutableSet<File>? = null
 
@@ -82,13 +86,19 @@ class StepInputs internal constructor(
     fun revisionBin(revision: Int): File? = session.calibration.findRevisionBin(car.id, revision)
 }
 
+/** The maps a page can use, and whether it also names a map it cannot use. */
+data class StepMapAvailability(val maps: List<TableDefinition>, val holdsUnusable: Boolean = false)
+
 /**
  * One stop's owned maps and its calculation. The preparation reads inputs and constructs the
  * cache key. The calculation runs only on a cache miss and must not publish shared page state.
  */
-class StepProbe(
+data class StepProbe(
     val stop: FlowStop,
     val maps: (StepInputs) -> List<TableDefinition>,
     val prepare: (StepInputs) -> StepProposal? = { null },
     val offered: (StepInputs) -> Boolean = { true },
+    /** False for probes that do not establish whether the step needs a definition map. */
+    val requiresMap: Boolean = false,
+    val inspectMaps: (StepInputs) -> StepMapAvailability = { StepMapAvailability(maps(it)) },
 )

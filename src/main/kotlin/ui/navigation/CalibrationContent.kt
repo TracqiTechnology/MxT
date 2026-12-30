@@ -5,11 +5,17 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -18,6 +24,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.testTag
 import di.rememberCalibrationRepository
+import ui.components.BinWriteStatus
+import ui.components.BoundedWriteStatusLine
+import ui.theme.MxtDimens
 import domain.session.CarFlow
 import ecu.api.EcuWorkflowDescriptor.CalibrationGroupId
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
@@ -54,10 +63,27 @@ fun CalibrationContent(navState: NavigationState, group: CalibrationGroupId) {
     val workflow = currentEcuModule().workflow
     val flow = LocalCarFlow.current
     val calState by rememberCalibrationRepository().state.collectAsState()
-    val steps = remember(workflow, group, calState.tables) {
-        workflow.offeredSteps(group, calState.tables)
+    val check = LocalCarCheck.current
+    val byDefinition = remember(workflow, group, calState.tables, check.missingSteps) {
+        workflow.offeredSteps(group, calState.tables, check.missingSteps)
     }
-    val selectedStep = navState.stepOf(group, calState.tables)
+    val steps = byDefinition.filterNot { it in check.failedSteps }
+    val preferred = navState.stepOfOffered(group, byDefinition)
+    var displayed by remember(group, preferred) { mutableStateOf<CalibrationStepId?>(null) }
+    val selectedStep = displayed?.takeIf { it in byDefinition } ?: navState.stepOfOffered(group, steps)
+    LaunchedEffect(group, byDefinition.isEmpty(), steps.isEmpty(), displayed) {
+        if (byDefinition.isEmpty() || steps.isEmpty() && displayed == null) {
+            navState.openCarSection(CarSection.Revisions)
+        }
+    }
+    if (byDefinition.isEmpty() || steps.isEmpty() && displayed == null) return
+    DisposableEffect(navState, group) {
+        onDispose { navState.clearDisplayedStep(group) }
+    }
+    SideEffect {
+        displayed = selectedStep
+        navState.recordDisplayedStep(group, selectedStep)
+    }
 
     val lineColor = TqTheme.colors.line
 
@@ -83,6 +109,17 @@ fun CalibrationContent(navState: NavigationState, group: CalibrationGroupId) {
             }
         }
 
+        val failures = check.failuresFor(selectedStep)
+        if (failures.isNotEmpty()) {
+            val message = failures.joinToString("\n") { (definition, reason) ->
+                if (definition.tableName in reason) reason else "${definition.tableName}: $reason"
+            }
+            BoundedWriteStatusLine(
+                BinWriteStatus.Error(message),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = MxtDimens.space4)
+                    .testTag("step-map-check-reason"),
+            )
+        }
         Box(modifier = Modifier.fillMaxSize().weight(1f).testTag("step-content")) {
             val viewStatuses = remember(flow, selectedStep) { flow.stops.filterKeys { it.step == selectedStep } }
             CompositionLocalProvider(LocalViewStepStatus provides { label ->
@@ -116,8 +153,6 @@ fun CalibrationContent(navState: NavigationState, group: CalibrationGroupId) {
                             initialLogSubTab = navState.mafLogSubTab,
                             autoFitDegree = navState.autoFitDegree,
                         )
-                        // Not listed by any workflow since the two loops became the MAF page; stored names remain.
-                        CalibrationStepId.CLOSED_LOOP, CalibrationStepId.OPEN_LOOP -> Unit
                         CalibrationStepId.LAMBDA_TARGET -> LambdaTargetScreen(
                             onOpenSetup = { navState.openCarSection(CarSection.Setup) },
                         )

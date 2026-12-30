@@ -28,6 +28,13 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import data.contract.Me7LogFileContract
 import data.model.EcuPlatform
+import data.parser.xdf.TableDefinition
+import domain.model.carcheck.CarCheckResult
+import domain.model.carcheck.MapWriteBack
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
+import ui.navigation.LocalCarCheck
+import ui.navigation.label
+import ui.theme.MxtDimens
 import data.preferences.PickerIds
 import data.profile.ConfigurationProfile
 import data.project.Car
@@ -106,6 +113,7 @@ fun ConfigurationScreen(
         vm.setPlatform(platform)
     }
     val state by vm.uiState.collectAsState()
+    val check = LocalCarCheck.current.result
     val scrollState = rememberScrollState()
     val fileChooser = LocalFileChooser.current
     val uiPrefs = rememberUiPreferences()
@@ -232,16 +240,36 @@ fun ConfigurationScreen(
                 carPlate(Modifier.fillMaxWidth())
             }
 
-            // 3. Definitions plate (registered library + Add definition + ADR-0003 overlay links)
-            DefinitionsPlate(
-                car = car,
-                state = state,
-                onAddDefinition = ::openDefinitionFile,
-                onUseDefinition = { entry -> choose("use ${entry.displayName}") { projects.useDefinition(entry.id) } },
-                onAttachOverlay = ::attachOverlayFile,
-                onClearKp = { choose("clear the KP", vm::onClearKp) },
-                onClearCsv = { choose("clear the CSV", vm::onClearCsv) },
-            )
+            val definitionsPlate: @Composable (Modifier) -> Unit = { plateModifier ->
+                DefinitionsPlate(
+                    car = car,
+                    state = state,
+                    onAddDefinition = ::openDefinitionFile,
+                    onUseDefinition = { entry -> choose("use ${entry.displayName}") { projects.useDefinition(entry.id) } },
+                    onAttachOverlay = ::attachOverlayFile,
+                    onClearKp = { choose("clear the KP", vm::onClearKp) },
+                    onClearCsv = { choose("clear the CSV", vm::onClearCsv) },
+                    modifier = plateModifier,
+                )
+            }
+            val unavailable = context.module.workflow.notOnFamilyYet
+            if (car != null && unavailable.isNotEmpty()) {
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    if (maxWidth >= SIDE_BY_SIDE_MIN_WIDTH * LocalDensity.current.fontScale.coerceAtLeast(1f)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(MxtDimens.space4)) {
+                            definitionsPlate(Modifier.weight(1f))
+                            NotOnFamilyPlate(platform, unavailable, Modifier.weight(1f))
+                        }
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(MxtDimens.space4)) {
+                            definitionsPlate(Modifier.fillMaxWidth())
+                            NotOnFamilyPlate(platform, unavailable, Modifier.fillMaxWidth())
+                        }
+                    }
+                }
+            } else {
+                definitionsPlate(Modifier.fillMaxWidth())
+            }
 
             setupError?.let { SetupErrorBanner(it) }
             state.xdfParseError?.let { SetupErrorBanner("XDF parse error: $it") }
@@ -250,10 +278,11 @@ fun ConfigurationScreen(
             if (state.filesLoaded) {
                 AutoApplyProfile(navState = navState)
 
-                ProfilesPlate(state = state, vm = vm)
+                MapsInDefinitionPlate(state = state, vm = vm, check = check)
 
-                // 5. Maps in the definition plate
-                MapsInDefinitionPlate(state = state, vm = vm)
+                ProfilesPlate(state = state, vm = vm)
+            } else if (check is CarCheckResult.Unavailable) {
+                ReasonText(check.reason, Modifier.testTag("config-map-check-unavailable"))
             }
 
             // Also for a WinOLS export alone, which the plates above do not count as loaded.
@@ -552,13 +581,14 @@ private fun DefinitionsPlate(
     onAttachOverlay: () -> Unit,
     onClearKp: () -> Unit,
     onClearCsv: () -> Unit,
+    modifier: Modifier,
 ) {
     val colors = TqTheme.colors
     val type = TqTheme.typography
     val library = remember(car) { car?.effectiveLibrary().orEmpty() }
     val activeNorm = remember(car) { car?.definitions?.normalized() }
 
-    Plate(modifier = Modifier.fillMaxWidth()) {
+    Plate(modifier = modifier) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -926,12 +956,36 @@ private fun SettingsNotFoundPlate(constants: List<Pair<String, String>>) {
 }
 
 @Composable
+private fun NotOnFamilyPlate(family: EcuPlatform, steps: List<CalibrationStepId>, modifier: Modifier) {
+    Plate(modifier = modifier.testTag("setup-not-on-family")) {
+        Text(
+            "Not on ${family.displayName.substringBefore(' ')} yet",
+            style = TqTheme.typography.titleMedium,
+            color = TqTheme.colors.text,
+            modifier = Modifier.padding(bottom = MxtDimens.space3),
+        )
+        steps.forEachIndexed { index, step ->
+            if (index > 0) TqTableRowDivider()
+            Text(
+                step.label,
+                style = TqTheme.typography.bodyMedium,
+                color = TqTheme.colors.text,
+                modifier = Modifier.padding(vertical = MxtDimens.space2),
+            )
+        }
+    }
+}
+
+@Composable
 private fun MapsInDefinitionPlate(
     state: ConfigurationUiState,
     vm: ConfigurationViewModel,
+    check: CarCheckResult?,
 ) {
     val colors = TqTheme.colors
     val type = TqTheme.typography
+    val checked = check as? CarCheckResult.Checked
+    fun failed(definition: TableDefinition?) = (checked?.maps?.get(definition) as? MapWriteBack.Failed)?.reason
 
     Plate(modifier = Modifier.fillMaxWidth()) {
         Row(
@@ -945,7 +999,7 @@ private fun MapsInDefinitionPlate(
                 color = colors.text,
             )
             Text(
-                text = "${state.configuredMapCount} of ${state.mapRows.size} configured",
+                text = checked?.let { "${it.writtenBack} of ${it.maps.size} read and written back" }.orEmpty(),
                 style = type.monoNumbers,
                 color = colors.text3,
                 modifier = Modifier.testTag("config-map-count"),
@@ -959,7 +1013,7 @@ private fun MapsInDefinitionPlate(
                 isConfigured = row.isConfigured,
                 selectedName = row.selectedName,
                 selectedUnit = row.selectedUnit,
-                reason = row.missingReason,
+                reason = failed(row.selectedDefinition) ?: row.missingReason,
                 onSelect = { vm.openMapPicker(row.slotId) },
             )
             if (row.isKfzwPrimary && state.missingKfzwSwitchReason != null) {
@@ -977,9 +1031,25 @@ private fun MapsInDefinitionPlate(
                 isConfigured = state.kfurlSelectedDefinition != null,
                 selectedName = state.kfurlSelectedDefinition?.tableName ?: "Not found",
                 selectedUnit = state.kfurlSelectedDefinition?.zAxis?.unit ?: "-",
-                reason = state.kfurlMissingReason,
+                reason = failed(state.kfurlSelectedDefinition) ?: state.kfurlMissingReason,
                 onSelect = vm::openKfurlPicker,
             )
+        }
+        val shown = state.mapRows.mapNotNull { it.selectedDefinition } + listOfNotNull(state.kfurlSelectedDefinition)
+        checked?.maps?.forEach { (definition, result) ->
+            if (result is MapWriteBack.Failed && definition !in shown) {
+                TqTableRowDivider()
+                Text(
+                    definition.tableName,
+                    style = type.labelMedium,
+                    color = colors.text,
+                    modifier = Modifier.padding(vertical = MxtDimens.space2),
+                )
+                ReasonText(result.reason, Modifier.testTag("config-map-check-reason"))
+            }
+        }
+        if (check is CarCheckResult.Unavailable) {
+            ReasonText(check.reason, Modifier.testTag("config-map-check-unavailable"))
         }
     }
 

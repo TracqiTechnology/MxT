@@ -76,6 +76,7 @@ class CarFlowService(
     probes: List<StepProbe>? = null,
     /** What was typed on the MAF page and written, which its dot does not offer to overwrite. */
     private val mafTyped: MafTypedCells = MafTypedCells(),
+    private val carCheck: CarCheckService? = null,
 ) {
     private val probesByStep = (probes ?: calibrationStepProbes(session.ecuModule.workflow, mafTyped))
         .groupBy { it.stop.step }
@@ -89,6 +90,7 @@ class CarFlowService(
     fun start() {
         val id = session.context.carId ?: return
         if (!started.compareAndSet(false, true)) return
+        carCheck?.start()
         // collectLatest cancels and joins the previous scan before starting the next one.
         session.scope.launch(session.dispatchers.default) {
             combine(scanTriggers(id)) { Unit }.collectLatest {

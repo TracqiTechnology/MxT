@@ -14,6 +14,7 @@ import domain.math.map.Map3d
 import domain.model.me7.Me7Checksum
 import domain.model.med17.Med17Checksum
 import domain.model.sharedaxis.AxisFamilies
+import domain.port.BinCopyRefused
 import domain.port.BinWriteGateway
 import domain.port.BinWriteOutcome
 import kotlinx.coroutines.CoroutineScope
@@ -39,6 +40,7 @@ fun createStoreBinWriteGateway(
     knownDefinitionsProvider: () -> List<TableDefinition> = { emptyList() },
     isReadingFirstDraft: (Draft) -> Boolean = { false },
     axisFamilies: () -> AxisFamilies = { AxisFamilies.NONE },
+    activeCarDirectory: () -> File? = { null },
 ): BinWriteGateway =
     FileBinWriteGateway(
         writeTargetFlow = draftService.writeTarget,
@@ -52,6 +54,7 @@ fun createStoreBinWriteGateway(
         firstDraftWrite = { draftService.lastFirstDraftWrite },
         isReadingFirstDraft = isReadingFirstDraft,
         axisFamilies = axisFamilies,
+        activeCarDirectory = activeCarDirectory,
     )
 
 /**
@@ -131,6 +134,14 @@ class PinnedBinWriteGateway(
             throw IllegalStateException(inactiveReason().reason)
         }
         delegate.writeBatchToFile(file, writes)
+    }
+
+    override fun writeBatchToCheckCopy(file: File, writes: List<Pair<TableDefinition, Map3d>>) {
+        if (!isCurrent(controller.openCar.value)) throw BinCopyRefused(inactiveReason().reason)
+        if (file.canonicalFile.toPath().startsWith(controller.carDir(carId).canonicalFile.toPath())) {
+            throw BinCopyRefused("The BIN check requires a temporary copy outside the car's folder.")
+        }
+        delegate.writeBatchToCheckCopy(file, writes)
     }
 
     override fun checkBatch(file: File, writes: List<Pair<TableDefinition, Map3d>>) {

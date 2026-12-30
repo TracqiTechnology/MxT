@@ -27,7 +27,7 @@ internal fun fuelTrimProbe() = StepProbe(
                 .takeIf { factors.activeFactor(bank, inputs.tables) != 1.0 }.orEmpty()
         }.toSet()
         val adjustedConstants = inputs.tables.map { it.first }.filter { it.zAxis.address in activeSlots }
-        (trimTablesAndFollowers + adjustedConstants).distinct()
+        (trimTablesAndFollowers + adjustedConstants + listOfNotNull(inputs.map(RKW)?.first)).distinct()
     },
     prepare = ::prepareFuelTrimProbe,
 )

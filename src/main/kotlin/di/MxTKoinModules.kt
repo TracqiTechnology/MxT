@@ -40,6 +40,7 @@ import domain.port.RamSnifferGateway
 import domain.port.RecordingCoordinator
 import domain.port.SharedAxisWorkspace
 import domain.port.SimulationGateway
+import domain.session.CarCheckService
 import domain.session.CarFlowHistory
 import domain.session.CarFlowService
 import domain.session.FlowLog
@@ -283,6 +284,7 @@ fun mxTStoreAppModule(
         createStoreBinWriteGateway(
             draftService = get<AppProjectController>().draftService,
             activeCar = { controller.openCar.value },
+            activeCarDirectory = { controller.openCar.value?.id?.let(controller::carDir) },
             knownDefinitionsProvider = {
                 val st = get<StoreCalibrationRepository>().state.value
                 st.definitionsInBin + st.excludedDefinitions
@@ -401,6 +403,7 @@ fun mxTStoreAppModule(
         }
         // What was typed on the MAF page and written, for its page and its status dot.
         scoped { MafTypedCells() }
+        scoped { CarCheckService(get(), get(), get()) }
         scoped {
             val session = get<CarSession>()
             val library = get<CarLogLibraryRepository>()
@@ -413,6 +416,7 @@ fun mxTStoreAppModule(
                 drafts = drafts,
                 logLibrary = library,
                 mafTyped = get(),
+                carCheck = get(),
                 logSelection = FlowLogSelection { car, key ->
                     val tool = LogTool.entries.firstOrNull { it.key == key }
                     val selection = tool?.let {

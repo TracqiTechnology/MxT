@@ -47,6 +47,8 @@ MxT works per car. You start a car from its **stock BIN**; MxT keeps that file u
 
    The profile also carries a `KFLDHBN` entry. MxT has no slot for it and ignores it.
 
+**Maps in the definition** reports the read-and-write-back check on a temporary BIN copy and lists writer refusals. Calibration shows steps with at least one usable map.
+
 Pick the definition for **every** slot yourself when the XDF holds several tables with different units for one map. Setup is also where the log column names are edited (see [Logs](#logs)).
 
 ### What the bundled profile sets
@@ -102,7 +104,7 @@ The HPFP is the limit for power on larger-turbo builds, because direct-injector 
 
 ## MAF correction (not available)
 
-MED9 has no **MAF** step. The ECU linearises its air mass meter with `MSHFMTPH`, a mass flow curve over the sensor's signal period, not an `MLHFM` curve over voltage, so MxT cannot calculate or write a correction. A profile that points the MLHFM slot at `MSHFMTPH` does not change this.
+Setup lists **MAF** under **Not on MED9 yet**. The ECU linearises its air mass meter with `MSHFMTPH`, a mass flow curve over the sensor's signal period, not an `MLHFM` curve over voltage, so MxT cannot calculate or write a correction. A profile that points the MLHFM slot at `MSHFMTPH` does not change this.
 
 To correct `MSHFMTPH` (*MAF Mass Flow vs Period*, 256 points in the example XDF) use another tool. Log fuel trims and wideband AFR with the Data Logger and review them yourself.
 

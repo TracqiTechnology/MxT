@@ -56,6 +56,8 @@ object Med9WorkflowDescriptor : EcuWorkflowDescriptor {
 
     override val plsolCopy = StandardWorkflowCopy.STATIC_VE_PLSOL_COPY
 
+    override val notOnFamilyYet = listOf(CalibrationStepId.MAF)
+
     override val calibrationGroups: List<CalibrationGroup> = listOf(
         CalibrationGroup(
             CalibrationGroupId.FUELING,
