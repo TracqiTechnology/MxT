@@ -273,9 +273,10 @@ class LogOracle(private val proof: TuneProof, private val logs: List<File>, priv
 
     /**
      * Each full-throttle row's target from the file in [bin], at the row's engine speed. ME7: LDRXN in its % listing.
-     * MED17: the lower of the torque limit (KLMDMXNMOT and KFMDRLMXNMOT, the lower where both exist, turned into load by [irl]) and
-     * KFRLXTSRN of the slot the logs ran, both with the row's gear and intake temperature; LDRXN only where the file
-     * has neither. Torque holds a row back only where its limit is below 96 % of KFRLXTSRN.
+     * MED17: the lower of the torque request and KFRLXTSRN of the slot the logs ran, with the row's gear and intake
+     * temperature; LDRXN only where the file has neither. The torque request is the lowest of KLMDMXNMOT, KFMDRLMXNMOT and
+     * the full-pedal share (#643: the last pedal column of AccPed_trqEng1_MAP over MDNORM, where the file has both), turned
+     * into load by [irl]. Torque holds a row back only where that load is below 96 % of KFRLXTSRN.
      */
     private fun targets(bin: ByteArray, irl: RawXdf.Table?): List<Target> {
         val wot = rows.filter { it.askedLoad != null && it.load != null && it.askedPressure != null }
@@ -307,9 +308,14 @@ class LogOracle(private val proof: TuneProof, private val logs: List<File>, priv
         val byGear = (table("KFMDRLMXNMOT") ?: table("KFMDMAXNMOTS"))?.let(::surface)
         val warm = (slot?.let { table("KFRLXTSRN ${it.first} ${it.second}") } ?: table("KFRLXTSRN"))?.let(::surface)
         val filling = irl?.let(::surface)
+        val pedal = table("AccPed_trqEng1_MAP[0]") ?: table("AccPed_trqEng1_MAP")
+        val normalization = table("MDNORM")?.z?.values(bin)?.flatten()?.first()?.takeIf { it > 0.0 }
+        fun fullPedal(rpm: Double): Double? = if (pedal == null || normalization == null) null
+        else (pedal.at(bin, pedal.otherAxis(bin).values(bin).flatten().last(), rpm) / normalization * 100.0).takeIf { it > 0.0 }
         return wot.mapNotNull { row ->
-            val torque = listOfNotNull(most?.invoke(row.rpm), byGear?.invoke(row.rpm, row.gear?.takeIf { it in 1.0..7.0 } ?: gear))
-                .filter { it in 15.0..120.0 }.minOrNull()
+            val limits = listOfNotNull(most?.invoke(row.rpm), byGear?.invoke(row.rpm, row.gear?.takeIf { it in 1.0..7.0 } ?: gear))
+                .filter { it in 15.0..120.0 }
+            val torque = (limits + listOfNotNull(fullPedal(row.rpm))).minOrNull()
             val byTorque = torque?.let { filling?.invoke(row.rpm, it) }
             val byTemperature = warm?.invoke(row.rpm, row.intake ?: intake)?.takeIf { it in 40.0..450.0 }
             val load = listOfNotNull(byTorque, byTemperature).minOrNull() ?: limit?.invoke(row.rpm) ?: return@mapNotNull null
