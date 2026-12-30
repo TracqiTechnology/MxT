@@ -27,6 +27,87 @@ class Med17LogParserTest {
         return File(url.toURI())
     }
 
+    private fun File.valveLiftLog(name: String, samples: String): File = resolve("$name.csv").apply {
+        writeText(
+            "Time(s),Engine speed(nmot_w) (1/min),Load(rl_w) (%),STFT(frm_w) (-),Ign_bVlvLExNxtIAs\n" +
+                samples.trimIndent()
+        )
+    }
+
+    @Test
+    fun `a second nonzero valve lift value on a dropped tick invalidates both columns`(@TempDir dir: File) {
+        val log = dir.valveLiftLog("whole-byte", """
+            0.0,2000,50,1.10,0
+            0.1,2100,55,1.20,4
+            0.2,,56,1.20,12
+        """)
+
+        val rows = parser.parseLogFile(Med17LogParser.LogType.FUEL_TRIM, log)
+
+        assertEquals(listOf(2000.0, 2100.0), rows[H.RPM_COLUMN_HEADER])
+        for (column in listOf(H.VALVE_LIFT_STATE_HEADER, H.ROW_VALVE_LIFT_STATE_HEADER)) {
+            assertEquals(listOf(Double.NaN, Double.NaN), rows[column], column.name)
+        }
+    }
+
+    @Test
+    fun `pooling logs blanks only the file with multiple nonzero valve lift values`(@TempDir dir: File) {
+        val masked = dir.valveLiftLog("masked", """
+            0.0,2000,50,1.10,0
+            0.1,2100,55,1.20,4
+        """)
+        val wholeByte = dir.valveLiftLog("whole-byte", """
+            0.0,2200,50,1.10,8
+            0.1,2300,55,1.20,12
+        """)
+        val otherMask = dir.valveLiftLog("other-mask", """
+            0.0,2400,50,1.10,16
+            0.1,2500,55,1.20,0
+        """)
+
+        val rows = parser.parseLogFiles(Med17LogParser.LogType.FUEL_TRIM, listOf(masked, wholeByte, otherMask)) { _, _ -> }
+
+        assertEquals(listOf(2000.0, 2100.0, 2200.0, 2300.0, 2400.0, 2500.0), rows[H.RPM_COLUMN_HEADER])
+        val expected = listOf(0.0, 4.0, Double.NaN, Double.NaN, 16.0, 0.0)
+        for (column in listOf(H.VALVE_LIFT_STATE_HEADER, H.ROW_VALVE_LIFT_STATE_HEADER)) {
+            assertEquals(expected, rows[column], column.name)
+        }
+    }
+
+    @Test
+    fun `pooled boost logs blank only the file with multiple nonzero valve lift values`(@TempDir dir: File) {
+        fun log(name: String, firstLift: Int, secondLift: Int): File = dir.resolve("$name.csv").apply {
+            writeText(
+                "TimeStamp,nmot_w,wdkba,pu_w,psrg_w,pvds_w,rl_w,tvldste_w,rlsol_w,Ign_bVlvLExNxtIAs\n" +
+                    "0.0,3000,95,1000,1800,1900,150,60,160,$firstLift\n" +
+                    "0.1,3100,95,1000,1850,1900,155,60,160,$secondLift\n"
+            )
+        }
+        val files = listOf(log("masked", 0, 4), log("whole-byte", 8, 12), log("other-mask", 16, 0))
+
+        val rows = parser.parseLogFiles(Med17LogParser.LogType.OPTIMIZER, files) { _, _ -> }
+
+        assertEquals(listOf(3000.0, 3100.0, 3000.0, 3100.0, 3000.0, 3100.0), rows[H.RPM_COLUMN_HEADER])
+        val expected = listOf(0.0, 4.0, Double.NaN, Double.NaN, 16.0, 0.0)
+        for (column in listOf(H.VALVE_LIFT_STATE_HEADER, H.ROW_VALVE_LIFT_STATE_HEADER)) {
+            assertEquals(expected, rows[column], column.name)
+        }
+    }
+
+    @Test
+    fun `zero and one nonzero valve lift value keep sparse samples and held row values`(@TempDir dir: File) {
+        val log = dir.valveLiftLog("masked", """
+            0.0,2000,50,1.10,0
+            0.1,2100,55,1.20,8
+            0.2,2200,56,1.20,
+        """)
+
+        val rows = parser.parseLogFile(Med17LogParser.LogType.FUEL_TRIM, log)
+
+        assertEquals(listOf(0.0, 8.0, Double.NaN), rows[H.VALVE_LIFT_STATE_HEADER])
+        assertEquals(listOf(0.0, 8.0, 8.0), rows[H.ROW_VALVE_LIFT_STATE_HEADER])
+    }
+
     @Test
     fun `missing required headers fail closed with actionable diagnostics`() {
         val file = File.createTempFile("mxt-missing-headers-", ".csv")

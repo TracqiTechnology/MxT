@@ -742,7 +742,9 @@ def run_tests(worktree: Path, tests: list[ChangedTest], label: str, log_dir: Pat
         # Whole compiles only: after the fix is put back, Kotlin's incremental compile leaves an
         # `object : Interface by delegate` in another module without the members the fix added
         # to the interface, so a good test fails on the interface's default.
-        command = [gradlew, "--console=plain", "--continue", "-Pkotlin.incremental=false", *gradle_args]
+        # Keep Gradle from reusing reverted classes after the fix is restored.
+        command = [gradlew, "--console=plain", "--continue", "-Pkotlin.incremental=false",
+                   "--no-watch-fs", "--no-build-cache", *gradle_args]
         for task in tasks:
             filters = sorted({t.gradle_filter for t in live if t.task == task})
             command += [task, *[arg for f in filters for arg in ("--tests", f)]]
