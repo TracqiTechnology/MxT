@@ -3,7 +3,10 @@ package ecu
 import data.model.EcuPlatform
 import data.parser.xdf.XdfParser
 import domain.model.simulator.plant.EcuCalibrationSnapshot
+import domain.model.simulator.coverage.CoverageSource
+import domain.model.simulator.coverage.LoggedInputs
 import domain.model.simulator.coverage.SimulatedEcu
+import domain.model.simulator.coverage.SimulatorInput
 import ecu.registry.EcuModules
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -104,5 +107,15 @@ class Med17FullPedalRequestTest {
         val simulated = simulator as SimulatedEcu
         val names = simulated.inputs().map(simulated::nameOf)
         assertTrue("AccPed_trqEng1_MAP" in names, "$names")
+    }
+
+    @Test
+    fun `Simulate's coverage says which table of the definition it read, and where`() {
+        val simulated = simulator as SimulatedEcu
+        val coverage = simulated.coverage(snapshot(PrivateTestData.file(pair.binPath)), LoggedInputs())
+        val source = coverage.entries.single { it.input == SimulatorInput.ACCPED_FULL_PEDAL }.source
+        assertTrue(source is CoverageSource.FromBin, "$source")
+        assertEquals(pedal.z.address?.toLong(), source.address)
+        assertEquals(pedal.name, source.definitionName)
     }
 }

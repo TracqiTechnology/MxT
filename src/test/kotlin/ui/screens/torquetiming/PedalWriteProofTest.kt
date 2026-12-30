@@ -242,6 +242,33 @@ class PedalWriteProofTest {
     }
 
     @Test
+    fun `a Boost from the pedal axis cannot hold is not taken, and an emptied field puts that speed back`(
+        @TempDir dir: File,
+    ) = runTest {
+        val bed = Bed(dir, this)
+        try {
+            val table = oracle.tables.first { it.name == "KFPED_0_A" }
+            val end = table.otherAxis(bed.bin.readBytes()).values(bed.bin.readBytes()).flatten().last()
+            assertTrue(end < 96.0, "the case needs a pedal axis that ends under 96 %, this one at $end")
+            val opened = bed.state
+            val knob = opened.boostFrom.first()
+            // Past the axis, at its end, at its start, no number, and an emptied field.
+            for (text in listOf("96", "100", "0", "x", "")) {
+                bed.vm.setBoostFrom(knob.rpm, (knob.value * 0.6).toString())
+                assertTrue(bed.state.canWrite)
+                bed.vm.setBoostFrom(knob.rpm, text)
+                assertEquals(opened.boostFrom, bed.state.boostFrom, "'$text'")
+                assertEquals(opened.lineNow, bed.state.lineNow, "'$text'")
+                assertTrue(bed.state.lineFile.isEmpty(), "'$text' moves no line")
+                assertFalse(bed.state.canWrite, "'$text'")
+                assertFalse(bed.state.edited, "'$text'")
+            }
+        } finally {
+            bed.close()
+        }
+    }
+
+    @Test
     fun `the tick raises the monitor by as much as the pedal map, in one write`(@TempDir dir: File) = runTest {
         val bed = Bed(dir, this)
         try {

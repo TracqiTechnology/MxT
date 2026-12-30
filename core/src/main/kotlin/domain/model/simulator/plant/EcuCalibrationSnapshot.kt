@@ -1125,6 +1125,7 @@ data class EcuCalibrationSnapshot(
                 SimulatorInput.KFMIRL to kfmirl,
                 SimulatorInput.KLMDMXNMOT to klmdmxnmot,
                 SimulatorInput.KFMDRLMXNMOT to kfmdrlmxnmot,
+                SimulatorInput.ACCPED_FULL_PEDAL to fullPedalMap,
                 SimulatorInput.KFRLXTSRN to kfrlxtsrn,
                 SimulatorInput.KFLDHBN to kfldhbn,
                 SimulatorInput.KFVNTUXS to kfvntuxs,

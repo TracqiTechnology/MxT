@@ -130,7 +130,7 @@ object Med17PedalMonitor {
             for ((definition, map) in maps.maxima) {
                 val held = map.zAxis.firstOrNull()?.firstOrNull() ?: continue
                 if (top <= held + MOVED) continue
-                val value = stored(definition, top)
+                val value = storedAtOrAbove(definition.zAxis, top) { stored(definition, it) }
                 if (value <= held) continue
                 points++
                 writes += definition to Map3d(map.xAxis, map.yAxis, arrayOf(arrayOf(value)))

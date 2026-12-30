@@ -23,6 +23,11 @@ object PedalShape {
     fun firstAsking(values: DoubleArray, need: Double?): Int? =
         need?.let { limit -> values.indexOfFirst { it >= limit - 1e-9 }.takeIf { it >= 0 } }
 
+    /** Whether a line at [line] can be moved to [target]: both lie between the two ends of the pedal. */
+    fun canMove(pedal: DoubleArray, line: Double, target: Double): Boolean = inside(pedal, line) && inside(pedal, target)
+
+    private fun inside(pedal: DoubleArray, position: Double) = position > pedal.first() && position < pedal.last()
+
     /**
      * [values] read at warped pedal positions, so that both ends stay: the part below [line] is stretched to end at
      * [target] and the part above it to fit the rest. [response] bends the part below the line; above 0 more of its
@@ -31,10 +36,10 @@ object PedalShape {
     fun warp(pedal: DoubleArray, values: DoubleArray, line: Double?, target: Double?, response: Double): DoubleArray {
         val first = pedal.first()
         val last = pedal.last()
-        val from = line?.takeIf { it > first && it < last }
+        val from = line?.takeIf { inside(pedal, it) }
         // A line at an end of the pedal leaves no part below or above it to stretch.
         if (line != null && from == null) return values.copyOf()
-        val to = from?.let { target?.takeIf { it > first && it < last } ?: it }
+        val to = from?.let { target?.takeIf { inside(pedal, it) } ?: it }
         if (to == from && response == 0.0) return values.copyOf()
         val knee = from ?: last
         val moved = to ?: last

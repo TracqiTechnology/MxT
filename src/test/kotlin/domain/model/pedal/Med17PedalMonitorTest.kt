@@ -83,6 +83,21 @@ class Med17PedalMonitorTest {
     }
 
     @Test
+    fun `a maximum stored in coarser steps is rounded up to hold the full pedal`() {
+        val coarse = tables.map { (held, map) ->
+            if ("Max_C" !in held.tableName) held to map
+            else held.copy(zAxis = held.zAxis.copy(equation = "16*X")) to map
+        }
+        // 274 Nm lies nearer 272 than 288: the maximum may not end under the full pedal.
+        val proposal = Med17PedalMonitor.propose(
+            Med17PedalMonitor.maps(coarse), listOf(driver[0], map(60.0, 274.0)), driver, driver, false,
+        ) { held, value -> if ("Max_C" in held.tableName) round(value / 16.0) * 16.0 else round(value) }
+        val written = proposal.writes.associate { it.first.tableName to it.second }
+        assertEquals(288.0, written.getValue("MoF_trqEngAPPMax_C").zAxis[0][0])
+        assertEquals(288.0, written.getValue("MoX_trqEngAPPMax_C").zAxis[0][0])
+    }
+
+    @Test
     fun `a maximum already above the raise is left, and a missing one is named`() {
         val high = tables.map { (definition, map) ->
             definition to if (definition.tableName == "MoF_trqEngAPPMax_C") Map3d(map.xAxis, map.yAxis, arrayOf(arrayOf(400.0))) else map

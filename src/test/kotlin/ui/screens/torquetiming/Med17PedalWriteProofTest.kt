@@ -138,6 +138,7 @@ class Med17PedalWriteProofTest {
 
     private fun Page.assertUntouched(case: String) {
         assertEquals(driver.size, state.maps.size, case)
+        assertEquals(state.maps.size, state.maps.map { it.label }.toSet().size, "two maps go by one label: $case")
         assertEquals(emptyList(), state.notices, case)
         assertFalse(state.tickOffered, case)
         assertFalse(state.canWrite, case)
@@ -219,6 +220,41 @@ class Med17PedalWriteProofTest {
         val after = write()
         val maximaWritten = maxima.count { it.z.values(before) != it.z.values(after) }
         assertEquals(assertMonitorFollows(before, after) + maximaWritten, counted)
+    }
+
+    @Test
+    fun `a Boost from under the pedal axis is not taken`(@TempDir dir: File) = withPage(dir, ds1) {
+        // Only one map applied, one whose pedal axis starts above 0 %: the knob stands on its line.
+        val bytes = bin.readBytes()
+        val starts = state.maps.associate { map ->
+            map.definition.zAxis.address to
+                driver.single { it.z.address == map.definition.zAxis.address }.otherAxis(bytes).values(bytes).flatten().first()
+        }
+        val (only, start) = starts.entries.first { it.value > 0.5 }.toPair()
+        for (address in starts.keys) if (address != only) vm.setApplies(address, false)
+        val knob = state.boostFrom.first()
+        vm.setBoostFrom(knob.rpm, (start / 2).toString())
+        assertEquals(knob, state.boostFrom.first())
+        assertFalse(state.canWrite)
+    }
+
+    @Test
+    fun `the band counts the maps a raised Boost from cannot move`(@TempDir dir: File) = withPage(dir, ds1) {
+        val before = state.maps
+        for (knob in state.boostFrom) vm.setBoostFrom(knob.rpm, (knob.value * 1.4).toString())
+        assertTrue(state.boostFrom.any { it.typed })
+        // What stayed: a speed of a map that asks for boost, from 1250 rpm up, whose curve is the file's still.
+        var stayed = 0
+        for ((index, map) in state.maps.withIndex()) {
+            val now = PedalGrid(map.shown)
+            val was = PedalGrid(before[index].shown)
+            for (r in now.rpm.indices) {
+                val asks = now.pedal.indices.any { now.tableCell(r, it) in map.line }
+                if (now.rpm[r] >= 1250.0 && asks && now.curve(r).contentEquals(was.curve(r))) stayed++
+            }
+        }
+        assertTrue(stayed > 0, "the case needs a map whose line would pass the end of the pedal")
+        assertTrue("Boost from not moved at $stayed points" in state.notices, "${state.notices}, $stayed stayed")
     }
 
     @Test

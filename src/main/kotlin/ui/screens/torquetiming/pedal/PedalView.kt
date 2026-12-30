@@ -131,7 +131,7 @@ private fun Knobs(state: PedalUiState, vm: PedalViewModel) {
                     verticalArrangement = Arrangement.spacedBy(MxtDimens.space2),
                 ) {
                     state.maps.forEachIndexed { index, map ->
-                        Toggle(map.definition.tableName, map.applies, "pedal-applies-$index") {
+                        Toggle(map.label, map.applies, "pedal-applies-$index") {
                             vm.setApplies(map.definition.zAxis.address, it)
                         }
                     }
@@ -200,7 +200,7 @@ private fun PedalTable(state: PedalUiState, map: PedalMapState, index: Int, vm: 
     val shown = remember(map.shown, turned) { if (turned) Map3d.transpose(map.shown) else map.shown }
     fun cell(row: Int, column: Int): Cell = if (turned) column to row else row to column
     Plate(modifier.testTag("pedal-table-$index")) {
-        Kicker(map.definition.tableName) {
+        Kicker(map.label) {
             if (map.calculated) Text("Calculated", style = TqTheme.typography.bodySmall, color = TqTheme.colors.text3)
         }
         MapTable(

@@ -49,6 +49,8 @@ typealias Cell = Pair<Int, Int>
 /** One driver pedal map as the tab shows it. */
 data class PedalMapState(
     val definition: TableDefinition,
+    /** The definition's title, with the map's symbol where another map has the same title. */
+    val label: String,
     /** What the write would leave in the file. */
     val shown: Map3d,
     val typed: Set<Cell> = emptySet(),
@@ -124,6 +126,10 @@ class PedalViewModel(
     private var scalingOf: Any? = null
     private var referenceCache: Pair<Any, List<Table>?>? = null
     private var batch: List<Table> = emptyList()
+    private var knobLines = emptyMap<Double, KnobLine>()
+
+    /** The line Boost from stands on at one engine speed, on the pedal axis it can be moved along. */
+    private class KnobLine(val pedal: DoubleArray, val position: Double)
 
     private val _uiState = MutableStateFlow(PedalUiState())
     val uiState: StateFlow<PedalUiState> = _uiState.asStateFlow()
@@ -153,10 +159,15 @@ class PedalViewModel(
         }
     }
 
-    /** A number that is no pedal position between the two ends is not taken. */
+    /**
+     * A number the line at that speed cannot be moved to is not taken, and neither is an emptied field: the speed
+     * stands at the file's line again.
+     */
     fun setBoostFrom(rpm: Double, text: String) = change {
-        val value = text.parseDecimalOrNull() ?: return@change
-        if (value > 0.0 && value < 100.0) boostFrom[rpm] = value
+        val value = text.parseDecimalOrNull()
+        val line = knobLines[rpm]
+        if (value != null && line != null && PedalShape.canMove(line.pedal, line.position, value)) boostFrom[rpm] = value
+        else boostFrom.remove(rpm)
     }
 
     fun setResponse(text: String) = change {
@@ -192,18 +203,23 @@ class PedalViewModel(
         rebuildLocked()
     }
 
-    fun confirmWrite(): BinWriteOutcome? = synchronized(lock) {
-        val asked = question ?: return@synchronized null
-        question = null
+    /**
+     * The write runs without this view model's lock. It makes the repositories emit under theirs, and an emission
+     * of theirs on another thread waits for this lock.
+     */
+    fun confirmWrite(): BinWriteOutcome? {
+        val asked = synchronized(lock) { question.also { question = null } } ?: return null
         val result = try {
             writer.writeBatchToDraft(asked.batch, asked = asked.target)
         } catch (e: Exception) {
             BinWriteOutcome.Error(e.message ?: e.javaClass.simpleName)
         }
-        if (result is BinWriteOutcome.Success) forgetEdits()
-        outcome = result
-        rebuildLocked()
-        result
+        synchronized(lock) {
+            if (result is BinWriteOutcome.Success) forgetEdits()
+            outcome = result
+            rebuildLocked()
+        }
+        return result
     }
 
     fun clearSuccessOutcome() = synchronized(lock) {
@@ -245,6 +261,7 @@ class PedalViewModel(
         val tables = if (session.ecuModule.workflow.capabilities.hasPedalMaps) PedalTables.find(calibration.tables) else null
         if (tables == null) {
             batch = emptyList()
+            knobLines = emptyMap()
             _uiState.value = PedalUiState()
             return
         }
@@ -307,12 +324,12 @@ class PedalViewModel(
         val reference = reference(tables)
         fun referenced(table: Table) = reference?.firstOrNull { it.first == table.first }?.second
 
-        val knobs = grid.rpm.indices.mapNotNull { r ->
+        knobLines = grid.rpm.indices.mapNotNull { r ->
             val rpm = grid.rpm[r]
             if (rpm < CalibrationDefaults.PEDAL_KNOBS_FROM_RPM) return@mapNotNull null
-            val line = PedalShape.crossing(grid.pedal, grid.curve(r), need(rpm)) ?: return@mapNotNull null
-            BoostFromState(rpm, boostFrom[rpm] ?: line, rpm in boostFrom)
-        }
+            PedalShape.crossing(grid.pedal, grid.curve(r), need(rpm))?.let { rpm to KnobLine(grid.pedal, it) }
+        }.toMap()
+        val knobs = knobLines.map { (rpm, line) -> BoostFromState(rpm, boostFrom[rpm] ?: line.position, rpm in boostFrom) }
         val typedSpeeds = typed[address].orEmpty().keys.mapTo(HashSet()) { it.first }
         val lineNow = grid.rpm.indices.mapNotNull { r ->
             val rpm = grid.rpm[r]
@@ -423,13 +440,14 @@ class PedalViewModel(
         val applied = tables.driver.indices.filter { tables.driver[it].first.zAxis.address !in leftOut }
 
         // The knobs stand on the first map's engine speeds; Boost from opens on the earliest line of any applied map.
-        fun earliest(rpm: Double): Double? = applied.mapNotNull { i ->
+        fun earliest(rpm: Double): KnobLine? = applied.mapNotNull { i ->
             val grid = grids[i]
             val curve = DoubleArray(grid.pedal.size) { grid.at(grid.pedal[it], rpm) }
-            PedalShape.crossing(grid.pedal, curve, need(rpm))
-        }.minOrNull()
+            PedalShape.crossing(grid.pedal, curve, need(rpm))?.let { KnobLine(grid.pedal, it) }
+        }.minByOrNull { it.position }
         val speeds = grids.first().rpm.filter { it >= CalibrationDefaults.PEDAL_KNOBS_FROM_RPM }
-        val lines = speeds.mapNotNull { rpm -> earliest(rpm)?.let { rpm to it } }
+        knobLines = speeds.mapNotNull { rpm -> earliest(rpm)?.let { rpm to it } }.toMap()
+        val lines = knobLines.map { (rpm, line) -> rpm to line.position }
         val factors = lines.map { (rpm, line) -> boostFrom[rpm]?.takeIf { line > 0.0 }?.div(line) ?: 1.0 }
         val factor: (Double) -> Double =
             if (lines.isEmpty()) { _ -> 1.0 } else {
@@ -445,8 +463,11 @@ class PedalViewModel(
             else shapePedalMap(file, need, { rpm, line -> if (boostFrom.isEmpty()) null else line * factor(rpm) }, response, top)
         }
         val outputs = tables.driver.mapIndexed { i, (definition, _) -> withTyped(definition, shaped[i]) }
+        val titles = tables.driver.groupingBy { it.first.tableName }.eachCount()
         val maps = tables.driver.mapIndexed { i, (definition, file) ->
-            mapState(definition, file, outputs[i], shaped[i], need, applies = i in applied)
+            val state = mapState(definition, file, outputs[i], shaped[i], need, applies = i in applied)
+            if (titles.getValue(definition.tableName) == 1) state
+            else state.copy(label = "${definition.tableName} · ${symbol(DRIVER_SYMBOL, definition)}")
         }
 
         val reference = reference(tables)
@@ -468,7 +489,19 @@ class PedalViewModel(
             val file = (tables.monitor.pedals + tables.monitor.maxima).first { it.first == definition }.second
             PedalMonitorState(definition, map, changedCells(definition, file, map))
         }
+        // Boost from moves every map's line by one ratio, which can put a line past the end of its pedal: that one stays.
+        val stayed = if (boostFrom.isEmpty()) 0 else applied.sumOf { i ->
+            val grid = grids[i]
+            grid.rpm.indices.count { r ->
+                val rpm = grid.rpm[r]
+                if (rpm < CalibrationDefaults.PEDAL_KNOBS_FROM_RPM) return@count false
+                val line = PedalShape.crossing(grid.pedal, grid.curve(r), need(rpm)) ?: return@count false
+                val ratio = factor(rpm)
+                abs(ratio - 1.0) > 1e-9 && !PedalShape.canMove(grid.pedal, line, line * ratio)
+            }
+        }
         val notices = buildList {
+            if (stayed > 0) add("Boost from not moved at ${points(stayed)}")
             if (reference != null) {
                 if (!on && offered) add("Torque monitor not raised at ${points(proposal.points)}")
                 if (proposal.sportCapped > 0) add("Sport factors cap at ${points(proposal.sportCapped)}")
@@ -479,7 +512,7 @@ class PedalViewModel(
         val written = tables.driver.indices.filter { maps[it].changed.isNotEmpty() }
         batch = written.map { tables.driver[it].first to outputs[it] } + monitors.map { it.definition to it.shown }
         val labels = listOfNotNull("Pedal maps × ${written.size}".takeIf { written.isNotEmpty() }) +
-            monitors.map { symbol(it.definition) }
+            monitors.map { symbol(MONITOR_SYMBOL, it.definition) }
 
         val highest = mdnorm?.takeIf { it > 0.0 }?.let { norm ->
             grids.maxOf { grid -> grid.rpm.indices.maxOf { grid.value(it, grid.pedal.lastIndex) } } / norm * 100.0
@@ -579,6 +612,7 @@ class PedalViewModel(
         val cells = typed[definition.zAxis.address].orEmpty().keys.mapTo(HashSet()) { grid.tableCell(it.first, it.second) }
         return PedalMapState(
             definition = definition,
+            label = definition.tableName,
             shown = shown,
             typed = cells,
             line = line,
@@ -593,9 +627,9 @@ class PedalViewModel(
 
     private fun points(count: Int) = if (count == 1) "1 point" else "$count points"
 
-    private fun symbol(definition: TableDefinition): String =
-        MONITOR_SYMBOL.find(definition.tableName)?.value
-            ?: MONITOR_SYMBOL.find(definition.tableDescription)?.value
+    private fun symbol(pattern: Regex, definition: TableDefinition): String =
+        pattern.find(definition.tableName)?.value
+            ?: pattern.find(definition.tableDescription)?.value
             ?: definition.tableName
 
     private fun oneDecimal(value: Double) = String.format(Locale.ROOT, "%.1f", value).removeSuffix(".0")
@@ -604,5 +638,6 @@ class PedalViewModel(
 
     private companion object {
         val MONITOR_SYMBOL = Regex("""Mo[FX]_trqEngAPP\w*""")
+        val DRIVER_SYMBOL = Regex("""AccPed_\w+(\[\d+])?""")
     }
 }
