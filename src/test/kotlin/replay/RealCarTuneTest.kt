@@ -550,7 +550,8 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
                 val conditions = oracle.med17PullConditions()
                 check(conditions.isNotEmpty()) { "the logs must include full-pedal pull speeds" }
                 if (conditions.all { (rpm, gear) -> rawRequest.limitAt(rpm, gear) >= rawRequest.maximumTorque - 0.01 }) {
-                    0.85
+                    // A staged tune can ask for far more load than its turbo gives: less boost there starts at 200 %.
+                    if (ceiling > 300) 200 / ceiling else 0.85
                 } else {
                     val stockFloor = conditions.minOf { (rpm, gear, temperature) ->
                         minOf(rawRequest.at(rpm, gear), rawRequest.simulatorLimitAt(rpm, gear, temperature))
@@ -1911,12 +1912,8 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             val slack = if ("power" in what) 0.01 else 0.0005
             // Fitted boost control moves a staged MED17 tune's overshoot along the pull: up to 0.8 % of boost, 0.6 % of load, 1.2 % of power.
             val ceilingSlack = if (!med17) slack else if ("power" in what) 0.015 else 0.01
-            // KFMIRL keeps its cells above KFMIOP's highest torque (KfmirlInverse, rule 4), 400 % load on a staged tune. Where
-            // the BIN's own load limit is the lower of the two, that limit goes on deciding, and boost stays as it was.
-            val held = "OTS" in pair.label && tune == Tune.LESS && limit != null && request.count { (rpm, load) -> abs(load - limit.at(rpm)) < 0.5 } > 0.8 * request.size
             if (atCeiling) assertTrue(after >= before * (1 - ceilingSlack), "$name: $what must not go down: $before -> $after")
             else if (outOfReach) assertTrue((after / before - 1) * tune.sign > -slack, "$name: $what must not go ${if (tune.sign > 0) "down" else "up"}: $before -> $after")
-            else if (held && !calibrated) assertTrue(after <= before * (1 + slack), "$name: $what must not go up: $before -> $after")
             // Fitted boost control brings a car up to its target where the BIN's fell short; a wastegate at 0 % duty makes no less boost either.
             else if (calibrated && tune == Tune.LESS) assertTrue(after <= before * 1.02, "$name: $what must not go up: $before -> $after")
             else assertTrue((after / before - 1) * tune.sign > 0.005, "$name: $what must go ${if (tune.sign > 0) "up" else "down"} by more than 0.5 %: $before -> $after")

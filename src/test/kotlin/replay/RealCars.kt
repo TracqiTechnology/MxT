@@ -139,8 +139,8 @@ object RealCars {
     ) + if (pair.label.startsWith("404H")) mapOf("KFLDRL" to "KFLDRL") else emptyMap() // the others have no KFLDRL
 
     /**
-     * The tunes whose torque limit allows as much load as their temperature limit or more, so that no logged row is short
-     * of its target because of torque, and Signal Chain asks for no KFMIOP. LogOracle counted each from the BIN and the logs.
+     * The tunes whose torque limit allows as much load as their temperature limit or more, so that after "more" no logged row is
+     * short of its target because of torque, and Signal Chain asks for no KFMIOP. LogOracle counted each from the BIN and the logs.
      * Car by car: any other car that loses its KFMIOP proposal fails. The corpus names the definition after a comma.
      */
     private val notHeldByTorque = setOf(
@@ -152,6 +152,9 @@ object RealCars {
         "404L OTS stage-2", "404L OTS stage-2x-980cc",
     )
 
+    /** After "less" the lowered Max Load caps KFMIRL below the temperature limit, so torque holds logged rows back. LogOracle counted each. */
+    private val heldByTorqueOnLess = notHeldByTorque
+
     /**
      * What a session on [pair] must have written and seen. A step passes over a map the definition does not have,
      * so a map that goes missing (a renamed slot, a broken profile) fails here instead of shortening the session.
@@ -161,7 +164,11 @@ object RealCars {
         // A staged tune can have its torque rows so high that KFMIOP cannot hold more; the Optimizer then says so instead.
         // With LDRXN lowered, Signal Chain writes KFMIRL if a KFMIRL speed reads a raised KFMIOP row.
         // The real-tune proof checks the inverse when written and checks the untouched rows when only KFMIOP moves.
-        val torque = if (pair.label.substringBefore(", ") in notHeldByTorque) listOf("no row held back by torque")
+        val car = pair.label.substringBefore(", ")
+        // On these two the MED17 write lifts the torque limits, so after "more" torque holds no row back.
+        val lifted = tune == Tune.MORE && car in setOf("404H stock", "404L stock")
+        val free = lifted || car in notHeldByTorque && !(tune == Tune.LESS && car in heldByTorqueOnLess)
+        val torque = if (free) listOf("no row held back by torque")
             else if (pair.platform == "ME7" && tune == Tune.LESS) listOf("KFMIOP (Optimizer)", "KFMIRL (Optimizer) | KFMIOP rows no KFMIRL speed reads")
             else listOf("KFMIOP (Optimizer) | KFMIOP rows at their ceiling", "KFMIRL (Optimizer) | KFMIOP rows at their ceiling")
         val optimizer = torque + listOf("KFLDIMX (Optimizer)", "KFLDIMX cells the logs reach", "KFLDRL (Optimizer)")
