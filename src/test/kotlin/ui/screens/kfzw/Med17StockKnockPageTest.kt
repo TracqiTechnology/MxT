@@ -106,7 +106,7 @@ class Med17StockKnockPageTest {
     }
 
     // %ZWGRU adds the Out2 maps only while Ign_bVlvLExNxtIAs is clear; with the bit set the Out maps are read
-    // (Funktionsrahmen MED17.1.62 Abbildungen 7050 and 7057).
+    // (Funktionsrahmen MED17.1.62, Abbildung 7050 on page 8180 and Abbildung 7057 on page 8188).
     @Test
     fun `knock with the lift flag clear goes into the second lift maps and all their market copies`() {
         // 15.0 - 2.0 = 13.0 degrees; the lowest the map holds at or above that is 13.5, 18 counts.

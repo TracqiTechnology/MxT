@@ -116,7 +116,8 @@ class Med17RowWeightsTest {
 
     @Test
     fun `the closed flap and the second lift have maps of their own`() {
-        // %ZWGRU reads the second-lift maps only while the valve-lift bit is clear (Abbildungen 7050 and 7057).
+        // %ZWGRU reads the second-lift maps only while the valve-lift bit is clear (Abbildung 7050 on page 8180 and
+        // Abbildung 7057 on page 8188).
         val row = Med17LogRow(intakeCamFactor = 0.0, exhaustCamFactor = 0.0, flapFactor = 1.0, valveLiftState = 0.0)
 
         assertEquals(mapOf(map(flap = FlapPosition.CLOSED, lift = ValveLift.SECOND) to 1.0), counted(row))
