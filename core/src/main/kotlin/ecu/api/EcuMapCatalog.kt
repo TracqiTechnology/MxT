@@ -122,6 +122,8 @@ interface EcuMapCatalog {
         val kumsrl: Double? = null,
         val pspvdkug: Double? = null,
         val kfprgUsableForThrottle: Boolean = false,
+        /** ME7 load ceiling (%) during an overboost fault, by engine speed. */
+        val ldorxn: Map3d? = null,
     )
 
     /** Ordered Setup -> Map Definitions slots for this ECU family. */

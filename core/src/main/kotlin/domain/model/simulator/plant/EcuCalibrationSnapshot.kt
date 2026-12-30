@@ -146,6 +146,8 @@ data class EcuCalibrationSnapshot(
     val pspvdkug: Double? = null,
     /** False when the loaded definitions cannot identify one usable KFPRG for the angle model. */
     val kfprgUsableForThrottle: Boolean = true,
+    /** ME7's fault load ceiling (%), by engine speed. */
+    val ldorxn: Map3d? = null,
 ) {
     /** Effective scalar KRKTE used for fuel-scaling ratio comparisons across platforms. */
     val effectiveKrkte: Double?
@@ -166,6 +168,8 @@ data class EcuCalibrationSnapshot(
         else lookup1d(map, requestMbar)
         return value?.takeIf { it.isFinite() && it >= 0.0 }
     }
+
+    fun ldorxnAt(rpm: Double): Double? = ldorxn?.let { lookup1dByRpm(it, rpm) }?.takeIf { it.isFinite() && it > 0.0 }
 
     /** Look up LDRXN target load (%) at [rpm], or null if LDRXN is not present in this snapshot. */
     fun ldrxnAt(rpm: Double): Double? {
@@ -658,6 +662,7 @@ data class EcuCalibrationSnapshot(
         compareScalar("TVLDMX", "%", tvldmx, candidate.tvldmx)
         compareMap("KFDLULS", "hPa", kfdluls, candidate.kfdluls)
         compareScalar("TULV1", "s", tulv1, candidate.tulv1)
+        compareMap("LDORXN", "%", ldorxn, candidate.ldorxn)
         compareMap("LDRXNZK", "%", ldrxnzk, candidate.ldrxnzk)
         compareMap("KFTARXZK", "", kftarxzk, candidate.kftarxzk)
         return changes
@@ -1178,6 +1183,7 @@ data class EcuCalibrationSnapshot(
             sourcedScalar(SimulatorInput.MDNORM, mdnorm)
             sourced(SimulatorInput.KUMSRL, catalogSources[SimulatorInput.KUMSRL])
             sourced(SimulatorInput.PSPVDKUG, catalogSources[SimulatorInput.PSPVDKUG])
+            sourced(SimulatorInput.LDORXN, catalogSources[SimulatorInput.LDORXN])
             sourcedScalar(SimulatorInput.PVDSRXABS, pvdsrxabs)
             sourcedScalar(SimulatorInput.LDRQ0S, ldrq0s)
             sourcedScalar(SimulatorInput.TABGBTS, tabgbts)
@@ -1279,6 +1285,7 @@ data class EcuCalibrationSnapshot(
                 kumsrl = extras.kumsrl,
                 pspvdkug = extras.pspvdkug,
                 kfprgUsableForThrottle = extras.kfprgUsableForThrottle,
+                ldorxn = extras.ldorxn,
             )
         }
 

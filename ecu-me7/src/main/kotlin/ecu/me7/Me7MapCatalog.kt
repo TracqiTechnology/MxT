@@ -211,6 +211,11 @@ object Me7MapCatalog : EcuMapCatalog, SourcedMapCatalog {
         note(SimulatorInput.KFWDKMSN, flow)
         note(SimulatorInput.WDKUGDN, wdkugdn)
         note(SimulatorInput.KUMSRL, kumsrlPair)
+        val ldorxn = simulatorMap(ctx, SimulatorInput.LDORXN)?.takeIf { (def, map) ->
+            isPercent(def) && (map.xAxis.size == 1 || map.yAxis.size == 1) &&
+                isGrid(map) && map.zAxis.all { row -> row.all { it > 0.0 } }
+        }
+        note(SimulatorInput.LDORXN, ldorxn)
 
         val extras = PlatformSnapshotMaps(
             kfldhbn = kfldhbn,
@@ -246,6 +251,7 @@ object Me7MapCatalog : EcuMapCatalog, SourcedMapCatalog {
             pspvdkug = pspvdkug,
             kfprgUsableForThrottle = kfprg != null && isGrid(kfprg) &&
                 unambiguousKfprg(ctx, kfprgPair?.first, assignedKfprg != null),
+            ldorxn = ldorxn?.second,
         )
         return extras to sources
     }
@@ -271,9 +277,11 @@ object Me7MapCatalog : EcuMapCatalog, SourcedMapCatalog {
         }
     }
 
+    private fun isPercent(def: TableDefinition): Boolean =
+        def.zAxis.unit.isBlank() || "%" in def.zAxis.unit || def.zAxis.unit.equals("percent", ignoreCase = true)
+
     private fun isAngleMap(def: TableDefinition, map: Map3d): Boolean =
-        (def.zAxis.unit.isBlank() || "%" in def.zAxis.unit || def.zAxis.unit.equals("percent", ignoreCase = true)) &&
-            isGrid(map) && map.zAxis.all { row -> row.all { it in 0.0..100.0 } }
+        isPercent(def) && isGrid(map) && map.zAxis.all { row -> row.all { it in 0.0..100.0 } }
 
     private fun flowFactorCurve(map: Map3d, boundary: Double?): Map3d? {
         if (!isGrid(map) || (map.xAxis.size != 1 && map.yAxis.size != 1)) return null

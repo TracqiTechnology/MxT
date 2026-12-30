@@ -95,6 +95,7 @@ enum class SimulatorInput(
     ),
     KFDLULS("KFDLULS", setOf(BOOST), absentNote = "no overboost cut shown", presentIn = { it.kfdluls != null }),
     TULV1("TULV1", setOf(BOOST), "${D.TULV1_SEC} s", presentIn = { it.tulv1 != null }),
+    LDORXN("LDORXN", LOADS + BOOST, absentNote = "overboost mark only", presentIn = { it.ldorxn != null }),
 
     // Fuel
     MLHFM("MLHFM", FUEL + LOAD, presentIn = { it.mlhfm != null }),

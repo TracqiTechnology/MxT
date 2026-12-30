@@ -25,6 +25,7 @@ object Me7SimulatorAdapter : Me7StyleSimulatorAdapter(
     boostControllerCycleMs = 50.0
 ), Me7TorqueMonitorSupport {
     override val throttleHoldsRequest: Boolean = true
+    override val overboostLimitsLoad: Boolean = true
 
     override fun unread(): Set<SimulatorInput> = emptySet()
 
@@ -34,6 +35,7 @@ object Me7SimulatorAdapter : Me7StyleSimulatorAdapter(
             SimulatorInput.KFLDIOPU -> listOf(it, SimulatorInput.KFLDIWL, SimulatorInput.COOLANT_TEMPERATURE)
             SimulatorInput.KFPRG -> listOf(it, SimulatorInput.KUMSRL, SimulatorInput.KLAF, SimulatorInput.KFWDKMSN,
                 SimulatorInput.WDKUGDN, SimulatorInput.PSPVDKUG)
+            SimulatorInput.TULV1 -> listOf(it, SimulatorInput.LDORXN)
             else -> listOf(it)
         }
     }

@@ -286,6 +286,29 @@ object ClosedLoopEngineSimulator {
         calibration: EcuCalibrationSnapshot,
         conditions: SimulationConditions = defaultConditionsFor(plant),
         referenceBase: EcuCalibrationSnapshot = plant.baseCalibration
+    ): PullSimulationResult = simulatePull(plant, calibration, conditions, referenceBase, recordedCutAtRpm = null)
+
+    internal fun simulatePullForBacktest(
+        plant: EnginePlantModel,
+        calibration: EcuCalibrationSnapshot,
+        conditions: SimulationConditions,
+        referenceBase: EcuCalibrationSnapshot,
+        pull: LoggedWotPull,
+    ): PullSimulationResult {
+        val recordedMarks = recordedOverboostMarks(calibration, pull)
+            ?: return simulatePull(plant, calibration, conditions, referenceBase)
+        val faultRpm = pull.samples.getOrNull(recordedMarks.indexOfFirst { it })?.rpm
+        return simulatePull(plant, calibration, conditions, referenceBase) { rpm ->
+            faultRpm != null && rpm >= faultRpm
+        }
+    }
+
+    private fun simulatePull(
+        plant: EnginePlantModel,
+        calibration: EcuCalibrationSnapshot,
+        conditions: SimulationConditions,
+        referenceBase: EcuCalibrationSnapshot,
+        recordedCutAtRpm: ((Double) -> Boolean)?,
     ): PullSimulationResult {
         val dt = conditions.dtSec.coerceIn(0.005, 0.1)
         val startRpm = conditions.startRpm.coerceIn(1500.0, 6500.0)
@@ -319,7 +342,8 @@ object ClosedLoopEngineSimulator {
                 calibration = calibration,
                 me7Cal = me7Cal,
                 referenceBase = referenceBase,
-                conditions = conditions
+                conditions = conditions,
+                recordedCut = recordedCutAtRpm?.invoke(rpm),
             )
             steps += step.simulatedStep
             lambdaChanges += rpm to step.lambdaChange
@@ -392,6 +416,7 @@ object ClosedLoopEngineSimulator {
         val me7Cal = calibration.toMe7CalibrationSet()
         val steps = mutableListOf<SimulatedStep>()
         val t0 = first.timeSec
+        val recordedMarks = recordedOverboostMarks(calibration, pull)
 
         for (i in pts.indices) {
             val s = pts[i]
@@ -411,7 +436,8 @@ object ClosedLoopEngineSimulator {
                 calibration = calibration,
                 me7Cal = me7Cal,
                 referenceBase = referenceBase,
-                conditions = cond
+                conditions = cond,
+                recordedCut = recordedMarks?.get(i),
             )
             steps += step.simulatedStep
             pvdks = step.nextPvdks
@@ -420,6 +446,17 @@ object ClosedLoopEngineSimulator {
         val metrics = computeMetrics(steps, cond.startRpm, cond.endRpm, 0.02)
         val replay = PullSimulationResult(calibration.label, cond, steps, metrics)
         return replay.copy(injectionError = InjectionReplayError.of(pull, replay))
+    }
+
+    /** A replay scores the plant against what the car did. The car's two recorded pressures determine the fault. */
+    private fun recordedOverboostMarks(calibration: EcuCalibrationSnapshot, pull: LoggedWotPull): BooleanArray? {
+        if (!ecu.registry.EcuModules.forPlatform(calibration.platform).simulator.overboostLimitsLoad) return null
+        val timer = OverboostTimer()
+        return BooleanArray(pull.samples.size) { i ->
+            val row = pull.samples[i]
+            val elapsed = if (i == 0) 0.0 else row.timeSec - pull.samples[i - 1].timeSec
+            timer.mark(calibration, row.rpm, row.observed.boostRequestMbar, row.observed.prePressureMbar, elapsed)
+        }
     }
 
     // ── One closed-loop control + plant step ────────────────────
@@ -432,8 +469,22 @@ object ClosedLoopEngineSimulator {
 
     /** What the ECU carries from one plant step to the next. */
     private class ControlState(val boost: BoostController) {
-        /** How long boost has been over the request by more than KFDLULS; negative while it is not. */
-        var overboostSec = -1.0
+        val overboostTimer = OverboostTimer()
+        var overboostLoadCap = false
+    }
+
+    /** DLDR diagnoses continuous excess over KFDLULS for TULV1 (me7/me7-raw.txt:145944-145952). */
+    private class OverboostTimer {
+        private var elapsedSec = -1.0
+
+        fun mark(calibration: EcuCalibrationSnapshot, rpm: Double, request: Double, pressure: Double, dtSec: Double): Boolean {
+            if (!dtSec.isFinite() || dtSec < 0.0) elapsedSec = -1.0
+            val threshold = if (request.isFinite() && pressure.isFinite()) calibration.kfdlulsAt(rpm, request) else null
+            elapsedSec = if (threshold != null && pressure - request > threshold) {
+                if (elapsedSec < 0.0) 0.0 else elapsedSec + dtSec
+            } else -1.0
+            return elapsedSec >= 0.0 && elapsedSec >= (calibration.tulv1 ?: SimulatorDefaults.TULV1_SEC) - 1e-9
+        }
     }
 
     private fun stepOnce(
@@ -452,7 +503,8 @@ object ClosedLoopEngineSimulator {
         me7Cal: Me7Simulator.CalibrationSet,
         referenceBase: EcuCalibrationSnapshot,
         conditions: SimulationConditions,
-        camFactorLogged: Double? = null
+        camFactorLogged: Double? = null,
+        recordedCut: Boolean? = null,
     ): StepTransition {
         val ecuModule = ecu.registry.EcuModules.forPlatform(calibration.platform)
         val simAdapter = ecuModule.simulator
@@ -467,14 +519,19 @@ object ClosedLoopEngineSimulator {
             plant = plant,
             conditions = conditions
         )
-        val rlsol = targetLoad.rlsol
+        val hasLoadCap = simAdapter.overboostLimitsLoad && calibration.tulv1 != null && calibration.ldorxn != null
+        if (recordedCut == true && hasLoadCap) control.overboostLoadCap = true
+        // LDRLMX takes the lower LDORXN ceiling during the fault (me7/me7-raw.txt:142495-142496).
+        val rlsol = if (control.overboostLoadCap) {
+            min(targetLoad.rlsol, calibration.ldorxnAt(rpm) ?: targetLoad.rlsol)
+        } else targetLoad.rlsol
         val uncappedTarget = targetLoad.uncappedTarget
         val torqueCapped = targetLoad.torqueCapped
 
         // ── Link 2: rlsol -> pssol -> plsol (+ pressure-ratio & absolute boost ceilings) ──
-        val targetPressures = simAdapter.computeTargetPressures(
+        fun pressuresFor(loadPct: Double) = simAdapter.computeTargetPressures(
             rpm = rpm,
-            rlsol = rlsol,
+            rlsol = loadPct,
             pvdksIn = pvdksIn,
             baroMbar = baro,
             iatC = iat,
@@ -484,6 +541,7 @@ object ClosedLoopEngineSimulator {
             plant = plant,
             conditions = conditions
         )
+        val targetPressures = pressuresFor(rlsol)
         val plsol = targetPressures.plsol
         val pssol = targetPressures.pssol
         val ecuKfurl = targetPressures.ecuKfurl
@@ -501,6 +559,7 @@ object ClosedLoopEngineSimulator {
 
         // ── Link 4: Physical airflow & ECU measured load ───────────────
         // Past the request the ECU closes the throttle, and the engine gets the pressure and load asked for whatever the turbo makes.
+        // The pressure-based throttle hold is independent of the diagnosis timer (me7/me7-raw.txt:130348-130362, 146372-146381).
         val breathed = if (simAdapter.throttleHoldsRequest) plant.airflow.breathedPressure(pvdksIn, pssol) else pvdksIn
         val throttleCloses = breathed < pvdksIn
         val drawn = plant.airflow.trueLoadPct(rpm, breathed, baro, iat, clt, referenceBase)
@@ -583,13 +642,15 @@ object ClosedLoopEngineSimulator {
         // The ECU meters fuel for the load it measures, which is not always what the cylinders take in.
         val injection = injectionAt(plant, calibration, rpm, measuredLoad.meteredLoadPct, targetLam, baseTrim)
 
-        // ── Overboost cut (KFDLULS for TULV1): marked, not reacted to ──
-        val cutAbove = calibration.kfdlulsAt(rpm, plsol)
-        control.overboostSec = if (cutAbove != null && -lde > cutAbove) {
-            if (control.overboostSec < 0.0) 0.0 else control.overboostSec + controlDt
-        } else -1.0
-        val overboostCut = control.overboostSec >= 0.0 &&
-            control.overboostSec >= (calibration.tulv1 ?: SimulatorDefaults.TULV1_SEC) - 1e-9
+        val overboostCut = recordedCut ?: run {
+            // The new load ceiling must not create excess against its own lower request.
+            val diagnosisRequest = if (rlsol < targetLoad.rlsol) pressuresFor(targetLoad.rlsol).plsol else plsol
+            control.overboostTimer.mark(calibration, rpm, diagnosisRequest, pvdksIn, controlDt)
+        }
+        if (recordedCut == null && overboostCut && hasLoadCap) {
+            // Fault recovery needs idle. A full-pedal pull stays protected from the next step to the end.
+            control.overboostLoadCap = true
+        }
 
         // ── Link 6: Ignition, Knock Risk & Virtual Dyno ────────────────
         // On MAF-based ECUs, editing MLHFM shifts ECU load lookup (rl_w) in KFZW/KFZWOP!

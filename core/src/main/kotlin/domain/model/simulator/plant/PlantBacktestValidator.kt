@@ -164,7 +164,7 @@ object PlantBacktestValidator {
             gear = if (testPull.gear in 1..7) testPull.gear else plant.dyno.calibratedGear,
             initialPressureMbar = if (first.actualMapMbar.isFinite()) first.actualMapMbar else null
         )
-        return ClosedLoopEngineSimulator.simulatePull(plant, calibration, dynCond, referenceBase)
+        return ClosedLoopEngineSimulator.simulatePullForBacktest(plant, calibration, dynCond, referenceBase, testPull)
     }
 
     /** What one held-out pull shows. NaN where the pull or the revision before it does not cover the speeds. */

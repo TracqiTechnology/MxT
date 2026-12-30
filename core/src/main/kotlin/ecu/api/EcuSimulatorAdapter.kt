@@ -105,6 +105,9 @@ interface EcuSimulatorAdapter {
         iatC: Double,
     ): Double = Double.NaN
 
+    /** True when a diagnosed overboost fault applies the BIN's lower load ceiling. */
+    val overboostLimitsLoad: Boolean get() = false
+
     /** Primary bundled `.mxtprofile.json` resource path for headless snapshot loading. */
     val defaultProfileResourcePath: String
 

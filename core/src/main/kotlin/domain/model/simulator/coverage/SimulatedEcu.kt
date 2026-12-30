@@ -112,6 +112,12 @@ interface SimulatedEcu {
             SimulatorInput.PSPVDKUG -> if (taken(input)) {
                 snapshot.sources[input] ?: CoverageSource.Defaulted("${snapshot.pspvdkug}")
             } else absent()
+            SimulatorInput.LDORXN -> when {
+                !taken(input) -> absent()
+                !taken(SimulatorInput.KFDLULS) -> read().copy(note = "not applied, no KFDLULS")
+                !taken(SimulatorInput.TULV1) -> read().copy(note = "not applied, no TULV1")
+                else -> read()
+            }
             SimulatorInput.LDRXNZK, SimulatorInput.KFTARXZK -> when {
                 !input.presentIn(snapshot) -> absent()
                 logs.knockFallback -> read()
