@@ -318,6 +318,8 @@ class KfzwViewModel(
 
     // Single-map mutable tracking
     private var lastKfzwPair: Pair<TableDefinition, Map3d>? = null
+    /** The file the single-map copies were taken from. */
+    private var singleFile: File? = null
     private var lastKfmiopIsScalar: Boolean = false
     private var lastSingleKfmiopScalarValue: Double = Double.NaN
     private var singleTargetMaxLoad: String = "0.0"
@@ -354,7 +356,6 @@ class KfzwViewModel(
     private var switchFileMaps: Map<Int, Map3d> = emptyMap()
     private var switchEdits: Map<Int, CellEdits> = emptyMap()
     private var switchDefs: Map<Int, TableDefinition> = emptyMap()
-    private var switchFile: File? = null
     private var lastBin: File? = session.calibration.state.value.binFile?.canonicalFile
     private var lastCalculatedSwitchMaps: Map<Int, Map3d?> = emptyMap()
     private var lastComputedOutputs: Map<Int, Map3d?> = emptyMap()
@@ -1156,8 +1157,14 @@ class KfzwViewModel(
             singleTargetGiven = false
         }
 
+        // #199 / #471: another BIN or table source drops what was typed; the first write into a revision is the same work.
+        val sourceChanged = otherBin ||
+            (cal.mapSource != singleFile && cal.firstDraftWrite?.moves(singleFile, cal.mapSource) != true)
+        singleFile = cal.mapSource
+        if (sourceChanged) knockAppliedNote = null
+
         // Another map with the same values is another map: what was typed stays with the one it was typed for.
-        val inputKfzwChanged = kfzwPair != lastKfzwPair
+        val inputKfzwChanged = kfzwPair != lastKfzwPair || sourceChanged
         val scalarChanged = kfmiopIsScalar != lastKfmiopIsScalar
         if (inputKfzwChanged || scalarChanged) {
             editedXAxis = if (!kfmiopIsScalar && inputKfzw != null) {
@@ -1189,7 +1196,7 @@ class KfzwViewModel(
         lastKfmiopIsScalar = kfmiopIsScalar
 
         val switchedPair = if (camSwitches) CamTiming.switched(kfzwPair, cal.tables) else null
-        if (switchedPair != lastSwitched) {
+        if (switchedPair != lastSwitched || sourceChanged) {
             lastSwitched = switchedPair
             switchedSource = switchedPair?.let { Map3d(it.second) }
             switchedEdits = null
@@ -1299,10 +1306,7 @@ class KfzwViewModel(
         }
 
         // #199 / #471: sync edited switch copies against current BIN and mapSource
-        val sourceChanged = otherBin ||
-            (cal.mapSource != switchFile && cal.firstDraftWrite?.moves(switchFile, cal.mapSource) != true)
         if (sourceChanged) switchAxisAsked = false
-        switchFile = cal.mapSource
         val shownDefs = switchMaps.mapNotNull { (idx, pair) -> pair?.let { idx to it.first } }.toMap()
         // Where each map stood in the list before: it takes its edits along when the list changes.
         val before = if (sourceChanged) emptyMap() else shownDefs.mapNotNull { (idx, definition) ->
