@@ -4,8 +4,9 @@ name: Real-file sweep
 # reopens it (BinSweepTest), and edits a sample of maps per pair through the
 # app's real wiring (WiringSampleTest).
 #
-# Pull requests and the merge queue run the quick scope: one pair per platform
-# (MED17 404E stock, ME7 551M, MED9, Motronic). Every push to develop and to master
+# Pull requests run the quick scope: one pair per platform
+# (MED17 404E stock, ME7 551M, MED9, Motronic). The merge queue does not run this: the
+# push of the merge tests the same code in full. Every push to develop and to master
 # runs the full scope: all 6 MED17 stock BINs, the 16 OTS tunes, every ME7 pair, MED9
 # and Motronic. (pre-release.yml also replays the full scope on Windows from develop.)
 # Nothing runs on a schedule, so a day with no merge costs nothing.
@@ -13,7 +14,6 @@ on:
   pull_request:
     branches: [develop, master]
     types: [opened, synchronize, reopened, ready_for_review]
-  merge_group:
   push:
     branches: [develop, master]
   workflow_dispatch:
@@ -50,7 +50,7 @@ jobs:
           fetch-depth: 0
       # On a pull request the sweep runs only when the change reaches it.
       - id: plan
-        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+        if: github.event_name == 'pull_request'
         uses: TracqiTechnology/Skyhook/affected@v0
         with:
           tools: gradle
