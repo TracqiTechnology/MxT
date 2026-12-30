@@ -375,7 +375,9 @@ internal object AgentOptimizerRunner {
                 "WARNING: Nothing is proposed for KFLDRL and KFLDIMX: no rpm row of these logs could be linearized. " +
                     "kfldimx_from_steady_duty takes KFLDIMX from the steady duty instead."
             ).takeIf { result.kfldrlRefusal == OptimizerBoostMaps.NO_LINEARIZABLE_ROW }.orEmpty()
-            put("warnings", JsonArray((result.warnings + boostWarnings + axisWarnings + listOfNotNull(boostRunWarning)).distinct().map { JsonPrimitive(it) }))
+            val logWarning = parsedLogs.warning?.takeIf { it.isNotBlank() }
+            val warnings = result.warnings + boostWarnings + axisWarnings + listOfNotNull(boostRunWarning, logWarning)
+            put("warnings", JsonArray(warnings.distinct().map { JsonPrimitive(it) }))
             writeRes?.let { put("write_result", it) }
         }
     }

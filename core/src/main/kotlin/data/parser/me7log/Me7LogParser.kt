@@ -87,11 +87,17 @@ class Me7LogParser(
         fun skippedFilesNote(
             lacking: Map<String, List<Me7LogFileContract.Header>>,
             headers: Map<Me7LogFileContract.Header, String> = Me7LogFileContract.DEFAULT_HEADERS,
+        ): String? = skippedFilesNote(lacking.toList(), headers, limit = 3)
+
+        internal fun skippedFilesNote(
+            lacking: List<Pair<String, List<Me7LogFileContract.Header>>>,
+            headers: Map<Me7LogFileContract.Header, String>,
+            limit: Int,
         ): String? {
             if (lacking.isEmpty()) return null
-            val detail = lacking.entries.take(3).joinToString(" ") { (file, missing) ->
+            val detail = lacking.take(limit).joinToString(" ") { (file, missing) ->
                 "Skipped $file: lacks ${missing.joinToString { headers[it] ?: it.defaultHeader }}."
-            } + if (lacking.size > 3) " ${lacking.size - 3} more files lack columns." else ""
+            } + if (lacking.size > limit) " ${lacking.size - limit} more files lack columns." else ""
             return "$detail Column names are set in Setup → Log Headers."
         }
     }
@@ -195,17 +201,30 @@ class Me7LogParser(
         return map
     }
 
-    fun parseLogFile(logType: LogType, file: File): Map<Me7LogFileContract.Header, List<Double>> {
+    fun parseLogFile(logType: LogType, file: File): Map<Me7LogFileContract.Header, List<Double>> =
+        parseLogFile(logType, file) {}
+
+    /** Report this file's missing columns before the basename-keyed summary can combine different files. */
+    internal fun parseLogFile(
+        logType: LogType,
+        file: File,
+        onMissingColumns: (List<Me7LogFileContract.Header>) -> Unit,
+    ): Map<Me7LogFileContract.Header, List<Double>> {
         val map = generateMap(logType)
         setpointSourceList.clear()
         clearIlimitChannels()
-        parse(file, logType, map)
+        parse(file, logType, map, onMissingColumns)
         return map
     }
 
     private var currentDelimiter: Char = ','
 
-    private fun parse(file: File, logType: LogType, map: Map<Me7LogFileContract.Header, MutableList<Double>>) {
+    private fun parse(
+        file: File,
+        logType: LogType,
+        map: Map<Me7LogFileContract.Header, MutableList<Double>>,
+        onMissingColumns: (List<Me7LogFileContract.Header>) -> Unit = {},
+    ) {
         resetIndices()
         currentDelimiter = detectCsvDelimiter(file)
         try {
@@ -298,7 +317,9 @@ class Me7LogParser(
                         LogType.PLSOL -> plsolColumns()
                     }
                     if (needed.isNotEmpty()) {
-                        unusableFiles[file.name] = needed.filter { it.second == -1 }.map { it.first }
+                        val missing = needed.filter { it.second == -1 }.map { it.first }
+                        onMissingColumns(missing)
+                        unusableFiles[file.name] = missing
                     }
                 }
 

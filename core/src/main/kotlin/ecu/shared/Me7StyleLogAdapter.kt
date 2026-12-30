@@ -3,6 +3,7 @@ package ecu.shared
 import data.contract.LogHeaderConfig
 import data.contract.Me7LogFileContract.Header
 import data.logs.LogKind
+import data.logs.optimizerLogLabels
 import data.parser.me7log.Me7LogParser
 import data.parser.me7log.SetpointSource
 import domain.model.me7.Hack5120Mode
@@ -46,11 +47,14 @@ open class Me7StyleLogAdapter(
     ): EcuLogAdapter.ParsedOptimizerLogs {
         val parser = Me7LogParser(headers.me7)
         val summaries = mutableListOf<LogSummary>()
+        val skipped = linkedMapOf<File, List<Header>>()
         var problem: String? = null
         var normalizedFrom5120 = false
         val type = Me7LogParser.LogType.OPTIMIZER
         val values = try {
-            merge(parser, type, files, onProgress) { file, columns ->
+            merge(parser, type, files, onProgress, onMissingColumns = { file, missing ->
+                skipped[file] = missing
+            }) { file, columns ->
                 val halfScale = isHalfScale(file, columns, hack5120)
                 val normalized = scalePressures(columns, if (halfScale) 2.0 else 1.0)
                 normalizedFrom5120 = normalizedFrom5120 || (halfScale && !columns[Header.TIME_STAMP_COLUMN_HEADER].isNullOrEmpty())
@@ -69,12 +73,17 @@ open class Me7StyleLogAdapter(
             problem = "Could not read log data in $label: ${e.message ?: e::class.simpleName}"
             emptyMap()
         }
+        val warning = if (problem == null && skipped.isNotEmpty()) {
+            val labels = optimizerLogLabels(files)
+            val missingByLabel = skipped.map { (file, missing) -> labels.getValue(file) to missing }
+            Me7LogParser.skippedFilesNote(missingByLabel, headers.me7, limit = skipped.size)
+        } else null
         return EcuLogAdapter.ParsedOptimizerLogs(
             me7FormatValues = values,
             rawMed17Values = null,
             logSummaries = summaries,
             diagnostics = null,
-            warning = if (problem == null) Me7LogParser.skippedFilesNote(parser.filesWithoutColumns, headers.me7) else null,
+            warning = warning,
             fatalError = problem,
             normalizedFrom5120 = normalizedFrom5120,
         )
@@ -170,11 +179,13 @@ open class Me7StyleLogAdapter(
         type: Me7LogParser.LogType,
         files: List<File>,
         onProgress: (Int, Int) -> Unit,
+        onMissingColumns: (File, List<Header>) -> Unit = { _, _ -> },
         prepare: (File, Map<Header, List<Double>>) -> Map<Header, List<Double>>,
     ): Map<Header, List<Double>> {
         val columns = parser.parseLogFiles(type, emptyList()) { _, _ -> }.mapValues { ArrayList<Double>() }
         files.forEachIndexed { index, file ->
-            val prepared = prepare(file, parser.parseLogFile(type, file))
+            val parsed = parser.parseLogFile(type, file) { onMissingColumns(file, it) }
+            val prepared = prepare(file, parsed)
             prepared.forEach { (header, values) -> columns.getValue(header).addAll(values) }
             onProgress(index + 1, files.size)
         }
