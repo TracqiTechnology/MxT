@@ -3,9 +3,10 @@ package ui.screens.plsol
 import data.project.draft.FirstDraftWrite
 import data.project.draft.WriteTarget
 import data.project.revLabel
+import domain.model.CalibrationDefaults
+import domain.model.boostrequest.BoostStep
 import domain.math.map.Map3d
 import domain.model.boostrequest.Ds1Conditions
-import domain.model.boostrequest.Ds1Fuel
 import domain.model.boostrequest.Ds1LimitCalculator
 import domain.model.boostrequest.Ds1LimitFile
 import domain.model.boostrequest.Ds1Proposal
@@ -40,7 +41,6 @@ import kotlin.math.floor
 
 internal const val PSI_PER_MBAR = 0.0145038
 private const val LOAD_DECIMALS = 1
-private const val TABLE_LOAD_DECIMALS = 2
 private const val RATIO_DECIMALS = 3
 /** How far below the highest reading a requested boost has to stay. */
 private const val SENSOR_MARGIN_MBAR = 100.0
@@ -63,7 +63,7 @@ data class LoadRequestView(
     val mostLogged: Map<Int, Double>,
 )
 
-/** The DS1 request of one map switch. */
+/** The MED17 request of one map switch, or of a stock file's one table. */
 data class Ds1RequestView(
     val file: Ds1LimitFile,
     val mapSwitch: Int,
@@ -71,6 +71,8 @@ data class Ds1RequestView(
     val proposal: Ds1Proposal,
     val conditions: Ds1Conditions,
     val ceilingText: String,
+    /** What the one boost number reads: what was typed, else the highest sea-level boost of the table. */
+    val boostText: String,
 )
 
 /** What Boost Request would write, as of the open file, the page's inputs and the tuner's entries. */
@@ -105,6 +107,7 @@ class BoostRequestEdits {
     internal val loadSources = mutableMapOf<String, EntrySource>()
     internal val switches = mutableMapOf<Int, Ds1SwitchEdits>()
     internal val switchSources = mutableMapOf<Int, EntrySource>()
+    internal val boostTexts = mutableMapOf<Int, String>()
     internal var ceiling: Double? = null
     internal var ceilingText: String? = null
     internal var ceilingSource: EntrySource? = null
@@ -304,11 +307,12 @@ class BoostRequestEditor(
     fun reset() {
         edits.load = LoadRequestEdits()
         edits.switches.remove(edits.mapSwitch)
+        edits.boostTexts.remove(edits.mapSwitch)
         edits.ceiling = null
         edits.ceilingText = null
     }
 
-    // ── DS1 ───────────────────────────────────────────────────────────────
+    // ── MED17 ─────────────────────────────────────────────────────────────
 
     private fun evaluateDs1(state: PlsolUiState, calibration: CalibrationState, reading: Boolean): BoostRequestWrite {
         val file = files(calibration).second!!
@@ -328,9 +332,16 @@ class BoostRequestEditor(
             file, picked, switchEdits, edits.ceiling, edits.allSwitches, conditions, storage
         )
         val missing = if (file.switches.isEmpty()) "${Ds1LimitFile.BOOST} is not in this definition" else null
-        val invalidInput = if (switchEdits.boost.isNotEmpty() && baro == null) "Enter the ambient pressure as a number"
-        else edits.ceilingText?.takeIf { edits.ceiling == null && it.isNotBlank() }?.let { "Enter the ceiling as a number" }
-        // Only what the tuner changes is judged: the file's own limits may already lie above the sensors.
+        val typed = edits.boostTexts[picked]?.takeIf { it.isNotBlank() }
+        val minimum = CalibrationDefaults.MED17_MIN_BOOST_FILL_MBAR
+        val invalidInput = when {
+            typed != null && typed.parseDecimalOrNull() == null -> "Enter the boost as a number"
+            typed != null && typed.parseDecimalOrNull()!! < minimum ->
+                "Enter a boost of at least ${whole(minimum)} mbar abs"
+            edits.ceiling == null && edits.ceilingText?.isNotBlank() == true -> "Enter the ceiling as a number"
+            else -> null
+        }
+        // Only what the tuner raises is judged: the file's own limits may already lie above the sensors.
         val pastSensors = sensorMaxMbar(calibration)?.let { max ->
             val limit = max - SENSOR_MARGIN_MBAR
             proposal.changedBoostMbar?.takeIf { it > limit + 1e-6 }?.let {
@@ -340,39 +351,22 @@ class BoostRequestEditor(
         }
         val warnings = buildList {
             pastSensors?.let(::add)
-            val fileCeiling = file.ceiling.valueOrNull()?.mbar
-            val ceilingMbar = proposal.ceilingMbar
-            // One value for the whole engine: raising it also lifts every limit it was holding back.
-            if (fileCeiling != null && ceilingMbar != null && ceilingMbar > fileCeiling) {
-                add(
-                    "${Ds1LimitFile.CEILING} rises from ${whole(fileCeiling)} to ${whole(ceilingMbar)} mbar " +
-                        "for every map switch and engine speed"
-                )
-            }
             val capped = proposal.cappedByCeiling
             if (capped != null) {
                 add("${Ds1LimitFile.CEILING} ${whole(proposal.ceilingMbar!!)} mbar caps the ${whole(capped)} mbar asked for")
             }
-            proposal.fuels.forEach { view ->
-                val load = view.load ?: return@forEach
-                val columns = view.cappingLoads.map { it.second }.distinct().sorted()
-                if (columns.isNotEmpty()) {
-                    add(
-                        "${view.fuel.label} load limit is below the request at " +
-                            "${columns.joinToString { whole(load.rpm[it]) }} rpm"
-                    )
-                }
-            }
+            addAll(proposal.warnings)
         }
+        val peak = proposal.fuels.first().requestMbar.maxOrNull()
         return BoostRequestWrite(
             ds1 = Ds1RequestView(
                 file, picked, edits.allSwitches, proposal, conditions,
                 edits.ceilingText ?: proposal.ceilingMbar?.let(::whole).orEmpty(),
+                edits.boostTexts[picked] ?: peak?.let(::whole).orEmpty(),
             ),
             writes = proposal.writes,
             refusal = missing ?: proposal.refusal ?: invalidInput,
             warnings = warnings,
-            pastSensors = pastSensors != null,
         )
     }
 
@@ -380,10 +374,11 @@ class BoostRequestEditor(
         fun stale(before: EntrySource?, now: EntrySource) =
             before != null && !before.isStill(now, calibration.firstDraftWrite)
         for (switch in file.switches) {
-            val current = source(calibration, Ds1Fuel.entries.joinToString("#") { fuel ->
-                "${file.boost[fuel to switch]?.identity}#${file.load[fuel to switch]?.identity}"
-            })
-            if (stale(edits.switchSources.put(switch, current), current)) edits.switches.remove(switch)
+            val current = source(calibration, file.fuels.joinToString("#") { "${file.boost[it to switch]?.identity}" })
+            if (stale(edits.switchSources.put(switch, current), current)) {
+                edits.switches.remove(switch)
+                edits.boostTexts.remove(switch)
+            }
         }
         val ceiling = source(calibration, file.ceiling.valueOrNull()?.identity)
         if (stale(edits.ceilingSource, ceiling)) {
@@ -393,36 +388,33 @@ class BoostRequestEditor(
         edits.ceilingSource = ceiling
     }
 
-    /** Boost in mbar absolute; [shown] is the view it was typed over. Each typed cell goes to both fuels. */
-    fun enterSwitchBoost(cells: List<MapCellCommit>, shown: Ds1RequestView) {
-        val table = shown.proposal.fuels.first { it.fuel == Ds1Fuel.GASOLINE }.boost ?: return
-        val before = edits.switches[shown.mapSwitch] ?: Ds1SwitchEdits()
-        var boost = before.boost
-        for (cell in cells) {
-            val rpm = table.rpm.getOrNull(cell.column) ?: continue
-            val changes = Ds1LimitCalculator.changesBoost(
-                shown.file, shown.mapSwitch, rpm, cell.value, shown.conditions.baroMbar, storage
-            )
-            // Typed back to what the file asks, the engine speed stays unchanged at any later ambient pressure.
-            boost = if (changes) boost + (rpm to cell.value) else boost - rpm
-        }
-        edits.switches[shown.mapSwitch] = before.copy(boost = boost)
+    /** The one boost number (mbar absolute) that fills the limit of the picked switch. */
+    fun enterBoostFill(text: String) {
+        val switch = edits.mapSwitch
+        edits.boostTexts[switch] = text
+        val mbar = text.parseDecimalOrNull()
+            ?.takeIf { it.isFinite() && it >= CalibrationDefaults.MED17_MIN_BOOST_FILL_MBAR }
+        val next = (edits.switches[switch] ?: Ds1SwitchEdits()).filled(mbar)
+        if (next.isEmpty) edits.switches.remove(switch) else edits.switches[switch] = next
     }
 
-    /** Rows are intake temperatures, columns engine speeds; each typed cell goes to both fuels. */
-    fun enterSwitchLoad(cells: List<MapCellCommit>, shown: Ds1RequestView) {
-        val gasoline = shown.proposal.fuels.first { it.fuel == Ds1Fuel.GASOLINE }
-        val table = gasoline.load ?: return
-        val before = edits.switches[shown.mapSwitch] ?: Ds1SwitchEdits()
-        val entries = cells.mapNotNull { cell ->
-            val intake = table.intakeC.getOrNull(cell.row) ?: return@mapNotNull null
-            val rpm = table.rpm.getOrNull(cell.column) ?: return@mapNotNull null
-            (intake to rpm) to kept(
-                cell.value, gasoline.loads[cell.row][cell.column], table.loads[cell.row][cell.column],
-                TABLE_LOAD_DECIMALS
-            )
+    /** Ratios typed into the limit [shown]: engine speeds down, ambient pressures across. Each goes to both fuels. */
+    fun enterSwitchBoost(cells: List<MapCellCommit>, shown: Ds1RequestView) {
+        val table = shown.proposal.fuels.first().boost ?: return
+        val typed = cells.mapNotNull { cell ->
+            val rpm = table.rpm.getOrNull(cell.row) ?: return@mapNotNull null
+            val ambient = table.ambientMbar.getOrNull(cell.column) ?: return@mapNotNull null
+            val showing = shown.proposal.fuels.mapNotNull { it.ratios.getOrNull(cell.row)?.getOrNull(cell.column) }
+            // What the cell already shows, typed again, is what it already holds.
+            if (showing.all { readsAs(cell.value, it, RATIO_DECIMALS) }) return@mapNotNull null
+            val inFile = table.ratios[cell.row][cell.column]
+            BoostStep.Cell(rpm, ambient, if (readsAs(cell.value, inFile, RATIO_DECIMALS)) inFile else cell.value)
         }
-        edits.switches[shown.mapSwitch] = before.copy(load = before.load + entries)
+        if (typed.isEmpty()) return
+        val before = edits.switches[shown.mapSwitch] ?: Ds1SwitchEdits()
+        edits.switches[shown.mapSwitch] = Ds1SwitchEdits(before.steps + typed)
+        // The number now reads the table's own highest boost again.
+        edits.boostTexts.remove(shown.mapSwitch)
     }
 
     fun enterCeilingPressure(text: String) {
@@ -450,7 +442,8 @@ class BoostRequestEditor(
 
     /** What the question says of [write]: its scope, what holds it back and the maps it writes. */
     private fun messageOf(write: BoostRequestWrite): String = buildList {
-        write.ds1?.let { add(if (it.allSwitches) "All 10 map switches" else "Map switch ${it.mapSwitch}") }
+        write.ds1?.takeUnless { it.file.stock }
+            ?.let { add(if (it.allSwitches) "All 10 map switches" else "Map switch ${it.mapSwitch}") }
         addAll(write.warnings)
         add(write.writes.joinToString("\n") { it.first.tableName })
     }.joinToString("\n")
@@ -496,7 +489,7 @@ class BoostRequestEditor(
 
     /** What a write would change; before there is anything to write, what the page writes. */
     fun bandTitle(write: BoostRequestWrite): String {
-        val load = write.load ?: return "Boost limit · Load limit"
+        val load = write.load ?: return switchedTitle(write)
         val written = write.writes.map { it.first }.toSet()
         val curves = listOfNotNull(
             "LDRXN".takeIf { load.file.ldrxn.valueOrNull()?.definition in written },
@@ -508,6 +501,19 @@ class BoostRequestEditor(
             load.file.knock.valueOrNull() != null -> "LDRXN · LDRXNZK"
             else -> "LDRXN"
         }
+    }
+
+    /** The limits the MED17 request would write, by what they are. */
+    private fun switchedTitle(write: BoostRequestWrite): String {
+        val view = write.ds1 ?: return "Boost limit"
+        val written = write.writes.map { it.first }.toSet()
+        fun <T> holds(tables: Collection<T>, definition: (T) -> Any) = tables.any { definition(it) in written }
+        return listOfNotNull(
+            "Boost limit".takeIf { holds(view.file.boost.values) { it.definition } },
+            "Load limit".takeIf { holds(view.file.load.values) { it.definition } },
+            "Compressor-outlet limit".takeIf { holds(view.file.compressor.values) { it.definition } },
+            "Ceiling".takeIf { view.file.ceiling.valueOrNull()?.definition in written },
+        ).joinToString(" · ").ifEmpty { "Boost limit" }
     }
 
     private fun whole(value: Double) = String.format(Locale.ROOT, "%.0f", value)

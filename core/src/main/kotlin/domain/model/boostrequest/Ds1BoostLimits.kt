@@ -2,18 +2,22 @@ package domain.model.boostrequest
 
 import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
+import domain.model.CalibrationDefaults
 import java.util.Locale
+import kotlin.math.abs
 
 /*
- * Boost Request on a DS1 (MED17) file: each map switch holds its own limits for Gasoline and Ethanol.
+ * Boost Request on a MED17 file: DS1 holds limits for each map switch and for Gasoline and Ethanol, a stock definition
+ * one table of each.
  * (MED17 FR: me7-internal med17/Funktionsrahmen_MED17.1.62_audiR5TFSI_EA855EVOSPORT.txt)
  *  - KFVNTUXS, the turbo's speed limit: a pressure ratio over engine speed and ambient pressure
  *    (l.112943-112946, l.112974, l.113013-113016). The boost asked for is this ratio times ambient pressure.
  *  - KFRLXTSRN, the thermal and knock limit of the load over engine speed and intake temperature
  *    (l.180558-180575, l.180693-180695).
  *  - PVDSRXABS, the highest absolute boost allowed at all (l.180650-180674, l.180725-180727).
- * KFVVTVATU, the compressor outlet temperature limit (l.112934-112940), can still hold boost below all
- * three; the page never writes it.
+ *  - KFVVTVATU, the compressor outlet temperature limit, a pressure ratio over engine speed and air temperature
+ *    (l.112934-112940).
+ * One boost fills the limit; what would cap it is lifted, and nothing is lowered.
  */
 
 enum class Ds1Fuel(val label: String) { GASOLINE("Gasoline"), ETHANOL("Ethanol") }
@@ -43,7 +47,7 @@ class Ds1BoostTable(
     val identity: String get() = identityOf(definition, native)
 }
 
-/** KFRLXTSRN of one fuel and map switch: `loads[intake][rpm]`. */
+/** A limit over engine speed and a temperature: KFRLXTSRN in % load, or KFVVTVATU as a ratio. `loads[temperature][rpm]`. */
 class Ds1LoadTable(
     val definition: TableDefinition,
     val native: Map3d,
@@ -68,48 +72,79 @@ class Ds1Ceiling(val definition: TableDefinition, val native: Map3d, val mbar: D
     val identity: String get() = identityOf(definition, native)
 }
 
-/** The switched limit maps of the open file, and why any of them cannot be used. */
+/** The boost limit maps of the open file, and why any of them cannot be used. */
 class Ds1LimitFile(
     val boost: Map<Pair<Ds1Fuel, Int>, Ds1BoostTable>,
     val load: Map<Pair<Ds1Fuel, Int>, Ds1LoadTable>,
+    val compressor: Map<Pair<Ds1Fuel, Int>, Ds1LoadTable>,
     private val problems: Map<Slot, String>,
     val ceiling: Resolved<Ds1Ceiling>,
+    /** A stock definition: one table of each, no map switches and one fuel. */
+    val stock: Boolean,
 ) {
     data class Slot(val symbol: String, val fuel: Ds1Fuel, val mapSwitch: Int)
 
-    /** The map switches the file has a boost or load limit for. */
+    val fuels: List<Ds1Fuel> get() = if (stock) listOf(Ds1Fuel.GASOLINE) else Ds1Fuel.entries
+
+    /** The map switches the file has a boost or load limit for; a stock file's tables stand as switch 0. */
     val switches: List<Int> get() = (boost.keys + load.keys).map { it.second }.distinct().sorted()
 
     /** Why the [symbol] map of this fuel and switch cannot be used, or null when it can. */
     fun problem(symbol: String, fuel: Ds1Fuel, mapSwitch: Int): String? =
         problems[Slot(symbol, fuel, mapSwitch)]
-            ?: "Map switch $mapSwitch ${fuel.label}: $symbol is not in this definition".takeUnless {
-                if (symbol == BOOST) (fuel to mapSwitch) in boost else (fuel to mapSwitch) in load
+            ?: (if (stock) "$symbol is not in this definition"
+            else "Map switch $mapSwitch ${fuel.label}: $symbol is not in this definition").takeUnless {
+                (fuel to mapSwitch) in when (symbol) {
+                    BOOST -> boost
+                    LOAD -> load
+                    else -> compressor
+                }
             }
+
+    /** Whether the definition holds [symbol] for any fuel and switch, usable or not. */
+    fun holds(symbol: String): Boolean =
+        problems.keys.any { it.symbol == symbol } || when (symbol) {
+            BOOST -> boost.isNotEmpty()
+            LOAD -> load.isNotEmpty()
+            else -> compressor.isNotEmpty()
+        }
 
     companion object {
         const val BOOST = "KFVNTUXS"
         const val LOAD = "KFRLXTSRN"
+        const val COMPRESSOR = "KFVVTVATU"
         const val CEILING = "PVDSRXABS"
         const val SWITCH_COUNT = 10
 
-        private val SWITCHED = Regex("""^\s*($BOOST|$LOAD)\s+(Gasoline|Ethanol)\s+([0-9])(?![0-9])""")
+        private val SWITCHED = Regex("""^\s*($BOOST|$LOAD|$COMPRESSOR)\s+(Gasoline|Ethanol)\s+([0-9])(?![0-9])""")
 
-        /** The switched maps are recognised by the symbol, fuel and switch their description starts with. */
+        /** A stock table: the symbol its description starts with, with no fuel and switch after it. */
+        private val SINGLE = Regex("""^\s*($BOOST|$LOAD|$COMPRESSOR)(?![A-Za-z0-9_])(?!\s+(Gasoline|Ethanol))""")
+
+        /**
+         * The switched maps are recognised by the symbol, fuel and switch their description starts with. A definition
+         * with no switched boost or load limit is a stock one, and its single tables are taken.
+         */
         fun resolve(tables: List<Pair<TableDefinition, Map3d>>): Ds1LimitFile {
-            val found = tables.mapNotNull { pair ->
+            val switched = tables.mapNotNull { pair ->
                 val match = SWITCHED.find(pair.first.tableDescription) ?: return@mapNotNull null
                 val (symbol, fuel, index) = match.destructured
                 Slot(symbol, Ds1Fuel.entries.first { it.label == fuel }, index.toInt()) to pair
             }
+            val stock = switched.none { it.first.symbol != COMPRESSOR }
+            val found = if (!stock) switched else tables.mapNotNull { pair ->
+                val symbol = SINGLE.find(pair.first.tableDescription)?.groupValues?.get(1) ?: return@mapNotNull null
+                Slot(symbol, Ds1Fuel.GASOLINE, 0) to pair
+            }
             val boost = mutableMapOf<Pair<Ds1Fuel, Int>, Ds1BoostTable>()
             val load = mutableMapOf<Pair<Ds1Fuel, Int>, Ds1LoadTable>()
+            val compressor = mutableMapOf<Pair<Ds1Fuel, Int>, Ds1LoadTable>()
             val problems = mutableMapOf<Slot, String>()
             val aliased = found.groupBy { it.second.first.zAxis.address }
                 .values.filter { group -> group.map { it.first }.distinct().size > 1 }
                 .flatMap { group -> group.map { it.first } }.toSet()
             for ((slot, entries) in found.groupBy({ it.first }, { it.second })) {
-                val where = "Map switch ${slot.mapSwitch} ${slot.fuel.label}: ${slot.symbol}"
+                val where = if (stock) slot.symbol else "Map switch ${slot.mapSwitch} ${slot.fuel.label}: ${slot.symbol}"
                 if (entries.size > 1) {
                     problems[slot] = "$where is in this definition more than once"
                     continue
@@ -119,9 +154,9 @@ class Ds1LimitFile(
                     continue
                 }
                 val (definition, map) = entries.single()
-                val title = "${slot.fuel.label} ${slot.mapSwitch}"
                 val grid = grid(map)
-                if (!definition.tableName.trim().endsWith(title) || grid == null || !hasUnit(slot.symbol, definition)) {
+                val named = stock || definition.tableName.trim().endsWith("${slot.fuel.label} ${slot.mapSwitch}")
+                if (!named || grid == null || !hasUnit(slot.symbol, definition)) {
                     problems[slot] = "$where is not the table the definition names"
                     continue
                 }
@@ -133,14 +168,14 @@ class Ds1LimitFile(
                         grid.rpmInColumns
                     )
                 } else {
-                    load[key] = Ds1LoadTable(
+                    (if (slot.symbol == LOAD) load else compressor)[key] = Ds1LoadTable(
                         definition, map, grid.rpm, grid.other,
                         List(grid.other.size) { t -> List(grid.rpm.size) { r -> grid.value(map, r, t) } },
                         grid.rpmInColumns
                     )
                 }
             }
-            return Ds1LimitFile(boost, load, problems, resolveCeiling(tables))
+            return Ds1LimitFile(boost, load, compressor, problems, resolveCeiling(tables), stock)
         }
 
         private class Grid(val rpm: List<Double>, val other: List<Double>, val rpmInColumns: Boolean) {
@@ -193,66 +228,87 @@ data class Ds1Conditions(val baroMbar: Double, val fupsrls: Double, val pbrintsM
     }
 }
 
-/** The tuner's entries for one map switch: boost by engine speed, load limit by intake temperature and speed. */
-data class Ds1SwitchEdits(
-    val boost: Map<Double, Double> = emptyMap(),
-    val load: Map<Pair<Double, Double>, Double> = emptyMap(),
-) {
-    val isEmpty: Boolean get() = boost.isEmpty() && load.isEmpty()
+/** One thing done to a map switch's boost limit, in the order it was done. */
+sealed interface BoostStep {
+    /** The whole table scaled until its highest sea-level boost is [mbar] absolute: its shape stays. */
+    data class Fill(val mbar: Double) : BoostStep
+
+    /** One cell set by hand; a later fill scales it with the rest. */
+    data class Cell(val rpm: Double, val ambientMbar: Double, val ratio: Double) : BoostStep
+}
+
+/** The tuner's entries for one map switch. */
+data class Ds1SwitchEdits(val steps: List<BoostStep> = emptyList()) {
+    val isEmpty: Boolean get() = steps.isEmpty()
+
+    /** [mbar] in place of a fill that was the last thing done: a boost being typed fills once. */
+    fun filled(mbar: Double?): Ds1SwitchEdits {
+        val kept = if (steps.lastOrNull() is BoostStep.Fill) steps.dropLast(1) else steps
+        return Ds1SwitchEdits(if (mbar == null) kept else kept + BoostStep.Fill(mbar))
+    }
 }
 
 /** One fuel of the picked switch as the page shows it. */
 data class Ds1FuelView(
     val fuel: Ds1Fuel,
     val boost: Ds1BoostTable?,
-    val load: Ds1LoadTable?,
-    /** The boost the file asks for at this ambient pressure, over the boost table's engine speeds. */
+    /** The boost limit as it would be written; `[rpm][ambient]` */
+    val ratios: List<List<Double>>,
+    val changed: Set<Pair<Int, Int>>,
+    /** The file's sea-level boost (mbar absolute) over the boost table's engine speeds: what the chart calls the request. */
     val fileMbar: List<Double>,
-    /** The same with the entries in it. */
+    /** The same as it would be written. */
     val requestMbar: List<Double>,
-    /** Load limit as it would be written; `[intake][rpm]` */
-    val loads: List<List<Double>>,
-    val changedLoads: Set<Pair<Int, Int>>,
-    /** Load limit cells below the load the request takes; empty when that load is unknown. */
-    val cappingLoads: Set<Pair<Int, Int>>,
 )
+
+/** A limit the write lifts, by its highest value before and after. */
+data class Ds1Lift(val name: String, val before: Double, val after: Double)
 
 data class Ds1Proposal(
     val fuels: List<Ds1FuelView>,
-    val changedBoostRows: Set<Int>,
-    /** The ratio stored for each engine speed of the picked switch: the entry's, else the gasoline file's at ambient. */
-    val ratios: List<Double>,
+    val lifts: List<Ds1Lift>,
     /** PVDSRXABS as it would be written, and whether it was raised by the page rather than typed. */
     val ceilingMbar: Double?,
     val ceilingRaised: Boolean,
     /** The highest boost asked for that PVDSRXABS holds back, or null. */
     val cappedByCeiling: Double?,
-    /** The highest boost in a cell the write changes, on any switch it writes, at this ambient pressure. */
+    /** The highest sea-level boost of an engine speed the write changes, on any switch it writes. */
     val changedBoostMbar: Double?,
+    /** Limits that could not be checked or lifted. */
+    val warnings: List<String>,
     val writes: List<MapWrite>,
     val refusal: String?,
 )
 
 object Ds1LimitCalculator {
 
-    /** Whether [mbar] typed at [rpm] changes either fuel of [mapSwitch] at this ambient pressure. */
-    fun changesBoost(
-        file: Ds1LimitFile,
-        mapSwitch: Int,
-        rpm: Double,
-        mbar: Double,
-        baroMbar: Double,
-        storage: ValueStorage,
-    ): Boolean = Ds1Fuel.entries.any { fuel ->
-        val table = file.boost[fuel to mapSwitch] ?: return@any false
-        val r = table.rpm.indexOf(rpm)
-        r >= 0 && rowWith(table, r, mbar, baroMbar, storage) {} != table.ratios[r]
+    const val SEA_LEVEL_MBAR = 1013.0
+
+    /** The sea-level boost (mbar absolute) of each engine speed of [table]'s [ratios]. */
+    fun seaLevelMbar(table: Ds1BoostTable, ratios: List<List<Double>> = table.ratios): List<Double> =
+        table.rpm.indices.map { table.mbarAt(ratios, it, SEA_LEVEL_MBAR) }
+
+    /** [table]'s ratios with [steps] done to them in order, not yet rounded to what the file stores. */
+    fun ratios(table: Ds1BoostTable, steps: List<BoostStep>): List<List<Double>> = steps.fold(table.ratios) { grid, step ->
+        when (step) {
+            is BoostStep.Fill -> {
+                val peak = seaLevelMbar(table, grid).max()
+                // A table that already reads this number, to the whole mbar it is shown in, is left as it is.
+                if (peak <= 0.0 || !step.mbar.isFinite() || abs(peak - step.mbar) < 0.5) grid else grid.map { row -> row.map { it * step.mbar / peak } }
+            }
+            is BoostStep.Cell -> {
+                val r = table.rpm.indexOf(step.rpm)
+                val a = table.ambientMbar.indexOf(step.ambientMbar)
+                if (r < 0 || a < 0) grid
+                else grid.mapIndexed { i, row -> if (i != r) row else row.mapIndexed { j, value -> if (j == a) step.ratio else value } }
+            }
+        }
     }
 
     fun propose(
         file: Ds1LimitFile,
         picked: Int,
-        entries: Ds1SwitchEdits,
+        edits: Ds1SwitchEdits,
         ceilingEdit: Double?,
         allSwitches: Boolean,
         conditions: Ds1Conditions,
@@ -262,76 +318,65 @@ object Ds1LimitCalculator {
         fun refuse(reason: String) {
             if (refusal == null) refusal = reason
         }
-        val baroOk = conditions.baroMbar.isFinite() && conditions.baroMbar > 0.0
-        if (!baroOk) refuse("Enter the ambient pressure as a number")
-        val baro = if (baroOk) conditions.baroMbar else 1.0
-        // An entry that changes neither fuel of the picked switch asks for nothing, on no map switch.
-        val edits = entries.copy(
-            boost = entries.boost.filter { (rpm, mbar) -> changesBoost(file, picked, rpm, mbar, baro, storage) }
-        )
-
-        val targets = if (allSwitches) (0 until Ds1LimitFile.SWITCH_COUNT).toList() else listOf(picked)
+        val warnings = LinkedHashSet<String>()
+        val targets = if (allSwitches && !file.stock) (0 until Ds1LimitFile.SWITCH_COUNT).toList() else listOf(picked)
         val writes = mutableListOf<MapWrite>()
-
-        val leadBoost = file.boost[Ds1Fuel.GASOLINE to picked]
-        val leadLoad = file.load[Ds1Fuel.GASOLINE to picked]
-        // Every target must be there, on the same axes as the switch the entries were made on.
-        for (switch in targets) {
-            for (fuel in Ds1Fuel.entries) {
-                if (edits.boost.isNotEmpty()) {
-                    val table = file.boost[fuel to switch]
-                    val problem = file.problem(Ds1LimitFile.BOOST, fuel, switch)
-                    if (problem != null) refuse(problem)
-                    else if (leadBoost != null && (table!!.rpm != leadBoost.rpm || table.ambientMbar != leadBoost.ambientMbar)) {
-                        refuse("Map switch $switch ${fuel.label}: ${Ds1LimitFile.BOOST} is on other axes than map switch $picked")
-                    }
-                }
-                if (edits.load.isNotEmpty()) {
-                    val table = file.load[fuel to switch]
-                    val problem = file.problem(Ds1LimitFile.LOAD, fuel, switch)
-                    if (problem != null) refuse(problem)
-                    else if (leadLoad != null && (table!!.rpm != leadLoad.rpm || table.intakeC != leadLoad.intakeC)) {
-                        refuse("Map switch $switch ${fuel.label}: ${Ds1LimitFile.LOAD} is on other axes than map switch $picked")
-                    }
-                }
-            }
+        val lifts = LinkedHashMap<String, Ds1Lift>()
+        val lead = file.boost[Ds1Fuel.GASOLINE to picked]
+        var changedMax: Double? = null
+        var raisedMax: Double? = null
+        // What leaves the picked switch as it is leaves every switch as it is.
+        val changesPicked = file.fuels.any { fuel ->
+            val table = file.boost[fuel to picked] ?: return@any true
+            stored(table, ratios(table, edits.steps), storage) {} != table.ratios
         }
 
-        var requestedMax: Double? = null
-        var changedMax: Double? = null
-        for (switch in targets) {
-            for (fuel in Ds1Fuel.entries) {
-                val boost = file.boost[fuel to switch]
-                if (boost != null && edits.boost.isNotEmpty()) {
-                    val ratios = boost.ratios.mapIndexed { r, row ->
-                        val typed = edits.boost[boost.rpm[r]] ?: return@mapIndexed row
-                        rowWith(boost, r, typed, baro, storage, ::refuse).also {
-                            if (it != row) {
-                                requestedMax = maxOf(requestedMax ?: typed, typed)
-                                // A changed row is flat: one ratio over every ambient pressure. The file's count may
-                                // lie just under what was typed.
-                                val mbar = maxOf(typed, it.first() * baro)
-                                changedMax = maxOf(changedMax ?: mbar, mbar)
-                            }
-                        }
-                    }
-                    if (ratios != boost.ratios) writes += boost.definition to boost.withRatios(ratios)
+        for (switch in if (changesPicked) targets else listOf(picked)) {
+            for (fuel in file.fuels) {
+                if (edits.isEmpty) continue
+                val table = file.boost[fuel to switch]
+                val problem = file.problem(Ds1LimitFile.BOOST, fuel, switch)
+                if (table == null || problem != null) {
+                    refuse(problem ?: "${Ds1LimitFile.BOOST} is not in this definition")
+                    continue
                 }
-                val load = file.load[fuel to switch]
-                if (load != null && edits.load.isNotEmpty()) {
-                    val (loads, changed) = loadsWith(load, edits, storage, ::refuse)
-                    if (changed.isNotEmpty()) writes += load.definition to load.withLoads(loads)
+                if (lead != null && edits.steps.any { it is BoostStep.Cell } &&
+                    (table.rpm != lead.rpm || table.ambientMbar != lead.ambientMbar)
+                ) {
+                    refuse("Map switch $switch ${fuel.label}: ${Ds1LimitFile.BOOST} is on other axes than map switch $picked")
+                    continue
+                }
+                val asked = ratios(table, edits.steps)
+                val written = stored(table, asked, storage, ::refuse)
+                if (written == table.ratios) continue
+                writes += table.definition to table.withRatios(written)
+                val before = seaLevelMbar(table)
+                val after = seaLevelMbar(table, asked)
+                table.rpm.indices.filter { abs(after[it] - before[it]) > 1e-6 }.maxOfOrNull { after[it] }
+                    ?.let { changedMax = maxOf(changedMax ?: 0.0, it) }
+                // Only an engine speed that asks for more can need a limit lifted.
+                val raised = table.rpm.indices.filter { after[it] > before[it] + 1e-6 }
+                if (raised.isEmpty()) continue
+                raisedMax = maxOf(raisedMax ?: 0.0, raised.maxOf { after[it] })
+                lift(file, Ds1LimitFile.LOAD, "Load limit", fuel, switch, table, before, after, storage, writes, lifts, warnings, ::refuse) { mbar ->
+                    val load = conditions.loadAt(mbar)
+                    if (load == null) warnings += "No pbrints, so the load limit is not checked"
+                    load?.let { it to it * CalibrationDefaults.MED17_LOAD_LIMIT_MARGIN }
+                }
+                lift(file, Ds1LimitFile.COMPRESSOR, "Compressor-outlet limit", fuel, switch, table, before, after, storage, writes, lifts, warnings, ::refuse) { mbar ->
+                    val ratio = mbar / SEA_LEVEL_MBAR
+                    ratio to ratio + CalibrationDefaults.MED17_COMPRESSOR_RATIO_MARGIN
                 }
             }
         }
 
         val ceiling = file.ceiling.valueOrNull()
         var ceilingMbar = ceiling?.mbar
-        var raised = false
+        var raisedCeiling = false
         if (ceiling != null) {
             val z = ceiling.definition.zAxis
             val range = storage.range(z)
-            val asked = requestedMax
+            val asked = raisedMax
             if (ceilingEdit != null) {
                 if (!ceilingEdit.isFinite() ||
                     (range != null && (ceilingEdit < range.start || ceilingEdit > range.endInclusive))
@@ -340,120 +385,121 @@ object Ds1LimitCalculator {
                 } else {
                     ceilingMbar = storage.stored(z, ceilingEdit)
                 }
-            } else if (asked != null && asked > ceiling.mbar) {
-                val next = firstStorable(ceiling, asked, storage)
+            } else if (asked != null && asked > ceiling.mbar + 1e-6) {
+                // Whole mbar, as the field shows it; the fraction a fill's arithmetic leaves does not round up.
+                val wanted = Math.ceil(asked - 1e-6)
+                val next = firstStorable(ceiling, wanted, storage)
                 if (next == null) {
-                    refuse("${Ds1LimitFile.CEILING} cannot store ${whole(asked)} mbar")
+                    refuse("${Ds1LimitFile.CEILING} cannot store ${whole(wanted)} mbar")
                 } else {
                     ceilingMbar = next
-                    raised = true
+                    raisedCeiling = true
                 }
             }
             val value = ceilingMbar!!
             if (differs(value, ceiling.mbar)) {
                 writes += ceiling.definition to Map3d(ceiling.native.xAxis, ceiling.native.yAxis, arrayOf(arrayOf(value)))
+                if (value > ceiling.mbar) lifts["Ceiling"] = Ds1Lift("Ceiling", ceiling.mbar, value)
             }
         }
         (file.ceiling as? Resolved.Unusable)?.let { if (ceilingEdit != null) refuse(it.reason) }
 
-        val views = Ds1Fuel.entries.map { fuel ->
+        val views = file.fuels.map { fuel ->
             val boost = file.boost[fuel to picked]
-            val fileMbar = boost?.rpm?.indices?.map { boost.mbarAt(boost.ratios, it, baro) }.orEmpty()
-            val request = boost?.rpm?.indices?.map { edits.boost[boost.rpm[it]] ?: fileMbar[it] }.orEmpty()
-            val load = file.load[fuel to picked]
-            val (loads, changed) = load?.let { loadsWith(it, edits, storage) {} } ?: (emptyList<List<Double>>() to emptySet())
-            val capping = if (load == null || boost == null) emptySet() else {
-                val needed = load.rpm.map { rpm -> conditions.loadAt(interpolate(boost.rpm, request, rpm)) }
-                buildSet {
-                    loads.forEachIndexed { t, row ->
-                        row.forEachIndexed { r, limit ->
-                            val asked = needed[r]
-                            if (asked != null && limit < asked - 1e-9) add(t to r)
-                        }
-                    }
-                }
+            val grid = boost?.let { stored(it, ratios(it, edits.steps), storage) {} }.orEmpty()
+            val changed = buildSet {
+                grid.forEachIndexed { r, row -> row.forEachIndexed { a, value -> if (value != boost!!.ratios[r][a]) add(r to a) } }
             }
-            Ds1FuelView(fuel, boost, load, fileMbar, request, loads, changed, capping)
+            Ds1FuelView(
+                fuel, boost, grid, changed,
+                boost?.let { seaLevelMbar(it) }.orEmpty(), boost?.let { seaLevelMbar(it, grid) }.orEmpty(),
+            )
         }
 
-        val lead = leadBoost
-        val ratios = lead?.rpm?.indices?.map { r ->
-            val typed = edits.boost[lead.rpm[r]] ?: return@map views.first().fileMbar[r] / baro
-            interpolate(lead.ambientMbar, rowWith(lead, r, typed, baro, storage) {}, baro)
-        }.orEmpty()
-        val changedRows = lead?.rpm?.indices?.filter { r -> lead.rpm[r] in edits.boost }?.toSet().orEmpty()
+        val capped = raisedMax?.takeIf { asked -> ceilingMbar != null && asked > ceilingMbar!! + 1e-6 }
+        return Ds1Proposal(
+            views, lifts.values.toList(), ceilingMbar, raisedCeiling, capped, changedMax, warnings.toList(), writes, refusal
+        )
+    }
 
-        val capped = requestedMax?.takeIf { asked -> ceilingMbar != null && asked > ceilingMbar!! }
-        return Ds1Proposal(views, changedRows, ratios, ceilingMbar, raised, capped, changedMax, writes, refusal)
+    /** [asked] as the file stores it. A cell nothing was done to keeps its own value. */
+    private fun stored(
+        table: Ds1BoostTable,
+        asked: List<List<Double>>,
+        storage: ValueStorage,
+        refuse: (String) -> Unit,
+    ): List<List<Double>> {
+        val z = table.definition.zAxis
+        val range = storage.range(z)
+        return asked.mapIndexed { r, row ->
+            row.mapIndexed { a, ratio ->
+                val original = table.ratios[r][a]
+                if (abs(ratio - original) <= 1e-9) original
+                else if (!ratio.isFinite() || (range != null && (ratio < range.start || ratio > range.endInclusive))) {
+                    refuse(
+                        "${table.definition.tableName}: ${whole(ratio * SEA_LEVEL_MBAR)} mbar is more than its " +
+                            "${whole((range?.endInclusive ?: 0.0) * SEA_LEVEL_MBAR)} mbar"
+                    )
+                    ratio
+                } else storage.stored(z, ratio)
+            }
+        }
     }
 
     /**
-     * Row [r] of [table] once [mbar] is typed for it. A table that already asks for that boost, to the whole mbar
-     * the page shows, keeps its bytes, also where its ratio leans over ambient pressure.
+     * Lifts the [symbol] limit of this fuel and switch where the raised boost needs more than its cool rows allow: every
+     * cell by one factor, so the rows that pull back when it is hot keep their distance. An engine speed's cool rows are
+     * the ones that allow the most there. [need] gives what a boost needs and what to lift to.
      */
-    private fun rowWith(
-        table: Ds1BoostTable,
-        r: Int,
-        mbar: Double,
-        baro: Double,
+    private fun lift(
+        file: Ds1LimitFile,
+        symbol: String,
+        name: String,
+        fuel: Ds1Fuel,
+        switch: Int,
+        boost: Ds1BoostTable,
+        before: List<Double>,
+        after: List<Double>,
         storage: ValueStorage,
+        writes: MutableList<MapWrite>,
+        lifts: MutableMap<String, Ds1Lift>,
+        warnings: MutableSet<String>,
         refuse: (String) -> Unit,
-    ): List<Double> {
-        val row = table.ratios[r]
-        if (Math.round(table.mbarAt(table.ratios, r, baro)).toDouble() == mbar) return row
-        val stored = storedRatio(table, mbar, baro, storage, refuse)
-        return if (row.any { differs(it, stored) }) List(row.size) { stored } else row
-    }
-
-    private fun storedRatio(
-        table: Ds1BoostTable,
-        mbar: Double,
-        baro: Double,
-        storage: ValueStorage,
-        refuse: (String) -> Unit,
-    ): Double {
-        val z = table.definition.zAxis
-        val ratio = mbar / baro
-        val range = storage.range(z)
-        if (!ratio.isFinite() || (range != null && (ratio < range.start || ratio > range.endInclusive))) {
-            refuse(
-                "${table.definition.tableName}: ${whole(mbar)} mbar is more than its " +
-                    "${whole((range?.endInclusive ?: 0.0) * baro)} mbar at this ambient pressure"
-            )
-            return ratio
+        need: (Double) -> Pair<Double, Double>?,
+    ) {
+        if (!file.holds(symbol)) {
+            // Not every engine has a compressor-outlet limit for each switch; a load limit every file has.
+            if (symbol == Ds1LimitFile.LOAD) warnings += "${Ds1LimitFile.LOAD} is not in this definition"
+            return
         }
-        return storage.stored(z, ratio)
-    }
-
-    /** [table] with the typed load limits in it, and which cells that changes. */
-    private fun loadsWith(
-        table: Ds1LoadTable,
-        edits: Ds1SwitchEdits,
-        storage: ValueStorage,
-        refuse: (String) -> Unit,
-    ): Pair<List<List<Double>>, Set<Pair<Int, Int>>> {
+        val table = file.load.takeIf { symbol == Ds1LimitFile.LOAD }?.get(fuel to switch)
+            ?: file.compressor.takeIf { symbol == Ds1LimitFile.COMPRESSOR }?.get(fuel to switch)
+        if (table == null) {
+            warnings += file.problem(symbol, fuel, switch) ?: "$symbol is not in this definition"
+            return
+        }
+        var factor = 1.0
+        table.rpm.forEachIndexed { r, rpm ->
+            val asked = interpolate(boost.rpm, after, rpm)
+            if (asked <= interpolate(boost.rpm, before, rpm) + 1e-6) return@forEachIndexed
+            val (needed, target) = need(asked) ?: return@forEachIndexed
+            val cool = table.loads.maxOf { it[r] }
+            if (cool > 0.0 && needed > cool + 1e-9) factor = maxOf(factor, target / cool)
+        }
+        if (factor <= 1.0) return
         val z = table.definition.zAxis
         val range = storage.range(z)
-        val changed = mutableSetOf<Pair<Int, Int>>()
-        val loads = table.loads.mapIndexed { t, row ->
-            row.mapIndexed { r, original ->
-                val typed = edits.load[table.intakeC[t] to table.rpm[r]] ?: return@mapIndexed original
-                if (!typed.isFinite() || (range != null && (typed < range.start || typed > range.endInclusive))) {
-                    refuse(
-                        "${table.definition.tableName} stores ${whole(range?.start ?: 0.0)} to " +
-                            "${whole(range?.endInclusive ?: 0.0)} % load"
-                    )
-                    changed += t to r
-                    return@mapIndexed typed
-                }
-                val stored = storage.stored(z, typed)
-                if (differs(stored, original)) {
-                    changed += t to r
-                    stored
-                } else original
+        val lifted = table.loads.map { row ->
+            row.map { value ->
+                val scaled = value * factor
+                if (range != null && scaled > range.endInclusive) {
+                    refuse("${table.definition.tableName} stores up to ${twoDecimals(range.endInclusive)}, the boost needs ${twoDecimals(scaled)}")
+                    scaled
+                } else maxOf(value, storage.stored(z, scaled))
             }
         }
-        return loads to changed
+        writes += table.definition to table.withLoads(lifted)
+        lifts.getOrPut(name) { Ds1Lift(name, table.loads.maxOf { it.max() }, lifted.maxOf { it.max() }) }
     }
 
     /** The first value PVDSRXABS can store that is not below [mbar], or null when it cannot store that much. */
@@ -471,4 +517,6 @@ object Ds1LimitCalculator {
     }
 
     private fun whole(value: Double) = String.format(Locale.ROOT, "%.0f", value)
+
+    private fun twoDecimals(value: Double) = String.format(Locale.ROOT, "%.2f", value)
 }

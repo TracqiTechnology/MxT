@@ -1,15 +1,11 @@
 package ui.screens.plsol
 
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toPixelMap
-import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.SkikoComposeUiTest
@@ -19,7 +15,6 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollTo
@@ -211,43 +206,62 @@ class BoostRequestWriteScreenTest {
 
     @Test
     @RequiresPrivateTestData
-    fun `a DS1 boost limit is written to the picked map switch, then to all ten`() {
+    fun `one DS1 boost number fills the picked map switch, then all ten, each keeping its shape`() {
         val xdf = PrivateTestData.file("example/med17/404E/404E_normal.xdf")
         val stock = PrivateTestData.file("example/med17/404E/MED17_1_62_STOCK.bin")
         val definitions = FileInputStream(xdf).use { XdfParser.parseToList(it).second }
-        fun ratios(bin: File, fuel: String, switch: Int) = FileInputStream(bin).use { BinParser.parseToList(it, definitions) }
-            .single { it.first.tableDescription.startsWith("KFVNTUXS $fuel $switch ") }.second.zAxis
+        fun limit(bin: File, fuel: String, switch: Int) = FileInputStream(bin).use { BinParser.parseToList(it, definitions) }
+            .single { it.first.tableDescription.startsWith("KFVNTUXS $fuel $switch ") }.second
 
         onBoostRequest(EcuPlatform.MED17, stock, xdf) { draft ->
             click("plsol-switch-3")
-            // The third engine speed, at the page's 1013 mbar of ambient pressure.
-            editCell("plsol-ds1-boost-cell-0-2", "2400")
+            typeBoost("2400")
             clickBandWrite("plsol-write-band")
             confirm()
 
             for (fuel in listOf("Gasoline", "Ethanol")) {
-                val written = ratios(draft, fuel, 3)
-                val before = ratios(stock, fuel, 3)
-                assertTrue(written[2].all { kotlin.math.abs(it - 2400.0 / 1013.0) < 0.001 }, "$fuel 3")
-                assertTrue(
-                    written.indices.all { r -> r == 2 || written[r].contentEquals(before[r]) },
-                    "$fuel 3 keeps its other engine speeds"
-                )
-                assertTrue(ratios(stock, fuel, 2).contentDeepEquals(ratios(draft, fuel, 2)), "$fuel 2 is left alone")
+                val before = limit(stock, fuel, 3)
+                val written = limit(draft, fuel, 3).zAxis
+                // One factor over every engine speed and ambient pressure: the peak at 1013 mbar becomes 2400.
+                val factor = 2400.0 / 1013.0 / before.zAxis.maxOf { row -> seaLevel(before.xAxis, row) }
+                for (r in written.indices) for (c in written[r].indices) {
+                    assertEquals(before.zAxis[r][c] * factor, written[r][c], 0.001, "$fuel 3 cell $r $c")
+                }
+                assertTrue(limit(stock, fuel, 2).zAxis.contentDeepEquals(limit(draft, fuel, 2).zAxis), "$fuel 2 is left alone")
             }
 
             click("plsol-all-switches")
-            editCell("plsol-ds1-boost-cell-0-2", "2350")
+            typeBoost("2350")
             clickBandWrite("plsol-write-band")
             confirm()
 
             for (fuel in listOf("Gasoline", "Ethanol")) for (switch in 0..9) {
-                assertTrue(
-                    ratios(draft, fuel, switch).any { row -> row.all { kotlin.math.abs(it - 2350.0 / 1013.0) < 0.001 } },
-                    "$fuel $switch"
+                val written = limit(draft, fuel, switch)
+                assertEquals(
+                    2350.0 / 1013.0, written.zAxis.maxOf { seaLevel(written.xAxis, it) }, 0.001, "$fuel $switch"
                 )
             }
         }
+    }
+
+    /** A boost limit row read at 1013 mbar, between the two ambient pressures around it. */
+    private fun seaLevel(ambient: Array<Double>, row: Array<Double>): Double {
+        val above = ambient.indexOfFirst { it >= 1013.0 }
+        if (above < 0) return row.last()
+        if (above == 0) return row.first()
+        val share = (1013.0 - ambient[above - 1]) / (ambient[above] - ambient[above - 1])
+        return row[above - 1] + share * (row[above] - row[above - 1])
+    }
+
+    private fun SkikoComposeUiTest.typeBoost(text: String) {
+        onNodeWithTag("plsol-ds1-boost").performScrollTo()
+        onNodeWithTag("plsol-ds1-boost").performTextReplacement(text)
+        waitForIdle()
+    }
+
+    private fun SkikoComposeUiTest.boostField(): String {
+        onNodeWithTag("plsol-ds1-boost").performScrollTo()
+        return onNodeWithTag("plsol-ds1-boost").fieldText()
     }
 
     @Test
@@ -258,11 +272,12 @@ class BoostRequestWriteScreenTest {
         onBoostRequest(EcuPlatform.MED17, stock, xdf) { _ ->
             onNodeWithTag("plsol-ds1-ceiling").performScrollTo()
             val held = onNodeWithTag("plsol-ds1-ceiling").fieldText()
-            onNodeWithTag("plsol-ds1-boost-scroll").performScrollTo()
-            editCell("plsol-ds1-boost-cell-0-3", (held.toInt() + 200).toString())
+            // More than the file's own limit asks, so the ceiling has to move for it.
+            val asked = maxOf(held.toInt(), boostField().toInt()) + 200
+            typeBoost(asked.toString())
 
-            assertTrue("rises from $held" in bandText())
-            assertTrue(onNodeWithTag("plsol-ds1-ceiling").fieldText().toInt() >= held.toInt() + 200)
+            assertTrue("Ceiling" in bandText(), bandText())
+            assertTrue(onNodeWithTag("plsol-ds1-ceiling").fieldText().toInt() >= asked)
 
             onNodeWithTag("plsol-ds1-ceiling").performScrollTo()
             onNodeWithTag("plsol-ds1-ceiling").performTextReplacement("")
@@ -270,14 +285,13 @@ class BoostRequestWriteScreenTest {
             onNodeWithTag("plsol-ds1-ceiling").performTextReplacement(held)
             waitForIdle()
 
-            assertTrue("rises from" !in bandText())
-            assertTrue("caps the" in bandText())
+            assertTrue("caps the" in bandText(), bandText())
         }
     }
 
     @Test
     @RequiresPrivateTestData
-    fun `a DS1 cell typed as gasoline shows it is written to ethanol and leaves gasoline's bytes`() {
+    fun `the DS1 number gasoline already reads fills ethanol and leaves gasoline's bytes`() {
         val xdf = PrivateTestData.file("example/med17/404E/404E_normal.xdf")
         val stock = PrivateTestData.file("example/med17/404E/MED17_1_62_STOCK.bin")
         val definitions = FileInputStream(xdf).use { XdfParser.parseToList(it).second }
@@ -288,7 +302,7 @@ class BoostRequestWriteScreenTest {
         // The two fuels of this file ask for the same, so ethanol is first set 10 % lower.
         val differing = File.createTempFile("mxt-fuels-", ".bin").apply { deleteOnExit() }
         stock.copyTo(differing, overwrite = true)
-        BinWriter.writeBatch(differing, listOf("KFVNTUXS Ethanol 0 ", "KFRLXTSRN Ethanol 0 ").map { name ->
+        BinWriter.writeBatch(differing, listOf("KFVNTUXS Ethanol 0 ").map { name ->
             val (definition, map) = table(differing, name)
             definition to Map3d(map.xAxis, map.yAxis, Array(map.zAxis.size) { r ->
                 Array(map.zAxis[r].size) { c -> map.zAxis[r][c] * 0.9 }
@@ -301,39 +315,25 @@ class BoostRequestWriteScreenTest {
         }
 
         onBoostRequest(EcuPlatform.MED17, differing, xdf) { draft ->
-            onNodeWithTag("plsol-ds1-boost-scroll").performScrollTo()
-            retype("plsol-ds1-boost-cell-0-3", text("plsol-ds1-boost-cell-0-3"))
-            onNodeWithTag("plsol-ds1-load-root").performScrollTo()
-            retype("plsol-ds1-load-cell-3-5", text("plsol-ds1-load-cell-3-5"))
+            val gasoline = boostField()
+            typeBoost("")
+            typeBoost(gasoline)
             clickBandWrite("plsol-write-band")
             confirm()
 
-            for (name in listOf("KFVNTUXS", "KFRLXTSRN")) {
-                assertTrue(
-                    bytes(draft, "$name Gasoline 0 ").contentEquals(bytes(differing, "$name Gasoline 0 ")),
-                    "$name Gasoline keeps its bytes"
-                )
-                assertTrue(
-                    !bytes(draft, "$name Ethanol 0 ").contentEquals(bytes(differing, "$name Ethanol 0 ")),
-                    "$name Ethanol takes the typed cell"
-                )
-            }
-
-            // A new value goes to both fuels.
-            onNodeWithTag("plsol-ds1-load-root").performScrollTo()
-            editCell("plsol-ds1-load-cell-3-6", "250")
-            clickBandWrite("plsol-write-band")
-            confirm()
-
-            for (fuel in listOf("Gasoline", "Ethanol")) {
-                val load = table(draft, "KFRLXTSRN $fuel 0 ").second.zAxis[3][6]
-                assertTrue(kotlin.math.abs(load - 250.0) < 0.05, "$fuel takes the typed load")
-            }
+            assertTrue(
+                bytes(draft, "KFVNTUXS Gasoline 0 ").contentEquals(bytes(differing, "KFVNTUXS Gasoline 0 ")),
+                "Gasoline keeps its bytes"
+            )
+            assertTrue(
+                !bytes(draft, "KFVNTUXS Ethanol 0 ").contentEquals(bytes(differing, "KFVNTUXS Ethanol 0 ")),
+                "Ethanol takes the number"
+            )
         }
     }
 
     @Test
-    fun `a ceiling the definition lacks says so and opens Setup`() {
+    fun `a ceiling the definition lacks says so`() {
         val without = File.createTempFile("mxt-no-kfldhbn-", ".xdf").apply { deleteOnExit() }
         without.writeText(
             xdf551m.readText(Charsets.ISO_8859_1).replace("<title>KFLDHBN", "<title>GONE"), Charsets.ISO_8859_1
@@ -341,19 +341,16 @@ class BoostRequestWriteScreenTest {
         TestCarFixture.unconfined().use { car ->
             car.openCar(family = EcuPlatform.ME7, bin = bin551m, xdf = without, openDraft = true)
             runSkikoComposeUiTest(size = Size(1100f, 800f)) {
-                var opened = 0
-                setContent { MxTTheme(darkTheme = true) { car.ProvideKoin { PlsolScreen(onOpenSetup = { opened++ }) } } }
+                setContent { MxTTheme(darkTheme = true) { car.ProvideKoin { PlsolScreen() } } }
                 waitForIdle()
 
-                click("plsol-plate-open-setup")
-
-                assertEquals(1, opened)
+                onNodeWithText("KFLDHBN is not in this definition").assertExists()
             }
         }
     }
 
     @Test
-    fun `a knock limit the definition lacks says so and opens Setup`() {
+    fun `a knock limit the definition lacks says so`() {
         val without = File.createTempFile("mxt-no-ldrxnzk-", ".xdf").apply { deleteOnExit() }
         without.writeText(
             xdf551m.readText(Charsets.ISO_8859_1).replace("<title>LDRXNZK", "<title>GONE"), Charsets.ISO_8859_1
@@ -361,14 +358,10 @@ class BoostRequestWriteScreenTest {
         TestCarFixture.unconfined().use { car ->
             car.openCar(family = EcuPlatform.ME7, bin = bin551m, xdf = without, openDraft = true)
             runSkikoComposeUiTest(size = Size(1100f, 800f)) {
-                var opened = 0
-                setContent { MxTTheme(darkTheme = true) { car.ProvideKoin { PlsolScreen(onOpenSetup = { opened++ }) } } }
+                setContent { MxTTheme(darkTheme = true) { car.ProvideKoin { PlsolScreen() } } }
                 waitForIdle()
 
                 onNodeWithText("LDRXNZK is not in this definition").assertExists()
-                click("plsol-plate-open-setup")
-
-                assertEquals(1, opened)
             }
         }
     }
@@ -474,45 +467,23 @@ class BoostRequestWriteScreenTest {
         TestCarFixture.unconfined().use { car ->
             car.openCar(family = EcuPlatform.MED17, bin = stock, xdf = xdf, openDraft = true)
             runSkikoComposeUiTest(size = Size(1100f, 800f)) {
-                lateinit var vm: PlsolViewModel
-                var opened = 0
-                setContent {
-                    MxTTheme(darkTheme = true) {
-                        car.ProvideKoin {
-                            vm = di.rememberPlsolViewModel()
-                            PlsolScreen(viewModel = vm, onOpenPressureSensors = { opened++ })
-                        }
-                    }
-                }
+                setContent { MxTTheme(darkTheme = true) { car.ProvideKoin { PlsolScreen() } } }
                 // 2100 is the most these sensors read, so 2000 is the most a requested boost may be.
                 car.binWriter.writeBatchToDraft(car.tables.sensorsReadingTo2100())
                 waitUntil(timeoutMillis = 10_000) { car.tables.sensorsReadTo2100() }
-                vm.updateBarometricPressure("1000")
                 waitForIdle()
-                onNodeWithTag("plsol-ds1-boost-scroll").performScrollTo()
 
-                // The stock file asks for more than that in some cell, and that alone says nothing.
-                val shown = (0..31).map { "plsol-ds1-boost-cell-0-$it" }
-                    .filter { onAllNodesWithTag(it).fetchSemanticsNodes().isNotEmpty() }
-                    .map { text(it).toDouble() }
-                assertTrue(shown.any { it > 2000.0 })
+                // The stock file asks for more than that, and that alone says nothing.
+                assertTrue(boostField().toDouble() > 2000.0)
                 assertNoSensorWarning()
 
-                val column = shown.indexOfFirst { it != 2000.0 }
-                val cell = "plsol-ds1-boost-cell-0-$column"
-                val z = car.tables.single { it.first.tableDescription.startsWith("KFVNTUXS Gasoline 0 ") }.first.zAxis
-                val step = car.binWriter.decodeRaw(z, 1) - car.binWriter.decodeRaw(z, 0)
-                assertEquals(2.0, car.binWriter.storedValue(z, 2.0))
-
-                editCell(cell, "2000")
+                typeBoost("2000")
                 writeButton().assertIsEnabled()
                 assertNoSensorWarning()
 
-                editCell(cell, ((2.0 + step) * 1000.0).toString())
-                onNodeWithText("above the 2000 mbar sensor limit", substring = true).assertExists()
+                typeBoost("2001")
+                onNodeWithText("2001 mbar is above the 2000 mbar sensor limit", substring = true).assertExists()
                 writeButton().assertIsEnabled()
-                click("plsol-open-pressure-sensors")
-                assertEquals(1, opened)
 
                 // A reading with a fraction: the warning's two numbers must not round into each other.
                 car.binWriter.writeBatchToDraft(listOf("PVDMX", "PSRMX").map { symbol ->
@@ -522,8 +493,8 @@ class BoostRequestWriteScreenTest {
                 waitUntil(timeoutMillis = 10_000) {
                     listOf("PVDMX", "PSRMX").all { car.tables.sensorScalar(it).second.zAxis[0][0] in 2099.5..2099.81 }
                 }
-                onNodeWithTag("plsol-ds1-boost-scroll").performScrollTo()
-                editCell(cell, "2000.0")
+                waitForIdle()
+                typeBoost("2000")
                 onNodeWithText("2000 mbar is above the 1999 mbar sensor limit", substring = true).assertExists()
             }
         }
@@ -542,13 +513,10 @@ class BoostRequestWriteScreenTest {
         TestCarFixture.unconfined().use { car ->
             car.openCar(family = EcuPlatform.MED17, bin = stock, xdf = without, openDraft = true)
             runSkikoComposeUiTest(size = Size(1100f, 800f)) {
-                setContent {
-                    MxTTheme(darkTheme = true) { car.ProvideKoin { PlsolScreen(onOpenPressureSensors = {}) } }
-                }
+                setContent { MxTTheme(darkTheme = true) { car.ProvideKoin { PlsolScreen() } } }
                 waitForIdle()
-                onNodeWithTag("plsol-ds1-boost-scroll").performScrollTo()
 
-                editCell("plsol-ds1-boost-cell-0-3", "2900")
+                typeBoost("2900")
 
                 writeButton().assertIsEnabled()
                 assertNoSensorWarning()
@@ -558,7 +526,6 @@ class BoostRequestWriteScreenTest {
 
     private fun SkikoComposeUiTest.assertNoSensorWarning() {
         onNodeWithText("sensor limit", substring = true).assertDoesNotExist()
-        onNodeWithTag("plsol-open-pressure-sensors").assertDoesNotExist()
     }
 
     @Test
@@ -571,10 +538,8 @@ class BoostRequestWriteScreenTest {
             runSkikoComposeUiTest(size = Size(1100f, 800f)) {
                 setContent { MxTTheme(darkTheme = true) { car.ProvideKoin { PlsolScreen() } } }
                 waitForIdle()
-                val cell = "plsol-ds1-boost-cell-0-2"
-                onNodeWithTag("plsol-ds1-boost-scroll").performScrollTo()
-                val fileShown = text(cell)
-                editCell(cell, "2400")
+                val fileShown = boostField()
+                typeBoost("2400")
                 writeButton().assertIsEnabled()
 
                 // The same switch's boost table changes at another engine speed.
@@ -587,7 +552,7 @@ class BoostRequestWriteScreenTest {
                 waitUntil(timeoutMillis = 10_000) { boost().second.zAxis[0][0] < before * 0.97 }
                 waitForIdle()
 
-                assertEquals(fileShown, text(cell))
+                assertEquals(fileShown, boostField())
                 writeButton().assertIsNotEnabled()
             }
         }
@@ -613,21 +578,21 @@ class BoostRequestWriteScreenTest {
                     listOf("Gasoline", "Ethanol").all { boost("$it 1").second == boost("$it 0").second }
                 }
                 waitForIdle()
-                val cell = "plsol-ds1-boost-cell-0-2"
-                onNodeWithTag("plsol-ds1-boost-scroll").performScrollTo()
+                val cell = "plsol-ds1-ratio-cell-2-4"
+                onNodeWithTag(cell).performScrollTo()
                 onNodeWithTag(cell).performClick()
                 waitForIdle()
                 onNodeWithTag(cell).performClick()
                 waitForIdle()
-                onNode(hasSetTextAction() and hasAnyAncestor(hasTestTag(cell))).performTextReplacement("2400")
+                onNode(hasSetTextAction() and hasAnyAncestor(hasTestTag(cell))).performTextReplacement("2.4")
 
                 click("plsol-switch-1")
 
                 onNode(hasSetTextAction() and hasAnyAncestor(hasTestTag(cell))).assertDoesNotExist()
                 // And what was typed belongs to the switch it was typed on.
-                assertTrue(text(cell) != "2400", "Map switch 1 shows ${text(cell)}")
+                assertTrue(text(cell) != "2.4", "Map switch 1 shows ${text(cell)}")
                 click("plsol-switch-0")
-                assertEquals("2400", text(cell))
+                assertEquals("2.4", text(cell))
             }
         }
     }
@@ -677,66 +642,57 @@ class BoostRequestWriteScreenTest {
 
     @Test
     @RequiresPrivateTestData
-    fun `a boost row typed back to the file's value is written to no map switch`() =
-        onDs1({ it.flat("KFVNTUXS", 0, 2.0) + it.flat("KFVNTUXS", 5, 2.4) }) { car, vm, draft ->
-            vm.updateBarometricPressure("1000")
-            waitForIdle()
-            onNodeWithTag("plsol-ds1-boost-scroll").performScrollTo()
-            editCell("plsol-ds1-boost-cell-0-2", "2300")
+    fun `a boost number typed back to the file's own is written to no map switch`() =
+        onDs1({ it.flat("KFVNTUXS", 0, 2.0) + it.flat("KFVNTUXS", 5, 2.4) }) { car, _, draft ->
+            // 2.0 at sea level is 2026 mbar.
+            assertEquals("2026", boostField())
+            typeBoost("2300")
             writeButton().assertIsEnabled()
-            editCell("plsol-ds1-boost-cell-0-2", "2000")
+            typeBoost("2026")
             writeButton().assertIsNotEnabled()
-            // Another ambient pressure does not bring the reverted row back.
-            vm.updateBarometricPressure("960")
-            waitForIdle()
-            writeButton().assertIsNotEnabled()
-            vm.updateBarometricPressure("1000")
-            waitForIdle()
 
             click("plsol-all-switches")
             writeButton().assertIsNotEnabled()
 
-            onNodeWithTag("plsol-ds1-boost-scroll").performScrollTo()
-            editCell("plsol-ds1-boost-cell-0-3", "2300")
+            typeBoost("2300")
             clickBandWrite("plsol-write-band")
             confirm()
 
             val definitions = car.tables.map { it.first }
             val written = FileInputStream(draft).use { BinParser.parseToList(it, definitions) }
-            fun row(fuel: String, row: Int) =
-                written.single { it.first.tableDescription.startsWith("KFVNTUXS $fuel 5 ") }.second.zAxis[row]
+            fun limit(fuel: String) =
+                written.single { it.first.tableDescription.startsWith("KFVNTUXS $fuel 5 ") }.second.zAxis
             for (fuel in listOf("Gasoline", "Ethanol")) {
-                assertTrue(row(fuel, 2).all { abs(it - 2.4) < 0.001 }, "$fuel 5 keeps the reverted engine speed")
-                assertTrue(row(fuel, 3).all { abs(it - 2.3) < 0.001 }, "$fuel 5 takes the changed one")
+                assertTrue(limit(fuel).all { row -> row.all { abs(it - 2300.0 / 1013.0) < 0.001 } }, "$fuel 5")
             }
         }
 
     @Test
     @RequiresPrivateTestData
-    fun `logs that add a load limit warning while the question is open stop the write`() =
-        onDs1({ it.flat("KFRLXTSRN", 0, 210.0) }) { _, vm, draft ->
+    fun `logs that change what a limit is lifted to while the question is open stop the write`() =
+        onDs1({ it.flat("KFVNTUXS", 0, 2.0) + it.flat("KFRLXTSRN", 0, 210.0) }) { _, vm, draft ->
             val log = File.createTempFile("mxt-ds1-", ".csv").apply { deleteOnExit() }
             log.writeText(
                 listOf(
                     "DS1 firmware:test,MED17",
                     "Time(s),Load(rl_w) (%),Pressure(psrg_w) (hPa),Baro(pu_w) (hPa),Throttle(wdkba) (%)," +
                         "Ve(fupsrls_w) (-),Charge temp(tans) (C),Pbrints(pbrints_w) (hPa)",
-                    "0.1,150.0,1500.0,1000.0,95.0,0.1000,30.0,100.0",
-                    "0.2,160.0,1580.0,1000.0,95.0,0.1000,30.0,100.0",
+                    "0.1,150.0,1500.0,1000.0,95.0,0.2000,30.0,100.0",
+                    "0.2,160.0,1580.0,1000.0,95.0,0.2000,30.0,100.0",
                 ).joinToString("\n")
             )
-            vm.updateBarometricPressure("1000")
+            vm.updateKfurl("0.1")
+            vm.updatePbrints("100")
             waitForIdle()
-            onNodeWithTag("plsol-ds1-boost-scroll").performScrollTo()
-            editCell("plsol-ds1-boost-cell-0-2", "2400")
+            typeBoost("2400")
             clickBandWrite("plsol-write-band")
-            assertTrue("load limit is below" !in text("plsol-confirm-message"), text("plsol-confirm-message"))
+            // (2400 - 100) * 0.1 is 230 % of load, over the 210 % the file allows.
+            assertTrue("Load limit" in bandText(), bandText())
             val before = draft.readBytes()
 
             vm.loadLogFiles(listOf(log), "Rev. 1")
             waitUntil(timeoutMillis = 10_000) { vm.uiState.value.hasLogs }
             waitForIdle()
-            assertTrue("load limit is below" in bandText(), bandText())
             confirm()
 
             assertContentEquals(before, draft.readBytes())
@@ -776,31 +732,4 @@ class BoostRequestWriteScreenTest {
             }
         }
     }
-
-    @Test
-    @RequiresPrivateTestData
-    fun `where both fuels allow the same load each still marks its own capping cells`() =
-        onDs1({ it.flat("KFVNTUXS", 0, 1.5, 3.0) + it.flat("KFRLXTSRN", 0, 250.0) }) { _, vm, _ ->
-            // Gasoline takes (1500 - 100) * 0.1 = 140 % of load, under the 250 % limit; ethanol 290 %, over it.
-            vm.updateBarometricPressure("1000")
-            vm.updateKfurl("0.1")
-            vm.updatePbrints("100")
-            waitForIdle()
-            // The pixel just inside a cell's left edge is its fill, clear of the number.
-            fun fill(table: String): Color {
-                // The table scrolls the page; a cell alone would only scroll inside its own table.
-                onNodeWithTag("$table-root").performScrollTo()
-                waitForIdle()
-                val cell = onNodeWithTag("$table-cell-0-0").fetchSemanticsNode().boundsInRoot
-                val band = onNodeWithTag("plsol-write-band").fetchSemanticsNode().boundsInRoot
-                assertTrue(cell.height > 0 && cell.bottom < band.top, "$table is above the band: $cell, $band")
-                return onRoot().captureToImage().toPixelMap()[cell.left.toInt() + 4, cell.center.y.toInt()]
-            }
-
-            val gasoline = fill("plsol-ds1-load")
-            val ethanol = fill("plsol-ds1-load-ethanol")
-            // A capping cell is warm, the others are the table's violet.
-            assertTrue(gasoline.blue > gasoline.red, "gasoline caps nothing: $gasoline")
-            assertTrue(ethanol.red > ethanol.blue, "ethanol caps: $ethanol")
-        }
 }

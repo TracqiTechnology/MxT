@@ -146,4 +146,13 @@ object CalibrationDefaults {
 
     /** KFTARXZK as a share of KFTARX where the file holds none below it (the function text puts it about 10 % below). */
     const val KFTARXZK_SHARE_OF_KFTARX = 0.90
+
+    /** MED17 Boost Request lifts a load limit the new boost is over to this share of the load it needs. */
+    const val MED17_LOAD_LIMIT_MARGIN = 1.05
+
+    /** MED17 Boost Request lifts a compressor-outlet limit the new boost is over to this much above its ratio. */
+    const val MED17_COMPRESSOR_RATIO_MARGIN = 0.2
+
+    /** The least boost (mbar absolute) MED17 Boost Request fills its limit with: less is a number still being typed. */
+    const val MED17_MIN_BOOST_FILL_MBAR = 1100.0
 }

@@ -8,6 +8,7 @@ import domain.model.plsol.Plsol
 import domain.model.plsol.PlsolRpmCalculator
 import domain.model.plsol.RpmBoostRequestCurve
 import domain.model.boostrequest.CurveProposal
+import domain.model.boostrequest.Ds1LimitCalculator
 import domain.model.displacement.DisplacementCalculation
 import domain.model.load.EngineLoad
 import domain.port.PlsolSettings
@@ -136,6 +137,9 @@ data class PlsolUiState(
 
     companion object {
         const val BY_LOAD_SOURCE = "By load"
+
+        /** The curve of a MED17 boost limit among the request curves. */
+        const val LIMIT_REQUEST = "Request"
     }
 }
 
@@ -316,8 +320,7 @@ class PlsolViewModel(
     fun enterSwitchBoost(cells: List<MapCellCommit>) =
         entered { _uiState.value.request?.ds1?.let { editor.enterSwitchBoost(cells, it) } }
 
-    fun enterSwitchLoad(cells: List<MapCellCommit>) =
-        entered { _uiState.value.request?.ds1?.let { editor.enterSwitchLoad(cells, it) } }
+    fun enterBoostFill(text: String) = entered { editor.enterBoostFill(text) }
 
     fun enterCeilingPressure(text: String) = entered { editor.enterCeilingPressure(text) }
     fun selectMapSwitch(mapSwitch: Int) = entered { sessionState.request.mapSwitch = mapSwitch }
@@ -762,6 +765,13 @@ class PlsolViewModel(
                 }
             }
         }
+        request?.ds1?.let { view ->
+            val shown = view.proposal.fuels.first()
+            shown.boost?.let { table ->
+                rpmCurves[PlsolUiState.LIMIT_REQUEST] = limitCurve(view, table.rpm, shown.requestMbar, dispVal)
+                fileCurves[PlsolUiState.LIMIT_REQUEST] = limitCurve(view, table.rpm, shown.fileMbar, dispVal)
+            }
+        }
         val activeSource = resolveActiveRequestSource(rpmCurves, sessionState.selectedRequestSource)
         return state.copy(
             chartData = PlsolUiMapper.computeChartData(
@@ -788,6 +798,26 @@ class PlsolViewModel(
                 usesAdaptiveVe = state.usesAdaptiveVe,
                 fallback = fallback,
             ),
+        )
+    }
+
+    /** A MED17 boost limit's sea-level boost over engine speed, with the airflow and power its load makes. */
+    private fun limitCurve(
+        view: Ds1RequestView,
+        rpm: List<Double>,
+        absoluteMbar: List<Double>,
+        displacement: Double,
+    ): RpmBoostRequestCurve {
+        val loads = absoluteMbar.map { view.conditions.loadAt(it) ?: Double.NaN }
+        val airflow = rpm.indices.map { EngineLoad.getAirflow(loads[it] * 0.01, rpm[it], displacement) }
+        return RpmBoostRequestCurve(
+            sourceName = PlsolUiState.LIMIT_REQUEST,
+            rpmAxis = rpm,
+            loadPct = loads,
+            requestedAbsoluteMbar = absoluteMbar,
+            requestedBaroMbar = Ds1LimitCalculator.SEA_LEVEL_MBAR,
+            requestedAirflowGs = airflow,
+            requestedHorsepower = airflow.map { it / 0.75 },
         )
     }
 

@@ -283,8 +283,9 @@ class FirstDraftEditorContinuityTest {
             val vm = viewModel<PlsolViewModel>()
             vm.selectMapSwitch(3)
             vm.setAllMapSwitches(true)
-            vm.enterSwitchBoost(listOf(MapCellCommit(0, 2, 2400.0)))
-            vm.enterSwitchLoad(listOf(MapCellCommit(1, 2, 150.0)))
+            // A number under what the file asks, so no limit is lifted, and a cell of the limit by hand.
+            vm.enterBoostFill("1500")
+            vm.enterSwitchBoost(listOf(MapCellCommit(1, 2, 1.4)))
             vm.enterCeilingPressure("3125")
             val typed = {
                 val request = vm.uiState.await { it.request?.reading == false }.request!!
@@ -295,8 +296,8 @@ class FirstDraftEditorContinuityTest {
                 )
             }
             val before = typed()
-            // Ten switches, two fuels, two maps each, and the ceiling.
-            assertEquals(41, (before[3] as List<*>).size)
+            // Ten switches, two fuels, one boost limit each, and the ceiling.
+            assertEquals(21, (before[3] as List<*>).size)
             observe(before, typed)
         }
 
