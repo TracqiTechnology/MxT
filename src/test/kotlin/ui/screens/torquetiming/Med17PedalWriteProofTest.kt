@@ -263,7 +263,7 @@ class Med17PedalWriteProofTest {
     }
 
     /**
-     * The public 404E, whose stock driver maps already ask for more at full pedal than the monitor's map holds: a
+     * The 404E normal definition, whose stock driver maps already ask for more at full pedal than the monitor's map holds: a
      * change under full pedal must not lift that, although the monitor's last pedal point lies just short of 100 %.
      */
     @Test
