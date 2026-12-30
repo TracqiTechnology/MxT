@@ -183,6 +183,8 @@ class ToolLogs internal constructor(
     /** Count of eligible logs in the default scope (for single-log "Pick one of ..." wording). */
     private val defaultEligibleCount: Int = 0,
     private val onReload: () -> Unit = {},
+    /** The revision "Import logs into…" files into: where new logs go. null for a car without revisions. */
+    val importRevision: Int? = null,
     /** The revision the pooling compares with: the one on the car, else [defaultRevision]. */
     val referenceRevision: Int? = null,
     /** Revisions whose fueling maps are byte-identical to [referenceRevision]'s, itself included. */
@@ -648,6 +650,7 @@ fun resolveToolLogs(
         defaultPickedIds = defaultPickedIds,
         defaultEligibleCount = defaultEligibleLogs.size,
         onReload = { logLibrary.bumpReload(car.id, tool.choiceKey) },
+        importRevision = CarLogLibraryRepository.logTarget(car, listing)?.number,
         referenceRevision = reference,
         sameFuelRevisions = snapshot.fuelAgreeingRevisions.orEmpty() + listOfNotNull(reference),
         pendingRevisions = pendingRevisions,
@@ -728,7 +731,7 @@ fun ToolLogsBar(logs: ToolLogs, modifier: Modifier = Modifier, facts: String? = 
     val chooser = LocalFileChooser.current
     val nav = LocalNavigationState.current
     var importMessages by remember { mutableStateOf<List<String>>(emptyList()) }
-    val revision = if (logs.scope == LogScope.ON_THE_CAR) logs.referenceRevision else logs.defaultRevision
+    val revision = logs.importRevision
     // Open Loop shows two bars (ME7 log, Zeitronix log): the second has its own tags.
     val tag = if (logs.tool == LogTool.OPEN_LOOP_AFR.key) "tool-logs-afr" else "tool-logs"
     val hasAnyAvailable = logs.logs.isNotEmpty() || logs.available.values.any { it.isNotEmpty() }
@@ -958,10 +961,10 @@ internal fun ChangeLogsDialog(logs: ToolLogs, onDismiss: () -> Unit) {
         } else emptyList()
         car.revisions.sortedByDescending { it.number } + unassigned
     }
-    val visibleRevisions = remember(allRevsDesc, listing, logs.defaultRevision) {
+    val visibleRevisions = remember(allRevsDesc, listing, logs.importRevision) {
         val withLogs = allRevsDesc.filter { listing[it.number].orEmpty().isNotEmpty() }
         if (withLogs.isNotEmpty()) withLogs
-        else listOfNotNull(allRevsDesc.firstOrNull { it.number == logs.defaultRevision } ?: allRevsDesc.firstOrNull())
+        else listOfNotNull(allRevsDesc.firstOrNull { it.number == logs.importRevision } ?: allRevsDesc.firstOrNull())
     }
 
     // Initial expansion: expand single-revision dialogs, partially ticked revisions, or unpicked single-log tools.

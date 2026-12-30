@@ -6,6 +6,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import data.logger.LoggerStatus
@@ -88,71 +89,47 @@ class LoggerPageTest : ReplayTestBase() {
     }
 
     @Test
-    fun `Change lists every revision newest first, and choosing one marks it flashed and sends logs there`() {
+    fun `Change lists every revision newest first, and choosing one marks it on the car and sends logs there`() {
         LogsCar.install(EcuPlatform.ME7, me7Bin, me7Xdf).use { car ->
             car.secondRevision()
             run(car) {
-                awaitText("logger-logs-go-to", "Rev. 0 · ${car.revision(0).name}")
+                // Rev. 1 is finished and has no log: that is where the next one goes, with Rev. 0 still marked.
+                awaitText("logger-logs-go-to", "Rev. 1 · Second tune")
                 assertTrue(!tagExists("logger-revision-row-0"), "the menu is closed until Change")
                 press("logger-change-revision")
 
                 assertEquals(listOf("Rev. 1", "Second tune", "flashed 2026-01-02"), textsUnderTag("logger-revision-row-1"))
                 assertEquals(listOf("Rev. 0", car.revision(0).name, "on the car"), textsUnderTag("logger-revision-row-0"))
+                onNodeWithTag("logger-revision-row-1").assertIsSelected()
                 val newer = onNodeWithTag("logger-revision-row-1").fetchSemanticsNode().boundsInRoot.top
                 val older = onNodeWithTag("logger-revision-row-0").fetchSemanticsNode().boundsInRoot.top
                 assertTrue(newer < older, "newest first")
 
+                // The one already marked can be chosen: its file was flashed back.
+                press("logger-revision-row-0")
+                awaitText("logger-logs-go-to", "Rev. 0 · ${car.revision(0).name}")
+                assertTrue(car.revision(0).onTheCar)
+                assertTrue(!tagExists("logger-revision-row-0"), "the menu closes once a revision is chosen")
+
+                press("logger-change-revision")
                 press("logger-revision-row-1")
                 awaitText("logger-logs-go-to", "Rev. 1 · Second tune")
                 assertTrue(car.revision(1).onTheCar)
                 assertEquals(LocalDate.now().toString(), car.revision(1).flashedOn)
-                assertTrue(!tagExists("logger-revision-row-1"), "the menu closes once a revision is chosen")
             }
         }
     }
 
     @Test
-    fun `Mark flashed is offered for the newest revision that is not on the car, and not otherwise`() {
-        LogsCar.install(EcuPlatform.ME7, me7Bin, me7Xdf).use { car ->
-            run(car) {
-                press("logger-change-revision")
-                assertTrue(!tagExists("logger-mark-flashed"), "the only revision is already on the car")
-                press("logger-change-revision")
-
-                car.secondRevision()
-                waitUntil(timeoutMillis = 30_000) { car.fixture.openCar?.revisions?.size == 2 }
-                waitForIdle()
-                press("logger-change-revision")
-                assertEquals("Mark Rev. 1 flashed", textsUnderTag("logger-mark-flashed").first())
-                press("logger-mark-flashed")
-                awaitText("logger-logs-go-to", "Rev. 1 · Second tune")
-                assertTrue(car.revision(1).onTheCar)
-            }
-        }
-    }
-
-    @Test
-    fun `an open draft is finished before it can be marked flashed, and cancelling changes nothing`() {
+    fun `an open draft cannot be chosen, and nothing offers to mark it flashed`() {
         LogsCar.install(EcuPlatform.ME7, me7Bin, me7Xdf).use { car ->
             run(car) {
                 waitUntil(timeoutMillis = 30_000) { car.fixture.drafts.car.value != null }
                 onUi { car.fixture.drafts.create(car.fixture.drafts.car.value!!) }
                 press("logger-change-revision")
                 assertEquals("Draft · not flashed", textsUnderTag("logger-revision-row-1").last())
-                assertEquals("Mark Rev. 1 flashed", textsUnderTag("logger-mark-flashed").first())
-
-                press("logger-mark-flashed")
-                assertTrue(tagExists("draft-finish-name"), "the draft is finished first")
-                click("Cancel")
-                assertTrue(!tagExists("draft-finish-name"))
-                assertTrue(car.revision(0).onTheCar)
-                assertEquals(1, car.fixture.openCar?.revisions?.size)
-
-                press("logger-mark-flashed")
-                typeInto("Name", "Boost up")
-                press("draft-finish-confirm")
-                awaitText("logger-logs-go-to", "Rev. 1 · Boost up")
-                assertTrue(car.revision(1).onTheCar)
+                onNodeWithTag("logger-revision-row-1").assertIsNotEnabled()
+                assertTrue(!tagExists("logger-mark-flashed") && !tagExists("draft-mark-flashed"))
             }
         }
     }

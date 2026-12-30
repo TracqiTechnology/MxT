@@ -7,6 +7,7 @@ import data.logs.CorrectionMapGroup
 import data.logs.FuelChangeBoundary
 import data.logs.ImportResult
 import data.logs.LogChannelCheck
+import data.logs.LogRange
 import data.logs.RevisionLogAnalyzer
 import data.logs.RevisionLogStore
 import data.logs.StoredLog
@@ -14,6 +15,7 @@ import data.project.Car
 import data.project.MapAssignment
 import data.project.ProjectPlatforms
 import data.project.Revision
+import data.project.revLabel
 import domain.model.calibration.MapSlotResolver
 import domain.model.optimizer.KfprgSolver
 import domain.model.optimizer.KfurlSolver
@@ -22,6 +24,7 @@ import domain.port.CalibrationState
 import domain.port.CarLogLibraryRepository
 import domain.port.DefaultDispatcherProvider
 import domain.port.DispatcherProvider
+import domain.port.LogSavedButNotMarked
 import domain.session.resolvePidGainMaps
 import ecu.api.MapWriteTargetPolicy
 import ecu.registry.EcuModules
@@ -41,6 +44,11 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import java.io.Closeable
 import java.io.File
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.util.Collections
+import java.util.IdentityHashMap
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 
@@ -75,6 +83,9 @@ class StoreCarLogLibraryRepository(
     private val analysisRetries = ConcurrentHashMap<File, Pair<String, Job>>()
     private val lastAnalysisRequests = ConcurrentHashMap<String, RevisionLogAnalyzer.AnalysisRequest>()
     private val resolvingPlatforms = ConcurrentHashMap.newKeySet<String>()
+    private val arrivals = ConcurrentHashMap<String, Any>()
+    /** Recordings that are stored while their revision's mark is still to be written, by the session itself. */
+    private val unmarked: MutableMap<LogSession, StoredLog> = Collections.synchronizedMap(IdentityHashMap())
 
     override val changes: StateFlow<Long> = _changes.asStateFlow()
 
@@ -167,11 +178,74 @@ class StoreCarLogLibraryRepository(
     override fun count(carId: String, revision: Int): Int = logStore.count(carId, revision)
     override fun find(carId: String, logId: String): StoredLog? = logStore.find(carId, logId)
 
-    override fun import(car: Car, revision: Int, files: List<File>): List<ImportResult> =
-        logStore.import(car, revision, files)
+    override fun import(car: Car, revision: Int, files: List<File>): List<ImportResult> = arriving(car.id) {
+        // Asked before the files are filed: they are what changes the answer.
+        val before = controller.store.cars.value.firstOrNull { it.id == car.id } ?: car
+        val onTarget = targetNow(before) == revision
+        val results = logStore.import(car, revision, files)
+        val arrived = results.filterIsInstance<ImportResult.Imported>()
+        if (!onTarget || arrived.isEmpty()) return@arriving results
+        val first = arrived.mapNotNull { LogRange.dateOf(it.log, ZoneId.systemDefault()) }.minOrNull()
+        try {
+            markFromLogs(before, revision, first)
+            results
+        } catch (e: Exception) {
+            results + ImportResult.Refused(
+                "car.json", "${revLabel(revision)} is not marked on the car: ${e.message ?: e.javaClass.simpleName}",
+            )
+        }
+    }
 
-    override fun saveRecording(car: Car, revision: Int, session: LogSession, fileName: String): ImportResult =
-        logStore.saveRecording(car, revision, session, fileName)
+    override fun saveRecording(car: Car, revision: Int, session: LogSession, fileName: String): ImportResult = arriving(car.id) {
+        val kept = unmarked[session]?.takeIf { it.carId == car.id && it.revision == revision && it.file.isFile }
+        val result = kept?.let { ImportResult.Imported(fileName, it) }
+            ?: logStore.saveRecording(car, revision, session, fileName)
+        // [car] is the car as it was at Start, so the revision's right to the mark is the one it had then.
+        if (result !is ImportResult.Imported || session.sampleCount == 0 ||
+            CarLogLibraryRepository.logTarget(car, CarLogListing(emptyMap()))?.number != revision
+        ) {
+            return@arriving result
+        }
+        val started = Instant.ofEpochMilli(session.startTime).atZone(ZoneId.systemDefault()).toLocalDate()
+        try {
+            markFromLogs(car, revision, started)
+        } catch (e: Exception) {
+            unmarked[session] = result.log
+            throw LogSavedButNotMarked(result.log, e)
+        }
+        unmarked.remove(session)
+        result
+    }
+
+    /** One arrival at a time per car: what one of them finds decides what it may mark. */
+    private fun <T> arriving(carId: String, block: () -> T): T = synchronized(arrivals.getOrPut(carId) { Any() }, block)
+
+    private fun targetNow(car: Car): Int? {
+        var listing = logStore.listCarNow(car)
+        if (listing.unread.isNotEmpty() && logStore.detect(listing.unread)) listing = logStore.listCarNow(car)
+        return CarLogLibraryRepository.logTarget(car, listing)?.number
+    }
+
+    /**
+     * Moves the mark to [number] because logs arrived there, unless the mark was moved since [seen]. A date the
+     * revision already has stays; [first] only fills an empty one.
+     */
+    private fun markFromLogs(seen: Car, number: Int, first: LocalDate?) {
+        controller.store.updateCar(seen.id) { now ->
+            if (now.mark() != seen.mark() || now.mark().first == number || now.revisions.none { it.number == number }) {
+                now
+            } else {
+                now.copy(
+                    revisions = now.revisions.map {
+                        if (it.number == number) it.copy(onTheCar = true, flashedOn = it.flashedOn ?: first?.toString())
+                        else it.copy(onTheCar = false)
+                    }
+                )
+            }
+        }
+    }
+
+    private fun Car.mark(): Pair<Int?, Int?> = revisions.firstOrNull { it.onTheCar }?.number to manualMarkThroughRevision
 
     override fun moveToRevision(car: Car, logId: String, targetRevision: Int): StoredLog {
         val moved = logStore.moveToRevision(car, logId, targetRevision)

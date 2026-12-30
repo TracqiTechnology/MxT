@@ -355,7 +355,7 @@ class DraftFlowReplayTest : ProjectReplayTest() {
 
     /**
      * Restart on the same store root: the draft is open again and [showWritten] shows what was written,
-     * R0 is the picked file's bytes; then Finish R1 (named), Mark R1 flashed and the next draft from R1.
+     * R0 is the picked file's bytes; then Finish R1 (named), import a log into R1 and the next draft from R1.
      */
     private fun reopenFinishFlash(
         root: File, carId: String, chooser: FakeFileChooser, fixtureBytes: ByteArray,
@@ -397,8 +397,19 @@ class DraftFlowReplayTest : ProjectReplayTest() {
             assertViewOnly()
             assertContentEquals(fixtureBytes, r0.readBytes(), "(e) R0 after Finish")
 
-            // Mark R1 flashed: it is on the car
-            click("draft-mark-flashed")
+            // Log R1: it is on the car
+            val log = File(root, "after-flash.csv")
+            data.logger.CsvExporter.export(
+                data.logger.LogSession(
+                    listOf(
+                        data.logger.LogVariable("TimeStamp", "TIME", "sec.ms", 0),
+                        data.logger.LogVariable("nmot", "EngineSpeed", "rpm", 1),
+                    ),
+                    MutableList(3) { data.logger.LogSample(it * 0.05, doubleArrayOf(it * 0.05, 2000.0 + it)) },
+                ),
+                log,
+            )
+            projectFixture!!.logLibrary.import(projectFixture!!.openCar!!, 1, listOf(log))
             waitUntil(timeoutMillis = WAIT_MS) { projectFixture!!.openCar!!.revisions.single { it.number == 1 }.onTheCar }
             assertNotNull(projectFixture!!.openCar!!.revisions.single { it.number == 1 }.flashedOn)
 

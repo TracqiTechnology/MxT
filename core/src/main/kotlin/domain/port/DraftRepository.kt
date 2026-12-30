@@ -92,7 +92,6 @@ interface DraftRepository {
     fun draftOf(car: DraftCar): Draft?
     fun baseRevision(car: DraftCar): DraftRevision?
     fun latest(car: DraftCar): DraftRevision?
-    fun markableRevision(car: DraftCar): DraftRevision?
     fun onTheCar(car: DraftCar): Int?
     fun resolveWriteTarget(): WriteTarget
 

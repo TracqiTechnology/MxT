@@ -115,8 +115,7 @@ class StoreBackedDraftProjects(
     }
 
     override fun markFlashed(carId: String, number: Int, on: LocalDate) {
-        store.setFlashedOn(carId, number, on)
-        store.setOnTheCar(carId, number)
+        store.setOnTheCar(carId, number, on)
     }
 
     override fun draftStarting(carId: String, parent: Int) {
@@ -273,9 +272,6 @@ class DraftService(
     val version: StateFlow<Long> = tick
 
     fun onTheCar(car: DraftCar): Int? = projects.value.onTheCar(car.id)
-
-    fun markableRevision(car: DraftCar): DraftRevision? =
-        latest(car)?.takeIf { it.number != onTheCar(car) }
 
     val state: StateFlow<DraftState> =
         combine(currentCarFlow, tick) { car, _ -> car?.let { stateOf(it) } ?: DraftState.None }

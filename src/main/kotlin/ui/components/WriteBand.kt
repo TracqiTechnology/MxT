@@ -50,6 +50,7 @@ import di.rememberAppProjectRepository
 import di.rememberCarLogLibrary
 import di.rememberDispatcherProvider
 import di.rememberDraftRepository
+import domain.port.CarLogLibraryRepository
 import domain.session.CarFlowClosing
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -260,7 +261,8 @@ private fun rememberClosingBandAction(
                             val live = projects.openCar.value?.takeIf { it.id == car.id } ?: return@withContext emptyList()
                             if (live.revisions.none { it.number == closing.revision }) return@withContext emptyList()
                             if (!specificRun && (drafts.stateOf(draftCar) != DraftState.None ||
-                                    live.latestRevision?.number != closing.revision)) return@withContext emptyList()
+                                    CarLogLibraryRepository.logTarget(live, library.listCarCached(live))?.number !=
+                                    closing.revision)) return@withContext emptyList()
                             if (logs != null && logs.car.id == live.id) {
                                 importInto(logs, closing.revision, files, library)
                             } else library.import(live, closing.revision, files)

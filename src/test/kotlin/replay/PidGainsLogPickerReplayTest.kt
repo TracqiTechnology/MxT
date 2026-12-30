@@ -93,6 +93,7 @@ class PidGainsLogPickerReplayTest : ReplayTestBase() {
         LogsCar.install(EcuPlatform.ME7, bin, xdf).use { car ->
             car.fixture.store.importRevision(car.id, bin, "On car", null, onTheCar = true)
             car.fixture.store.importRevision(car.id, bin, "Open", null, onTheCar = false)
+            car.fixture.store.setOnTheCar(car.id, 1) // Rev. 1 is what is flashed, with Rev. 2 finished
             car.fixture.store.setActiveRevision(car.id, 2)
             car.edit { it }
             assertEquals(2, car.car.resolvedActiveRevision()?.number)
@@ -142,6 +143,7 @@ class PidGainsLogPickerReplayTest : ReplayTestBase() {
         return LogsCar.install(EcuPlatform.ME7, bin, xdf).apply {
             fixture.store.importRevision(id, bin, "On car", null, onTheCar = true)
             fixture.store.importRevision(id, bin, "Open", null, onTheCar = false)
+            fixture.store.setOnTheCar(id, 1)
             fixture.store.setActiveRevision(id, 2)
             edit { it.copy(logRange = range) }
         }

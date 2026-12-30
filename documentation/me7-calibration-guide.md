@@ -16,9 +16,9 @@ The tools share the same car, draft and logs:
 
 * **Setup holds the car.** Its name, customer, BIN and definitions are on **Setup**. **In use** marks the definition the tools read, **Use** switches, and **Add definition** registers another and puts it in use. The choice stays with what is open, the draft or the revision being viewed, and changes no other one. MxT reads the definition and BIN separately for stock or 5120 pressure scale. The definition picker names a mismatch beside the file, and a definition with both views uses the scale of the BIN. **Attach KP / A2L / CSV…** adds a file on top of the XDF. The map each tool reads and writes is assigned under **Maps in the definition** (**Choose** where it says **Not found**, **Change** otherwise), and the log column names under **Log Headers**. A profile under **Profiles** applies its assignments; a profile loaded from a file is kept for the next start.
 * **Tools write only into a draft.** The stock BIN is Rev. 0 and stays locked. The first write starts a draft from the revision on screen. From stock, the button reads **Write KRKTE to Rev. 1**. The changes picker in the bar lists changed maps and lets you discard the draft. MxT updates supported ME7 checksums on each write. The draft bar at the top of the window shows their state: **Checksums OK**, **2 of 68 checksums to fix · Fix**, or **Checksums not updated · run ME7Sum before flashing**.
-* **Logs are filed on the revision that was on the car when they were recorded.** VE Model, MAF, Knock and PID gains start with the logs from that revision. Boost Control, Boost Request, Throttle Handoff and Intake Temp pool logs from revisions whose measured full-throttle boost agrees with the revision on the car. Fuel Trim starts with revisions whose fueling agrees.
+* **Logs are filed on the revision they were recorded or imported for.** New logs go to the newest finished revision while it has no logs, otherwise to the one marked **On the car**, and mark it. Choose **Mark on the car** on **Revisions** after flashing an older file back. VE Model, MAF, Knock and PID gains start with the logs from that revision. Boost Control, Boost Request, Throttle Handoff and Intake Temp pool logs from revisions whose measured full-throttle boost agrees with the revision on the car. Fuel Trim starts with revisions whose fueling agrees.
 
-When no revision is marked **On the car**, the correction tools start with the open revision. If it has no compatible logs, VE Model and PID gains can use the newest revision with compatible logs unless the recorded boost shows a disagreement. The import button files new logs under the open revision.
+When no revision is marked **On the car**, the correction tools start with the open revision. If it has no compatible logs, VE Model and PID gains can use the newest revision with compatible logs unless the recorded boost shows a disagreement. The import button files new logs under the newest finished revision.
 
 MAF, Knock and VE Model start with the source revision’s logs unchecked when the relevant fueling, ignition or VE maps differ from the open revision. Tick a log in **Change logs** to use it.
 
@@ -38,7 +38,7 @@ Every write asks first and names the map and the revision it will change:
 
 <img src="/documentation/images/dialogs/write_confirmation.png" alt="The confirmation MxT shows before it writes KFMIOP to draft Rev. 1" width="800">
 
-An amber dot on a rail item, step or view marks a result ready to write. A lime dot marks a map changed in the open draft. When all pending writes are complete, an idle write band offers **Finish Rev. 1**. Then choose **Export Rev. 1…** in its row on **Revisions** to flash. An idle band offers **Import logs into Rev. 1…** once the finished revision is ready for its first log. You do not need a second editor to apply a result.
+An amber dot on a rail item, step or view marks a result ready to write. A lime dot marks a map changed in the open draft. When all pending writes are complete, an idle write band offers **Finish Rev. 1**. Then choose **Export Rev. 1…** in its row on **Revisions** to flash. An idle band offers **Import logs into Rev. 1…** once the finished revision is ready for its first log, which marks it on the car. You do not need a second editor to apply a result.
 
 **New car** takes a BIN, which decides the workflow and finds the definition beside it; a car can also be made without one and given a BIN later with **Import BIN**. If a draft's BIN is deleted or damaged outside MxT, the draft bar offers **Discard draft…**, which removes that draft only; finished revisions stay.
 
@@ -411,7 +411,7 @@ If MxT refused a pair that belongs together, or a pull looks shifted, move the Z
 
 ##### Iterate
 
-Write into the draft, **Finish** the draft, export it and flash it. Mark the new revision as flashed so that the next logs are filed on it, drive another set of logs, then write from that revision to open the next draft. Repeat until your trims look clean and your WOT AFR matches what ME7 is requesting. Every proposal starts from the maps the logs were recorded on, so writing twice into one draft adds nothing.
+Write into the draft, **Finish** the draft, export it and flash it. Drive another set of logs, which are filed on the new revision and mark it on the car, then write from that revision to open the next draft. Repeat until your trims look clean and your WOT AFR matches what ME7 is requesting. Every proposal starts from the maps the logs were recorded on, so writing twice into one draft adds nothing.
 
 If MLHFM gets "bumpy" after several iterations — peaks and valleys that don't correspond to real airflow non-linearities — that's accumulated noise. **Fit MLHFM** with a reasonable degree (6th degree works well in practice) smooths the curve while preserving its shape.
 

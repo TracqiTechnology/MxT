@@ -24,6 +24,7 @@ import data.project.Car
 import data.project.Revision
 import data.project.revLabel
 import di.rememberCarLogLibrary
+import domain.port.CarLogLibraryRepository
 import domain.port.RecordingSaveStatus
 import ecu.registry.EcuModules
 import ui.components.tq.StatusDot
@@ -46,18 +47,22 @@ internal data class LogDestination(
 }
 
 /**
- * A recording goes to the revision that was on the car when it started; before that, to the one on the car now.
- * A car with no BIN revisions yet records directly into its car-level logs folder (UNASSIGNED_REVISION).
+ * A recording goes to the revision new logs went to when it started; before that, to the one they go to now
+ * ([CarLogLibraryRepository.logTarget]). A car with no BIN revisions yet records directly into its car-level logs
+ * folder (UNASSIGNED_REVISION).
  */
 @Composable
 internal fun rememberLogDestination(car: Car, recordingTarget: Int?): LogDestination {
     val logLibrary = rememberCarLogLibrary()
     val unassigned = recordingTarget == RevisionLogStore.UNASSIGNED_REVISION ||
         (recordingTarget == null && car.revisions.isEmpty())
-    val revision = if (unassigned) null else {
-        recordingTarget?.let { n -> car.revisions.firstOrNull { it.number == n } } ?: logLibrary.onTheCar(car)
-    }
     val changes by logLibrary.changes.collectAsState()
+    val revision = remember(car, recordingTarget, unassigned, changes) {
+        if (unassigned) null else {
+            recordingTarget?.let { n -> car.revisions.firstOrNull { it.number == n } }
+                ?: CarLogLibraryRepository.logTarget(car, logLibrary.listCarCached(car))
+        }
+    }
     val count = remember(car, revision, unassigned, changes) {
         when {
             unassigned -> logLibrary.count(car.id, RevisionLogStore.UNASSIGNED_REVISION)
@@ -129,7 +134,10 @@ internal fun RecordingState(status: LoggerStatus, save: RecordingSaveStatus, onR
         status == LoggerStatus.LOGGING -> StatusKind.Recording to "Recording"
         save is RecordingSaveStatus.Failed -> StatusKind.Bad to (
             save.revision?.takeIf { it != RevisionLogStore.UNASSIGNED_REVISION }
-                ?.let { "Couldn't save to ${revLabel(it)}: ${save.reason}" }
+                ?.let {
+                    if (save.savedAs != null) "Saved to ${revLabel(it)}, not marked on the car: ${save.reason}"
+                    else "Couldn't save to ${revLabel(it)}: ${save.reason}"
+                }
                 ?: "Couldn't save the recording: ${save.reason}"
             )
         save is RecordingSaveStatus.Saved -> StatusKind.Ok to

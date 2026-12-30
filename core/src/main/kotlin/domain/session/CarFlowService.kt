@@ -282,7 +282,7 @@ internal fun EcuWorkflowDescriptor.isQuiet(stop: FlowStop): Boolean =
 /** The parts of a saved car that can change the calibration or the tool log selection. */
 fun Car.flowIdentity(): List<Any?> = listOf(
     family, workingBin, definitions, definitionLibrary, profileName, profileSource, setup, revisions,
-    activeRevision, hack5120, draftHack5120, logRange,
+    activeRevision, hack5120, draftHack5120, logRange, manualMarkThroughRevision,
 )
 
 fun changesStoredCell(writer: BinWriteGateway, axis: AxisDefinition, current: Double, proposed: Double): Boolean =

@@ -31,6 +31,10 @@ interface CarLogLibraryRepository {
     fun find(carId: String, logId: String): StoredLog?
 
     fun import(car: Car, revision: Int, files: List<File>): List<ImportResult>
+    /**
+     * Stores [session] in [revision] of [car] as it was when the recording started, and marks that revision on the
+     * car if it was not yet. Throws [LogSavedButNotMarked] when the log is stored and the mark is not.
+     */
     fun saveRecording(car: Car, revision: Int, session: LogSession, fileName: String): ImportResult
 
     /** Moves [logId] into [targetRevision], remapping any [ToolLogChoice] referencing [logId]. */
@@ -76,5 +80,27 @@ interface CarLogLibraryRepository {
     companion object {
         /** Sentinel revision number for logs saved on a car before its first BIN revision exists. */
         const val UNASSIGNED_REVISION: Int = -1
+
+        /**
+         * The revision new logs of [car] go to: the newest finished one, if it is newer than the one on the car, has
+         * no logs in [listing] yet and no mark was made by hand since it was finished; else the one on the car. With
+         * none on the car, the newest. null without revisions: the logs are the car's own.
+         */
+        fun logTarget(car: Car, listing: CarLogListing): Revision? {
+            val newest = car.latestRevision ?: return null
+            val onTheCar = car.revisions.firstOrNull { it.onTheCar } ?: return newest
+            val waits = newest.number > onTheCar.number &&
+                newest.number > (car.manualMarkThroughRevision ?: UNASSIGNED_REVISION) &&
+                !holdsLogs(listing, newest.number)
+            return if (waits) newest else onTheCar
+        }
+
+        /** Whether [revision] has a log; one that is not read yet, or cannot be, is a log all the same. */
+        fun holdsLogs(listing: CarLogListing, revision: Int): Boolean =
+            !listing.byRevision[revision].isNullOrEmpty() ||
+                (listing.unread + listing.unreadable).any { it.parentFile?.parentFile?.name == "R$revision" }
     }
 }
+
+/** The recording is stored as [log], but its revision could not be marked on the car; saving it again marks it. */
+class LogSavedButNotMarked(val log: StoredLog, cause: Throwable) : Exception(cause.message ?: cause.javaClass.simpleName, cause)
