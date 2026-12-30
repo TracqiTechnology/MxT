@@ -10,6 +10,7 @@ import domain.model.simulator.plant.EcuCalibrationSnapshot
 import domain.port.CalibrationMapSlot
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -32,7 +33,7 @@ class IntakeTempCalibratorTest {
         .let { definitions -> bin.inputStream().use { BinParser.parseToList(it, definitions) } }
     private val maps = read("8D0907551M-20190711.xdf")
     private val stock = EcuCalibrationSnapshot.fromMapList(maps, EcuPlatform.ME7, "stock")
-    private val tables = IntakeTempTables.resolve(maps, maps.first { it.first.tableName == "KFLDRL" }, bin.readBytes())
+    private val tables = IntakeTempTables.resolve(maps, maps.first { it.first.tableName == "KFZW" }, bin.readBytes())
     private val temps = listOf(-20.25, 0.0, 20.25, 39.75, 60.0, 80.25, 99.75, 120.0)
     private val rpms = listOf(1000.0, 1500.0, 2000.0, 2500.0, 3000.0, 4000.0, 5000.0, 6000.0)
 
@@ -217,7 +218,6 @@ class IntakeTempCalibratorTest {
         assertEquals(-2.93, row[1], 0.05)
         assertEquals(listOf(-0.64, 0.0, 0.64, 1.28, 1.92, 2.56), row.drop(2).map { Math.round(it * 100) / 100.0 })
         assertEquals(0, r.fwftbrta!!.changedCells)
-        assertEquals(0, r.kfldrl!!.changedCells)
     }
 
     /** 70 % of LDRXN needs less than 300 hPa of boost, where KFLDIMX's rows from 2000 to 6000 rpm hold 0 % up to 300 hPa. */
@@ -285,12 +285,9 @@ class IntakeTempCalibratorTest {
     }
 
     @Test
-    fun `the load follows the file's own filling curve when the correction is not written`() {
+    fun `the load follows the filling correction that is written beside it`() {
         // At 0 °C the correction, 1.0205, is worth as much load at the same boost.
         assertEquals(1.0353 * 1.0205, analyze(densityLogs(-0.001)).factor(5000.0, 0.0), 1e-3)
-        val without = IntakeTempCalibrator.analyze(stock, tables, densityLogs(-0.001), correctFilling = false)
-        assertEquals(1.0353, without.factor(5000.0, 0.0), 5e-4)
-        assertTrue(without.fwftbrta!!.changedCells > 0, "it is still proposed")
     }
 
     @Test
@@ -355,43 +352,90 @@ class IntakeTempCalibratorTest {
         }
     }
 
-    /** KFLDRL as a tune that keeps the wastegate shut to 4000 rpm, whatever the controller asks for. */
-    private val shut = tables.copy(kfldrl = tables.kfldrl!!.let { (definition, map) -> definition to Map3d(map).apply { for (r in 0..9) zAxis[r].fill(95.0) } })
-
-    /**
-     * The turbo gives 7 hPa per %, 7.31 in 0 °C air. Shut there it makes 1864.5 hPa, 164.5 over the 1700 the logs asked
-     * for: 22.5 % less duty at no demand, back to 95 % at 30 % demand along a straight line.
-     */
-    @Test
-    fun `where KFLDRL holds the wastegate shut and cold boost ran over, low demand opens it by that much`() {
-        val rows = ColdLogs.rows(ColdLogs.turbo + listOf(ColdLogs.shut(3000.0, request = 1700.0)))
-        val r = analyze(rows, t = shut)
-        val kfldrl = r.kfldrl!!
-        val row = kfldrl.proposed.zAxis[8] // 3000 rpm
-        for ((d, duty) in listOf(72.5, 80.0, 87.5).withIndex()) assertEquals(duty, row[d], 1.5, "at ${d * 10} % demand")
-        assertEquals(List(7) { 95.0 }, row.drop(3), "spool, from 30 % demand on, is as it was")
-        assertEquals(listOf(7, 8), kfldrl.current.zAxis.indices.filter { kfldrl.current.zAxis[it].toList() != kfldrl.proposed.zAxis[it].toList() }, "2750 and 3000 rpm have the logs")
-        assertTrue(r.notes.any { "LDIATA cannot act" in it }, "${r.notes}")
-        // The logs still show the old duty once this is written, and ask for nothing more.
-        assertEquals(0, analyze(rows, t = shut.copy(kfldrl = kfldrl.definition to kfldrl.proposed)).kfldrl!!.changedCells)
-        assertEquals(0, analyze(ColdLogs.rows(ColdLogs.turbo + listOf(ColdLogs.shut(3000.0, request = 1860.0))), t = shut).kfldrl!!.changedCells)
+    /** A companion at 0.80 of KFTARX in the coldest column, 0.95 in the next and equal to it elsewhere. */
+    private val companion = tables.kftarxzk!!.first to Map3d(tables.kftarx!!.second).apply {
+        zAxis.forEach { row -> row[0] *= 0.80; row[1] *= 0.95 }
     }
 
-    /** The logs asked for 1400 hPa. The new KFTARX asks for 1578.9 at 0 °C, which leaves 285.6 hPa: 39.1 % less duty. */
+    private fun IntakeTempResult.companion(rpm: Double, iat: Double) = kftarxzk!!.proposed.zAxis[rpms.indexOf(rpm)][temps.indexOf(iat)]
+
     @Test
-    fun `KFLDRL only takes out what the new request leaves of the overshoot`() {
-        val row = analyze(ColdLogs.rows(ColdLogs.turbo + listOf(ColdLogs.shut(3000.0, request = 1400.0))), t = shut).kfldrl!!.proposed.zAxis[8]
-        assertEquals(55.9, row[0], 1.5)
+    fun `KFTARXZK follows a changed KFTARX by the share the file holds there, and 0,90 where it holds none below`() {
+        val r = analyze(t = tables.copy(kftarxzk = companion))
+        // KFTARX goes to 1.0759 at -20.25 °C and 1.0353 at 0 °C (the first test above).
+        assertEquals(0.80 * 1.0759, r.companion(5000.0, -20.25), 5e-4)
+        assertEquals(0.95 * 1.0353, r.companion(5000.0, 0.0), 5e-4)
+        // Unchanged KFTARX leaves the companion as it is, whatever share it holds.
+        assertEquals(companion.second.zAxis[6].drop(2), r.kftarxzk!!.proposed.zAxis[6].drop(2))
+        // 140 % of LDRXN's 135.003 % at 60 °C raises KFTARX there, where the companion holds no share below it.
+        val warm = LoadCell(5000.0, 60.0)
+        assertEquals(0.90 * 140.0 / 135.003, analyze(t = tables.copy(kftarxzk = companion), edits = mapOf(warm to 140.0)).companion(5000.0, 60.0), 5e-4)
     }
 
-    /** A step too small to give the controller a hold leaves the row at one duty; the same logs must not lower it again. */
     @Test
-    fun `a small step in KFLDRL is not taken twice`() {
-        val rows = ColdLogs.rows(ColdLogs.turbo.map { log -> log.map { it.copy(actualMapMbar = 1013.0 + (it.actualMapMbar - 1013.0) * 5) } } +
-            listOf(ColdLogs.shut(3000.0, request = 1000.0).take(5).map { it.copy(actualMapMbar = 1670.0) }))
-        val first = analyze(rows, t = shut).kfldrl!!
-        assertTrue(first.proposed.zAxis[8][0] in 90.1..94.0, "${first.proposed.zAxis[8].toList()}")
-        assertEquals(0, analyze(rows, t = shut.copy(kfldrl = first.definition to first.proposed)).kfldrl!!.changedCells)
+    fun `a lowered KFTARX never raises KFTARXZK, and a typed KFTARXZK cell stays`() {
+        val low = tables.kftarxzk!!.first to Map3d(tables.kftarx!!.second).apply { zAxis.forEach { row -> row.indices.forEach { row[it] *= 0.5 } } }
+        val r = IntakeTempCalibrator.analyze(
+            stock, tables.copy(kftarxzk = low), emptyList(),
+            typed = IntakeTempTyped(kftarx = mapOf(LoadCell(5000.0, 60.0) to 0.6), kftarxzk = mapOf(LoadCell(5000.0, 0.0) to 0.7)),
+        )
+        val file = tables.kftarx!!.second.zAxis[6][4]
+        assertEquals(0.6, r.factor(5000.0, 60.0), 1e-6)
+        assertEquals(minOf(0.5 * file, 0.5 * 0.6), r.companion(5000.0, 60.0), 1e-9)
+        assertEquals(0.7, r.companion(5000.0, 0.0), 1e-9)
+    }
+
+    private val kfzw = maps.first { it.first.tableName == "KFZW" }
+    private val offset = tables.kfzwwlnm!!.second
+
+    /** 1.5° at 25 °C and 4.5° at 45 °C, both at 4000 rpm and 150 % load, where FZWWLRLN is 1. */
+    private val warmKnock = (pull(4000.0, 25.0, load = 150.0, knock = 1.5) + pull(4000.0, 45.0, load = 150.0, knock = 4.5))
+
+    private fun timing(r: IntakeTempResult) = r.kfzwwlnm!!.let { table ->
+        table.proposed.zAxis.indices.map { row -> table.proposed.zAxis[row].indices.map { table.proposed.zAxis[row][it] - table.current.zAxis[row][it] } }
+    }
+
+    /** [change] at the warm column nearest 45 °C from 4000 rpm up, and nothing anywhere else. */
+    private fun expected(change: Double): List<List<Double>> {
+        val rpmOnX = EcuCalibrationSnapshot.isRpmOnXAxis(offset)
+        val air = if (rpmOnX) offset.yAxis else offset.xAxis
+        val speeds = if (rpmOnX) offset.xAxis else offset.yAxis
+        val column = air.indices.filter { air[it] > 30.0 }.minBy { abs(air[it] - 45.0) }
+        val from = speeds.indices.minBy { abs(speeds[it] - 4000.0) }
+        return offset.zAxis.indices.map { r ->
+            offset.zAxis[r].indices.map { c ->
+                val (rpm, iat) = if (rpmOnX) c to r else r to c
+                if (iat == column && speeds[rpm] >= speeds[from]) change else 0.0
+            }
+        }
+    }
+
+    @Test
+    fun `KFZWWLNM gives up what warm air knocks more, up the engine speeds, and only once`() {
+        val r = analyze(warmKnock)
+        assertEquals(expected(-3.0), timing(r))
+        assertFalse(assertNotNull(r.knock).weightMissing)
+        assertEquals(40, r.knock!!.points.size)
+        // Written, the same logs, driven on the file before, take nothing more.
+        val written = tables.copy(kfzwwlnm = tables.kfzwwlnm!!.first to r.kfzwwlnm!!.proposed)
+        val again = IntakeTempCalibrator.analyze(
+            stock, written, warmKnock,
+            logged = listOf(IntakeTempLogged(kfzw = kfzw.second, tables = maps, knock = warmKnock.map { it.sample })),
+        )
+        assertEquals(0, again.kfzwwlnm!!.changedCells)
+    }
+
+    @Test
+    fun `without FZWWLRLN no knock goes to KFZWWLNM, and a typed cell is still taken`() {
+        val r = IntakeTempCalibrator.analyze(
+            stock, tables.copy(fzwwlrln = null), warmKnock,
+        )
+        assertEquals(0, r.kfzwwlnm!!.changedCells)
+        assertTrue(assertNotNull(r.knock).weightMissing)
+        val rpmOnX = EcuCalibrationSnapshot.isRpmOnXAxis(offset)
+        val cell = if (rpmOnX) LoadCell(offset.xAxis[0], offset.yAxis[0]) else LoadCell(offset.yAxis[0], offset.xAxis[0])
+        val typed = IntakeTempCalibrator.analyze(stock, tables.copy(fzwwlrln = null), emptyList(), typed = IntakeTempTyped(kfzwwlnm = mapOf(cell to -0.75)))
+        assertEquals(-0.75, typed.kfzwwlnm!!.proposed.zAxis[0][0])
     }
 
     /** LDRXN is 135.003 % at 5000 rpm, and mild air's boost fills 145.25 % there at -20.25 °C. */
@@ -447,23 +491,6 @@ class IntakeTempCalibratorTest {
         val named = analyze(cal = stock.copy(kfldhbn = kfldhbn), edits = mapOf(LoadCell(5000.0, 60.0) to 120.0)).loads!!.overLimit.single()
         assertEquals(ColdLimit.PRESSURE_RATIO, named.limit)
         assertEquals(96.54, named.limitLoadPct, 0.05)
-    }
-
-    @Test
-    fun `the logged load is the median of the full-pedal samples nearest to a cell, and blank without any`() {
-        val rows = pull(5100.0, 4.0, n = 2, load = 120.0) + pull(4900.0, -2.0, n = 1, load = 150.0) + pull(6400.0, 25.0, n = 4, load = 110.0) +
-            pull(6600.0, 25.0, n = 4, load = 90.0) + pull(5000.0, 0.0, n = 5, load = 60.0).map { it.copy(sample = it.sample.copy(pedalPct = 50.0)) } +
-            pull(5000.0, 0.0, n = 5, load = 70.0).map { it.copy(sample = it.sample.copy(iatLogged = false)) }
-        val loads = analyze(rows).loads!!
-        assertEquals(rpms, loads.logged.yAxis.toList())
-        assertEquals(temps, loads.logged.xAxis.toList())
-        assertEquals(120.0, loads.logged.zAxis[6][1])
-        assertEquals(3, loads.samples[6][1])
-        assertEquals(110.0, loads.logged.zAxis[7][2], "6600 rpm is past the end of the table")
-        assertEquals(4, loads.samples[7][2])
-        assertEquals(7, loads.samples.sumOf { it.sum() })
-        assertEquals(62, loads.logged.zAxis.sumOf { row -> row.count { it.isNaN() } })
-        assertEquals(135.003, loads.target.zAxis[6][2], 1e-3)
     }
 
     /**

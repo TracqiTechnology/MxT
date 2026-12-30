@@ -513,7 +513,7 @@ internal object AgentMe7Calibrators {
         }
     }
 
-    /** KFTARX, LDIATA, KFLDRL and FWFTBRTA for cold air, from the ECU's own model and, when logs are loaded, what they show. */
+    /** KFTARX, KFTARXZK, LDIATA, FWFTBRTA and KFZWWLNM, from the ECU's own model and, when logs are loaded, what they show. */
     private fun me7IntakeTemp(engine: MxTAgentEngine, args: JsonObject, apply: Boolean, dryRun: Boolean): JsonObject {
         val logs = ecu.registry.EcuModules.forPlatform(engine.platform).logs
         require(logs.supportsConsumer(EcuLogAdapter.LogConsumer.INTAKE_TEMP)) { "intake_temp is for ME7 only; this is ${engine.platform}." }
@@ -533,7 +533,7 @@ internal object AgentMe7Calibrators {
         )
         val res = IntakeTempCalibrator.analyze(
             calibration = snapshot,
-            tables = IntakeTempTables.resolve(engine.mapList, engine.findMap("KFLDRL"), requireNotNull(engine.activeBinFile) { "Load a BIN first." }.readBytes()),
+            tables = IntakeTempTables.resolve(engine.mapList, engine.findMap("KFZW"), requireNotNull(engine.activeBinFile) { "Load a BIN first." }.readBytes()),
             rows = IntakeTempLogs.load(engine.loadedLogFiles, engine::hack5120Of),
             peakLoadPct = peak
         ) { definition, value -> engine.binWriteGateway.storedValue(definition.zAxis, value) }
@@ -563,7 +563,7 @@ internal object AgentMe7Calibrators {
                 }
             }
             putJsonArray("tables") {
-                listOfNotNull(res.kftarx, res.ldiata, res.kfldrl, res.fwftbrta).forEach { t ->
+                res.tables.forEach { t ->
                     addJsonObject {
                         put("map", t.definition.tableName)
                         put("changed_cells", t.changedCells)

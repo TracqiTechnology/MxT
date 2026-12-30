@@ -1,6 +1,5 @@
 package ui.screens.intaketemp
 
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,13 +13,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -31,46 +26,31 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import data.project.draft.WriteTarget
 import di.rememberIntakeTempViewModel
-import domain.math.CellEdits
-import domain.math.map.Map3d
 import domain.model.intaketemp.BoostVsIatChartData
-import domain.model.intaketemp.ColdLimit
+import domain.model.intaketemp.IntakeTempKnock
 import domain.model.intaketemp.IntakeTempResult
-import domain.model.intaketemp.LoadCell
 import domain.model.intaketemp.LoadTables
-import domain.model.simulator.plant.EcuCalibrationSnapshot
 import domain.port.BinWriteOutcome
 import kotlinx.coroutines.delay
 import ui.components.BinWriteStatus
-import ui.components.BoundedWriteStatusLine
 import ui.components.ChartSeries
 import ui.components.LineChart
+import ui.components.MapCellCommit
 import ui.components.MapTable
-import ui.components.OriginalAndCalculated
+import ui.components.PageWithWriteBand
 import ui.components.TypedCellActions
 import ui.components.mapTableHeight
 import ui.components.WriteBand
 import ui.components.rememberWriteTarget
-import ui.components.sampleCountColorProvider
 import ui.components.tq.Kicker
 import ui.components.tq.Plate
-import ui.components.tq.PlateVariant
 import ui.components.tq.StatusDot
 import ui.components.tq.StatusKind
 import ui.components.tq.TqButtonSize
 import ui.components.tq.TqOutlineButton
-import ui.components.tq.TqPrimaryButton
 import ui.components.tq.TqSegmented
-import ui.components.tq.TqTableCell
-import ui.components.tq.TqTableHeaderCell
-import ui.components.tq.TqTableRowDivider
-import ui.components.tq.TqViewPills
-import ui.navigation.CarSection
-import ui.navigation.LocalNavigationState
 import ui.screens.logs.LogTool
 import ui.screens.logs.ToolLogsBar
 import ui.screens.logs.rememberToolLogs
@@ -81,35 +61,9 @@ import java.util.Locale
 import kotlin.math.abs
 
 private const val HPA_TO_PSI = 0.0145038
-private const val SEA_LEVEL_HPA = 1013.0
-private val RPM_COLUMN: Dp = 64.dp
-private val VALUE_COLUMN: Dp = 150.dp
-private val LIMIT_COLUMN: Dp = 150.dp
-
-/** Panel display order matching the operator ruling: KFTARX, LDIATA, FWFTBRTA, KFLDRL. */
-private val PANEL_ORDER = listOf(
-    IntakeTempMap.KFTARX,
-    IntakeTempMap.LDIATA,
-    IntakeTempMap.FWFTBRTA,
-    IntakeTempMap.KFLDRL,
-)
 
 private fun fmt(decimals: Int, value: Double): String = String.format(Locale.ROOT, "%.${decimals}f", value)
 private fun degrees(c: Double): String = "${fmt(0, c)} °C (${fmt(0, c * 9 / 5 + 32)} °F)"
-private fun request(loadPct: Double, pressure: Double): String = "${fmt(0, loadPct)} %  ${fmt(1, (pressure - SEA_LEVEL_HPA) * HPA_TO_PSI)} psi"
-
-private val HEADER_STATUS_HEIGHT = 20.dp
-
-private fun mapPanelTableHeight(rowCount: Int): Dp =
-    (mapTableHeight(rowCount) + 70.dp).coerceIn(136.dp, 400.dp)
-
-private fun cellDiffers(current: Map3d?, proposed: Map3d?, r: Int, c: Int): Boolean {
-    if (current == null || proposed == null) return false
-    val a = current.zAxis.getOrNull(r)?.getOrNull(c) ?: return false
-    val b = proposed.zAxis.getOrNull(r)?.getOrNull(c) ?: return false
-    if (!a.isFinite() || !b.isFinite()) return false
-    return abs(a - b) > 1e-6
-}
 
 private fun BinWriteOutcome?.toWriteStatus(): BinWriteStatus = when (this) {
     null -> BinWriteStatus.Idle
@@ -118,9 +72,8 @@ private fun BinWriteOutcome?.toWriteStatus(): BinWriteStatus = when (this) {
 }
 
 /**
- * Intake Temp: single scrollable page with the `Boost against intake temperature` chart,
- * the `Load` / `Limits` panel, and four separate map panels (`KFTARX`, `LDIATA`, `FWFTBRTA`,
- * `KFLDRL`), each showing the file's table beside the editable one and its own `WriteBand`.
+ * Intake Temp: the logged boost and knock against intake temperature, then the new values of KFTARX, KFTARXZK, LDIATA,
+ * FWFTBRTA and KFZWWLNM, written together by one band.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -129,220 +82,178 @@ fun IntakeTempScreen(viewModel: IntakeTempViewModel? = null) {
     val state by vm.uiState.collectAsState()
     val writeTarget = rememberWriteTarget()
     val toolLogs = rememberToolLogs(LogTool.INTAKE_TEMP)
-    val navState = LocalNavigationState.current
     val tq = TqTheme.colors
 
     var showOptions by remember { mutableStateOf(false) }
 
-    LaunchedEffect(vm, toolLogs?.signature) { vm.onToolLogsChanged(toolLogs?.files.orEmpty()) }
-    for (map in IntakeTempMap.entries) {
-        val outcome = state.outcomes[map]
-        LaunchedEffect(map, outcome) {
-            if (outcome is BinWriteOutcome.Success) {
-                delay(3000)
-                vm.clearSuccessOutcome(map)
-            }
+    LaunchedEffect(vm, toolLogs?.signature) {
+        vm.onToolLogsChanged(toolLogs?.files.orEmpty(), toolLogs?.logs.orEmpty().associate { it.file to it.revision })
+    }
+    LaunchedEffect(state.outcome) {
+        if (state.outcome is BinWriteOutcome.Success) {
+            delay(3000)
+            vm.clearSuccessOutcome()
         }
     }
 
-    state.pendingWrite?.let { pending ->
-        AlertDialog(
-            onDismissRequest = { vm.dismissWrite() },
-            title = { Text(pending.title) },
-            text = { Text(pending.message) },
-            confirmButton = {
-                TextButton(
-                    onClick = { vm.confirmWrite() },
-                    modifier = Modifier.testTag("write-confirm-yes"),
-                ) { Text("Yes") }
-            },
-            dismissButton = {
-                TextButton(onClick = { vm.dismissWrite() }) { Text("No") }
-            },
-        )
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+    PageWithWriteBand(
+        band = {
+            val names = state.changed.joinToString(" · ") { it.name }
+            WriteBand(
+                title = names,
+                what = state.changed.singleOrNull()?.name ?: "${state.changed.size} maps",
+                target = writeTarget,
+                enabled = state.canWrite,
+                reason = state.writeBlockedReason,
+                idle = state.binLoaded && state.validPeakLoad && state.refusal == null && state.result != null && state.changed.isEmpty(),
+                pending = state.isAnalyzing,
+                status = state.outcome.toWriteStatus(),
+                onWrite = { vm.write(writeTarget) },
+                modifier = Modifier.testTag("iat-band"),
+            )
+        },
     ) {
-        // ── Header toolbar & options ──────────────────────────────────────
-        Plate(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp)) {
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                itemVerticalAlignment = Alignment.CenterVertically,
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            // ── Header toolbar & options ──────────────────────────────────────
+            Plate(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp)) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = "Intake Temp",
-                        style = TqTheme.typography.titleLarge,
-                        color = tq.text,
-                        modifier = Modifier.testTag("iat-title"),
-                    )
-                    state.result?.takeIf { it.kftarx != null }?.let {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
                         Text(
-                            text = "Peak load ${fmt(1, it.peakLoadPct)} %" +
-                                if (state.peakLoadText.isBlank()) ", LDRXN's own" else "",
-                            style = TqTheme.typography.monoNumbers,
-                            color = tq.text2,
-                            modifier = Modifier.testTag("iat-peak-in-use"),
+                            text = "Intake Temp",
+                            style = TqTheme.typography.titleLarge,
+                            color = tq.text,
+                            modifier = Modifier.testTag("iat-title"),
+                        )
+                        state.result?.takeIf { it.kftarx != null }?.let {
+                            Text(
+                                text = "Peak load ${fmt(1, it.peakLoadPct)} %" +
+                                    if (state.peakLoadText.isBlank()) ", LDRXN's own" else "",
+                                style = TqTheme.typography.monoNumbers,
+                                color = tq.text2,
+                                modifier = Modifier.testTag("iat-peak-in-use"),
+                            )
+                        }
+                    }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        toolLogs?.let { ToolLogsBar(logs = it) }
+                        TqSegmented(
+                            options = listOf(false, true),
+                            selected = state.showMbar,
+                            onSelect = vm::setShowMbar,
+                            label = { if (it) "mbar" else "psi" },
+                            optionTag = { if (it) "iat-unit-mbar" else "iat-unit-psi" },
+                            modifier = Modifier.testTag("iat-boost-unit"),
+                        )
+                        TqOutlineButton(
+                            text = if (showOptions) "Hide options" else "Options",
+                            onClick = { showOptions = !showOptions },
+                            size = TqButtonSize.SMALL,
+                            modifier = Modifier.testTag("iat-options-toggle"),
                         )
                     }
                 }
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                    itemVerticalAlignment = Alignment.CenterVertically,
-                ) {
-                    toolLogs?.let { ToolLogsBar(logs = it) }
-                    TqSegmented(
-                        options = listOf(false, true),
-                        selected = state.showMbar,
-                        onSelect = vm::setShowMbar,
-                        label = { if (it) "mbar" else "psi" },
-                        optionTag = { if (it) "iat-unit-mbar" else "iat-unit-psi" },
-                        modifier = Modifier.testTag("iat-boost-unit"),
+
+                if (state.isAnalyzing) {
+                    Spacer(Modifier.height(8.dp))
+                    LinearProgressIndicator(modifier = Modifier.width(240.dp).height(4.dp).testTag("iat-progress"))
+                }
+
+                if (showOptions || !state.validPeakLoad) {
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = state.peakLoadText,
+                        onValueChange = vm::updatePeakLoad,
+                        label = { Text("Peak load (%)") },
+                        placeholder = { Text("LDRXN's own") },
+                        supportingText = {
+                            Text(if (state.validPeakLoad) "Empty: LDRXN's own peak" else "Enter a load from 50 to 480 %.")
+                        },
+                        isError = !state.validPeakLoad,
+                        singleLine = true,
+                        modifier = Modifier.width(320.dp).testTag("iat-peak"),
                     )
-                    TqOutlineButton(
-                        text = if (showOptions) "Hide options" else "Options",
-                        onClick = { showOptions = !showOptions },
-                        size = TqButtonSize.SMALL,
-                        modifier = Modifier.testTag("iat-options-toggle"),
-                    )
+                }
+
+                state.refusal?.let { reason ->
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        StatusDot(StatusKind.Bad)
+                        Text(
+                            text = reason,
+                            style = TqTheme.typography.bodySmall,
+                            color = tq.bad,
+                            modifier = Modifier.testTag("iat-note"),
+                        )
+                    }
+                }
+
+                if (state.refusal == null) {
+                    for (note in state.result?.notes.orEmpty()) {
+                        Text(
+                            text = note,
+                            style = TqTheme.typography.bodySmall,
+                            color = tq.text2,
+                            modifier = Modifier.padding(top = 6.dp).testTag("iat-note"),
+                        )
+                    }
+                    state.result?.loads?.let { OverLimits(it) }
+                }
+
+                state.failure?.let {
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        StatusDot(StatusKind.Bad)
+                        Text(
+                            text = "The load could not be worked out: $it",
+                            style = TqTheme.typography.bodySmall,
+                            color = tq.bad,
+                            modifier = Modifier.testTag("iat-failure"),
+                        )
+                    }
                 }
             }
 
-            if (state.isAnalyzing) {
-                Spacer(Modifier.height(8.dp))
-                LinearProgressIndicator(modifier = Modifier.width(240.dp).height(4.dp).testTag("iat-progress"))
+            val result = state.result
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                BoostAgainstIatChartPlate(state.boostChart, result, state.showMbar, Modifier.weight(1f))
+                KnockAgainstIatChartPlate(result?.knock, Modifier.weight(1f))
             }
 
-            if (showOptions || !state.validPeakLoad) {
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = state.peakLoadText,
-                    onValueChange = vm::updatePeakLoad,
-                    label = { Text("Peak load (%)") },
-                    placeholder = { Text("LDRXN's own") },
-                    supportingText = {
-                        Text(if (state.validPeakLoad) "Empty: LDRXN's own peak" else "Enter a load from 50 to 480 %.")
-                    },
-                    isError = !state.validPeakLoad,
-                    singleLine = true,
-                    modifier = Modifier.width(320.dp).testTag("iat-peak"),
-                )
-            }
-
-            state.refusal?.let { reason ->
-                Spacer(Modifier.height(8.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    StatusDot(StatusKind.Bad)
-                    Text(
-                        text = reason,
-                        style = TqTheme.typography.bodySmall,
-                        color = tq.bad,
-                        modifier = Modifier.testTag("iat-note"),
-                    )
+            if (result == null) {
+                if (state.failure == null && !state.isAnalyzing) {
+                    Plate(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(24.dp)) {
+                        Text(
+                            text = "Open a BIN with its definition to see its load by intake temperature.",
+                            style = TqTheme.typography.bodyMedium,
+                            color = tq.text2,
+                        )
+                    }
                 }
-            }
-
-            if (state.refusal == null) {
-                for (note in state.result?.notes.orEmpty()) {
-                    Text(
-                        text = note,
-                        style = TqTheme.typography.bodySmall,
-                        color = tq.text2,
-                        modifier = Modifier.padding(top = 6.dp).testTag("iat-note"),
-                    )
+            } else {
+                for (map in IntakeTempMap.entries) {
+                    MapPlate(map, state, onCommitted = { vm.commitCells(map, it) }, onReset = { vm.reset(map) })
                 }
-            }
-
-            state.failure?.let {
-                Spacer(Modifier.height(6.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    StatusDot(StatusKind.Bad)
-                    Text(
-                        text = "The load could not be worked out: $it",
-                        style = TqTheme.typography.bodySmall,
-                        color = tq.bad,
-                        modifier = Modifier.testTag("iat-failure"),
-                    )
-                }
-            }
-        }
-
-        // ── Panel 1: Boost against intake temperature chart ───────────────
-        BoostAgainstIatChartPlate(
-            chart = state.boostChart,
-            result = state.result,
-            showMbar = state.showMbar,
-        )
-
-        // ── Panel 2: Load & Limits ────────────────────────────────────────
-        val result = state.result
-        if (result == null) {
-            if (state.failure == null && !state.isAnalyzing) {
-                Plate(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(24.dp)) {
-                    Text(
-                        text = "Open a BIN with its definition to see its load by intake temperature.",
-                        style = TqTheme.typography.bodyMedium,
-                        color = tq.text2,
-                    )
-                }
-            }
-        } else {
-            Plate(
-                modifier = Modifier.fillMaxWidth().testTag("iat-load-limits-panel"),
-                contentPadding = PaddingValues(16.dp),
-            ) {
-                val activeLoadOrLimits = if (state.selectedView == 5) 5 else 0
-                TqViewPills(
-                    views = listOf(0, 5),
-                    selected = activeLoadOrLimits,
-                    onSelect = vm::selectView,
-                    label = { if (it == 0) "Load" else "Limits" },
-                    optionTag = { "iat-view-$it" },
-                    modifier = Modifier.testTag("iat-views").padding(bottom = 10.dp),
-                )
-                if (activeLoadOrLimits == 0) {
-                    LoadView(
-                        result = result,
-                        target = state.target,
-                        edits = state.edits,
-                        onEdited = vm::editTarget,
-                        onReset = vm::resetEdits,
-                    )
-                } else {
-                    LimitsView(result = result)
-                }
-            }
-
-            // ── Panels 3..6: Four separate map panels, each with original beside calculated + own WriteBand ──
-            for (map in PANEL_ORDER) {
-                MapPanelPlate(
-                    map = map,
-                    state = state,
-                    writeTarget = writeTarget,
-                    onEditMap = { vm.editMap(map, it) },
-                    onPasteMap = { vm.pasteMap(map, it) },
-                    onResetMap = { vm.resetMapEdit(map) },
-                    onWrite = { vm.requestWrite(map, writeTarget) },
-                    onOpenSetup = { navState?.openCarSection(CarSection.Setup) },
-                )
             }
         }
     }
@@ -354,41 +265,18 @@ private fun BoostAgainstIatChartPlate(
     chart: BoostVsIatChartData?,
     result: IntakeTempResult?,
     showMbar: Boolean,
+    modifier: Modifier,
 ) {
     val tq = TqTheme.colors
     Plate(
-        modifier = Modifier.fillMaxWidth().testTag("iat-boost-chart-panel"),
+        modifier = modifier.testTag("iat-boost-chart-panel"),
         contentPadding = PaddingValues(16.dp),
     ) {
-        FlowRow(
-            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-            itemVerticalAlignment = Alignment.CenterVertically,
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Text(
-                    text = "Boost against intake temperature",
-                    style = TqTheme.typography.titleMedium,
-                    color = tq.text,
-                )
-                Text(
-                    text = if (showMbar) "mbar over ambient at 4000 rpm" else "psi over ambient at 4000 rpm",
-                    style = TqTheme.typography.monoNumbers,
-                    color = tq.text3,
-                )
-            }
-            result?.boostFit?.let { fit ->
-                Text(
-                    text = String.format(Locale.ROOT, "%+.1f %% / 10 °C (%d logs)", fit.perC * 1000.0, fit.logs),
-                    style = TqTheme.typography.monoNumbers,
-                    color = tq.text2,
-                )
-            }
-        }
+        ChartHeading(
+            title = "Boost against intake temperature",
+            unit = if (showMbar) "mbar over ambient at 4000 rpm" else "psi over ambient at 4000 rpm",
+            fit = result?.boostFit?.let { String.format(Locale.ROOT, "%+.1f %% / 10 °C (%d logs)", it.perC * 1000.0, it.logs) },
+        )
 
         val loggedPts = remember(chart, showMbar) {
             if (chart == null) emptyList()
@@ -451,80 +339,44 @@ private fun BoostAgainstIatChartPlate(
     }
 }
 
+/** The heading of a chart: both charts stand side by side, so their titles and plots line up. */
 @Composable
-private fun LoadView(
-    result: IntakeTempResult,
-    target: Map3d?,
-    edits: Map<LoadCell, Double>,
-    onEdited: (Map3d) -> Unit,
-    onReset: () -> Unit,
-) {
-    val loads = result.loads
+private fun ChartHeading(title: String, unit: String, fit: String? = null) {
     val tq = TqTheme.colors
-    if (loads == null || target == null) {
-        Box(modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp), contentAlignment = Alignment.Center) {
-            Text("There is no load to ask for: see the note above.", style = TqTheme.typography.bodyMedium, color = tq.text2)
-        }
-        return
+    Column(modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+        Text(title, style = TqTheme.typography.titleMedium, color = tq.text, maxLines = 1)
+        Text(
+            listOfNotNull(unit, fit).joinToString(" · "),
+            style = TqTheme.typography.monoNumbers,
+            color = tq.text3,
+            maxLines = 1,
+        )
     }
-    val over = loads.overLimit.mapTo(mutableSetOf()) { target.yAxis.indexOf(it.cell.rpm) to target.xAxis.indexOf(it.cell.iatC) }
-    val tableHeight = mapPanelTableHeight(target.zAxis.size)
-    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Column(Modifier.weight(1f)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().height(28.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("Logged load (%)", style = TqTheme.typography.labelMedium, color = tq.text2)
-                }
-                if (loads.samples.any { row -> row.any { it > 0 } }) {
-                    MapTable(
-                        map = loads.logged,
-                        editable = false,
-                        testTagPrefix = "iat-logged",
-                        decimals = 1,
-                        cellColorProvider = sampleCountColorProvider(loads.samples, tq),
-                        modifier = Modifier.fillMaxWidth().height(tableHeight),
-                    )
-                } else {
-                    Column(
-                        modifier = Modifier.fillMaxWidth().height(tableHeight).testTag("iat-logged-none"),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center,
-                    ) {
-                        Text("No logs yet", style = TqTheme.typography.titleMedium, color = tq.text)
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = "No full-pedal load logged",
-                            style = TqTheme.typography.bodySmall,
-                            color = tq.text2,
-                        )
-                    }
-                }
+}
+
+@Composable
+private fun KnockAgainstIatChartPlate(knock: IntakeTempKnock?, modifier: Modifier) {
+    val tq = TqTheme.colors
+    val color = ChartBlue
+    Plate(modifier = modifier.testTag("iat-knock-chart-panel"), contentPadding = PaddingValues(16.dp)) {
+        ChartHeading(title = "Knock against intake temperature", unit = "degrees of retard")
+        val series = remember(knock, color) {
+            knock?.points.orEmpty().takeIf { it.isNotEmpty() }
+                ?.let { listOf(ChartSeries(name = "Logged", points = it, color = color, showLine = false, showPoints = true)) }
+                .orEmpty()
+        }
+        if (series.isEmpty()) {
+            Box(
+                modifier = Modifier.fillMaxWidth().height(120.dp).testTag("iat-knock-chart-empty"),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("No logs yet", style = TqTheme.typography.bodyMedium, color = tq.text3)
             }
-            Column(Modifier.weight(1f)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().height(28.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("Load to ask for (%, editable)", style = TqTheme.typography.labelMedium, color = tq.primaryText)
-                    if (edits.isNotEmpty()) TypedCellActions(edits.size, "iat", onReset)
-                }
-                MapTable(
-                    map = target,
-                    editable = true,
-                    onMapChanged = onEdited,
-                    testTagPrefix = "iat-target",
-                    decimals = 1,
-                    typed = { r, c -> LoadCell(target.yAxis[r], target.xAxis[c]) in edits },
-                    cellColorProvider = { r, c -> if (r to c in over) tq.amber.copy(alpha = 0.25f) else null },
-                    modifier = Modifier.fillMaxWidth().height(tableHeight),
-                )
+        } else {
+            Box(modifier = Modifier.fillMaxWidth().height(260.dp).testTag("iat-knock-chart")) {
+                LineChart(series = series, xAxisLabel = "°C", yAxisLabel = "°", modifier = Modifier.fillMaxSize())
             }
         }
-        OverLimits(loads)
     }
 }
 
@@ -540,194 +392,67 @@ private fun OverLimits(loads: LoadTables) {
     }
 }
 
+/** The new values of one table, open to typing. A table the definition lacks is named, and the others stay. */
 @Composable
-private fun LimitsView(result: IntakeTempResult) {
-    val kftarx = result.kftarx
-    val tq = TqTheme.colors
-    if (kftarx == null || result.requests.isEmpty()) {
-        Box(modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp), contentAlignment = Alignment.Center) {
-            Text("There is no load to limit: see the note above.", style = TqTheme.typography.bodyMedium, color = tq.text2)
-        }
-        return
-    }
-    val rpmOnX = EcuCalibrationSnapshot.isRpmOnXAxis(kftarx.current)
-    val temperatures = if (rpmOnX) kftarx.current.yAxis else kftarx.current.xAxis
-    val rpms = if (rpmOnX) kftarx.current.xAxis else kftarx.current.yAxis
-    val cold = temperatures.indices.filter { temperatures[it] < result.referenceC }
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Kicker("Full load in ${degrees(result.coldC)} air at sea level", modifier = Modifier.padding(bottom = 8.dp))
-        Column(Modifier.horizontalScroll(rememberScrollState()).width(RPM_COLUMN + VALUE_COLUMN * 3 + LIMIT_COLUMN * cold.size)) {
-            Row {
-                TqTableHeaderCell("RPM", Modifier.width(RPM_COLUMN), numeric = true)
-                TqTableHeaderCell("At ${fmt(0, result.referenceC)} °C", Modifier.width(VALUE_COLUMN), numeric = true)
-                TqTableHeaderCell("Now", Modifier.width(VALUE_COLUMN), numeric = true)
-                TqTableHeaderCell("Proposed", Modifier.width(VALUE_COLUMN), numeric = true)
-                cold.forEach { TqTableHeaderCell("Limit, ${fmt(0, temperatures[it])} °C", Modifier.width(LIMIT_COLUMN)) }
-            }
-            result.requests.forEach { q ->
-                TqTableRowDivider()
-                Row(Modifier.testTag("iat-request-${fmt(0, q.rpm)}"), verticalAlignment = Alignment.CenterVertically) {
-                    TqTableCell(fmt(0, q.rpm), Modifier.width(RPM_COLUMN), numeric = true)
-                    TqTableCell(request(q.referenceLoadPct, q.referencePressure), Modifier.width(VALUE_COLUMN), numeric = true)
-                    TqTableCell(request(q.coldLoadPct, q.coldPressure), Modifier.width(VALUE_COLUMN), numeric = true)
-                    TqTableCell(request(q.proposedColdLoadPct, q.proposedColdPressure), Modifier.width(VALUE_COLUMN), numeric = true)
-                    val r = rpms.indexOfFirst { it == q.rpm }
-                    cold.forEachIndexed { i, t ->
-                        TqTableCell(
-                            limitAt(result, rpmOnX, r, t).label,
-                            Modifier.width(LIMIT_COLUMN).testTag("iat-limit-${fmt(0, q.rpm)}-$i"),
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-private fun limitAt(result: IntakeTempResult, rpmOnX: Boolean, rpm: Int, temperature: Int): ColdLimit =
-    if (rpmOnX) result.limits[temperature][rpm] else result.limits[rpm][temperature]
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun MapPanelPlate(
+private fun MapPlate(
     map: IntakeTempMap,
     state: IntakeTempUiState,
-    writeTarget: WriteTarget,
-    onEditMap: (Map3d) -> Unit,
-    onPasteMap: (Map3d) -> String?,
-    onResetMap: () -> Unit,
-    onWrite: () -> Unit,
-    onOpenSetup: () -> Unit,
+    onCommitted: (List<MapCellCommit>) -> Unit,
+    onReset: () -> Unit,
 ) {
     val tq = TqTheme.colors
     val table = map.of(state.result)
-    val effectiveProposed = state.effectiveProposed(map)
-    val changed = state.effectiveChangedCells(map)
-    val writeStatus = state.outcomes[map].toWriteStatus()
+    val changed = table?.changedCells ?: 0
+    val typed = state.typedCount(map)
 
     Plate(
         modifier = Modifier.fillMaxWidth().testTag("iat-panel-${map.name}"),
-        variant = if (map == IntakeTempMap.FWFTBRTA && changed > 0) PlateVariant.Amber else PlateVariant.Normal,
         contentPadding = PaddingValues(16.dp),
     ) {
-        FlowRow(
+        Row(
             modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-            itemVerticalAlignment = Alignment.CenterVertically,
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Kicker(map.name)
+            Kicker(map.name)
+            Text(map.title, style = TqTheme.typography.bodySmall, color = tq.text2, modifier = Modifier.weight(1f))
+            if (table != null) {
                 Text(
-                    text = map.title,
-                    style = TqTheme.typography.bodySmall,
-                    color = tq.text2,
+                    text = if (changed > 0) "$changed cells change" else "Unchanged",
+                    style = TqTheme.typography.monoNumbers,
+                    color = if (changed > 0) tq.amber else tq.text3,
+                    modifier = Modifier.testTag("iat-changed-${map.name}"),
                 )
-            }
-            // The written notice clears itself, so it takes the count's place: nothing below may move when it goes.
-            Box(Modifier.height(HEADER_STATUS_HEIGHT), contentAlignment = Alignment.CenterEnd) {
-                if (writeStatus == BinWriteStatus.Success) {
-                    BoundedWriteStatusLine(
-                        status = writeStatus,
-                        modifier = Modifier.testTag("iat-write-status-${map.name}"),
-                        successText = "${map.name} written",
-                    )
-                } else {
-                    Text(
-                        text = if (changed > 0) "$changed cells change" else "Unchanged",
-                        style = TqTheme.typography.monoNumbers,
-                        color = if (changed > 0) tq.primaryText else tq.text3,
-                    )
-                }
+                TypedCellActions(typed, "iat-${map.name}", onReset.takeIf { typed > 0 })
             }
         }
-
-        if (map == IntakeTempMap.FWFTBRTA && changed > 0) {
-            Row(
-                modifier = Modifier.padding(bottom = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                StatusDot(StatusKind.Warn)
-                Text(
-                    text = "Write this map first.",
-                    style = TqTheme.typography.bodySmall,
-                    color = tq.warn,
-                    modifier = Modifier.testTag("iat-write-first"),
-                )
-            }
-        }
-
-        if (table == null) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = state.refusal ?: "${map.name} is not in this definition",
-                    style = TqTheme.typography.bodyMedium,
-                    color = tq.text2,
-                )
-                if (state.refusal == null) {
-                    TqPrimaryButton(
-                        text = "Open Setup",
-                        onClick = onOpenSetup,
-                        size = TqButtonSize.MEDIUM,
-                        modifier = Modifier.testTag("iat-open-setup-${map.name}"),
-                    )
-                }
-            }
-        } else {
-            val decimals = if (table.current.zAxis.all { row -> row.all { it in 0.0..3.0 } }) 4 else 2
-            val tableHeight = mapPanelTableHeight(table.current.zAxis.size)
-            val edits = state.editedMaps[map]?.let { CellEdits.between(table.proposed, it) }
-            OriginalAndCalculated(
-                name = map.name,
-                original = table.current,
-                calculated = effectiveProposed,
-                onEdited = onEditMap,
-                onReset = onResetMap.takeIf { state.isMapEdited(map) },
-                tag = "iat-${map.name}",
-                modifier = Modifier.fillMaxWidth().height(tableHeight),
-                decimals = decimals,
-                onMapPasted = onPasteMap,
-                ringed = { r, c -> effectiveProposed != null && cellDiffers(table.current, effectiveProposed, r, c) },
-                edits = edits,
+        if (map == IntakeTempMap.KFZWWLNM && state.result?.knock?.weightMissing == true) {
+            Text(
+                text = "No FZWWLRLN: all knock stays in KFZW.",
+                style = TqTheme.typography.bodySmall,
+                color = tq.warn,
+                modifier = Modifier.padding(bottom = 8.dp).testTag("iat-no-weight"),
             )
         }
-
-        Spacer(Modifier.height(10.dp))
-
-        // A refusal or a failure stays until something is done about it, above the button that caused it.
-        if (writeStatus != BinWriteStatus.Idle && writeStatus != BinWriteStatus.Success) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
-                horizontalArrangement = Arrangement.End,
-            ) {
-                BoundedWriteStatusLine(
-                    status = writeStatus,
-                    modifier = Modifier.testTag("iat-write-status-${map.name}"),
-                    successText = "${map.name} written",
-                )
-            }
+        if (table == null) {
+            Text(
+                text = state.refusal ?: "${map.name} is not in this definition",
+                style = TqTheme.typography.bodyMedium,
+                color = tq.text2,
+                modifier = Modifier.padding(vertical = 8.dp),
+            )
+        } else {
+            MapTable(
+                map = table.proposed,
+                editable = true,
+                onCellsCommitted = onCommitted,
+                testTagPrefix = "iat-${map.name}",
+                decimals = decimalsOf(table),
+                ringed = { r, c -> abs(table.proposed.zAxis[r][c] - table.current.zAxis[r][c]) > 1e-6 },
+                typed = { r, c -> state.isTyped(map, table.proposed, r, c) },
+                modifier = Modifier.fillMaxWidth()
+                    .height((mapTableHeight(table.proposed.zAxis.size) + 70.dp).coerceIn(136.dp, 400.dp)),
+            )
         }
-
-        WriteBand(
-            title = map.name,
-            what = map.name,
-            target = writeTarget,
-            enabled = state.canWrite(map),
-            reason = state.writeBlockedReason(map),
-            idle = state.binLoaded && state.validPeakLoad && state.refusal == null &&
-                map.of(state.result) != null && state.effectiveChangedCells(map) == 0,
-            pending = state.isAnalyzing,
-            status = null,
-            onWrite = onWrite,
-            modifier = Modifier.testTag("iat-band-${map.name}"),
-        )
     }
 }

@@ -144,7 +144,8 @@ class IntakeTempAgentTest {
         assertEquals(137.0 / 135.003, kftarx.z.values(now)[6][0], 6e-5)
         assertEquals(137.0 / 139.011, kftarx.z.values(now)[4][0], 6e-5)
         assertTrue(ldiata.z.values(now).flatten()[0] < -4.0)
-        assertTrue(SweepOracles.nonChecksumChangedOffsets(stock.readBytes(), now).all { it in kftarx.z.bytes!! || it in ldiata.z.bytes!! })
+        val companion = raw.tables.first { it.name == "KFTARXZK" }
+        assertTrue(SweepOracles.nonChecksumChangedOffsets(stock.readBytes(), now).all { it in kftarx.z.bytes!! || it in companion.z.bytes!! || it in ldiata.z.bytes!! })
     }
 
     @Test
@@ -226,9 +227,7 @@ class IntakeTempAgentTest {
             val now = draft.readBytes()
             assertEquals(1.0, kftarx.values(now)[5][0], 1e-9)
             assertEquals(136.0 / 135.003, kftarx.values(now)[6][0], 1e-3)
-            val row = duty.values(now)[8]
-            for ((d, want) in listOf(72.5, 80.0, 87.5).withIndex()) assertEquals(want, row[d], 1.5, "KFLDRL at 3000 rpm and ${d * 10} %")
-            assertEquals(duty.values(before)[8].drop(3), row.drop(3))
+            assertEquals(duty.values(before), duty.values(now), "KFLDRL is not this page's")
         }
     }
 

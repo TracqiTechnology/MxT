@@ -143,4 +143,7 @@ object CalibrationDefaults {
     /** Knock (the designer's): the intake air, °C, at which the level of ME7 knock that stays in KFZW is read. */
     const val ME7_KNOCK_REFERENCE_IAT_MIN_C = 20.0
     const val ME7_KNOCK_REFERENCE_IAT_MAX_C = 30.0
+
+    /** KFTARXZK as a share of KFTARX where the file holds none below it (the function text puts it about 10 % below). */
+    const val KFTARXZK_SHARE_OF_KFTARX = 0.90
 }

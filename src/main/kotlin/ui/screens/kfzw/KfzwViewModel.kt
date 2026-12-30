@@ -958,7 +958,7 @@ class KfzwViewModel(
                             safetyMarginFactor = margin
                         )
                     } else {
-                        val samples = Me7IatKnockSplit.split(PlantLogLoader.loadFiles(files, platform), splitKfzw).baseSamples
+                        val samples = Me7IatKnockSplit.split(PlantLogLoader.loadFiles(files, platform), splitKfzw, calTables).baseSamples
                         KfzwKnockOverlay.analyzeBoth(samples, target, switchedTarget, margin)
                     }
                 }.getOrNull()

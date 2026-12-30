@@ -1308,15 +1308,14 @@ Cold air is denser. The turbo spools faster and the same boost puts more air in 
 load request in the cold (KFTARX below 1) asks for less boost just when the turbo makes more, and the ECU then closes
 the throttle to hold the request. You see it in a log as `pssol_w` well below `pvdks_w` with `wdkba` falling at full pedal.
 
-**Intake Temp** works like LDRPID: load the logs, look at the load they made, set the load to ask for, check the maps that
-follow and write them one by one.
+**Intake Temp** shows five tables with their new values and writes the ones that changed with one button.
 
-<img src="/documentation/images/me7_intake_temp.png" alt="Intake Temp, Load view: the logged load on the left and the load to ask for on the right, by RPM and intake air temperature" width="800">
+<img src="/documentation/images/me7_intake_temp.png" alt="Intake Temp: logged boost and knock against intake temperature above the tables of new values" width="800">
 
 #### Algorithm
 
 The page holds the boost the file asks for at 20 °C (68 °F) and lets the denser air add the load that comes with it. That
-stops at the first limit an engine speed reaches, and the **Limits** view names it for every cold cell:
+stops at the first limit an engine speed reaches:
 
 | Limit | The load goes no higher than |
 |---|---|
@@ -1332,41 +1331,40 @@ These limits hold back what cold air adds, not the tune itself: no cold cell goe
 20 °C, and a note says where that load is past a limit already. The 20 °C cells, warmer ones and engine speeds below
 2000 rpm stay unless you change them.
 
-The maps that follow, each with its own view of what is in the file beside what is proposed, and why:
+The tables:
 
 - **KFTARX** for the load request.
+- **KFTARXZK**, the load limit under knock control, follows a changed KFTARX cell by the share of KFTARX the file holds
+  there, and by 0.90 where it holds none below KFTARX. A lowered KFTARX never raises it.
 - **LDIATA** lowers the boost controller's integrator limit by the extra boost the same duty makes in dense air.
-- **KFLDRL**, only where a row holds one duty whatever the controller asks and cold logs ran over the request. Below 30 %
-  demand the wastegate may then open; from 30 % on, spool stays as it was.
 - **FWFTBRTA**, only when the logs of one tune span 15 °C or more and the load at the same boost is off by more than twice
   its standard error over at least five logs. It moves the cold side only, by 3 % at most each time and never further than
   3 % from the ECU's standard curve.
+- **KFZWWLNM** takes out the timing that warm air makes knock. Knock logged at 20 to 30 °C belongs to **KFZW** (the
+  Knock view of Torque & Timing). Only what rises above that level with intake temperature comes out of KFZWWLNM, in
+  steps of 0.75°, and it carries up to the engine speeds the logs did not reach. Timing is never added.
 
-<img src="/documentation/images/me7_intake_temp_kftarx.png" alt="Intake Temp KFTARX panel showing the original and calculated factors side by side" width="800">
+The ECU weighs KFZWWLNM by **FZWWLRLN** over engine speed and load, so only logged rows where that weight is 1 or more
+move anything into it. A definition without FZWWLRLN keeps all knock in KFZW. Neither page writes FZWWLRLN.
+
+<img src="/documentation/images/me7_intake_temp_kftarx.png" alt="Intake Temp KFTARX table with its new factors by engine speed and intake temperature" width="800">
 
 #### Usage
 
-1. Import full-pedal logs from cold and mild days on the car. Keep the logs of different tunes on their own revisions.
-   Log `nmot`, `rl_w`, `tans`, `tmot`, `pvdks_w`, `pssol_w`, `pus_w`, `ldtvm`, `wped_w`, `wdkba`, `ti_b1` and
+1. Import full-pedal logs from cold, mild and warm days on the car. Keep the logs of different tunes on their own
+   revisions. Log `nmot`, `rl_w`, `tans`, `tmot`, `pvdks_w`, `pssol_w`, `pus_w`, `ldtvm`, `wped_w`, `wdkba`, `ti_b1` and
    `dwkrz_0` to `dwkrz_5`. Without logs the page uses the ECU's own model and cannot check knock or injectors. With logs
    it names the engine speeds that have too few cold samples with `dwkrz` to check.
-2. Check the **Boost against intake temperature** chart at the top of the page (in **psi** or **mbar** over ambient)
-   comparing logged full-pedal boost against the theoretical $\sqrt{T_{\text{ref}}/T}$ density curve.
+2. Check the charts: **Boost against intake temperature** (in **psi** or **mbar** over ambient, beside the theoretical
+   $\sqrt{T_{\text{ref}}/T}$ density curve) and **Knock against intake temperature**.
 3. If the drivetrain cannot take LDRXN's own peak at every engine speed, open **Options** and enter a **Peak load**. The
    header always shows the one in use.
-4. On **Load**, compare **Logged load** with **Load to ask for (editable)**, or switch to **Limits** to inspect what
-   holds each cold cell. Type a load into any cell to pin it. Pinned cells appear in amber and the table counts them as
-   **by hand**. The map panels follow the new loads. **Reset** clears the pins and restores the proposal.
-5. Scroll through the four separate map panels (**KFTARX**, **LDIATA**, **FWFTBRTA**, **KFLDRL**). Each panel shows the
-   file's original table beside its editable calculated table and keeps its own write band. Ringed cells differ from
-   the file. Cells you edit or paste over are amber and included in the **by hand** count. **Reset** restores that table's
-   calculated values. If **FWFTBRTA** has changed cells, write **FWFTBRTA** first so **KFTARX** recalculates against it; then
-   write each remaining map panel you want to apply to the active draft revision.
+4. Ringed cells differ from the file. Type or paste into any cell; typed cells are counted **by hand** and **Reset**
+   restores that table. A typed KFTARX cell over a limit is warned about and still written.
+5. Write. The band names the changed tables, and they go to the draft revision together.
 6. Open **Simulate** and select the **Throttle** check to see where the throttle closes. Set **IAT (°C)**, barometer
    and gear to inspect another condition.
 7. Flash it, log the first cold pulls and check knock before a hard one.
-
-<img src="/documentation/images/me7_intake_temp_limits.png" alt="Intake Temp, Limits view: load and boost at 20 °C, in the coldest air now and as proposed, with the limit of each cell" width="800">
 
 KFTARX's engine speeds must be the ones the ECU uses. The 2017 551M XDFs, `8D0907551M-20190711-kfldhbn16.xdf` and the 2019
 KP point KFTARX, KFLDHBN and 18 other maps at another map's axis. MxT reads and writes them on the ECU's own one. A

@@ -28,7 +28,7 @@ import kotlin.test.assertNotNull
 
 /**
  * The capability that says Intake Temp writes KFZWWLNM, on the Knock page and on the status rail's probe. The public
- * ME7 definition holds the map. No family sets the capability today.
+ * ME7 definition holds the map and its weight. ME7 sets the capability.
  */
 class Me7IatKnockSplitPageAndRailTest {
 

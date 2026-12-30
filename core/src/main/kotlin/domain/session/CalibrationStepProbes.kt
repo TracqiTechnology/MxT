@@ -62,7 +62,7 @@ internal fun calibrationStepProbes(
     add(boostLinearizationProbe())
     add(pidGainProbe())
     add(ownership(BOOST_CONTROL, "Faults", emptyList(), "NDLDRAPU", "TDLDRA", "EDLDRP", "SDLDRL"))
-    add(ownership(INTAKE_TEMP, null, listOf(KFLDRL), "KFTARX", "LDIATA", "KFLDRL", "FWFTBRTA"))
+    add(ownership(INTAKE_TEMP, null, emptyList(), "KFTARX", "KFTARXZK", "LDIATA", "FWFTBRTA", "KFZWWLNM"))
     workflow.settingsPages.forEach { page ->
         add(ownership(page.step, null, emptyList(), *page.names.toTypedArray()))
     }

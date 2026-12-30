@@ -2724,21 +2724,11 @@ private fun Scene.requestFocus(tag: String, frame: IntArray) {
 }
 
 private fun captureIntakeTemp() {
-    // Intake Temp: the boost chart, loads/limits, and the four map panels
+    // Intake Temp: the two charts, the five tables and the one write band
     captureScreenWithLogData("me7_intake_temp.png") { AppBehindDialog(CalibrationStepId.INTAKE_TEMP) }
     captureInteractive(
-        filename = "me7_intake_temp_limits.png",
-        waitMs = 3500,
-        interact = { scene, frame ->
-            scene.clickTextInTag("iat-views", "Limits", frame)
-            renderFor(scene, 600) { frame[0]++ }
-        },
-    ) {
-        AppBehindDialog(CalibrationStepId.INTAKE_TEMP)
-    }
-    captureInteractive(
         filename = "me7_intake_temp_kftarx.png",
-        readyTags = setOf("iat-KFTARX-calculated-root"),
+        readyTags = setOf("iat-KFTARX-root"),
         interact = { scene, frame ->
             val panel = scene.taggedNodes().getValue("iat-panel-KFTARX")
             val scroll = generateSequence(panel.parent) { it.parent }
@@ -2746,7 +2736,7 @@ private fun captureIntakeTemp() {
             val distance = (panel.positionInRoot.y - 180f).coerceAtLeast(0f)
             if (distance > 0f) check(scroll(0f, distance))
             renderFor(scene, 600) { frame[0]++ }
-            val result = scene.taggedNodes().getValue("iat-KFTARX-calculated-root")
+            val result = scene.taggedNodes().getValue("iat-KFTARX-root")
             check(result.boundsInRoot.height > 0f) { "KFTARX proposal is outside the capture" }
         },
     ) { AppBehindDialog(CalibrationStepId.INTAKE_TEMP) }

@@ -101,7 +101,7 @@ private fun prepareKnock(inputs: StepInputs): StepProposal? {
             val splits = Me7IatKnockSplit.applies(module.workflow.capabilities.intakeTempWritesKfzwwlnm, inputs.tables)
             val overlays = if (splits) {
                 val samples = withContext(session.dispatchers.io) { PlantLogLoader.loadFiles(files, inputs.car.family) }
-                KfzwKnockOverlay.analyzeBoth(Me7IatKnockSplit.split(samples, before).baseSamples, before, switched, 1.0)
+                KfzwKnockOverlay.analyzeBoth(Me7IatKnockSplit.split(samples, before, inputs.tables).baseSamples, before, switched, 1.0)
             } else {
                 inputs.logReader.analyzeKfzwKnockFiles(files, inputs.car.family, before, switched, 1.0)
                     ?: return@StepProposal null

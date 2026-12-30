@@ -2,6 +2,9 @@ package domain.model.intaketemp
 
 import data.parser.bin.InlineLayout
 import data.parser.xdf.TableDefinition
+import domain.model.CalibrationDefaults
+import domain.model.kfzw.KfzwKnockOverlay
+import domain.model.kfzw.Me7IatKnockSplit
 import domain.math.storedAtOrAbove
 import domain.math.storedAtOrBelow
 import domain.math.map.Map3d
@@ -10,7 +13,6 @@ import domain.model.plsol.Plsol
 import domain.model.rlsol.Rlsol
 import domain.model.simulator.plant.EcuCalibrationSnapshot
 import domain.model.simulator.plant.EngineLogSample
-import domain.model.simulator.plant.EnginePlantCalibrator
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.ln
@@ -35,7 +37,11 @@ data class IntakeTempTables(
     val kftarx: Pair<TableDefinition, Map3d>? = null,
     val fwftbrta: Pair<TableDefinition, Map3d>? = null,
     val ldiata: Pair<TableDefinition, Map3d>? = null,
-    val kfldrl: Pair<TableDefinition, Map3d>? = null,
+    val kftarxzk: Pair<TableDefinition, Map3d>? = null,
+    /** The warm-up ignition offset by engine speed and intake temperature; only read where [kfzw] is there too. */
+    val kfzwwlnm: Pair<TableDefinition, Map3d>? = null,
+    val kfzw: Pair<TableDefinition, Map3d>? = null,
+    val fzwwlrln: Pair<TableDefinition, Map3d>? = null,
     /** The address of a KFTARX axis the ECU does not use: every row or column would be taken for another one. */
     val wrongAxis: Int? = null
 ) {
@@ -44,17 +50,48 @@ data class IntakeTempTables(
          * [bin] is the file the tables were read from. An ME7 reads an axis with its count in front, so KFTARX with one that
          * has none is a definition for another ECU: its cells would be filled for the wrong engine speeds.
          */
-        fun resolve(tables: List<Pair<TableDefinition, Map3d>>, kfldrl: Pair<TableDefinition, Map3d>?, bin: ByteArray): IntakeTempTables {
+        fun resolve(tables: List<Pair<TableDefinition, Map3d>>, kfzw: Pair<TableDefinition, Map3d>?, bin: ByteArray): IntakeTempTables {
             fun named(symbol: String) = tables.firstOrNull { (d, m) ->
                 !Me7ProtectionMaps.isAxisOrPointerTable(d) && m.zAxis.isNotEmpty() && m.zAxis.sumOf { it.size } > 1 &&
                     d.tableName.trim().let { n -> n.equals(symbol, true) || n.startsWith("$symbol ", true) || n.startsWith("$symbol(", true) || n.startsWith("[$symbol]", true) }
             }
             val kftarx = named("KFTARX")
             val wrong = kftarx?.first?.let { listOfNotNull(it.xAxis, it.yAxis) }?.firstOrNull { !it.isVirtual && it.indexCount > 1 && !InlineLayout.hasEcuCount(bin, it) }
-            return IntakeTempTables(kftarx, named("FWFTBRTA"), named("LDIATA"), kfldrl, wrong?.address)
+            return IntakeTempTables(
+                kftarx, named("FWFTBRTA"), named("LDIATA"), named("KFTARXZK"),
+                Me7IatKnockSplit.offsetMap(tables), kfzw, Me7IatKnockSplit.weightMap(tables), wrong?.address
+            )
         }
     }
 }
+
+/** What the tuner typed over the proposal, by the maps' breakpoints. */
+data class IntakeTempTyped(
+    val kftarx: Map<LoadCell, Double> = emptyMap(),
+    val kftarxzk: Map<LoadCell, Double> = emptyMap(),
+    val ldiata: Map<Double, Double> = emptyMap(),
+    val fwftbrta: Map<Double, Double> = emptyMap(),
+    val kfzwwlnm: Map<LoadCell, Double> = emptyMap(),
+)
+
+/**
+ * The file the logs were driven on: what they correct starts from its values, so that the same logs never take the
+ * same knock or the same filling out twice. [kfzw] and [tables] give the knock split its level, weight and map.
+ */
+data class IntakeTempLogged(
+    val fwftbrta: Map3d? = null,
+    val kfzw: Map3d? = null,
+    val tables: List<Pair<TableDefinition, Map3d>> = emptyList(),
+    /** The logs of that revision, for the knock. */
+    val knock: List<EngineLogSample> = emptyList(),
+)
+
+/** The logged knock against intake temperature, and whether the definition can say where KFZWWLNM acts. */
+data class IntakeTempKnock(
+    /** (°C, degrees of retard) of every full-load sample with an intake temperature. */
+    val points: List<Pair<Double, Double>>,
+    val weightMissing: Boolean,
+)
 
 /** A table's [proposed] values, as the BIN would store them, and why they are what they are; the axes are the BIN's. */
 data class ProposedTable(val definition: TableDefinition, val current: Map3d, val proposed: Map3d, val note: String) {
@@ -83,10 +120,9 @@ data class OverLimit(val cell: LoadCell, val loadPct: Double, val limit: ColdLim
 
 /**
  * Loads by engine speed (rows) and intake temperature (columns), whichever way round the BIN has KFTARX. [target] is what
- * the proposal asks for as KFTARX stores it. [logged] is the median of the full-pedal samples nearest to a cell, NaN where
- * there are none, and [samples] is how many there are.
+ * the proposal asks for as KFTARX stores it, and [overLimit] the typed cells that ask for more than the car's limits.
  */
-class LoadTables(val target: Map3d, val logged: Map3d, val samples: Array<IntArray>, val overLimit: List<OverLimit>)
+class LoadTables(val target: Map3d, val overLimit: List<OverLimit>)
 
 /**
  * Boost-against-intake-temperature chart data for the Intake Temp page (`s4-Boost-Intake_Temp.png`).
@@ -115,7 +151,9 @@ data class IntakeTempResult(
     val limits: List<List<ColdLimit>>,
     val fwftbrta: ProposedTable?,
     val ldiata: ProposedTable?,
-    val kfldrl: ProposedTable?,
+    val kftarxzk: ProposedTable?,
+    val kfzwwlnm: ProposedTable?,
+    val knock: IntakeTempKnock?,
     val requests: List<ColdRequest>,
     val loads: LoadTables?,
     val densityFit: TemperatureFit?,
@@ -123,8 +161,11 @@ data class IntakeTempResult(
     val coldRows: Int,
     val notes: List<String>
 ) {
-    /** The tables this proposal changes, KFTARX first. */
-    val changed: List<ProposedTable> get() = listOfNotNull(kftarx, ldiata, kfldrl, fwftbrta).filter { it.changedCells > 0 }
+    /** The tables in the order the page shows them. */
+    val tables: List<ProposedTable> get() = listOfNotNull(kftarx, kftarxzk, ldiata, fwftbrta, kfzwwlnm)
+
+    /** The tables this proposal changes. */
+    val changed: List<ProposedTable> get() = tables.filter { it.changedCells > 0 }
 }
 
 /**
@@ -137,8 +178,8 @@ data class IntakeTempResult(
  * own load at 20 °C, for warm air has it too.
  *
  * Logs refine the baseline where they say something: FWFTBRTA when load at the same boost moves with temperature unlike
- * the ECU assumes, LDIATA for how much more boost the same duty makes in the cold, and KFLDRL where it holds the
- * wastegate shut whatever the controller asks.
+ * the ECU assumes, LDIATA for how much more boost the same duty makes in the cold, and KFZWWLNM where warm air knocks
+ * more than air at 20 to 30 °C. KFTARXZK, the load limit under knock control, follows KFTARX.
  */
 object IntakeTempCalibrator {
     const val REFERENCE_C = 20.0
@@ -152,7 +193,6 @@ object IntakeTempCalibrator {
     private const val MIN_ROWS = 10
     private const val RPM_WINDOW = 400.0
     /** A sample counts for the engine speed it is nearest to, but no further away than half the widest gap in KFTARX. */
-    private const val LOGGED_RPM_WINDOW = 500.0
     private const val CHART_RPM = 4000.0
     private const val CHART_RPM_WINDOW = 250.0
     private const val WARM_COOLANT_C = 90.0
@@ -160,24 +200,22 @@ object IntakeTempCalibrator {
     private const val MAX_LDIATA_TRIM_PCT = 15.0
     /** Fewer cold full-pedal samples near an engine speed than this do not show that it is free of knock. */
     private const val MIN_KNOCK_ROWS = 10
-    /** The controller's demand at which KFLDRL holds the wastegate shut as before, so that spool stays as it is. */
+    /** A controller demand high enough that KFLDRL has turned it into duty where it controls at all. */
     private const val KFLDRL_KNEE_PCT = 30.0
-    private const val SHUT_DUTY_PCT = 85.0
-    private const val MIN_KFLDRL_DUTY_PCT = 40.0
-    private const val OVER_REQUEST = 0.95
 
     fun analyze(
         calibration: EcuCalibrationSnapshot,
         tables: IntakeTempTables,
         rows: List<IntakeTempRow>,
         peakLoadPct: Double? = null,
-        /** Whether FWFTBRTA's correction gets written with the rest; without it the load has to follow the file's own curve. */
-        correctFilling: Boolean = true,
         /**
          * Loads set by hand. In air of the reference temperature and warmer, and below the speeds where the turbo sets the
          * load, they are the file's own request from then on, which colder air follows.
          */
         edits: Map<LoadCell, Double> = emptyMap(),
+        typed: IntakeTempTyped = IntakeTempTyped(),
+        /** The files the logs were driven on, oldest first, each with its own logs; empty takes the open one for all. */
+        logged: List<IntakeTempLogged> = emptyList(),
         /** What a table reads back once a value is written to it. */
         stored: (TableDefinition, Double) -> Double = { _, value -> value }
     ): IntakeTempResult {
@@ -206,9 +244,10 @@ object IntakeTempCalibrator {
         if (tables.wrongAxis != null) {
             val reason = "This definition reads KFTARX with an axis the ECU does not use (0x${tables.wrongAxis.toString(16).uppercase(Locale.ROOT)}), " +
                 "so values would land on the wrong engine speeds. Open the car with a definition that has the right one; for the 551M that is 8D0907551M-20190711.xdf."
-            return IntakeTempResult(reference, cold, peak, null, emptyList(), null, null, null, emptyList(), null, null, null, 0, listOf(reason))
+            return IntakeTempResult(reference, cold, peak, null, emptyList(), null, null, null, null, null, emptyList(), null, null, null, 0, listOf(reason))
         }
         fun follows(cell: LoadCell) = cell.iatC < reference && cell.rpm >= MIN_BOOST_RPM
+        val edits = edits + typed.kftarx.mapNotNull { (cell, factor) -> calibration.ldrxnAt(cell.rpm)?.let { cell to factor * it } }
         // The file as it asks for mild and warm air once the loads set by hand there are in it.
         val asked = kftarx?.let(::Map3d)?.also { map ->
             forEachCell(map) { cell, row, col ->
@@ -216,10 +255,11 @@ object IntakeTempCalibrator {
                 map.zAxis[row][col] = stored(tables.kftarx.first, load / (calibration.ldrxnAt(cell.rpm) ?: return@forEachCell))
             }
         }
+        // The logs' load was filled by the FWFTBRTA of the file they were driven on.
+        val filled = logged.lastOrNull()?.fwftbrta ?: tables.fwftbrta?.second
         val base = calibration.copy(
             kftarx = asked ?: calibration.kftarx,
-            fwftbrta = tables.fwftbrta?.second ?: calibration.fwftbrta,
-            kfldrl = tables.kfldrl?.second ?: calibration.kfldrl
+            fwftbrta = filled ?: calibration.fwftbrta,
         )
 
         val open = rows.filter { (_, _, s) ->
@@ -230,8 +270,19 @@ object IntakeTempCalibrator {
         val boostFit = TemperatureFit.of(open.mapNotNull { boostPoint(it) }, reference)
         val coldRows = rows.count { (_, _, s) -> isFullPedal(s) && s.iatC <= reference - COLD_BELOW_REFERENCE_C && s.rpm >= MIN_BOOST_RPM }
 
-        val fwftbrta = tables.fwftbrta?.let { propose(it, proposeFwftbrta(it.second, densityFit, reference) { value, atLeast, atMost -> within(it.first, value, atLeast, atMost) }) }
-        val model = if (fwftbrta != null && correctFilling) base.copy(fwftbrta = fwftbrta.proposed) else base
+        val fwftbrta = tables.fwftbrta?.let { table ->
+            val from = filled ?: table.second
+            val change = proposeFwftbrta(from, densityFit, reference) { value, atLeast, atMost -> within(table.first, value, atLeast, atMost) }
+            // A cell the logs do not move keeps what the open file holds, which may be a correction already written.
+            val out = Map3d(table.second)
+            out.zAxis.forEachIndexed { r, row ->
+                for (c in row.indices) if (abs(change.map.zAxis[r][c] - from.zAxis[r][c]) > 1e-9) row[c] = change.map.zAxis[r][c]
+            }
+            applyTyped(out, typed.fwftbrta)
+            propose(table, Change(out, change.note))
+        }
+        // The load is worked out with the filling that is written beside it.
+        val model = if (fwftbrta != null) base.copy(fwftbrta = fwftbrta.proposed) else base
 
         val limits = mutableListOf<MutableList<ColdLimit>>()
         val requests = mutableListOf<ColdRequest>()
@@ -288,8 +339,16 @@ object IntakeTempCalibrator {
             propose(tables.kftarx, Change(out, "The boost the file asks for at ${"%.0f".format(Locale.ROOT, reference)} °C, up to each engine speed's limit. Warmer air and engine speeds below ${"%.0f".format(Locale.ROOT, MIN_BOOST_RPM)} rpm stay as they are." +
                 if (edits.isEmpty()) "" else " ${edits.size} ${if (edits.size == 1) "load is" else "loads are"} set by hand."))
         }
-        val ldiata = tables.ldiata?.let { propose(it, proposeLdiata(it.second, model, boostFit, reference, requests, notes)) }
-        val kfldrl = tables.kfldrl?.let { propose(it, proposeKfldrl(it.second, base, model.copy(kftarx = proposedKftarx?.proposed ?: kftarx), rows, reference)) }
+        val ldiata = tables.ldiata?.let { table ->
+            val change = proposeLdiata(table.second, model, boostFit, reference, requests, notes)
+            applyTyped(change.map, typed.ldiata)
+            propose(table, change)
+        }
+        val kftarxzk = tables.kftarxzk?.let { companion ->
+            val main = tables.kftarx?.second ?: return@let null
+            propose(companion, proposeKftarxzk(companion, main, proposedKftarx?.proposed ?: main, typed.kftarxzk, stored))
+        }
+        val (kfzwwlnm, knock) = proposeKfzwwlnm(tables, logged.ifEmpty { listOf(IntakeTempLogged(knock = rows.map { it.sample })) }, typed.kfzwwlnm, stored)
 
         val below = "%.0f".format(Locale.ROOT, reference - COLD_BELOW_REFERENCE_C)
         val unchecked = requests.filter { q -> coldPulls(rows, q.rpm, q.referenceLoadPct, reference).count { it.knockLogged } < MIN_KNOCK_ROWS }.map { it.rpm }
@@ -299,30 +358,102 @@ object IntakeTempCalibrator {
             else -> "$coldRows full-pedal samples below $below °C. Knock in cold air is not checked at ${unchecked.joinToString(", ") { "%.0f".format(Locale.ROOT, it) }} rpm: " +
                 "too few of them there have dwkrz. Log cold pulls there before trusting the extra load."
         }
-        val loads = proposedKftarx?.let { loadTables(it.proposed, base, rows, edits, most) }
-        return IntakeTempResult(reference, cold, peak, proposedKftarx, limits, fwftbrta, ldiata, kfldrl, requests, loads, densityFit, boostFit, coldRows, notes)
+        val loads = proposedKftarx?.let { loadTables(it.proposed, base, edits, most) }
+        return IntakeTempResult(reference, cold, peak, proposedKftarx, limits, fwftbrta, ldiata, kftarxzk, kfzwwlnm, knock, requests, loads, densityFit, boostFit, coldRows, notes)
     }
 
-    private fun loadTables(kftarx: Map3d, cal: EcuCalibrationSnapshot, rows: List<IntakeTempRow>, edits: Map<LoadCell, Double>, most: Map<LoadCell, Pair<ColdLimit, Double>>): LoadTables {
+    /** Typed values of a curve over intake temperature, stored as one row or one column. */
+    private fun applyTyped(curve: Map3d, typed: Map<Double, Double>) {
+        if (typed.isEmpty()) return
+        forEachTemperature(curve) { iat, value -> typed[iat] ?: value }
+    }
+
+    /** The KFTARX factor the ECU reads at [rpm] and [iatC]. */
+    private fun factorAt(kftarx: Map3d, rpm: Double, iatC: Double): Double =
+        if (EcuCalibrationSnapshot.isRpmOnXAxis(kftarx)) kftarx.lookup(rpm, iatC) else kftarx.lookup(iatC, rpm)
+
+    /**
+     * KFTARXZK, the load limit by intake temperature under knock control, follows KFTARX where KFTARX changes, by the
+     * share of it the file holds there, and by [CalibrationDefaults.KFTARXZK_SHARE_OF_KFTARX] where the file holds none
+     * below KFTARX. A lowered KFTARX never raises it.
+     */
+    private fun proposeKftarxzk(
+        companion: Pair<TableDefinition, Map3d>,
+        file: Map3d,
+        proposed: Map3d,
+        typed: Map<LoadCell, Double>,
+        stored: (TableDefinition, Double) -> Double,
+    ): Change {
+        val (definition, current) = companion
+        val out = Map3d(current)
+        forEachCell(current) { cell, row, col ->
+            val byHand = typed[cell]
+            if (byHand != null) {
+                out.zAxis[row][col] = byHand
+                return@forEachCell
+            }
+            val before = factorAt(file, cell.rpm, cell.iatC)
+            val after = factorAt(proposed, cell.rpm, cell.iatC)
+            if (abs(after - before) <= 1e-9 || before <= 0.0) return@forEachCell
+            val held = current.zAxis[row][col]
+            val share = (held / before).takeIf { it < 1.0 - 1e-9 } ?: CalibrationDefaults.KFTARXZK_SHARE_OF_KFTARX
+            val followed = share * after
+            out.zAxis[row][col] = stored(definition, if (after < before) minOf(held, followed) else followed)
+        }
+        return Change(out, "Follows KFTARX.")
+    }
+
+    /**
+     * What warm air knocks more than air at 20 to 30 °C comes out of KFZWWLNM, from the engine speed it was logged at
+     * ([Me7IatKnockSplit]). Each file's logs take from that file's own map, and timing is never given back, so the same
+     * logs read again after a write take nothing more.
+     */
+    private fun proposeKfzwwlnm(
+        tables: IntakeTempTables,
+        logged: List<IntakeTempLogged>,
+        typed: Map<LoadCell, Double>,
+        stored: (TableDefinition, Double) -> Double,
+    ): Pair<ProposedTable?, IntakeTempKnock?> {
+        val (definition, current) = tables.kfzwwlnm ?: return null to null
+        val out = Map3d(current)
+        var weightMissing = false
+        for (file in logged) {
+            val drivenOn = file.tables.takeIf { it.isNotEmpty() }
+            val weight = if (drivenOn != null) Me7IatKnockSplit.weightMap(drivenOn) else tables.fzwwlrln
+            if (weight == null) {
+                weightMissing = true
+                continue
+            }
+            val kfzw = file.kfzw ?: tables.kfzw?.second ?: continue
+            val from = drivenOn?.let(Me7IatKnockSplit::offsetMap)?.second ?: current
+            val split = Me7IatKnockSplit.split(file.knock, kfzw, drivenOn ?: listOf(tables.kfzwwlnm, weight))
+            val pulls = Me7IatKnockSplit.projectExcessOntoKfzwwlnm(split, from)
+            val atOrAbove = KfzwKnockOverlay.storable(definition.zAxis) { _, value -> stored(definition, value) }
+            val pulled = Me7IatKnockSplit.applyToKfzwwlnm(from, pulls, atOrAbove)
+            for (r in out.zAxis.indices) for (c in out.zAxis[r].indices) {
+                if (pulls[r][c] > 0.0) out.zAxis[r][c] = minOf(out.zAxis[r][c], pulled.zAxis[r][c])
+            }
+        }
+        forEachCell(out) { cell, row, col -> typed[cell]?.let { out.zAxis[row][col] = stored(definition, it) } }
+        val points = logged.flatMap { it.knock }
+            .filter { it.iatLogged && it.maxKnockRetardDeg.isFinite() && KfzwKnockOverlay.isEligible(it) }
+            .map { it.iatC to abs(it.maxKnockRetardDeg) }
+        return ProposedTable(definition, current, out, "Takes out the knock warm air adds.") to
+            IntakeTempKnock(points, weightMissing)
+    }
+
+    private fun loadTables(kftarx: Map3d, cal: EcuCalibrationSnapshot, edits: Map<LoadCell, Double>, most: Map<LoadCell, Pair<ColdLimit, Double>>): LoadTables {
         val rpmOnX = EcuCalibrationSnapshot.isRpmOnXAxis(kftarx)
         val rpms = if (rpmOnX) kftarx.xAxis else kftarx.yAxis
         val temperatures = if (rpmOnX) kftarx.yAxis else kftarx.xAxis
         fun table(value: (Int, Int) -> Double) = Map3d(temperatures.clone(), rpms.clone(), Array(rpms.size) { r -> Array(temperatures.size) { t -> value(r, t) } })
         val target = table { r, t -> (cal.ldrxnAt(rpms[r]) ?: 0.0) * (if (rpmOnX) kftarx.zAxis[t][r] else kftarx.zAxis[r][t]) }
-        val cells = rows.map { it.sample }.filter { it.iatLogged && isFullPedal(it) && it.actualLoadPct > 0.0 }
-            .groupBy { s -> rpms.indices.minBy { abs(rpms[it] - s.rpm) } to temperatures.indices.minBy { abs(temperatures[it] - s.iatC) } }
-            .mapValues { (cell, near) -> near.filter { abs(it.rpm - rpms[cell.first]) <= LOGGED_RPM_WINDOW }.map { it.actualLoadPct } }
         val over = edits.keys.mapNotNull { cell ->
             val (limit, highest) = most[cell] ?: return@mapNotNull null
             val load = target.zAxis[rpms.indexOf(cell.rpm)][temperatures.indexOf(cell.iatC)]
             if (load > highest + 0.05) OverLimit(cell, load, limit, highest) else null
         }
-        return LoadTables(
-            target = target,
-            logged = table { r, t -> cells[r to t]?.takeIf { it.isNotEmpty() }?.let(::median) ?: Double.NaN },
-            samples = Array(rpms.size) { r -> IntArray(temperatures.size) { t -> cells[r to t]?.size ?: 0 } },
-            overLimit = over.sortedWith(compareBy({ it.cell.rpm }, { it.cell.iatC }))
-        )
+        return LoadTables(target, over.sortedWith(compareBy({ it.cell.rpm }, { it.cell.iatC })))
     }
 
     /** The cells of a KFTARX, by its breakpoints. */
@@ -550,50 +681,6 @@ object IntakeTempCalibrator {
     private fun controls(cal: EcuCalibrationSnapshot, rpm: Double): Boolean {
         val shut = cal.kfldrlAt(rpm, 0.0) ?: return false
         return (cal.kfldrlAt(rpm, KFLDRL_KNEE_PCT) ?: shut) - shut >= 5.0
-    }
-
-    /**
-     * Where KFLDRL keeps the wastegate shut at any demand and cold logs run over the request, low demand may open it: by
-     * the overshoot the new request leaves, through the car's own boost per duty, below the duty those logs ran. From 30 %
-     * demand on nothing changes.
-     */
-    private fun proposeKfldrl(current: Map3d, now: EcuCalibrationSnapshot, next: EcuCalibrationSnapshot, rows: List<IntakeTempRow>, referenceC: Double): Change {
-        val out = Map3d(current)
-        val rpmOnX = EcuCalibrationSnapshot.isRpmOnXAxis(current)
-        val rpms = if (rpmOnX) current.xAxis else current.yAxis
-        val demands = if (rpmOnX) current.yAxis else current.xAxis
-        val cold = rows.map { it.sample }.filter { isFullPedal(it) && it.iatC <= referenceC - COLD_BELOW_REFERENCE_C && it.wgdcPct >= SHUT_DUTY_PCT && it.requestedMapMbar > 0.0 }
-        val changed = mutableListOf<Double>()
-        val turbo by lazy { EnginePlantCalibrator.calibrate(rows.map { it.sample }, now).turbo }
-        for (r in rpms.indices) {
-            val rpm = rpms[r]
-            val shutAt = now.kfldrlAt(rpm, 0.0) ?: continue
-            if (rpm < MIN_BOOST_RPM || shutAt < SHUT_DUTY_PCT || controls(now, rpm)) continue
-            val near = cold.filter { abs(it.rpm - rpm) <= RPM_WINDOW && it.requestedMapMbar < OVER_REQUEST * it.actualMapMbar }
-            if (near.size < MIN_ROWS / 2) continue
-            val over = median(near.map { s -> s.actualMapMbar - maxOf(s.requestedMapMbar, request(next, s.rpm, s.iatC) ?: 0.0) })
-            if (over < (1 - OVER_REQUEST) * median(near.map { it.actualMapMbar })) continue
-            val perDuty = turbo.dynamics.gainMbarPerPct(rpm, median(near.map { it.iatC }))
-            if (perDuty <= 0.0) continue
-            val from = (median(near.map { it.wgdcPct }) - over / perDuty).coerceAtLeast(MIN_KFLDRL_DUTY_PCT)
-            val knee = now.kfldrlAt(rpm, KFLDRL_KNEE_PCT) ?: continue
-            for (d in demands.indices) {
-                if (demands[d] >= KFLDRL_KNEE_PCT) continue
-                val (row, col) = if (rpmOnX) d to r else r to d
-                out.zAxis[row][col] = minOf(current.zAxis[row][col], from + (knee - from) * demands[d] / KFLDRL_KNEE_PCT)
-            }
-            changed += rpm
-        }
-        return Change(
-            out,
-            if (changed.isEmpty()) "Unchanged: no cold logs run over the new request with the wastegate held shut."
-            else "Lets the controller open the wastegate at ${changed.joinToString(", ") { "%.0f".format(Locale.ROOT, it) }} rpm, where cold logs ran over the request with it held shut."
-        )
-    }
-
-    private fun request(cal: EcuCalibrationSnapshot, rpm: Double, iatC: Double): Double? {
-        val load = cal.ldrxnAt(rpm) ?: return null
-        return pressure(cal, rpm, load * (cal.kftarxAt(rpm, iatC) ?: 1.0), iatC)
     }
 
     private inline fun forEachTemperature(map: Map3d, value: (Double, Double) -> Double) {

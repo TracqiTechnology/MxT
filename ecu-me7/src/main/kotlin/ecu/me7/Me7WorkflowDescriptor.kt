@@ -57,6 +57,7 @@ object Me7WorkflowDescriptor : EcuWorkflowDescriptor {
         hasMultiSwitchKfzw = false,
         defaultForceMultiSwitchKfzw = false,
         hasTeminCard = true,
+        intakeTempWritesKfzwwlnm = true,
         hasFkkvsTab = true,
         hasTorqueMonitor = true,
         scalesTorqueReference = true,
