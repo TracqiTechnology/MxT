@@ -19,7 +19,7 @@ especially a bug-fix test — must satisfy.
 A push to `develop` runs all of them at full scope: `pull-request.yml` (`test` on three systems, `contributedFixtureTest`,
 the whole `replayTest`), `real-files.yml` (`binSweepTest`, `realTuneTest` with the corpus cars, the long sessions),
 `pre-release.yml` (`internalFixtureTest` and the Windows suites) and `bug-zoo.yml`. Pull requests run one BIN per platform.
-`real-files.yml` also runs `privateA2lTest` on same-repository pull requests, merge groups and pushes to `develop` and `master`.
+`real-files.yml` also runs `privateA2lTest` on same-repository pull requests and pushes to `develop` and `master`.
 
 ### A branch at full scope
 
@@ -136,6 +136,11 @@ runs all of them when it can't tell. See the list with `skyhook affected`.
 - The BIN sweep in `real-files.yml` runs only when the change reaches it.
 - A later push to the same pull request leaves out what already passed and
   nothing has changed for.
+- `develop` merges through GitHub's merge queue. An entry runs, on Linux only, the
+  tests that both its change and what landed since its pull request's run reach:
+  none when `develop` has not moved. So don't merge `develop` into a branch just
+  because it moved: that repeats the whole round. Do it for a conflict. The fork
+  view, the bug-fix check and `real-files.yml` don't run in the queue.
 - As a last resort for deadlocks or non-Compose hangs (Compose drawing errors and
   `waitForIdle` spins now fail the test at once inside `support/ReplayCompose.kt`),
   a test process in which no test starts or ends for 15 minutes (30 outside CI)
