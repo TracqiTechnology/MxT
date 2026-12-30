@@ -428,9 +428,7 @@ fun main() {
         calibrationSteps = listOf(
             Triple("fueling", CalibrationStepId.INJECTORS, null),
             Triple("maf", CalibrationStepId.MAF, null),
-            Triple("kfmiop", CalibrationStepId.TORQUE_TIMING, "KFMDOPT"),
             Triple("wdkugdn", CalibrationStepId.ALPHA_N, null),
-            Triple("ldrpid", CalibrationStepId.BOOST_CONTROL, null),
         ),
         toolsTabs = emptyList(),
     )
@@ -1991,22 +1989,7 @@ private fun captureBoostControlOnly() {
             harnessController.closeCar()
             harnessKoinApp.close()
         }
-        initProjectStore(File(ProjectStore.appDataDir(), "boost-motronic"))
-        try {
-            captureOtherPlatform(
-                platform = EcuPlatform.MOTRONIC,
-                dir = "motronic",
-                carName = "1.8T AGU",
-                xdf = File("example/motronic/06A906018CG.xdf"),
-                bin = File("example/motronic/06A906018CG.bin"),
-                profileName = "VW/Audi 1.8T AGU — Motronic 3.8.3",
-                calibrationSteps = listOf(Triple("ldrpid", CalibrationStepId.BOOST_CONTROL, null)),
-                toolsTabs = emptyList(),
-            )
-        } finally {
-            harnessController.closeCar()
-            harnessKoinApp.close()
-        }
+
     }
     val med17Xdf = File("example/med17/404E/404E_normal.xdf")
     val med17Bin = File("example/med17/404E/MED17_1_62_STOCK.bin")

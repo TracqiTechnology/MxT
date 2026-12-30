@@ -152,7 +152,9 @@ class AxisRescalerViewModel(private val session: CarSession) : Closeable {
         }
         val torque = torqueMaps(calibration)
         val (write, planned) = withContext(session.dispatchers.io) {
-            val write = rescalerWrite(
+            val write = if (!offersTorqueTiming(calibration) && torque.writes(source.definition)) {
+                RescalerWrite.Refused("MxT does not write ${shortName(source.definition)} on ${workflow.platform.displayName.substringBefore(' ')}")
+            } else rescalerWrite(
                 definition = source.definition,
                 current = source.map,
                 rescaled = rescaled,
@@ -248,9 +250,7 @@ class AxisRescalerViewModel(private val session: CarSession) : Closeable {
         workflow.groupOf(CalibrationStepId.TORQUE_TIMING) != null &&
             workflow.offersStep(CalibrationStepId.TORQUE_TIMING, calibration.tables)
 
-    /** None where there is no Torque & Timing to open: every map is then written here with its family. */
     private fun torqueMaps(calibration: CalibrationState): TorqueMaps {
-        if (!offersTorqueTiming(calibration)) return TorqueMaps()
         val kfzwop = repo.findMap(CalibrationMapSlot.KFZWOP)
         val switched =
             if (workflow.capabilities.hasCamSwitchedTiming) CamTiming.switched(kfzwop, calibration.tables) else null

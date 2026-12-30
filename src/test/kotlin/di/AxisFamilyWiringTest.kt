@@ -181,6 +181,102 @@ class AxisFamilyWiringTest {
         }
     }
 
+    @Test
+    fun `removing Torque and Timing must not make Motronic KFMDOPT writable in Axis Rescaler`() {
+        val definitionFile = xdf("motronic.xdf", table("KFMDOPT", 0x200), table("KFZWOPT", 0x700))
+        val stock = File(tmp, "motronic.bin").apply { writeBytes(bin(copies = false)) }
+        TestCarFixture.unconfined(File(tmp, "motronic-store")).use { fixture ->
+            val opened = fixture.openCar(family = EcuPlatform.MOTRONIC, bin = stock, xdf = definitionFile, openDraft = true)
+            val calibration = fixture.awaitCalibrationState { it.tables.size == 2 }
+            fixture.selectMap(CalibrationMapSlot.KFZWOP, calibration.tables.single { it.first.tableName == "KFZWOPT" }.first)
+            val (scope, session) = MxTKoin.openCarScope(
+                fixture.koin, CarContext.forCar(requireNotNull(fixture.openCar)), keyPrefix = "test-motronic",
+            )
+            val draft = requireNotNull(opened.draft).binFile
+            val before = draft.readBytes()
+            try {
+                for (name in listOf("KFMDOPT", "KFZWOPT")) {
+                    AxisRescalerViewModel(session).use { model ->
+                        model.pick(calibration.tables.single { (def, _) -> def.tableName == name }.first)
+                        model.edit { it.withNewAxis(RescalerAxis.X, stretched.map(Int::toDouble)) }
+                        val settled = runBlocking {
+                            withTimeout(30_000) { model.uiState.first { it.currentWrite != null } }
+                        }
+                        model.write(fixture.binWriter.resolveWriteTarget())
+                        if (settled.currentWrite is RescalerWrite.Ready) {
+                            val outcome = runBlocking {
+                                withTimeout(30_000) { model.uiState.first { it.outcome != null } }.outcome
+                            }
+                            val changed = before.zip(draft.readBytes()).count { (a, b) -> a != b }
+                            error("Axis Rescaler offered $name: $outcome, $changed changed bytes")
+                        }
+                        assertEquals(RescalerWrite.Refused("MxT does not write $name on Motronic"), settled.currentWrite)
+                    }
+                }
+                assertContentEquals(before, draft.readBytes())
+            } finally {
+                scope.close()
+            }
+        }
+    }
+
+    @Test
+    fun `Motronic Axis Rescaler still writes KFZW and re-spaces KFMDOPT on its shared axis`() {
+        val definitionFile = xdf("motronic-shared.xdf", table("KFZW", 0x200), table("KFMDOPT", 0x700))
+        val stock = File(tmp, "motronic.bin").apply { writeBytes(bin(copies = false)) }
+        TestCarFixture.unconfined(File(tmp, "motronic-store")).use { fixture ->
+            val opened = fixture.openCar(EcuPlatform.MOTRONIC, stock, definitionFile, openDraft = true)
+            val calibration = fixture.awaitCalibrationState { it.tables.size == 2 }
+            val (scope, session) = MxTKoin.openCarScope(fixture.koin, CarContext.forCar(opened.car), keyPrefix = "test-motronic-shared")
+            val draft = requireNotNull(opened.draft).binFile
+            val before = draft.readBytes()
+            try {
+                AxisRescalerViewModel(session).use { model ->
+                    model.pick(calibration.tables.single { (def, _) -> def.tableName == "KFZW" }.first)
+                    model.edit { it.withNewAxis(RescalerAxis.X, stretched.map(Int::toDouble)) }
+                    val ready = runBlocking {
+                        withTimeout(30_000) { model.uiState.first { it.currentWrite != null && it.currentWrite != RescalerWrite.Nothing } }
+                    }
+                    assertIs<RescalerWrite.Ready>(ready.currentWrite)
+                    model.write(fixture.binWriter.resolveWriteTarget())
+                    val done = runBlocking { withTimeout(30_000) { model.uiState.first { it.outcome != null } } }
+                    assertEquals(BinWriteOutcome.Success, done.outcome)
+                }
+                val after = draft.readBytes()
+                assertEquals(stretched, after.values(0x100, 8))
+                assertEquals(heldPastTop + heldPastTop, after.values(0x200, 16))
+                val followerHoldingAtTop = listOf(1, 3, 5, 7, 11, 15, 15, 15)
+                assertEquals(followerHoldingAtTop + followerHoldingAtTop, after.values(0x700, 16))
+                val allowed = (0x100 until 0x110) + (0x200 until 0x220) + (0x700 until 0x720)
+                assertTrue(before.indices.all { it in allowed || before[it] == after[it] })
+            } finally {
+                scope.close()
+            }
+        }
+    }
+
+    @Test
+    fun `ME7 Axis Rescaler still hands KFMIOP off to Torque and Timing`() {
+        val definitionFile = xdf("me7.xdf", table("KFMIOP", 0x200))
+        val stock = File(tmp, "me7.bin").apply { writeBytes(bin(copies = false)) }
+        TestCarFixture.unconfined(File(tmp, "me7-store")).use { fixture ->
+            val opened = fixture.openCar(EcuPlatform.ME7, stock, definitionFile, openDraft = true)
+            val (scope, session) = MxTKoin.openCarScope(fixture.koin, CarContext.forCar(opened.car), keyPrefix = "test-me7")
+            try {
+                AxisRescalerViewModel(session).use { model ->
+                    model.pick(fixture.tables.single().first)
+                    model.edit { it.withNewAxis(RescalerAxis.X, stretched.map(Int::toDouble)) }
+                    val result = runBlocking {
+                        withTimeout(30_000) { model.uiState.first { it.currentWrite != null } }
+                    }
+                    assertEquals(RescalerWrite.OpenTorqueTiming, result.currentWrite)
+                }
+            } finally {
+                scope.close()
+            }
+        }
+    }
+
     private fun Written.addresses() = family.maps.map { it.definition.zAxis.address }.sorted()
 
     /** Every changed byte is in the axis or in one of [maps]. */

@@ -265,7 +265,7 @@ class NavigationContractTest {
                 "KFVPDKSD", "WDKUGDN", "LDRPID",
             ),
             EcuPlatform.MOTRONIC to listOf(
-                "FUELING", "CLOSED_LOOP", "OPEN_LOOP", "TORQUE", "TIMING", "WDKUGDN", "LDRPID",
+                "FUELING", "CLOSED_LOOP", "OPEN_LOOP", "WDKUGDN",
             ),
         )
         for ((family, oldTabs) in baselineByFamily) {
@@ -409,8 +409,6 @@ class NavigationContractTest {
                 "rail-sub-Plotter",
                 "rail-sub-Fueling",
                 "rail-sub-Air Model",
-                "rail-sub-Torque & Timing",
-                "rail-sub-Boost",
                 "rail-sub-Tools",
                 "rail-sub-Setup",
             ),

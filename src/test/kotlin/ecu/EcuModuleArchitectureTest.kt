@@ -46,6 +46,21 @@ import kotlin.test.assertTrue
 class EcuModuleArchitectureTest {
 
     @Test
+    fun `Setup lists only calibration steps the family does not offer`() {
+        val expected = mapOf(
+            EcuPlatform.ME7 to emptyList(),
+            EcuPlatform.MED17 to emptyList(),
+            EcuPlatform.MED9 to listOf(CalibrationStepId.MAF),
+            EcuPlatform.MOTRONIC to listOf(CalibrationStepId.TORQUE_TIMING, CalibrationStepId.BOOST_CONTROL),
+        )
+        for (module in EcuModules.all) {
+            val workflow = module.workflow
+            assertEquals(expected.getValue(module.platform), workflow.notOnFamilyYet)
+            assertTrue(workflow.calibrationGroups.flatMap { it.steps }.none { it in workflow.notOnFamilyYet })
+        }
+    }
+
+    @Test
     fun `every EcuPlatform is registered uniquely in EcuModules`() {
         val allPlatforms = EcuModules.all.map { it.platform }
         assertEquals(EcuPlatform.entries.toSet(), allPlatforms.toSet())
@@ -276,8 +291,6 @@ class EcuModuleArchitectureTest {
             listOf(
                 CalibrationGroup(CalibrationGroupId.FUELING, listOf(CalibrationStepId.INJECTORS, CalibrationStepId.MAF)),
                 CalibrationGroup(CalibrationGroupId.AIR_MODEL, listOf(CalibrationStepId.ALPHA_N)),
-                CalibrationGroup(CalibrationGroupId.TORQUE_TIMING, listOf(CalibrationStepId.TORQUE_TIMING)),
-                CalibrationGroup(CalibrationGroupId.BOOST, listOf(CalibrationStepId.BOOST_CONTROL)),
             ),
             EcuModules.forPlatform(EcuPlatform.MOTRONIC).workflow.calibrationGroups,
         )
@@ -360,7 +373,7 @@ class EcuModuleArchitectureTest {
         assertEquals(19, EcuModules.forPlatform(EcuPlatform.ME7).mapCatalog.setupSlots.size)
         assertEquals(14, EcuModules.forPlatform(EcuPlatform.MED17).mapCatalog.setupSlots.size)
         assertEquals(16, EcuModules.forPlatform(EcuPlatform.MED9).mapCatalog.setupSlots.size)
-        assertEquals(11, EcuModules.forPlatform(EcuPlatform.MOTRONIC).mapCatalog.setupSlots.size)
+        assertEquals(listOf("MLHFM"), EcuModules.forPlatform(EcuPlatform.MOTRONIC).mapCatalog.setupSlots.map { it.title })
         for (platform in EcuPlatform.entries) {
             val module = EcuModules.forPlatform(platform)
             assertTrue(module.mapCatalog.agentKeyMapNames.isNotEmpty())

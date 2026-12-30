@@ -68,6 +68,8 @@ object MotronicWorkflowDescriptor : EcuWorkflowDescriptor {
     override val fuelingCopy = StandardWorkflowCopy.ME7_STYLE_FUELING_COPY
     override val plsolCopy = StandardWorkflowCopy.STATIC_VE_PLSOL_COPY
 
+    override val notOnFamilyYet = listOf(CalibrationStepId.TORQUE_TIMING, CalibrationStepId.BOOST_CONTROL)
+
     override val calibrationGroups: List<CalibrationGroup> = listOf(
         CalibrationGroup(
             CalibrationGroupId.FUELING,
@@ -76,14 +78,6 @@ object MotronicWorkflowDescriptor : EcuWorkflowDescriptor {
         CalibrationGroup(
             CalibrationGroupId.AIR_MODEL,
             listOf(CalibrationStepId.ALPHA_N)
-        ),
-        CalibrationGroup(
-            CalibrationGroupId.TORQUE_TIMING,
-            listOf(CalibrationStepId.TORQUE_TIMING)
-        ),
-        CalibrationGroup(
-            CalibrationGroupId.BOOST,
-            listOf(CalibrationStepId.BOOST_CONTROL)
         )
     )
 
@@ -101,15 +95,6 @@ object MotronicWorkflowDescriptor : EcuWorkflowDescriptor {
         CalibrationStepId.INJECTORS -> "#fueling"
         CalibrationStepId.MAF -> "#maf-mlhfm-correction"
         CalibrationStepId.ALPHA_N -> "#kftlws-wdkugdn"
-        CalibrationStepId.TORQUE_TIMING ->
-            if (isTimingView(view)) "#kfzwopt-and-kfzw-ignition" else "#kfmdopt-kfmiop"
-        CalibrationStepId.BOOST_CONTROL -> "#ldrpid"
         else -> ""
     }
-
-    private fun isTimingView(view: String?): Boolean =
-        view != null && view.split(" / ").any {
-            val t = it.trim()
-            t.equals(nomenclature.kfzwopLabel, ignoreCase = true) || t.equals("KFZW", ignoreCase = true)
-        }
 }
