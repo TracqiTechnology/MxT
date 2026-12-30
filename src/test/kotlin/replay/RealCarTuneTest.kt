@@ -1104,59 +1104,54 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
 
         /**
          * Intake Temp: the load to ask for in cold air, on top of the load limits just scaled, with one cell of it set by hand:
-         * 3 % above what the page proposes, which it has to warn about, or 3 % below. Then a write for every map that changes.
+         * 3 % above what the page proposes, which it has to warn about, or 3 % below. Then one write of every map that changes.
          */
         private fun SkikoComposeUiTest.coldAir() {
             if (pair.platform != "ME7" || !proof.defines("KFTARX")) return
             tab("INTAKE_TEMP")
             useLogs()
-            val maps = listOf("FWFTBRTA", "KFTARX", "KFLDRL", "LDIATA")
-            fun offered(map: String) = onAllNodes(hasText("Write $map to Rev.", substring = true) and hasClickAction() and isEnabled()).fetchSemanticsNodes().isNotEmpty()
-            waitUntil("$name: the load in cold air is worked out", timeoutMillis = LOGS_MS) { exists("iat-target-cell-0-0") && idle() }
-            val target = cells("iat-target")
-            fun header(axis: String, i: Int) = number(textUnder("iat-target-$axis-$i"))
-            val row = target.indices.minBy { abs(header("y", it) - 5000) }
-            val column = target[row].indices.minBy { header("x", it) }
-            val byHand = "%.1f".format(Locale.ROOT, number(target[row][column]) * (1 + tune.by(0.03)))
-            typeCell("iat-target", row, column, byHand)
-            waitUntil("$name: the page takes $byHand % over", timeoutMillis = LOGS_MS) { idle() && exists("iat-reset") && cells("iat-target")[row][column].toDouble() == byHand.toDouble() }
-            val (rpm, tans) = header("y", row) to header("x", column)
-            assertEquals(tune == Tune.MORE, exists("iat-over-limit") && "${rpm.toInt()} rpm" in textUnder("iat-over-limit"), "$name: a load of $byHand % set by hand for ${target[row][column]} % proposed")
-
-            val limits = mutableMapOf<Double, List<String>>()
-            for (map in maps) {
-                if (!offered(map)) {
-                    assertTrue(map != "KFTARX", "$name: cold air changes nothing: ${textUnder("iat-note")}")
-                    if (!proof.defines(map)) continue
-                    val reason = onAllNodes(
-                        hasTestTag("write-target-reason") and hasAnyAncestor(hasTestTag("iat-band-$map")),
-                        useUnmergedTree = true,
-                    ).fetchSemanticsNodes().singleOrNull()?.config?.getOrNull(SemanticsProperties.Text)
-                        ?.joinToString(" ") { it.text }.orEmpty()
-                    println("    $name: $map stays: $reason")
-                    assertTrue(reason.startsWith("Unchanged: "), "$name: $map cannot be written, and the page gives the reason '$reason'")
-                    if (map == "LDIATA") oracle.noDutyInMildAir(proof.xdf.tables.first { it.name == "KFTARX" }, bin())
-                    if (exists("iat-$map-calculated-cell-0-0")) assertEquals(cells("iat-$map-original"), cells("iat-$map-calculated"), "$name: $map changes and cannot be written")
-                    continue
-                }
-                if (map == "KFTARX") {
-                    click("iat-view-5")
-                    val asked = proof.xdf.tables.first { it.name == "KFTARX" }.speedAxis(bin()).values(bin()).flatten().filter { it >= 2000 }
-                        .associateWith { rpm -> Regex("(-?\\d+\\.\\d) psi").findAll(textUnder("iat-request-${rpm.toInt()}")).map { it.groupValues[1].toDouble() }.toList() }
-                    oracle.coldRequests(proof.xdf.tables.first { it.name == "KFTARX" }, bin(), asked)
-                    byTag(Regex("iat-limit-(\\d+)-(\\d+)")).entries.groupBy({ it.key.first.toDouble() }, { it.key.second to it.value }).mapValuesTo(limits) { (_, v) -> v.sortedBy { it.first }.map { it.second } }
-                }
-                val before = bin()
-                val table = proof.shownTable(map, before, cells("iat-$map-original"))
-                val shown = cells("iat-$map-calculated")
-                clickText("Write $map to Rev.", startsWith = true)
-                confirmWrite()
-                awaitWritten("iat-write-status-$map", "$map written")
-                proof.wrote("Cold air", map, table, before, bin(), shown, direction = 0)
-                waitUntil("$name: the page has read the $map it wrote", timeoutMillis = LOGS_MS) { idle() && !offered(map) }
-                if (map == "KFTARX") oracle.coldAir(table, before, bin(), limits, Triple(rpm, tans, byHand.toDouble()))
+            waitUntil("$name: the load in cold air is worked out", timeoutMillis = LOGS_MS) {
+                exists("iat-KFTARX-cell-0-0") && !exists("iat-progress") && idle()
             }
-            assertTrue(maps.none(::offered), "$name: every map is written, and the page still offers ${maps.filter(::offered)}")
+            val proposed = cells("iat-KFTARX")
+            fun header(axis: String, i: Int) = number(textUnder("iat-KFTARX-$axis-$i"))
+            // Engine speed is down in most definitions and across in some.
+            val speedsDown = header("y", proposed.lastIndex) > 500
+            val (speedAxis, airAxis) = if (speedsDown) "y" to "x" else "x" to "y"
+            val speeds = if (speedsDown) proposed.size else proposed[0].size
+            val airs = if (speedsDown) proposed[0].size else proposed.size
+            val speed = (0 until speeds).minBy { abs(header(speedAxis, it) - 5000) }
+            val air = (0 until airs).minBy { header(airAxis, it) }
+            val (row, column) = if (speedsDown) speed to air else air to speed
+            val byHand = "%.4f".format(Locale.ROOT, number(proposed[row][column]) * (1 + tune.by(0.03)))
+            typeCell("iat-KFTARX", row, column, byHand)
+            waitUntil("$name: the page takes $byHand set by hand", timeoutMillis = LOGS_MS) {
+                !exists("iat-progress") && idle() && exists("iat-KFTARX-reset") &&
+                    abs(number(cells("iat-KFTARX")[row][column]) - byHand.toDouble()) < 1e-3
+            }
+            val (rpm, tans) = header(speedAxis, speed) to header(airAxis, air)
+            assertEquals(tune == Tune.MORE, exists("iat-over-limit") && "${rpm.toInt()} rpm" in textUnder("iat-over-limit"),
+                "$name: $byHand set by hand for ${proposed[row][column]} proposed")
+
+            val maps = listOf("KFTARX", "KFTARXZK", "LDIATA", "FWFTBRTA", "KFZWWLNM").filter(proof::defines)
+            val changed = maps.filter { exists("iat-changed-$it") && "change" in textUnder("iat-changed-$it") }
+            assertTrue("KFTARX" in changed, "$name: cold air changes nothing")
+            val shown = changed.associateWith { cells("iat-$it") }
+            val before = bin()
+            if ("LDIATA" !in changed && proof.defines("LDIATA")) oracle.noDutyInMildAir(proof.xdf.tables.first { it.name == "KFTARX" }, before)
+            val write = hasText("Write ", substring = true) and hasClickAction() and hasAnyAncestor(hasTestTag("iat-band"))
+            waitUntil("$name: the write is offered", timeoutMillis = LOGS_MS) { onAllNodes(write and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+            onNode(write).performClick()
+            waitUntil("$name: ${changed.joinToString()} written and read again", timeoutMillis = WAIT_MS) {
+                !bin().contentEquals(before) && !exists("iat-progress") && changed.all { textUnder("iat-changed-$it") == "Unchanged" }
+            }
+            val after = bin()
+            val tables = changed.associateWith { proof.shownTable(it, after, shown.getValue(it)) }
+            for ((map, table) in tables) {
+                proof.wrote("Cold air", map, table, before, after, shown.getValue(map), direction = 0, shares = tables.values - table)
+            }
+            oracle.coldAir(tables.getValue("KFTARX"), before, after,
+                Triple(rpm, tans, byHand.toDouble()))
         }
 
         private fun SkikoComposeUiTest.med17PressureSensors() {
