@@ -6,6 +6,7 @@ import data.parser.kp.KpHintParser
 import data.project.MapAssignment
 import data.writer.BinWriter
 import domain.math.map.Map3d
+import domain.model.kfzw.Me7IatKnockSplit
 import data.model.EcuPlatform
 import domain.model.simulator.plant.EcuCalibrationSnapshot
 import domain.model.wdkugdn.WdkugdnSetup
@@ -58,6 +59,16 @@ class Bundled551mDefinitionsTest {
 
     private fun assertClose(expected: Double, actual: Double, tolerance: Double, what: String) =
         assertTrue(abs(expected - actual) <= tolerance, "$what: expected $expected, read $actual")
+
+    // FZWWLRLN's description mentions KFZWWLNM, and its table sorts first.
+    @Test
+    fun `KFZWWLNM and its weight FZWWLRLN are each looked up as themselves`() {
+        for (xdf in ALL) {
+            val tables = read(xdf).sortedBy { it.first.tableName }
+            assertEquals("KFZWWLNM", Me7IatKnockSplit.offsetMap(tables)?.first?.tableName, xdf)
+            assertEquals("FZWWLRLN", Me7IatKnockSplit.weightMap(tables)?.first?.tableName, xdf)
+        }
+    }
 
     @Test
     fun `the 2019 XDF in the screenshot folder is the same file as the bundled one`() {

@@ -74,7 +74,8 @@ object Me7IatKnockSplit {
     private fun find(tables: List<Pair<TableDefinition, Map3d>>, symbol: Regex): Pair<TableDefinition, Map3d>? =
         tables.firstOrNull { (def, map) ->
             map.zAxis.sumOf { it.size } > 1 &&
-                (symbol.containsMatchIn(def.tableName) || symbol.containsMatchIn(def.tableDescription))
+                // A description names its own map first; FZWWLRLN's goes on to mention KFZWWLNM.
+                (symbol.containsMatchIn(def.tableName) || symbol.matchAt(def.tableDescription.trim(), 0) != null)
         }
 
     /** The rows the Knock page takes out of KFZW and KFZW2; [kfzw] is KFZW as the file has it. */

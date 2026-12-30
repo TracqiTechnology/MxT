@@ -38,6 +38,25 @@ class Me7IatKnockSplitTest {
         split(rows.toList()).splitSamples.map { it.baseKnockRetardDeg to it.iatExcessKnockRetardDeg }
 
     @Test
+    fun `a description that only mentions the other map does not make a table that map`() {
+        val weighting = table("FZWWLRLN", weight(1.0, 1.0, 1.0)).let { (definition, map) ->
+            definition.copy(
+                tableDescription = "Weighting of the warm-up ignition offset KFZWWLNM by engine speed and load",
+            ) to map
+        }
+        val offset = table("KFZWWLNM", warmUp).let { (definition, map) ->
+            definition.copy(tableDescription = "Delta timing during warmup, weighted by FZWWLRLN") to map
+        }
+
+        for (tables in listOf(listOf(weighting, offset), listOf(offset, weighting))) {
+            assertEquals("KFZWWLNM", Me7IatKnockSplit.offsetMap(tables)?.first?.tableName)
+            assertEquals("FZWWLRLN", Me7IatKnockSplit.weightMap(tables)?.first?.tableName)
+        }
+        assertEquals(null, Me7IatKnockSplit.offsetMap(listOf(weighting)))
+        assertEquals(null, Me7IatKnockSplit.weightMap(listOf(offset)))
+    }
+
+    @Test
     fun `knock above the level of its cell at 20 to 30 degrees goes to intake temperature`() {
         // The level of the 4000 rpm, 120 % cell is the greater of 3.0 and 1.5.
         assertEquals(
