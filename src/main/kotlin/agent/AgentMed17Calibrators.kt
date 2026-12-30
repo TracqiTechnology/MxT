@@ -15,10 +15,10 @@ import data.contract.Med17LogFileContract.Header
 import data.parser.bin.BinParser
 import data.parser.med17log.Med17LogParser
 import data.parser.xdf.TableDefinition
-import data.writer.SharedAxisBatch
 import data.profile.ConfigurationProfile
 import data.project.CarHardware
 import data.project.withHardware
+import data.writer.SharedAxisBatch
 import domain.math.map.Map3d
 import domain.model.calibration.MapSlotResolver
 import domain.model.fueltrim.FuelTrimAnalyzer
