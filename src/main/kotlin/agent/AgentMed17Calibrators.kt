@@ -335,7 +335,8 @@ internal object AgentMed17Calibrators {
             axisFamilies = engine.axisFamilies,
             platformPair = engine.resolvedPlatform?.pair ?: PlatformPair(engine.binaryPlatform, engine.binaryPlatform),
         )
-        val switch = mapSwitchArg ?: 0.takeIf { rkw.any { it.metadata.isMapSwitch } }
+        // As on the page, a file whose rk_w tables are not per map switch is not narrowed to one.
+        val switch = (mapSwitchArg ?: 0).takeIf { rkw.any { it.metadata.isMapSwitch } }
         val plan = planFuelTrim(
             calibration = calibration,
             configured = asked.firstOrNull()?.first,
