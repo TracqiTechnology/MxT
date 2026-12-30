@@ -235,7 +235,7 @@ class IntakeTempViewModel(
         return error.message ?: "Refusing to write '${def.tableName}'."
     }
 
-    /** The files the logs were driven on, oldest revision first, each with its logs' rows; the open file where none is known. */
+    /** The files the logs were driven on, oldest revision first, each with its logs' rows. */
     private suspend fun loggedFiles(
         rows: List<IntakeTempRow>,
         revisions: Map<File, Int>,
@@ -244,17 +244,20 @@ class IntakeTempViewModel(
     ): List<IntakeTempLogged> {
         val carId = session.context.carId ?: return emptyList()
         val byLog = revisions.entries.associate { (file, revision) -> (file.absoluteFile.parent.orEmpty() to file.name) to revision }
-        val fwftbrta = open.fwftbrta?.first
-        val kfzw = open.kfzw?.first
-        val definitions = listOfNotNull(fwftbrta, kfzw, open.kfzwwlnm?.first, Me7IatKnockSplit.weightMap(calibration.tables)?.first)
-        return rows.groupBy { byLog[it.tune to it.log] }.entries.sortedBy { it.key ?: Int.MAX_VALUE }.map { (revision, ofIt) ->
-            val bin = revision?.let { session.calibration.findRevisionBin(carId, it) }
-            val tables = bin?.let {
+        val definitions = listOfNotNull(
+            open.fwftbrta?.first, open.kfzw?.first, open.kfzwwlnm?.first, Me7IatKnockSplit.weightMap(calibration.tables)?.first,
+        )
+        // A draft holds what these logs have already changed, so a log of no known revision is read against its parent.
+        val onCar = when (val target = session.binWriter.resolveWriteTarget()) {
+            is WriteTarget.ToDraft -> target.draft.parent
+            is WriteTarget.ToNewDraft -> target.parent
+            is WriteTarget.Refused -> null
+        }
+        return IntakeTempLogged.byFile(rows, open, { byLog[it.tune to it.log] ?: onCar }) { revision ->
+            // Without a draft the open file is the one on the car.
+            if (revision == null) calibration.tables else session.calibration.findRevisionBin(carId, revision)?.let {
                 withContext(session.dispatchers.io) { session.calibration.readTablesFromBin(it, definitions).getOrNull() }
             }
-            fun read(definition: TableDefinition?) =
-                tables?.firstOrNull { it.first.zAxis.address == definition?.zAxis?.address }?.second
-            IntakeTempLogged(read(fwftbrta), read(kfzw), tables.orEmpty(), ofIt.map { it.sample })
         }
     }
 

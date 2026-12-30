@@ -84,7 +84,31 @@ data class IntakeTempLogged(
     val tables: List<Pair<TableDefinition, Map3d>> = emptyList(),
     /** The logs of that revision, for the knock. */
     val knock: List<EngineLogSample> = emptyList(),
-)
+    /** False where that file cannot be read: nothing is taken from another one's values for these logs. */
+    val readable: Boolean = true,
+) {
+    companion object {
+        /**
+         * [rows] by the file each was driven on, oldest revision first. [revisionOf] says which revision that is, and
+         * [tablesOf] gives that revision's tables (of [definitions]), or null where it cannot be read. Both take null
+         * for a log of no known revision, which the caller answers with the file on the car.
+         */
+        inline fun byFile(
+            rows: List<IntakeTempRow>,
+            definitions: IntakeTempTables,
+            revisionOf: (IntakeTempRow) -> Int?,
+            tablesOf: (revision: Int?) -> List<Pair<TableDefinition, Map3d>>?,
+        ): List<IntakeTempLogged> =
+            rows.groupBy(revisionOf).entries.sortedBy { it.key ?: Int.MAX_VALUE }.map { (revision, ofIt) ->
+                val tables = tablesOf(revision)
+                IntakeTempLogged(
+                    tables?.firstOrNull { it.first.zAxis.address == definitions.fwftbrta?.first?.zAxis?.address }?.second,
+                    tables?.firstOrNull { it.first.zAxis.address == definitions.kfzw?.first?.zAxis?.address }?.second,
+                    tables.orEmpty(), ofIt.map { it.sample }, readable = tables != null,
+                )
+            }
+    }
+}
 
 /** The logged knock against intake temperature, and whether the definition can say where KFZWWLNM acts. */
 data class IntakeTempKnock(
@@ -256,7 +280,8 @@ object IntakeTempCalibrator {
             }
         }
         // The logs' load was filled by the FWFTBRTA of the file they were driven on.
-        val filled = logged.lastOrNull()?.fwftbrta ?: tables.fwftbrta?.second
+        val newest = logged.lastOrNull()
+        val filled = newest?.fwftbrta ?: tables.fwftbrta?.second
         val base = calibration.copy(
             kftarx = asked ?: calibration.kftarx,
             fwftbrta = filled ?: calibration.fwftbrta,
@@ -272,7 +297,8 @@ object IntakeTempCalibrator {
 
         val fwftbrta = tables.fwftbrta?.let { table ->
             val from = filled ?: table.second
-            val change = proposeFwftbrta(from, densityFit, reference) { value, atLeast, atMost -> within(table.first, value, atLeast, atMost) }
+            // Without the file the logs were driven on, what they show may already be written.
+            val change = proposeFwftbrta(from, densityFit.takeUnless { newest?.readable == false }, reference) { value, atLeast, atMost -> within(table.first, value, atLeast, atMost) }
             // A cell the logs do not move keeps what the open file holds, which may be a correction already written.
             val out = Map3d(table.second)
             out.zAxis.forEachIndexed { r, row ->
@@ -345,11 +371,14 @@ object IntakeTempCalibrator {
             propose(table, change)
         }
         val kftarxzk = tables.kftarxzk?.let { companion ->
-            val main = tables.kftarx?.second ?: return@let null
+            val main = tables.kftarx?.second
             propose(companion, proposeKftarxzk(companion, main, proposedKftarx?.proposed ?: main, typed.kftarxzk, stored))
         }
         val (kfzwwlnm, knock) = proposeKfzwwlnm(tables, logged.ifEmpty { listOf(IntakeTempLogged(knock = rows.map { it.sample })) }, typed.kfzwwlnm, stored)
 
+        if (logged.any { !it.readable }) {
+            notes += "Logs whose revision cannot be read take nothing out of FWFTBRTA or KFZWWLNM."
+        }
         val below = "%.0f".format(Locale.ROOT, reference - COLD_BELOW_REFERENCE_C)
         val unchecked = requests.filter { q -> coldPulls(rows, q.rpm, q.referenceLoadPct, reference).count { it.knockLogged } < MIN_KNOCK_ROWS }.map { it.rpm }
         notes += when {
@@ -375,12 +404,12 @@ object IntakeTempCalibrator {
     /**
      * KFTARXZK, the load limit by intake temperature under knock control, follows KFTARX where KFTARX changes, by the
      * share of it the file holds there, and by [CalibrationDefaults.KFTARXZK_SHARE_OF_KFTARX] where the file holds none
-     * below KFTARX. A lowered KFTARX never raises it.
+     * below KFTARX. A lowered KFTARX never raises it. Without KFTARX to follow, only what is typed changes.
      */
     private fun proposeKftarxzk(
         companion: Pair<TableDefinition, Map3d>,
-        file: Map3d,
-        proposed: Map3d,
+        file: Map3d?,
+        proposed: Map3d?,
         typed: Map<LoadCell, Double>,
         stored: (TableDefinition, Double) -> Double,
     ): Change {
@@ -392,6 +421,7 @@ object IntakeTempCalibrator {
                 out.zAxis[row][col] = byHand
                 return@forEachCell
             }
+            if (file == null || proposed == null) return@forEachCell
             val before = factorAt(file, cell.rpm, cell.iatC)
             val after = factorAt(proposed, cell.rpm, cell.iatC)
             if (abs(after - before) <= 1e-9 || before <= 0.0) return@forEachCell
@@ -400,7 +430,7 @@ object IntakeTempCalibrator {
             val followed = share * after
             out.zAxis[row][col] = stored(definition, if (after < before) minOf(held, followed) else followed)
         }
-        return Change(out, "Follows KFTARX.")
+        return Change(out, if (file == null) "" else "Follows KFTARX.")
     }
 
     /**
@@ -417,7 +447,7 @@ object IntakeTempCalibrator {
         val (definition, current) = tables.kfzwwlnm ?: return null to null
         val out = Map3d(current)
         var weightMissing = false
-        for (file in logged) {
+        for (file in logged.filter { it.readable }) {
             val drivenOn = file.tables.takeIf { it.isNotEmpty() }
             val weight = if (drivenOn != null) Me7IatKnockSplit.weightMap(drivenOn) else tables.fzwwlrln
             if (weight == null) {

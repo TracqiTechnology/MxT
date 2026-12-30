@@ -231,6 +231,30 @@ class IntakeTempAgentTest {
         }
     }
 
+    /** 1.5° at 25 °C and 4.5° at 45 °C, both at 4000 rpm and 150 % load: 3.0° goes to KFZWWLNM, once. */
+    @Test
+    fun `intake_temp takes the same logs' knock out of KFZWWLNM once, however often it is run`(@TempDir tmp: File) {
+        val logs = File(tmp, "logs")
+        ColdLogs.csv(
+            File(logs, "warm.csv"),
+            ColdLogs.pull(4000.0, 25.0, load = 150.0, knock = 1.5) + ColdLogs.pull(4000.0, 45.0, load = 150.0, knock = 4.5),
+        )
+        onStock(tmp) { engine, draft ->
+            assertTrue(engine.callTool("mxt_logs", buildJsonObject { put("action", "load"); put("path", logs.absolutePath) }).ok)
+            fun timingCells(run: JsonObject) = run["tables"]!!.jsonArray.map { it.jsonObject }
+                .single { it["map"]!!.jsonPrimitive.content.startsWith("KFZWWLNM") }["changed_cells"]!!.jsonPrimitive.double
+            val first = engine.intakeTemp(apply = true)
+            assertTrue(first.ok, "$first")
+            assertTrue(timingCells(first) > 0, "$first")
+            val written = draft.readBytes()
+
+            val again = engine.intakeTemp(apply = true)
+            assertTrue(again.ok, "$again")
+            assertEquals(0.0, timingCells(again))
+            assertContentEquals(written, draft.readBytes())
+        }
+    }
+
     @Test
     fun `intake_temp refuses what it cannot answer and leaves the draft alone`(@TempDir tmp: File) {
         onStock(File(tmp, "peak")) { engine, draft ->

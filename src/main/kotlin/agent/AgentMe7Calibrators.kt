@@ -20,8 +20,11 @@ import domain.math.RescaleAxis
 import domain.math.map.Map3d
 import domain.model.closedloopfueling.ClosedLoopFuelingCorrectionManager
 import domain.model.fkkvs.FkkvsAnalyzer
+import data.parser.bin.BinParser
 import domain.model.intaketemp.IntakeTempCalibrator
+import domain.model.intaketemp.IntakeTempLogged
 import domain.model.intaketemp.IntakeTempLogs
+import domain.model.intaketemp.IntakeTempRow
 import domain.model.intaketemp.IntakeTempTables
 import domain.model.CalibrationDefaults
 import domain.session.changesStoredCells
@@ -531,11 +534,14 @@ internal object AgentMe7Calibrators {
             hack5120 = engine.hack5120,
             selectedMaps = engine.activeCar()?.setup?.maps.orEmpty()
         )
+        val tables = IntakeTempTables.resolve(engine.mapList, engine.findMap("KFZW"), requireNotNull(engine.activeBinFile) { "Load a BIN first." }.readBytes())
+        val rows = IntakeTempLogs.load(engine.loadedLogFiles, engine::hack5120Of)
         val res = IntakeTempCalibrator.analyze(
             calibration = snapshot,
-            tables = IntakeTempTables.resolve(engine.mapList, engine.findMap("KFZW"), requireNotNull(engine.activeBinFile) { "Load a BIN first." }.readBytes()),
-            rows = IntakeTempLogs.load(engine.loadedLogFiles, engine::hack5120Of),
-            peakLoadPct = peak
+            tables = tables,
+            rows = rows,
+            peakLoadPct = peak,
+            logged = intakeTempLogged(engine, rows, tables),
         ) { definition, value -> engine.binWriteGateway.storedValue(definition.zAxis, value) }
         requireNotNull(res.kftarx) { res.notes.first() }
         res.changed.forEach { engine.pendingProposals[it.definition.tableName] = it.definition to it.proposed }
@@ -573,6 +579,30 @@ internal object AgentMe7Calibrators {
             }
             put("notes", JsonArray(res.notes.map { JsonPrimitive(it) }))
             writeRes?.let { put("write_result", it) }
+        }
+    }
+
+    /**
+     * The files the loaded logs were driven on: a log of one of the car's revisions on that one, any other on the file
+     * on the car, which is what a draft was made from. So a run after a write takes nothing out again.
+     */
+    private fun intakeTempLogged(engine: MxTAgentEngine, rows: List<IntakeTempRow>, tables: IntakeTempTables): List<IntakeTempLogged> {
+        val car = engine.activeCar()
+        val byLog = car?.let { engine.logStore.listCar(it) }.orEmpty().flatMap { (revision, logs) ->
+            logs.map { (it.file.absoluteFile.parent.orEmpty() to it.file.name) to revision }
+        }.toMap()
+        val onCar = car?.let {
+            engine.activeDraft?.parent ?: engine.activeRevisionNumber ?: it.revisions.firstOrNull { r -> r.onTheCar }?.number
+        }
+        val definitions = listOfNotNull(
+            tables.fwftbrta?.first, tables.kfzw?.first, tables.kfzwwlnm?.first, tables.fzwwlrln?.first,
+        )
+        return IntakeTempLogged.byFile(rows, tables, { byLog[it.tune to it.log] ?: onCar }) { revision ->
+            val file = if (car != null && revision != null) engine.store.revisionBin(car.id, revision)
+            else engine.baseBinFile ?: engine.activeBinFile
+            file?.takeIf { it.isFile }?.let { bin ->
+                runCatching { bin.inputStream().use { BinParser.parseToList(it, definitions) } }.getOrNull()
+            }
         }
     }
 

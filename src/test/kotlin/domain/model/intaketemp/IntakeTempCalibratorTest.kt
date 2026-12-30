@@ -385,6 +385,21 @@ class IntakeTempCalibratorTest {
         assertEquals(0.7, r.companion(5000.0, 0.0), 1e-9)
     }
 
+    @Test
+    fun `KFTARXZK stays open to typing where the definition has no KFTARX`() {
+        val only = tables.copy(kftarx = null, kftarxzk = companion)
+        val untouched = analyze(cal = stock.copy(kftarx = null), t = only)
+        assertNull(untouched.kftarx)
+        assertEquals(0, assertNotNull(untouched.kftarxzk).changedCells)
+
+        val cell = LoadCell(5000.0, 0.0)
+        val typed = IntakeTempCalibrator.analyze(
+            stock.copy(kftarx = null), only, emptyList(), typed = IntakeTempTyped(kftarxzk = mapOf(cell to 0.7)),
+        )
+        assertEquals(0.7, typed.companion(5000.0, 0.0), 1e-9)
+        assertEquals(1, typed.kftarxzk!!.changedCells)
+    }
+
     private val kfzw = maps.first { it.first.tableName == "KFZW" }
     private val offset = tables.kfzwwlnm!!.second
 

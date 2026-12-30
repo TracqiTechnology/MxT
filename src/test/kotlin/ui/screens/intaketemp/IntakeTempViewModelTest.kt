@@ -196,6 +196,19 @@ class IntakeTempViewModelTest {
         assertEquals(1.0759, proposed(0), 5e-4)
     }
 
+    @Test
+    fun `KFTARXZK is typed and written on a definition without KFTARX`(@TempDir tmp: File) = onStock(tmp) {
+        calibration.updateState { s -> s.copy(tables = s.tables.filterNot { it.first.tableName == "KFTARX" }) }
+        settle()
+        type(IntakeTempMap.KFTARXZK, 6, 1, 0.7)
+
+        assertEquals(1, state.typedCount(IntakeTempMap.KFTARXZK))
+        assertTrue(IntakeTempMap.KFTARXZK in state.changed, "${state.changed}")
+        write()
+        assertTrue("KFTARXZK" in batch(), "${batch()}")
+        assertEquals(0.7, writer.writtenBatches.single().second.single { it.first.tableName == "KFTARXZK" }.second.zAxis[6][1], 1e-9)
+    }
+
     /** The logs fill 5 °C air 1.5 % better than the file's curve, which its 0 °C breakpoint follows by 1.0205. */
     @Test
     fun `the load follows FWFTBRTA's correction, and both are written together`(@TempDir tmp: File) =
