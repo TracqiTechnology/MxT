@@ -603,8 +603,9 @@ internal object AgentMed17Calibrators {
                         }
                     } else null
 
+                    val assignments = engine.mapAssignments()
                     fun assigned(slot: CalibrationMapSlot) =
-                        MapSlotResolver.resolve(car?.setup?.maps?.get(slot.storageKey), engine.mapList)
+                        MapSlotResolver.resolve(assignments[slot.storageKey], engine.mapList)
                     val portCatalog = policy.discoverTargets(CalibrationMapFamily.KRKATE_PFI, engine.mapList)
                     val directCatalog = policy.discoverTargets(CalibrationMapFamily.KRKATE_GDI, engine.mapList)
                     val ctx = PfiShareCalculator.resolveBinKrkateContext(
@@ -842,7 +843,7 @@ internal object AgentMed17Calibrators {
                             label = engine.activeBinFile?.name ?: "Active BIN",
                             binFile = engine.activeBinFile,
                             ds1MapSwitchLabel = switchLabel,
-                            selectedMaps = engine.activeCar()?.setup?.maps.orEmpty(),
+                            selectedMaps = engine.mapAssignments(),
                         )
                     }
                 }

@@ -18,6 +18,7 @@ import data.parser.xdf.TableDefinition
 import data.project.draft.DraftCar
 import domain.math.RescaleAxis
 import domain.math.map.Map3d
+import domain.model.calibration.MapSlotResolver
 import domain.model.closedloopfueling.ClosedLoopFuelingCorrectionManager
 import domain.model.fkkvs.FkkvsAnalyzer
 import domain.model.intaketemp.IntakeTempCalibrator
@@ -47,6 +48,7 @@ import domain.model.simulator.plant.EcuCalibrationSnapshot
 import domain.model.wdkugdn.Wdkugdn
 import domain.model.wdkugdn.WdkugdnCam
 import domain.model.wdkugdn.WdkugdnSetup
+import domain.port.CalibrationMapSlot
 import ecu.api.EcuLogAdapter
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -372,8 +374,11 @@ internal object AgentMe7Calibrators {
         dryRun: Boolean,
         calculatorName: String = "me7.ldrpid",
     ): JsonObject {
-        val kfldrlPair = engine.findMap("KFLDRL") ?: throw engine.mapNotFound("KFLDRL")
-        val kfldimxPair = engine.findMap("KFLDIMX") ?: throw engine.mapNotFound("KFLDIMX")
+        val assignments = engine.mapAssignments()
+        val kfldrlPair = MapSlotResolver.resolve(assignments[CalibrationMapSlot.KFLDRL.storageKey], engine.mapList)
+            ?: engine.findMap("KFLDRL") ?: throw engine.mapNotFound("KFLDRL")
+        val kfldimxPair = MapSlotResolver.resolve(assignments[CalibrationMapSlot.KFLDIMX.storageKey], engine.mapList)
+            ?: engine.findMap("KFLDIMX") ?: throw engine.mapNotFound("KFLDIMX")
         val ecuModule = ecu.registry.EcuModules.forPlatform(engine.platform)
         (ecuModule.workflow.ldrpidWriteBlockedReason(kfldrlPair.first, kfldimxPair.first)
             ?: domain.model.ldrpid.BaseBoostRatio.refusal(engine.mapList))?.let {
@@ -529,7 +534,7 @@ internal object AgentMe7Calibrators {
             displacementLiters = fueling?.let { data.profile.ProfileCatalog.totalDisplacement(it.displacement, it.numCylinders) } ?: physics.defaultDisplacementLiters,
             cylinders = fueling?.numCylinders ?: physics.defaultCylinders,
             hack5120 = engine.hack5120,
-            selectedMaps = engine.activeCar()?.setup?.maps.orEmpty()
+            selectedMaps = engine.mapAssignments()
         )
         val res = IntakeTempCalibrator.analyze(
             calibration = snapshot,
