@@ -51,6 +51,9 @@ class RawXdf(file: File, extra: List<Table> = emptyList(), private val sixDecima
 
     data class Table(val title: String, val description: String, val id: Int?, val x: Axis?, val y: Axis?, val z: Axis) {
         val name: String get() = title.trim()
+
+        /** Bosch's name, where the description begins with it: MED17's titles say what the map does. */
+        val symbol: String get() = description.trim().substringBefore(' ')
         val isIgnitionAngle: Boolean get() = Regex("grad\\s*kw|°\\s*(crk|kw)", RegexOption.IGNORE_CASE).containsMatchIn(z.units)
 
         /** The engine-speed axis of a map: its breakpoints end in the thousands. MED9 lists it as x, the others as y. */

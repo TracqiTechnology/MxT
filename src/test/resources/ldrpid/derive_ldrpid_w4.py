@@ -388,7 +388,11 @@ def med17_request_top_hpa(doc, image):
     ceiling_axis = doc.find_constant("PVDSRXABS")
     ceiling_abs = ceiling_axis.values(image, 1)[0] if ceiling_axis else None
     max_abs = float("-inf")
-    for table in doc.tables_by_symbol_prefix("KFVNTUXS"):
+    tables = doc.tables_by_symbol_prefix("KFVNTUXS")
+    # A file with map switches runs the KFVNTUXS of a switch and a fuel ("KFVNTUXS Gasoline 0 ..."), never the one
+    # without: in stage 4 that one still holds a higher ratio than any switch.
+    switched = [t for t in tables if re.match(r"KFVNTUXS\s+(Gasoline|Ethanol)\s+\d", t["desc"].strip())]
+    for table in switched or tables:
         xs, ys, grid = read_table_2d(table, image, orient_rpm_on_y=True)
         for rpm_val in ys:
             ratio = lookup_2d(xs, ys, grid, STD_BARO_HPA, rpm_val)

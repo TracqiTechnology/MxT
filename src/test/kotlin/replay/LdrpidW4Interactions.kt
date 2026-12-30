@@ -209,12 +209,13 @@ object LdrpidW4Interactions {
     }
 
     /**
-     * Writes [map] alone, confirms with "Yes" and returns what the band then says. The clock is held so the success
-     * line cannot time out before it is read.
+     * Writes [map] alone, or with its low-valve-lift [copy], confirms with "Yes" and returns what the band then says. The clock is held so the
+     * success line cannot time out before it is read.
      */
-    fun ComposeUiTest.write(map: String): String {
+    fun ComposeUiTest.write(map: String, copy: String? = null): String {
         pressWrite(map)
-        onNodeWithText("Are you sure you want to write $map to the binary?").assertExists()
+        val named = listOfNotNull(map, copy).joinToString(" and ")
+        onNodeWithText("Are you sure you want to write $named to the binary?").assertExists()
         mainClock.autoAdvance = false
         try {
             onNodeWithText("Yes").performClick()

@@ -4,9 +4,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.onNodeWithTag
@@ -18,6 +19,7 @@ import replay.ComposeInteractions.bandWriteButton
 import replay.LdrpidW4Interactions
 import replay.OptimizerW9
 import replay.RawXdf
+import replay.openView
 import support.runDesktopComposeUiTest
 import ui.navigation.LocalNavigationState
 import ui.navigation.NavigationState
@@ -39,7 +41,8 @@ import kotlin.test.assertTrue
  * byte-identical. Real wiring on ME7 551M, a real committed ME7 log in the car, the Boost Control and VE Model
  * pages' own write bands.
  *
- * Refusals: the draft BIN is cut to 4096 bytes after the analysis, so the boost and VE maps lie outside the file.
+ * Refusals: the draft BIN is cut after the analysis, so the maps to write lie outside the file: to 4096 bytes for the VE maps, and for the
+ * boost maps right before KFLDIMX, because Boost Control reads KFVPLGU (up to 0x156BE) from the file first and says so where it cannot.
  * With "KFLDIMX from steady duty" ticked KFLDRL is not offered: its x axis is the controller duty (x units "%" in
  * 8D0907551M-20190711.xdf), which WOT logs cannot calibrate that way (ME7 FR, me7-raw.txt :144430-144442). Without
  * the tick Boost Control linearizes and offers it.
@@ -47,6 +50,11 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalTestApi::class)
 @Tag("replay")
 class ReplayOptimizerWriteReasonTest : Me7RealWiringTestBase() {
+
+    private companion object {
+        /** 8D0907551M-20190711.xdf: KFLDIMX's cells begin at 0x1D65C and KFLDRL's at 0x1D7AE; KFVPLGU and its axes end below 0x156C0. */
+        const val BEFORE_BOOST_MAPS = 0x1D000L
+    }
 
     private lateinit var logDir: File
 
@@ -79,7 +87,7 @@ class ReplayOptimizerWriteReasonTest : Me7RealWiringTestBase() {
     fun refusedKfldimxWriteShowsTheWritersReason() = onPage({ LdrpidScreen() }) {
         with(LdrpidW4Interactions) {
             awaitMapOffered("KFLDIMX")
-            RandomAccessFile(tempBinFile, "rw").use { it.setLength(4096) }
+            RandomAccessFile(tempBinFile, "rw").use { it.setLength(BEFORE_BOOST_MAPS) }
             val truncated = sha256(tempBinFile)
             // Without the fix the writer's exception escapes the click; swallow it so the failure reported is the
             // missing reason on screen.
@@ -88,7 +96,7 @@ class ReplayOptimizerWriteReasonTest : Me7RealWiringTestBase() {
                 onNodeWithText("Yes").performClick()
                 waitForIdle()
             }
-            assertReason("Refusing to write 'KFLDIMX'", "outside the 4096-byte BIN")
+            assertReason("Refusing to write 'KFLDIMX'", "outside the $BEFORE_BOOST_MAPS-byte BIN")
             assertEquals(truncated, sha256(tempBinFile), "a refused write must not touch the file")
         }
     }
@@ -100,7 +108,7 @@ class ReplayOptimizerWriteReasonTest : Me7RealWiringTestBase() {
             with(OptimizerW9Interactions) { steadyDutyOnBoostControl() }
             awaitMapOffered("KFLDIMX")
             assertTrue(!exists("ldrpid-write-kfldrl-tick"), "a KFLDRL write is offered although KFLDRL's x axis is the controller duty")
-            onNode(hasText("KFLDRL") and hasClickAction()).performClick()
+            openView("KFLDRL")
             waitForIdle()
             assertEquals(OptimizerW9.NO_KFLDRL_SUGGESTION, textUnder("ldrpid-kfldrl-note"))
         }
@@ -117,7 +125,7 @@ class ReplayOptimizerWriteReasonTest : Me7RealWiringTestBase() {
         }) {
             with(LdrpidW4Interactions) {
                 awaitMapOffered("KFLDRL")
-                onNode(hasText("KFLDRL") and hasClickAction()).performClick()
+                openView("KFLDRL")
                 waitForIdle()
                 val size = checkNotNull(selectedMap(CalibrationMapSlot.KFLDRL)).second
                 val shown = cells("ldrpid-kfldrl-calculated", size.yAxis.size, size.xAxis.size)
@@ -147,14 +155,14 @@ class ReplayOptimizerWriteReasonTest : Me7RealWiringTestBase() {
     fun refusedKfldrlWriteShowsTheWritersReason() = onPage({ LdrpidScreen() }) {
         with(LdrpidW4Interactions) {
             awaitMapOffered("KFLDRL")
-            RandomAccessFile(tempBinFile, "rw").use { it.setLength(4096) }
+            RandomAccessFile(tempBinFile, "rw").use { it.setLength(BEFORE_BOOST_MAPS) }
             val truncated = sha256(tempBinFile)
             runCatching {
                 pressWrite("KFLDRL")
                 onNodeWithText("Yes").performClick()
                 waitForIdle()
             }
-            assertReason("Refusing to write 'KFLDRL'", "outside the 4096-byte BIN")
+            assertReason("Refusing to write 'KFLDRL'", "outside the $BEFORE_BOOST_MAPS-byte BIN")
             assertEquals(truncated, sha256(tempBinFile), "a refused write must not touch the file")
         }
     }
@@ -192,7 +200,9 @@ class ReplayOptimizerWriteReasonTest : Me7RealWiringTestBase() {
             }
         }
         val shown = onAllNodes(hasText(reason.first(), substring = true), useUnmergedTree = true).fetchSemanticsNodes()
-        assertEquals(1, shown.size, "the screen must show the reason \"${reason.first()}\"")
+        val said = onAllNodes(hasText("rite", substring = true), useUnmergedTree = true).fetchSemanticsNodes()
+            .flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty() }.joinToString(" | ") { it.text }
+        assertEquals(1, shown.size, "the screen must show the reason \"${reason.first()}\", and says: $said")
         for (part in reason) {
             onAllNodes(hasText(part, substring = true), useUnmergedTree = true).fetchSemanticsNodes()
                 .let { assertTrue(it.isNotEmpty(), "reason must contain \"$part\"") }
