@@ -28,6 +28,7 @@ import org.koin.core.parameter.parametersOf
 import org.koin.dsl.module
 import replay.RawXdf
 import replay.SweepOracles
+import ui.components.MapCellCommit
 import java.io.File
 import java.io.FileInputStream
 import java.nio.ByteBuffer
@@ -201,6 +202,56 @@ class TorqueTimingWriteProofTest {
             val named = listOf("KFMIOP", "KFMIRL", "KFZWOP", "KFZWOP2", "KFZW", "KFZW2", "KFMDS", "KFMRES", "KFMRESK", "KFDMDARO", "KFDMDADP", "MDNORM", "KFMI_UM")
             assertEquals(emptyList(), named - changed.toSet(), "maps the target left as they were")
             nothingLeftToWrite(ttVm, cal, xdf, draftBin)
+        } finally {
+            koinApp.close()
+        }
+    }
+
+    @Test
+    fun `me7 KFMIRL is left out of a KFMIOP write that does not change its inverse`(@TempDir tmp: File) = runTest {
+        val xdf = File("example/me7/xdf/8D0907551M-20190711.xdf")
+        val draftBin = File(tmp, "me7_settled.bin").apply { File("example/me7/bin/8D0907551M-0002.bin").copyTo(this, overwrite = true) }
+        val raw = RawXdf(xdf).tables
+        val iop = raw.first { it.name == "KFMIOP" }
+        val irl = raw.first { it.name == "KFMIRL" }
+        // KFMIRL's last speed is below KFMIOP's, so no row of the inverse reads KFMIOP's last row.
+        val original = draftBin.readBytes()
+        assertTrue(irl.otherAxis(original).values(original).flatten().max() < iop.otherAxis(original).values(original).flatten().max())
+
+        val (koinApp, pair) = openRealWriterApp(EcuPlatform.ME7, xdf, draftBin, StandardTestDispatcher(testScheduler))
+        val (ttVm, cal) = pair
+        try {
+            val tables = cal.state.value.tables
+            cal.assignSlot(CalibrationMapSlot.KFMIOP, tables.first { it.first.tableName.trim() == "KFMIOP" })
+            cal.assignSlot(CalibrationMapSlot.KFMIRL, tables.first { it.first.tableName.trim() == "KFMIRL" })
+            advanceUntilIdle()
+
+            fun writeKfmiopCell(row: Int, column: Int, change: Double): String {
+                val shown = assertNotNull(ttVm.kfmiop!!.uiState.value.kfmiopCalculated)
+                ttVm.kfmiop!!.commitKfmiopCells(listOf(MapCellCommit(row, column, shown.zAxis[row][column] + change)))
+                advanceUntilIdle()
+                ttVm.requestWrite()
+                val asked = assertNotNull(ttVm.uiState.value.pendingWrite)
+                assertEquals(BinWriteOutcome.Success, ttVm.confirmWrite())
+                val (_, defs) = FileInputStream(xdf).use { XdfParser.parseToList(it) }
+                val read = FileInputStream(draftBin).use { BinParser.parseToList(it, defs) }
+                cal.slotMaps.entries.forEach { slot -> slot.setValue(read.first { it.first == slot.value.first }) }
+                cal.updateState { it.copy(tables = read, mapSelectionVersion = it.mapSelectionVersion + 1) }
+                advanceUntilIdle()
+                return asked.baseText
+            }
+
+            // The first write makes the file's KFMIRL the inverse of its KFMIOP.
+            val rows = iop.z.values(original).size
+            val first = writeKfmiopCell(rows / 2, 5, -2.0)
+            assertTrue("KFMIRL" in first, first)
+
+            val settled = draftBin.readBytes()
+            val second = writeKfmiopCell(rows - 1, 5, -2.0)
+            val written = draftBin.readBytes()
+            assertTrue("KFMIOP" in second && "KFMIRL" !in second, second)
+            assertTrue(iop.z.values(settled) != iop.z.values(written), "KFMIOP was written")
+            assertEquals(irl.z.values(settled), irl.z.values(written))
         } finally {
             koinApp.close()
         }

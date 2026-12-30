@@ -174,8 +174,9 @@ object RealCars {
                 (if (!isBig(pair)) emptySet() else setOf("KFZW", "KFLDRQ") + switched + trims +
                     if ("KFLDRL" in picks(pair)) emptySet() else setOf("KFLDRL", "KFLDRL (Optimizer)", "KFLDIMX", "KFLDIMX (Optimizer)", "KFLDIMX cells the logs reach", fitted)) +
                 nativeTrims
-            "MED9" -> listOf("KRKTE") + boost - setOf("KFLDRL", "KFLDIMX") + simulator - // its logs hold too little boost data for LDRPID
-                (if ("first definition" in pair.label) setOf("KFZWOP") else emptySet())
+            // Its logs hold too little boost data for LDRPID, so only the steady duty writes KFLDIMX. The first definition has no KFLDIMX.
+            "MED9" -> listOf("KRKTE") + boost - setOf("KFLDRL", "KFLDIMX") + "KFLDIMX (Optimizer)" + simulator -
+                (if ("first definition" in pair.label) setOf("KFZWOP", "KFLDIMX (Optimizer)") else emptySet())
             "Motronic" -> listOf(if (pair.isKp) "FGAT0 read-only" else "MLHFM") // each 06A906018CG definition has one of the two
             else -> error("no required maps for ${pair.platform}")
         }

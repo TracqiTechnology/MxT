@@ -18,12 +18,12 @@ class LogOracle(private val proof: TuneProof, private val logs: List<File>, priv
 
     /** One full-throttle row: engine speed, pressure before the throttle, ambient, the two duties and the requested boost over ambient. */
     private class Row(val rpm: Double, val pressure: Double, val ambient: Double, val duty: Double?, val steadyDuty: Double?, val request: Double?,
-        /** rl, a byte in steps of 0.75 %, and the word of it, which VE Model reads: rl_w where it is logged. */
-        val load: Double?, val fineLoad: Double?, val askedLoad: Double?, val askedPressure: Double?, val intake: Double?,
+        /** rl_w where it is logged, else rl, a byte in steps of 0.75 %: the load VE Model reads. */
+        val fineLoad: Double?, val askedPressure: Double?, val intake: Double?,
         /** ME7 only: the boost controller's own setpoint (plsol_w, else plsol) and plsolr_w where it is logged. */
         val setpoint: Double?, val loggedRequest: Double?,
-        /** MED17 only: the gear, and the map switch slot the row ran with the fuel its log held. */
-        val gear: Double?, val slot: Pair<String, Int>?,
+        /** MED17 only. */
+        val gear: Double?,
         /** What the ECU's corrections of KFLDIMX read: coolant, battery voltage, ldimxr_w and ldimxrk_w, and MED17's base boost plgru_w. */
         val coolant: Double?, val battery: Double?, val limit: Double?, val learnedLimit: Double?, val baseBoost: Double?)
 
@@ -41,7 +41,7 @@ class LogOracle(private val proof: TuneProof, private val logs: List<File>, priv
         if (header < 0) return@flatMap emptyList()
         val at = (if (med17) listOf(throttle, "nmot_w", "pvdg1_w", "pu_w", "ldtvm_w", "tvldste_w", "pvds_w") else listOf(throttle, "nmot", "pvdks_w", "pus_w", "ldtvm", "ldtvm", "pssol_w"))
             .map { column(lines[header].split(','), it) }
-        val more = listOf("rl", "rl_w", "rlsol_w", if (med17) "pvds_w" else "pssol_w", "tans").map { column(lines[header].split(','), it) }
+        val more = listOf("rl", "rl_w", if (med17) "pvds_w" else "pssol_w", "tans").map { column(lines[header].split(','), it) }
         val direct = if (med17) -1 else column(lines[header].split(','), "plsolr_w")
         val plsol = listOf("plsol_w", "plsol").map { column(lines[header].split(','), it) }.firstOrNull { it >= 0 } ?: -1
         // MED17 logs ldtvm_w and, one sample later, tvldste_w: the duty of both pages is ldtvm_w, and tvldste_w
@@ -49,19 +49,16 @@ class LogOracle(private val proof: TuneProof, private val logs: List<File>, priv
         val duties = if (at[4] < 0) listOf(5, 5) else listOf(4, 4)
         val corrections = listOf(listOf("tmot"), listOf("ubsq", "wub", "ub"), listOf("ldimxr_w"), listOf("ldimxrk_w"), listOf("plgru_w", "plgru"))
             .map { names -> names.map { column(lines[header].split(','), it) }.firstOrNull { it >= 0 } ?: -1 }
-        val torqueColumns = listOf("gangi", "mapswitch", "ethanolpercent").map { if (med17) column(lines[header].split(','), it) else -1 }
-        // MED17's bank is chosen by the fuel of the whole log: Ethanol where its median content is 50 % or more.
-        val ethanol = lines.drop(header + 1).mapNotNull { it.split(',').getOrNull(torqueColumns[2])?.trim()?.toDoubleOrNull() }.sorted()
-        val bank = if (ethanol.isNotEmpty() && ethanol[ethanol.size / 2] >= 50) "Ethanol" else "Gasoline"
+        val gear = if (med17) column(lines[header].split(','), "gangi") else -1
         lines.drop(header + 1).mapNotNull { line ->
             val cells = line.split(',')
             fun value(i: Int) = if (i < 0) null else cells.getOrNull(i)?.trim()?.toDoubleOrNull()
             val v = at.map(::value)
             if ((v[0] ?: 0.0) < 80 || v[1] == null || v[2] == null || v[3] == null) null
             else Row(v[1]!!, v[2]!! * pressureUnit, v[3]!! * pressureUnit, v[duties[0]], v[duties[1]], (value(direct) ?: v[6]?.let { it - v[3]!! })?.let { it * pressureUnit },
-                value(more[0]) ?: value(more[1]), value(more[1]) ?: value(more[0]), value(more[2]), value(more[3])?.let { it * pressureUnit }, value(more[4]),
+                value(more[1]) ?: value(more[0]), value(more[2])?.let { it * pressureUnit }, value(more[3]),
                 value(plsol)?.let { it * pressureUnit }, value(direct)?.let { it * pressureUnit },
-                value(torqueColumns[0]), value(torqueColumns[1])?.let { bank to it.toInt() },
+                value(gear),
                 value(corrections[0]), value(corrections[1]), value(corrections[2]), value(corrections[3]), value(corrections[4])?.let { it * pressureUnit })
         }
     }

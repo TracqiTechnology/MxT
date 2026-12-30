@@ -122,23 +122,23 @@ object OptimizerW9Interactions {
         }
     }
 
-    /** The rows Boost Control counts, once nothing is being read and the count has stood for a second. */
+    /** Boost Control's cells under [prefix] and its KFLDRL note, once nothing is being read and both have stood for a second. */
     @OptIn(ExperimentalTestApi::class)
-    fun ComposeUiTest.settledWotRows(): Int {
-        fun rows() = Regex("([0-9,]+) WOT rows").find(textUnder("tool-logs-label").orEmpty())
-            ?.groupValues?.get(1)?.replace(",", "")?.toInt()
-        var last = rows()
+    fun ComposeUiTest.settledProposal(prefix: String): List<String?> {
+        fun shown(): List<String?> = List(16 * 12) { textOfTag("$prefix-cell-${it / 12}-${it % 12}") } +
+            textUnder("ldrpid-kfldrl-note")
+        var last = shown()
         var since = System.nanoTime()
-        waitUntil("Boost Control's row count settles", timeoutMillis = TIMEOUT_MS) {
-            val read = rows()
+        waitUntil("Boost Control's proposal settles", timeoutMillis = TIMEOUT_MS) {
+            val read = shown()
             if (read != last || onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo))
                     .fetchSemanticsNodes().isNotEmpty()) {
                 last = read
                 since = System.nanoTime()
             }
-            read != null && System.nanoTime() - since > 1_000_000_000L
+            read.first() != null && System.nanoTime() - since > 1_000_000_000L
         }
-        return last!!
+        return last
     }
 
     /**

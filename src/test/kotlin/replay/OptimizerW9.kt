@@ -119,9 +119,6 @@ object OptimizerW9 {
     /** Words of one KFLDRL row, which no step of the session may change. */
     class KfldrlRow(val z: Int, val row: Int, val words: List<Int>)
 
-    const val BOOST_FROM_PVDG1 = "Actual boost: pvdg1_w (pressure before throttle, measured)"
-    const val BOOST_FROM_PSRG = "Actual boost: psrg_w (pvdg1_w not in the log)"
-
     /** The 404E log of rows A..E, and its WOT rows (wdkba >= 80) taken alone. */
     const val PVDG1_LOG = "2023-05-19_21.31.12_log.csv"
     const val PVDG1_LOG_WOT_ROWS = 208
@@ -159,8 +156,6 @@ object OptimizerW9 {
         val rpm: List<Int>,
         val cells: List<Cell>,
         val kfldrl: KfldrlRow,
-        /** The boost channel line the screen must show; ME7 has one channel and shows none. */
-        val boostChannel: String? = null,
         /** True when this BIN's KFLDIMX is uniform across RPM (repurposed Feed-Forward Pre-Control). */
         val isFeedForward: Boolean = false,
         /** The WOT rows Boost Control counts: it needs no pssol_w, so it can read a log the other readers skip. */
@@ -248,7 +243,7 @@ object OptimizerW9 {
         label, EcuPlatform.MED17, "/profiles/MED17_162_RS3_TTRS_2_5T.mxtprofile.json",
         MED17_DIR + "404E_normal.xdf", MED17_DIR + bin,
         listOf("example/med17/logs/2023-05-19_21.31.12_log.csv", "example/med17/logs/2024-10-25_17.50.39_log.csv"),
-        584, 0x4D3E2, 0x4EBBC, xWords, 0.0390625, 0x520F0, MED17_RPM, cells, kfldrl, BOOST_FROM_PVDG1, isFeedForward
+        584, 0x4D3E2, 0x4EBBC, xWords, 0.0390625, 0x520F0, MED17_RPM, cells, kfldrl, isFeedForward
     )
 
     /*

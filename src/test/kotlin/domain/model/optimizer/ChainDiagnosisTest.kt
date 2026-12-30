@@ -3,6 +3,7 @@ package domain.model.optimizer
 import domain.model.simulator.Me7Simulator.ErrorSource
 import data.contract.Me7LogFileContract
 import domain.model.simulator.Me7Simulator
+import domain.model.simulator.MechanicalLimitDetector
 import kotlin.test.*
 
 /**
@@ -413,11 +414,62 @@ class ChainDiagnosisTest {
     @Test
     fun `a row is diagnosed past 30 mbar of target error, 50 mbar of shortfall or 3 percent of VE`() {
         assertEquals(ErrorSource.PSSOL_WRONG, Me7Simulator.diagnoseChain(false, 31.0, 0.0, 1.0))
+        assertEquals(ErrorSource.PSSOL_WRONG, Me7Simulator.diagnoseChain(false, -30.1, 0.0, 1.0))
         assertFalse(Me7Simulator.isPssolWrong(30.0))
+        assertFalse(Me7Simulator.isPssolWrong(-30.0))
         assertEquals(ErrorSource.BOOST_SHORTFALL, Me7Simulator.diagnoseChain(false, 0.0, 51.0, 1.0))
         assertFalse(Me7Simulator.isBoostShort(50.0))
+        // Overshoot is not a shortfall, however large.
+        assertEquals(ErrorSource.ON_TARGET, Me7Simulator.diagnoseChain(false, 0.0, -500.0, 1.0))
         assertEquals(ErrorSource.VE_MISMATCH, Me7Simulator.diagnoseChain(false, 0.0, 0.0, 1.04))
+        assertEquals(ErrorSource.VE_MISMATCH, Me7Simulator.diagnoseChain(false, 0.0, 0.0, 0.969))
         assertFalse(Me7Simulator.isVeMismatch(1.029))
+        assertFalse(Me7Simulator.isVeMismatch(0.971))
+    }
+
+    private fun pull(rpm: Double, actualMap: Double, requestedMap: Double = actualMap, wgdc: Double = 50.0) =
+        OptimizerCalculator.WotLogEntry(
+            rpm = rpm, requestedLoad = 180.0, actualLoad = 180.0, requestedMap = requestedMap, actualMap = actualMap,
+            barometricPressure = 1013.0, wgdc = wgdc, throttleAngle = 90.0
+        )
+
+    @Test
+    fun `a clipped MAF and MAP sensor and a flat-out wastegate are each flagged, and the data marked unreliable`() {
+        // Four of ten rows sit at 2540 hPa, under a 2.5-bar sensor's 2550, at 95 % duty and 160 hPa short of 2700.
+        val rows = List(6) { pull(3000.0 + 200 * it, actualMap = 2000.0 + 50 * it) } +
+            List(4) { pull(5000.0 + 200 * it, actualMap = 2540.0, requestedMap = 2700.0, wgdc = 95.0) }
+        val limits = MechanicalLimitDetector.detect(
+            wotEntries = rows,
+            mafValues = List(7) { 200.0 + 10 * it } + List(3) { 300.0 }, // three of ten on the top value
+            mafVoltages = List(8) { 3.0 } + List(2) { 4.9 },             // two of ten past 4.8 V
+        )
+
+        assertTrue(limits.mafMaxed)
+        assertTrue(limits.mafVoltageMaxed)
+        assertTrue(limits.turboMaxed)
+        assertTrue(limits.mapSensorMaxed)
+        assertEquals(
+            listOf("MAP Sensor (Stock 2.5-bar)", "MAF Sensor (uhfm_w)"),
+            limits.sensorSaturationWarnings.map { it.sensorName },
+        )
+        assertTrue(limits.dataReliabilityCompromised)
+    }
+
+    @Test
+    fun `a pull with room left in every sensor and the wastegate flags nothing`() {
+        val rows = List(10) { pull(3000.0 + 300 * it, actualMap = 1900.0 + 30 * it, wgdc = 70.0) }
+        val limits = MechanicalLimitDetector.detect(
+            wotEntries = rows,
+            mafValues = List(10) { 150.0 + 15 * it }, // one of ten on the top value
+            mafVoltages = List(10) { 3.0 + 0.1 * it },
+        )
+
+        assertFalse(limits.mafMaxed)
+        assertFalse(limits.mafVoltageMaxed)
+        assertFalse(limits.turboMaxed)
+        assertFalse(limits.mapSensorMaxed)
+        assertEquals(emptyList(), limits.sensorSaturationWarnings)
+        assertFalse(limits.dataReliabilityCompromised)
     }
 
     /** On MED17, with LDRXN 200: torque holds a row from 3500 rpm with rlsol under 190, boost is off past the tolerance. */

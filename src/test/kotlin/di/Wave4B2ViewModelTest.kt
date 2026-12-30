@@ -345,18 +345,15 @@ class Wave4B2ViewModelTest {
                 "KFLDRQ1 must clamp at maxEncodable*zScale (6.375 phys -> 12.75 native)"
             )
 
-            // 6. A car set to 5120, or a workspace whose open car is one, has Boost Control read its logs as that car's.
+            // 6. A car set to 5120 has Boost Control read its logs as that car's.
             settings.setHack5120(true)
             advanceUntilIdle()
             assertEquals(true, logsRepo.ldrpidCarIs5120, "Boost Control reads its logs as the 5120 car's")
             settings.setHack5120(false)
-            ws.setState(ws.state.value.copy(openCarHack5120 = true))
             advanceUntilIdle()
 
             logsRepo.nextLdrpidLogs = boostRows(1.0)
-            // 7. With settings.hack5120=false and workspace.openCarHack5120=false (even with DSLGRAD=562.5 in tables),
-            //    the page must not auto-double KFLDIMX.
-            ws.setState(ws.state.value.copy(openCarHack5120 = false))
+            // 7. With settings.hack5120=false (even with DSLGRAD=562.5 in tables), the page must not auto-double KFLDIMX.
             boost.onToolLogsChanged("rev0:stock_again.csv", listOf(logFile), "1 log", hasLogs = true)
             advanceUntilIdle()
             assertEquals(false, logsRepo.ldrpidCarIs5120, "Boost Control reads its logs as a stock car's")

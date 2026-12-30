@@ -1,5 +1,6 @@
 package replay
 
+import domain.model.optimizer.OptimizerCalculator
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 
 import androidx.compose.ui.geometry.Size
@@ -458,19 +459,38 @@ class Med17CalibrationMatrixReplayTest : ProjectReplayTest() {
                 importOnTool(chooser, listOf(wot1, wot2))
                 awaitAnalysis(584)
 
-                // 4a. WOT Throttle Angle sweep: 95% must select <= WOT rows than 70%
-                setInSetup("setup-min-throttle" to "95")
-                val wot95 = OptimizerW9Interactions.run { settledWotRows() }
+                // Setup's WOT throttle angle picks the rows KFLDIMX is read from when it comes from the steady duty.
+                fun steadyDutyProposal(minThrottle: String): List<String?> {
+                    setInSetup("setup-min-throttle" to minThrottle)
+                    return OptimizerW9Interactions.run {
+                        awaitSteadyDutyAnalysis(584)
+                        openView("KFLDIMX")
+                        settledProposal("ldrpid-kfldimx-calculated")
+                    }
+                }
+                val at99 = steadyDutyProposal("99")
+                val at70 = steadyDutyProposal("70")
+                assertTrue(at99 != at70, "KFLDIMX from steady duty must follow Setup's WOT throttle angle")
 
-                setInSetup("setup-min-throttle" to "70")
-                val wot70 = OptimizerW9Interactions.run { settledWotRows() }
-                assertTrue(wot70 >= wot95 && wot95 > 0, "70% TPS ($wot70) must include >= 95% TPS ($wot95)")
-
-                // Restore 80% TPS and sweep MAP Tolerance 20 -> 100 -> 50 mbar
-                setInSetup("setup-min-throttle" to "80", "setup-map-tolerance" to "20")
-                setInSetup("setup-map-tolerance" to "100")
+                // Setup's MAP tolerance picks the rows that are on their request, which Feed-forward corrects KFLDRL from.
+                fun feedForwardProposal(tolerance: String): List<String?> {
+                    setInSetup("setup-min-throttle" to "80", "setup-map-tolerance" to tolerance)
+                    return OptimizerW9Interactions.run {
+                        awaitAnalysis(584)
+                        openView("KFLDRL")
+                        selectBoostControlMode(OptimizerCalculator.BoostControlMode.FEED_FORWARD_PRECONTROL)
+                        settledProposal("ldrpid-kfldrl-calculated")
+                    }
+                }
+                val at20 = feedForwardProposal("20")
+                val at100 = feedForwardProposal("100")
+                assertTrue(at20 != at100, "Feed-forward must follow Setup's MAP tolerance")
                 setInSetup("setup-map-tolerance" to "50")
-                awaitAnalysis(584)
+                OptimizerW9Interactions.run {
+                    awaitAnalysis(584)
+                    openView("KFLDRL")
+                    selectBoostControlMode(OptimizerCalculator.BoostControlMode.BOSCH_LINEARIZED_PID)
+                }
 
                 // 4b. KFLDIMX Overhead sweep: write at 5% overhead, then write at 25% overhead
                 setInSetup("setup-kfldimx-overhead" to "5")

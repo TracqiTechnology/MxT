@@ -1400,14 +1400,17 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             val write = bandWriteButton("vemodel-write-band") and isEnabled()
             waitUntil("$name: VE Model judges the logs", timeoutMillis = LOGS_MS) { idle() && exists("vemodel-write-band") }
             if (onAllNodes(write).fetchSemanticsNodes().isEmpty()) return // RealCars.required decides whether this car may do without
-            val maps = listOf("KFPBRK", "KFURL", "KFPRG").filter { proof.defines(it) }.associateWith { offeredTable(it.lowercase()) }
             val before = bin()
             clickBandWrite("vemodel-write-band")
-            val question = confirmWrite()
+            val question = Regex("Write (.+) to the draft BIN\\?")
+            waitUntil("$name: VE Model asks to write", timeoutMillis = DIALOG_MS) { allTexts().any { question.matches(it) } }
+            val asked = allTexts().firstNotNullOf { question.matchEntire(it) }.groupValues[1].split(", ")
+            confirmWrite()
             awaitWritten("vemodel-write-band")
             val after = bin()
+            val maps = asked.associateWith { offeredTable(it.lowercase()) }
             val changed = maps.filter { (_, t) -> t.z.values(before) != t.z.values(after) }
-            assertTrue(changed.isNotEmpty(), "$name: VE Model wrote and no filling map changed: $question")
+            assertEquals(asked, changed.keys.toList(), "$name: VE Model asked to write $asked, but not every one of those maps changed in the BIN")
             for ((map, t) in changed) {
                 proof.wrote("VE Model", "$map (Optimizer)", t, before, after, direction = 0, shares = maps.values.toList())
                 if (projectFixture!!.findMap(CalibrationMapSlot.valueOf(map)) != null) awaitApp(CalibrationMapSlot.valueOf(map))

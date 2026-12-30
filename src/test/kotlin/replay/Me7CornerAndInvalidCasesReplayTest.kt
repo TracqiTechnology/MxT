@@ -307,7 +307,6 @@ class Me7CornerAndInvalidCasesReplayTest : ProjectReplayTest() {
 
         val zeroWotLog = File(PROJECT_ROOT, "example/me7/logs/me7/log_typical_20200829_210803.csv")
             .copyTo(File(badLogsDir, "log_typical_20200829_210803.csv"))
-            .copyTo(File(badLogsDir, "log_typical_20190105_094614.csv"))
 
         OptimizerW9Interactions.withDefaultParameters {
             app(chooser, window = WINDOW_SIZE) {

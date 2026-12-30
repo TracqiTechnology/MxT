@@ -29,6 +29,7 @@ import ui.screens.fueltrim.FuelTrimViewModel
 import support.TestCarFixture
 import support.firstWriteCopy
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -428,6 +429,42 @@ class FirstWriteOnStoreTest {
             } finally {
                 projects.close()
             }
+        }
+
+    @Test
+    fun `a first write whose draft cannot be recorded leaves no draft and the next write is still Rev 1`() =
+        withStock { fixture, opened ->
+            val stock = requireNotNull(opened.r0Bin)
+            val original = stock.readBytes()
+            val writer = fixture.binWriter
+            val definition = requireNotNull(fixture.findMap(CalibrationMapSlot.KRKTE)).first
+            val draftDir = File(fixture.store.carDir(opened.car.id), "draft")
+            val commits = writer.commitCount.value
+            val asked = assertIs<WriteTarget.ToNewDraft>(writer.resolveWriteTarget())
+            writer.prepareNewDraft(asked)
+
+            val mover = ProjectStore.atomicMover
+            val outcome = try {
+                ProjectStore.atomicMover = { from, to ->
+                    if (to == File(draftDir, "draft.json").toPath()) throw IOException("disk full")
+                    mover(from, to)
+                }
+                writer.writeToDraft(definition, krkte(0.0666), asked)
+            } finally {
+                ProjectStore.atomicMover = mover
+            }
+
+            val error = assertIs<BinWriteOutcome.Error>(outcome)
+            assertTrue("Could not create the draft: disk full" in error.message, error.message)
+            assertEquals(commits, writer.commitCount.value)
+            assertEquals(stock.absolutePath, fixture.openCar?.workingBin)
+            assertFalse(draftDir.exists(), "left behind: ${draftDir.list()?.toList()}")
+            assertContentEquals(original, stock.readBytes())
+
+            val next = assertIs<WriteTarget.ToNewDraft>(writer.resolveWriteTarget())
+            assertEquals(1, next.number)
+            assertEquals(BinWriteOutcome.Success, writer.writeToDraft(definition, krkte(0.0666), next))
+            assertEquals(1, assertIs<WriteTarget.ToDraft>(writer.resolveWriteTarget()).draft.number)
         }
 
     @Test
