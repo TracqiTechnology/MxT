@@ -148,6 +148,17 @@ class TuneProof(val pair: BinPair, val tune: Tune, val xdf: RawXdf) {
         return records.size == 1 || name in forTwoSensors || records.any { kp.startsWith(" (", it.range.last + 1) }
     }
 
+    /** A writable table name in the selected raw definition, including descriptive XDF titles. */
+    fun containsMapName(name: String): Boolean {
+        if (pair.isKp) return defines(name)
+        val token = Regex("(?<![A-Z0-9_])${Regex.escape(name)}(?![A-Z0-9])", RegexOption.IGNORE_CASE)
+        return xdf.tables.any { table ->
+            table.z.address?.let { it > 0 } == true &&
+                !Regex("(?:^|\\s)axis(?:$|\\s)", RegexOption.IGNORE_CASE).containsMatchIn(table.name) &&
+                (token.containsMatchIn(table.name) || token.containsMatchIn(table.symbol))
+        }
+    }
+
     /** What WinOLS's CSV export of the 2019 KP lists twice, the second time at twice the pressure per count. */
     private val forTwoSensors: Set<String> by lazy {
         if (pair.xdf.name != "8D0907551M-20190711.kp") emptySet() else ("DSLGRAD|DSLOFS|DPVDKDWG|DIFFMAX|PUSMAX|PUSMIN|DPVLMS|LDEIAO|LDEIAP|" +
