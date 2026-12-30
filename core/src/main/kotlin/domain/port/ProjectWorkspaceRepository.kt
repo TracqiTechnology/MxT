@@ -144,7 +144,11 @@ interface ProjectWorkspaceRepository {
         return refusal
     }
 
-    /** Apply [profile] automatically (when no maps are yet configured) and persist the project snapshot. */
+    /**
+     * Automatically resolves maps from [profile] (when no maps are yet configured) and persists the
+     * project snapshot. Brings [profile]'s settings only when the car has none yet; otherwise leaves
+     * every setting and hardware value unchanged.
+     */
     fun autoApplyProfile(profile: ConfigurationProfile)
 
     fun loadProfileFromFile(file: File): Result<ConfigurationProfile>

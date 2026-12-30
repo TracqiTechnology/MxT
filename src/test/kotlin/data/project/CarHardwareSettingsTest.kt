@@ -45,7 +45,13 @@ class CarHardwareSettingsTest {
         val reopened = ProjectStore(dir)
         assertEquals(CarHardware(injectorCcMin = 630.0, mafHousingMm = 85.0), reopened.car(s4.id).setup.hardware)
         assertEquals(
-            CarHardware(portCcMinAt3Bar = 360.0, directCcMinAt100Bar = 1400.0, pressureSensorsBar = 4),
+            CarHardware(
+                portCcMinAt3Bar = 360.0,
+                directCcMinAt100Bar = 1400.0,
+                pressureSensorsBar = 4,
+                displacementUnset = true,
+                cylindersUnset = true,
+            ),
             reopened.car(rs3.id).setup.hardware,
         )
         assertEquals(630.0, reopened.car(s4.id).setup.settings!!.openLoopFueling.fuelInjectorSize)
