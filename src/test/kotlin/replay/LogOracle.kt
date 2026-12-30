@@ -584,6 +584,41 @@ class LogOracle(private val proof: TuneProof, private val logs: List<File>, priv
         )
     }
 
+    /**
+     * The limit the page warns with for the cell typed at [rpm] and [tans], against the BIN: its load is the one the
+     * named limit gives, and never asks for more pressure than the file asks for at 20 °C unless the file already does.
+     * The injectors' and the airflow meter's limits come from the logs, so only that bound holds them.
+     */
+    fun coldLimit(tarx: RawXdf.Table, bin: ByteArray, rpm: Double, tans: Double, byHand: Double, shown: String) {
+        val where = "$who: the warning at ${rpm.toInt()} rpm and $tans °C, '$shown'"
+        val (typed, limit, why) = Regex("""([\d.]+) % is over its limit of ([\d.]+) % \(([^)]*)\)""").find(shown)?.destructured
+            ?: fail("$where: no load, limit and reason")
+        val factors = Upright(tarx, bin)
+        val (limitAt, loads) = loadLimit(bin)
+        val pressure = pressures(bin)
+        val mild = factors.x.minBy { abs(it - 20) }
+        val full = at(limitAt, loads, rpm)
+        val least = factors.z[factors.rpm.indexOfFirst { abs(it - rpm) < 1 }][factors.x.indexOf(mild)] * full
+        val close = 0.05 + factors.count * full + 0.02
+        val load = limit.toDouble()
+        assertEquals(byHand * full, typed.toDouble(), close, "$where: the typed load")
+        assertTrue(load >= least - close, "$where: less than the $least % of mild air")
+        val want = pressure(rpm, least, mild); val got = pressure(rpm, load, tans)
+        val slack = pressure(rpm, load + close, tans) - got + 1e-3 * want
+        when (why) {
+            "same boost" -> assertEquals(want, got, slack, "$where: the pressure of $least % at $mild °C")
+            "peak load" -> assertEquals(maxOf(least, loads.max()), load, close, where)
+            "KFMIRL" -> Upright(map("KFMIRL"), bin).let { torque -> assertEquals(maxOf(least, at(torque.rpm, torque.z.map { it.last() }, rpm)), load, close, where) }
+            "knock" -> assertEquals(maxOf(least, full), load, close, where)
+            "KFLDHBN" -> Upright(map("KFLDHBN"), bin).let { u ->
+                val most = at(u.rpm, u.z.map { at(u.x, it, tans) }, rpm) * 1013 * pressureUnit
+                if (load > least + close) assertEquals(most, got, slack + 1e-3 * most, where)
+            }
+            "injectors", "airflow meter" -> assertTrue(got <= want + slack || load <= least + close, "$where: more than the $want of $mild °C")
+            else -> fail("$where: an unknown limit")
+        }
+    }
+
     private fun map(name: String) = proof.xdf.tables.first { it.name == name || name == "LDRXN" && it.name.startsWith("LDRXN_") }
 
     /** LDRXN's engine speeds and loads. */

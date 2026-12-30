@@ -1132,9 +1132,11 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             val (rpm, tans) = header(speedAxis, speed) to header(airAxis, air)
             assertEquals(tune == Tune.MORE, exists("iat-over-limit") && "${rpm.toInt()} rpm" in textUnder("iat-over-limit"),
                 "$name: $byHand set by hand for ${proposed[row][column]} proposed")
+            if (tune == Tune.MORE) oracle.coldLimit(proof.xdf.tables.first { it.name == "KFTARX" }, bin(), rpm, tans,
+                byHand.toDouble(), textUnder("iat-over-limit"))
 
             val maps = listOf("KFTARX", "KFTARXZK", "LDIATA", "FWFTBRTA", "KFZWWLNM").filter(proof::defines)
-            val changed = maps.filter { exists("iat-changed-$it") && "change" in textUnder("iat-changed-$it") }
+            val changed = maps.filter { exists("iat-changed-$it") && "cells change" in textUnder("iat-changed-$it") }
             assertTrue("KFTARX" in changed, "$name: cold air changes nothing")
             val shown = changed.associateWith { cells("iat-$it") }
             val before = bin()
