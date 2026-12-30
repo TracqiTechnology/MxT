@@ -16,6 +16,7 @@ import data.project.draft.Draft
 import data.project.draft.DraftCar
 import data.repository.AppProjectController
 import data.repository.CarSharedAxisWorkspace
+import data.repository.PinnedCalibrationRepositoryView
 import data.repository.StoreCalibrationRepository
 import di.CarScopeOwner
 import di.LocalMxTKoin
@@ -226,12 +227,22 @@ class TestCarFixture(
         return draft
     }
 
+    /**
+     * Waits until the calibration meets [predicate], and until the open car's own view of it does too. The pages read
+     * that view, and the repository publishes to it only after its own state.
+     */
     fun awaitCalibrationState(
         timeoutMs: Long = 60_000L,
         predicate: (CalibrationState) -> Boolean,
     ): CalibrationState = runBlocking {
         withTimeout(timeoutMs) {
-            calibration.state.first(predicate)
+            val state = calibration.state.first(predicate)
+            val car = openCar
+            val store = calibration as? StoreCalibrationRepository
+            if (car != null && store != null) {
+                PinnedCalibrationRepositoryView(store, controller, car.id).use { it.state.first(predicate) }
+            }
+            state
         }
     }
 
