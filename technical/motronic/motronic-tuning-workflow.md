@@ -21,7 +21,7 @@ Motronic is the predecessor of ME7 and has no MAP sensor. The ECU infers load fr
 | Alpha-N (KFTLWS) | KFTLWS is shown **read-only**; there is no calculator for it. MAF vs throttle model works. |
 | LDRPID | Runs the ME7 calculation in mbar. **Unvalidated** for Motronic's ms/rev boost maps. |
 
-Hidden on Motronic: PLSOL (no MAP sensor), KFMIRL (no inverse torque map), KFVPDKSD (no throttle transition map), Dual Injection (port only) and Fuel Trim (MED17 only). Signal Chain says it has no chain here; see [Signal Chain](#optimizer).
+Hidden on Motronic: PLSOL (no MAP sensor), KFMIRL (no inverse torque map), KFVPDKSD (no throttle transition map), Dual Injection (port only) and Fuel Trim (MED17 only). **Simulate** is hidden on the rail as well.
 
 MLHFM is not a tab. It is the first view of the MAF step.
 
@@ -125,12 +125,6 @@ The profile points the KFLDRL and KFLDIMX slots at **KFLDS** and **LDSMXN**, bot
 
 The write is gated only by the table's shape (rows, columns and axis sizes), not by its unit. If the shapes match, mbar-derived values are written onto the ms/rev tables. Treat LDRPID on Motronic as **unvalidated** and do not write its output without your own check.
 
-## Signal Chain
-
-### Optimizer
-
-Signal Chain (the former Optimizer) has no chain on Motronic (no MAP sensor; load is in ms/rev), and **Simulate** is hidden on the rail as well.
-
 ## Tools
 
 | Tool | Notes on Motronic |
@@ -159,7 +153,6 @@ Making an `.ecu` from an A2L and the A2L → XDF Generator are not offered on Mo
 | Question | Look at |
 |---|---|
 | Which tabs and labels Motronic has | `CalibrationTab`, `ToolsTab`, `EcuPlatform` |
-| Why there is no Optimizer chain | `SignalChain.MOTRONIC_UNSUPPORTED` |
 | Which log kinds Motronic reads | `LogPolicy`, `LogTool` |
 | Profile contents | `Motronic_18T_AGU.mxtprofile.json` |
 | The MLHFM write path | `ClosedLoopScreen`, `OpenLoopScreen`, `MlhfmCurve` |

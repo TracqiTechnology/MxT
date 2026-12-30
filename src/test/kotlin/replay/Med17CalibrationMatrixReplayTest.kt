@@ -31,9 +31,6 @@ import replay.AxisRescalerKfzwSession.tagText
 import replay.ComposeInteractions.editCell
 import replay.OptimizerW9Interactions
 import replay.OptimizerW9Interactions.awaitAnalysis
-import replay.OptimizerW9Interactions.exportSelected
-import replay.OptimizerW9Interactions.offeredExports
-import replay.OptimizerW9Interactions.uncheckExport
 import replay.RevisionLogsInteractions.importOnTool
 import replay.RevisionLogsInteractions.keepOnly
 import replay.RevisionLogsInteractions.pickFirstDrive
@@ -451,7 +448,7 @@ class Med17CalibrationMatrixReplayTest : ProjectReplayTest() {
             app(chooser, window = WINDOW) {
                 addCustomer("MED17 Opt Matrix")
                 val car = createCar(chooser, stockBin, "RS3 Opt Matrix", chooseProfileOption = 0)
-                openStep(CalibrationStepId.SIGNAL_CHAIN)
+                openStep(CalibrationStepId.BOOST_CONTROL)
                 awaitMapParsed { projectFixture!!.findMap(CalibrationMapSlot.KFLDIMX) != null }
 
                 click("draft-create")
@@ -479,18 +476,18 @@ class Med17CalibrationMatrixReplayTest : ProjectReplayTest() {
                 setInSetup("setup-kfldimx-overhead" to "5")
                 // The overhead applies to KFLDIMX from the logged steady duty, a tick the page forgets on leaving it.
                 OptimizerW9Interactions.run { awaitSteadyDutyAnalysis(584) }
-                waitUntil(timeoutMillis = WAIT_MS) { "kfldimx" in offeredExports() }
-                for (key in offeredExports()) if (key != "kfldimx") uncheckExport(key)
-                assertEquals(OptimizerW9.written(1), exportSelected(1), "Export KFLDIMX at 5% overhead")
+                openView("KFLDIMX")
+                OptimizerW9Interactions.run { writeKfldimx() }
                 val wordsAt5 = List(16 * 8) { u16(r1.readBytes(), KFLDIMX_Z + it * 2) }
 
-                // Changing overhead 5% -> 25% must automatically re-run Optimizer and clear stale write status!
+                // Changing overhead 5% -> 25% must re-run Boost Control's analysis.
                 setInSetup("setup-kfldimx-overhead" to "25")
-                // The overhead applies to KFLDIMX from the logged steady duty, a tick the page forgets on leaving it.
-                OptimizerW9Interactions.run { awaitSteadyDutyAnalysis(584) }
-                waitUntil(timeoutMillis = WAIT_MS) { "kfldimx" in offeredExports() }
-                for (key in offeredExports()) if (key != "kfldimx") uncheckExport(key)
-                assertEquals(OptimizerW9.written(1), exportSelected(1), "Export KFLDIMX at 25% overhead")
+                OptimizerW9Interactions.run {
+                    reloadLogs()
+                    awaitSteadyDutyAnalysis(584)
+                }
+                openView("KFLDIMX")
+                OptimizerW9Interactions.run { writeKfldimx() }
                 val wordsAt25 = List(16 * 8) { u16(r1.readBytes(), KFLDIMX_Z + it * 2) }
 
                 // Every KFLDIMX word at 25% overhead must be >= word at 5% overhead AND <= 20000 (100% duty)!

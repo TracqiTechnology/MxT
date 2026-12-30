@@ -162,7 +162,9 @@ object OptimizerW9 {
         /** The boost channel line the screen must show; ME7 has one channel and shows none. */
         val boostChannel: String? = null,
         /** True when this BIN's KFLDIMX is uniform across RPM (repurposed Feed-Forward Pre-Control). */
-        val isFeedForward: Boolean = false
+        val isFeedForward: Boolean = false,
+        /** The WOT rows Boost Control counts: it needs no pssol_w, so it can read a log the other readers skip. */
+        val boostRows: Int = wotRows
     )
 
     const val ROWS = 16
@@ -175,7 +177,7 @@ object OptimizerW9 {
     private val ME7_LOGS = listOf(
         "example/me7/logs/me7/log_typical_20180722_131032.csv",
         "example/me7/logs/me7/log_typical_20200922_105012.csv",
-        // Lacks pssol_w: the rows of the two logs above must still be counted.
+        // Lacks pssol_w: Boost Control counts its 422 WOT rows with the 1488 of the two above, other readers do not.
         "example/me7/logs/me7/log_typical_20190105_094614.csv"
     )
     private val ME7_RPM =
@@ -212,7 +214,7 @@ object OptimizerW9 {
 
     private fun me7(label: String, bin: String, xWords: List<Int>, cells: List<Cell>) = Pair(
         label, EcuPlatform.ME7, ME7_PROFILE, ME7_XDF, "example/me7/bin/$bin", ME7_LOGS, 1488,
-        0x1D65C, 0x12B26, xWords, 0.039063, 0x12AE2, ME7_RPM, cells, ME7_KFLDRL
+        0x1D65C, 0x12B26, xWords, 0.039063, 0x12AE2, ME7_RPM, cells, ME7_KFLDRL, boostRows = 1910
     )
 
     private fun full() = System.getProperty("mxt.sweep.scope") == "full"

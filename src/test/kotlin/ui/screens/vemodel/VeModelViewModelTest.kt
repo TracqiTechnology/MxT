@@ -1,13 +1,8 @@
 package ui.screens.vemodel
 
 import data.contract.Me7LogFileContract.Header
-import ui.screens.ldrpid.LdrpidViewModel
-import ui.screens.signalchain.ChainStep
-import ui.screens.signalchain.SignalChainBand
-import ui.screens.signalchain.StepWrite
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
-import ui.screens.torquetiming.TorqueTimingViewModel
 import data.model.EcuPlatform
 import data.parser.bin.BinParser
 import data.parser.xdf.TableDefinition
@@ -378,39 +373,25 @@ class VeModelViewModelTest {
             assertEquals("12 usable samples in these logs, 20 are needed", state().writeBandReason)
         }
 
-    /** #300/#315: the engine's slope is below what the KFPRG fit can reach, KFURL and KFPBRK are still offered. */
+    /** #300/#315: the engine's slope is below what the KFPRG fit can reach, KFURL and KFPBRK are still written. */
     @Test
-    fun `Signal Chain offers the maps that fit and says why KFPRG is left out, whatever view is open`(@TempDir tmp: File) =
+    fun `VE Model writes the maps that fit and says why KFPRG is left out, whatever view is open`(@TempDir tmp: File) =
         model(tmp, pull = pull(kfurlAt = { 0.030 })) {
             for (view in VeModelView.entries) {
                 vm.selectView(view)
-                state()
-                val band = band()
-                band.offer(kfmiop = null, offersVeModel = true, hasRows = true, asked = setOf(ChainStep.VE))
-
-                val row = band.state.value.steps.single()
-                assertNull(row.reason, "with the $view view open")
-                assertTrue("KFURL" in row.maps && "KFPRG" !in row.maps, "with the $view view open: ${row.maps}")
-                assertEquals(listOf(VeModelViewModel.KFPRG_LIMIT_REASON), row.notes, "with the $view view open")
-                val ready = assertIs<StepWrite.Ready>(vm.stepWrite(), "with the $view view open")
-                assertEquals(row.maps, ready.names)
+                assertEquals(listOf(VeModelViewModel.KFPRG_LIMIT_REASON), state().leftOut, "with the $view view open")
+                // The KFPRG view holds the write back, with that map's own reason.
+                val held = VeModelViewModel.KFPRG_LIMIT_REASON.takeIf { view == VeModelView.KFPRG }
+                assertEquals(held, state().writeBandReason, "with the $view view open")
+                vm.requestWrite()
+                val asked = vm.uiState.value.pendingWrite
+                if (held != null) assertNull(asked, "a question with the $view view open")
+                else {
+                    val names = checkNotNull(asked) { "no question with the $view view open" }.mapNames
+                    assertTrue("KFURL" in names && "KFPRG" !in names, "with the $view view: $names")
+                    vm.dismissWrite()
+                }
             }
-        }
-
-    @Test
-    fun `Signal Chain keeps the row of a VE Model with nothing to write when the chain asks for it`(@TempDir tmp: File) =
-        model(tmp, pull = pull().mapValues { it.value.take(12) }) {
-            state()
-            val band = band()
-            band.offer(kfmiop = null, offersVeModel = true, hasRows = true, asked = setOf(ChainStep.VE))
-
-            val row = band.state.value.steps.single()
-            assertEquals("12 usable samples in these logs, 20 are needed", row.reason)
-            assertEquals(emptyList(), row.maps)
-            assertFalse(row.writable)
-
-            band.offer(kfmiop = null, offersVeModel = true, hasRows = true, asked = emptySet())
-            assertEquals(emptyList(), band.state.value.steps, "a step the chain finds OK has no row")
         }
 
     // ── harness ───────────────────────────────────────────────────────────
@@ -422,8 +403,6 @@ class VeModelViewModelTest {
         private val dispatcher: kotlinx.coroutines.test.TestDispatcher,
         /** The page's ViewModel as the app makes it again after the page was left. */
         val reopen: () -> VeModelViewModel,
-        /** Signal Chain's write band over this page and the car's other two. */
-        val band: () -> SignalChainBand
     ) {
         fun state(): VeModelUiState {
             dispatcher.scheduler.advanceUntilIdle()
@@ -503,16 +482,11 @@ class VeModelViewModelTest {
             )
         )
         val car = CarContext.forPlatform(EcuPlatform.ME7)
-        val (scope, session) = MxTKoin.openCarScope(koinApp.koin, car, "vemodel-vm")
+        val (scope, _) = MxTKoin.openCarScope(koinApp.koin, car, "vemodel-vm")
         val vm = scope.get<VeModelViewModel> { parametersOf(car) }
         try {
             vm.onToolLogsChanged("sig", listOf(File(tmp, "pull.csv")), "1 log", hasLogs = true)
-            val model = Model(vm, calibration, tables, dispatcher, { scope.get { parametersOf(car) } }) {
-                SignalChainBand(
-                    session, scope.get<TorqueTimingViewModel> { parametersOf(car) }, vm,
-                    scope.get<LdrpidViewModel> { parametersOf(car) }
-                )
-            }
+            val model = Model(vm, calibration, tables, dispatcher, { scope.get { parametersOf(car) } })
             assertNotNull(model.state().loadCurve, "the logs are read")
             model.test()
         } finally {

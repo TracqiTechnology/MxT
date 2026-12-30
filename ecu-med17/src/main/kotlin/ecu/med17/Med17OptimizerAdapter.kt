@@ -14,7 +14,6 @@ import domain.model.optimizer.OptimizerCalculator.OptimizerResult
 import domain.model.optimizer.SuggestedMaps
 import domain.model.optimizer.PidGainOptimizer
 import domain.model.optimizer.PullSegmenter
-import domain.model.optimizer.SignalChain
 import domain.model.plsol.Plsol
 import domain.model.simulator.EnvironmentalCorrector
 import domain.model.simulator.Me7Simulator
@@ -30,18 +29,13 @@ import java.util.Locale
 import kotlin.math.abs
 
 /**
- * Optimizer pipeline for Bosch MED17: 2-checked-link signal chain (`TORQUE`, `BOOST`) with
- * ECU-adapted PLSOL/VE steps, `fupsrls_w` convergence check, parallel `%/1000 hPa` PID gain
+ * Optimizer pipeline for Bosch MED17: ECU-adapted PLSOL/VE, `fupsrls_w` convergence check, parallel `%/1000 hPa` PID gain
  * optimization, and unified DI/PFI/STFT/HPFP fueling health summary.
  */
 object Med17OptimizerAdapter : EcuOptimizerAdapter {
 
     override val supported: Boolean = true
     override val hasStaticVeTab: Boolean = false
-    override val checkedLinks: List<SignalChain.LinkId> = listOf(
-        SignalChain.LinkId.TORQUE,
-        SignalChain.LinkId.BOOST
-    )
 
     /**
      * Simulate's line between MED17's two limits ([Med17SimulatorAdapter.computeTargetLoadCeiling]): torque holds a row

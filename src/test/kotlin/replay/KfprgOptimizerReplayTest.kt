@@ -18,7 +18,7 @@ import kotlin.test.assertTrue
 /**
  * `optimize`'s "KFPRG solver suggests N hPa" on the two committed public 551M logs, through the
  * car's own wiring (#219, #221): the 5120 BIN and its XDF opened as a car's draft, the logs imported, the
- * "2x value" KFURL table named in the setup (as [OptimizerChainReplayTest] does), the screen rendered.
+ * "2x value" KFURL table named in the setup, the screen rendered.
  *
  * The expected N is the closed-form least-squares KFPRG over the screen's own 1488 WOT rows, for the KFURL the
  * KFURL Solver card shows and the stock KFPBRK, from the ME7 Funktionsrahmen (me7-internal me7/me7-raw.txt):

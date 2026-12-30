@@ -248,7 +248,7 @@ class EcuModuleArchitectureTest {
                     CalibrationStepId.MAP_SENSOR, CalibrationStepId.VE_MODEL, CalibrationStepId.ALPHA_N, CalibrationStepId.DISPLACEMENT,
                 )),
                 CalibrationGroup(CalibrationGroupId.TORQUE_TIMING, listOf(CalibrationStepId.TORQUE_TIMING)),
-                CalibrationGroup(CalibrationGroupId.BOOST, listOf(CalibrationStepId.SIGNAL_CHAIN, CalibrationStepId.BOOST_REQUEST, CalibrationStepId.THROTTLE_HANDOFF, CalibrationStepId.BOOST_CONTROL, CalibrationStepId.INTAKE_TEMP)),
+                CalibrationGroup(CalibrationGroupId.BOOST, listOf(CalibrationStepId.BOOST_REQUEST, CalibrationStepId.THROTTLE_HANDOFF, CalibrationStepId.BOOST_CONTROL, CalibrationStepId.INTAKE_TEMP)),
                 CalibrationGroup(CalibrationGroupId.ENGINE_SPEED, listOf(CalibrationStepId.REV_LIMIT, CalibrationStepId.IDLE)),
                 CalibrationGroup(CalibrationGroupId.DRIVETRAIN, listOf(CalibrationStepId.SPEED_LIMIT, CalibrationStepId.WHEELS_GEARS, CalibrationStepId.TRACTION)),
             ),
@@ -259,7 +259,7 @@ class EcuModuleArchitectureTest {
                 CalibrationGroup(CalibrationGroupId.FUELING, listOf(CalibrationStepId.INJECTORS, CalibrationStepId.PFI_SHARE, CalibrationStepId.FUEL_TRIM, CalibrationStepId.LAMBDA_TARGET)),
                 CalibrationGroup(CalibrationGroupId.AIR_MODEL, listOf(CalibrationStepId.PRESSURE_SENSORS)),
                 CalibrationGroup(CalibrationGroupId.TORQUE_TIMING, listOf(CalibrationStepId.TORQUE_TIMING)),
-                CalibrationGroup(CalibrationGroupId.BOOST, listOf(CalibrationStepId.SIGNAL_CHAIN, CalibrationStepId.BOOST_REQUEST, CalibrationStepId.BOOST_CONTROL)),
+                CalibrationGroup(CalibrationGroupId.BOOST, listOf(CalibrationStepId.BOOST_REQUEST, CalibrationStepId.BOOST_CONTROL)),
             ),
             EcuModules.forPlatform(EcuPlatform.MED17).workflow.calibrationGroups,
         )
@@ -268,7 +268,7 @@ class EcuModuleArchitectureTest {
                 CalibrationGroup(CalibrationGroupId.FUELING, listOf(CalibrationStepId.INJECTORS)),
                 CalibrationGroup(CalibrationGroupId.AIR_MODEL, listOf(CalibrationStepId.VE_MODEL, CalibrationStepId.ALPHA_N)),
                 CalibrationGroup(CalibrationGroupId.TORQUE_TIMING, listOf(CalibrationStepId.TORQUE_TIMING)),
-                CalibrationGroup(CalibrationGroupId.BOOST, listOf(CalibrationStepId.SIGNAL_CHAIN, CalibrationStepId.BOOST_REQUEST, CalibrationStepId.THROTTLE_HANDOFF, CalibrationStepId.BOOST_CONTROL)),
+                CalibrationGroup(CalibrationGroupId.BOOST, listOf(CalibrationStepId.BOOST_REQUEST, CalibrationStepId.THROTTLE_HANDOFF, CalibrationStepId.BOOST_CONTROL)),
             ),
             EcuModules.forPlatform(EcuPlatform.MED9).workflow.calibrationGroups,
         )
@@ -295,11 +295,6 @@ class EcuModuleArchitectureTest {
                 platform == EcuPlatform.ME7 || platform == EcuPlatform.MED17,
                 CalibrationStepId.LAMBDA_TARGET in allSteps,
                 "$platform LAMBDA_TARGET availability"
-            )
-            assertEquals(
-                module.workflow.capabilities.supportsOptimizer,
-                CalibrationStepId.SIGNAL_CHAIN in allSteps,
-                "SIGNAL_CHAIN parity with supportsOptimizer for $platform"
             )
             assertEquals(
                 module.optimizer.hasStaticVeTab,
@@ -2757,11 +2752,6 @@ class EcuModuleArchitectureTest {
             "ui/screens/draft/FinishDraftDialog.kt",
             "domain/model/simulator/plant/ClosedLoopEngineSimulator.kt",
             "domain/model/simulator/plant/EnginePlantModel.kt",
-            "domain/model/optimizer/SignalChain.kt",
-            "ui/screens/signalchain/SignalChainScreen.kt",
-            "ui/screens/signalchain/SignalChainBand.kt",
-            "ui/screens/signalchain/SignalChainViewModel.kt",
-            "ui/screens/signalchain/StepWrite.kt",
             "ui/screens/simulator/SimulatorPull.kt",
             "ui/screens/simulator/SimulatorViewModel.kt",
             "ui/screens/ldrpid/LdrpidViewModel.kt",

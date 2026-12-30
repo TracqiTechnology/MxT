@@ -40,7 +40,6 @@ interface EcuWorkflowDescriptor {
         ALPHA_N,
         DISPLACEMENT,
         TORQUE_TIMING,
-        SIGNAL_CHAIN,
         BOOST_REQUEST,
         THROTTLE_HANDOFF,
         BOOST_CONTROL,

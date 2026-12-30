@@ -1,5 +1,6 @@
 package domain.model.optimizer
 
+import domain.model.simulator.Me7Simulator.ErrorSource
 import data.contract.Me7LogFileContract
 import domain.model.simulator.Me7Simulator
 import kotlin.test.*
@@ -406,5 +407,16 @@ class ChainDiagnosisTest {
 
         assertEquals(50.0, diag.avgTotalLoadDeficit, 0.01,
             "Deficit should be 250 - 200 = 50")
+    }
+
+    /** A target error past 30 mbar, a boost shortfall past 50 mbar and a VE error past 3 % are each a fault. */
+    @Test
+    fun `a row is diagnosed past 30 mbar of target error, 50 mbar of shortfall or 3 percent of VE`() {
+        assertEquals(ErrorSource.PSSOL_WRONG, Me7Simulator.diagnoseChain(false, 31.0, 0.0, 1.0))
+        assertFalse(Me7Simulator.isPssolWrong(30.0))
+        assertEquals(ErrorSource.BOOST_SHORTFALL, Me7Simulator.diagnoseChain(false, 0.0, 51.0, 1.0))
+        assertFalse(Me7Simulator.isBoostShort(50.0))
+        assertEquals(ErrorSource.VE_MISMATCH, Me7Simulator.diagnoseChain(false, 0.0, 0.0, 1.04))
+        assertFalse(Me7Simulator.isVeMismatch(1.029))
     }
 }

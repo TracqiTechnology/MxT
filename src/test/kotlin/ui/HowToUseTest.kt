@@ -61,10 +61,10 @@ class HowToUseTest {
                 }
             }
         }
-        assertEquals(40, listedSteps, "18 steps on ME7, 9 on MED17, 8 on MED9 and 5 on Motronic")
+        assertEquals(37, listedSteps, "17 steps on ME7, 8 on MED17, 7 on MED9 and 5 on Motronic")
 
         val expectedAnchors = setOf(
-            // ME7 (11 baseline tab anchors + VE Model + Signal Chain + Displacement)
+            // ME7 (11 baseline tab anchors + VE Model + Displacement)
             "documentation/me7-calibration-guide.md#ve-model",
             "documentation/me7-calibration-guide.md#displacement",
             "documentation/me7-calibration-guide.md#injectors",
@@ -78,7 +78,6 @@ class HowToUseTest {
             "documentation/me7-calibration-guide.md#ldrpid-feed-forward-pid",
             "documentation/me7-calibration-guide.md#intake-temp",
             "documentation/me7-calibration-guide.md#limits--map",
-            "documentation/me7-calibration-guide.md#optimizer",
             "documentation/me7-calibration-guide.md#rev-limit",
             "documentation/me7-calibration-guide.md#idle",
             "documentation/me7-calibration-guide.md#speed-limit",
@@ -94,8 +93,7 @@ class HowToUseTest {
             "documentation/med17-calibration-guide.md#torque--timing",
             "documentation/med17-calibration-guide.md#kfzw-ignition",
             "documentation/med17-calibration-guide.md#ldrpid-feed-forward-pid",
-            "documentation/med17-calibration-guide.md#optimizer-med17",
-            // MED9 (7 baseline tab anchors + Optimizer; it has no MAF step)
+            // MED9 (7 baseline tab anchors + VE Model; it has no MAF step)
             "technical/med9/med9-tuning-workflow.md#injectors-krkate",
             "technical/med9/med9-tuning-workflow.md#plsol-pressure-to-load",
             "technical/med9/med9-tuning-workflow.md#kfmiop-optimal-torque",
@@ -103,8 +101,8 @@ class HowToUseTest {
             "technical/med9/med9-tuning-workflow.md#kfvpdkld-max-permissible-pressure-ratio",
             "technical/med9/med9-tuning-workflow.md#wdkugdn-throttle-angle-without-restriction",
             "technical/med9/med9-tuning-workflow.md#ldrpid-boost-control-linearization",
-            "technical/med9/med9-tuning-workflow.md#optimizer",
-            // Motronic (6 unique baseline tab anchors covering 7 tabs; no Optimizer)
+            "technical/med9/med9-tuning-workflow.md#ve-model",
+            // Motronic (6 unique baseline tab anchors covering 7 tabs)
             "technical/motronic/motronic-tuning-workflow.md#fueling",
             "technical/motronic/motronic-tuning-workflow.md#maf-mlhfm-correction",
             "technical/motronic/motronic-tuning-workflow.md#kfmdopt-kfmiop",

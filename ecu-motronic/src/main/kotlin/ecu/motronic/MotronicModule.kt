@@ -3,7 +3,6 @@ package ecu.motronic
 import data.model.EcuPlatform
 import domain.model.logplotter.VehicleDynoProfile
 import domain.model.optimizer.OptimizerCalculator
-import domain.model.optimizer.SignalChain
 import ecu.api.EcuLogAdapter
 import ecu.api.EcuLogAdapter.LogConsumer
 import ecu.api.EcuLoggerAdapter
@@ -41,7 +40,6 @@ object MotronicModule : EcuModule {
     override val optimizer: EcuOptimizerAdapter = object : EcuOptimizerAdapter {
         override val supported: Boolean = false
         override val hasStaticVeTab: Boolean = false
-        override val checkedLinks: List<SignalChain.LinkId> = emptyList()
         override fun analyze(request: EcuOptimizerAdapter.AnalysisRequest): OptimizerCalculator.OptimizerResult? = null
     }
     override val simulator: EcuSimulatorAdapter = object : Me7StyleSimulatorAdapter(

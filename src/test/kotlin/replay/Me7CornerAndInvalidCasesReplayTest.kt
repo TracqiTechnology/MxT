@@ -31,8 +31,6 @@ import org.junit.jupiter.api.Tag
 import replay.AxisRescalerKfzwSession.tagText
 import replay.ComposeInteractions.editCell
 import replay.LdrpidW4Interactions.refusedWrite
-import replay.OptimizerW9Interactions.awaitAnalysis
-import replay.OptimizerW9Interactions.offeredExports
 import replay.RevisionLogsInteractions.importOnTool
 import replay.RevisionLogsInteractions.keepOnly
 import replay.TunerSession404e.allTexts
@@ -309,7 +307,6 @@ class Me7CornerAndInvalidCasesReplayTest : ProjectReplayTest() {
 
         val zeroWotLog = File(PROJECT_ROOT, "example/me7/logs/me7/log_typical_20200829_210803.csv")
             .copyTo(File(badLogsDir, "log_typical_20200829_210803.csv"))
-        val missingPssolLog = File(PROJECT_ROOT, "example/me7/logs/me7/log_typical_20190105_094614.csv")
             .copyTo(File(badLogsDir, "log_typical_20190105_094614.csv"))
 
         OptimizerW9Interactions.withDefaultParameters {
@@ -352,19 +349,6 @@ class Me7CornerAndInvalidCasesReplayTest : ProjectReplayTest() {
                 waitUntil(timeoutMillis = WAIT_MS) { exists("ldrpid-write-band") }
                 assertTrue(!with(LdrpidW4Interactions) { ldrpidWriteOffered() }, "no full-throttle row, so nothing to write")
 
-                // On Optimizer: zero-WOT log produces 0 WOT rows, offers NO maps and NO write button
-                openStep(CalibrationStepId.SIGNAL_CHAIN)
-                awaitAnalysis(0)
-                assertTrue(offeredExports().isEmpty(), "Zero-WOT Optimizer must offer no exports, got ${offeredExports()}")
-
-                // C. Missing pssol_w real public log (log_typical_20190105_094614.csv) -> Optimizer refuses clearly & names pssol_w
-                importOnTool(chooser, listOf(missingPssolLog))
-                keepOnly(missingPssolLog.name)
-                waitUntil(timeoutMillis = WAIT_MS) { exists("sc-log-problem") }
-                assertTrue(
-                    "pssol_w" in tagText("sc-log-problem"),
-                    "ME7 Signal Chain must explain missing pssol_w column: '${tagText("sc-log-problem")}'"
-                )
                 assertContentEquals(stockBytes, r1.readBytes(), "No corner-case log may modify R1.bin")
                 assertContentEquals(stockBytes, r0.readBytes(), "R0.bin must stay untouched")
             }

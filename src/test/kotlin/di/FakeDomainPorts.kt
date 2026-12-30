@@ -146,7 +146,6 @@ import ui.screens.me7maps.Me7ProtectionViewModel
 import ui.screens.mlhfm.MlhfmViewModel
 import ui.screens.fueling.MlhfmWrites
 import ui.screens.maf.MafViewModel
-import ui.screens.signalchain.SignalChainViewModel
 import ui.screens.plotter.LogPlotterViewModel
 import ui.screens.plsol.PlsolSessionState
 import ui.screens.plsol.PlsolViewModel
@@ -1564,14 +1563,6 @@ fun fakeMxTModule(
         }
         factory { (carContext: CarContext) ->
             SimulatorViewModel(session = get { parametersOf(carContext) })
-        }
-        factory { (carContext: CarContext) ->
-            SignalChainViewModel(
-                session = get { parametersOf(carContext) },
-                torque = get { parametersOf(carContext) },
-                veModel = get { parametersOf(carContext) },
-                boost = get { parametersOf(carContext) },
-            )
         }
         factory { (carContext: CarContext) ->
             LogPlotterViewModel(session = get { parametersOf(carContext) })

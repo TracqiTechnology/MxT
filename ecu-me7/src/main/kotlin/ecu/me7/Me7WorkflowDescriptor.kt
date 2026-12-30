@@ -90,7 +90,6 @@ object Me7WorkflowDescriptor : EcuWorkflowDescriptor {
         CalibrationGroup(
             CalibrationGroupId.BOOST,
             listOf(
-                CalibrationStepId.SIGNAL_CHAIN,
                 CalibrationStepId.BOOST_REQUEST,
                 CalibrationStepId.THROTTLE_HANDOFF,
                 CalibrationStepId.BOOST_CONTROL,
@@ -169,7 +168,6 @@ object Me7WorkflowDescriptor : EcuWorkflowDescriptor {
         CalibrationStepId.LAMBDA_TARGET -> "#lambda-target"
         CalibrationStepId.MAP_SENSOR -> "#limits--map"
         CalibrationStepId.VE_MODEL -> "#ve-model"
-        CalibrationStepId.SIGNAL_CHAIN -> "#optimizer"
         CalibrationStepId.ALPHA_N -> "#wdkugdn-throttle-body-choke-point"
         CalibrationStepId.DISPLACEMENT -> "#displacement"
         CalibrationStepId.TORQUE_TIMING ->

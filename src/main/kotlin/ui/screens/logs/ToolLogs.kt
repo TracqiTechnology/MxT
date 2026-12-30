@@ -298,7 +298,6 @@ enum class LogTool(
     val oneScale: Boolean = false,
 ) {
     LDRPID("ldrpid", LogConsumer.LDRPID, scope = LogScope.AGREEING_REVISIONS, oneScale = true),
-    OPTIMIZER("optimizer", LogConsumer.OPTIMIZER),
     VE_MODEL("ve-model", LogConsumer.OPTIMIZER, scope = LogScope.ON_THE_CAR, oneScale = true),
     FUEL_TRIM("fuel-trim", LogConsumer.FUEL_TRIM, scope = LogScope.SINCE_FUEL_CHANGE),
     PLSOL("plsol", LogConsumer.PLSOL, scope = LogScope.AGREEING_REVISIONS),
@@ -363,7 +362,6 @@ enum class LogTool(
     /** The calibration step where this tool lives, or null when it lives in Simulate. */
     fun step(): CalibrationStepId? = when (this) {
         LDRPID, PID_GAINS -> CalibrationStepId.BOOST_CONTROL
-        OPTIMIZER -> CalibrationStepId.SIGNAL_CHAIN
         VE_MODEL -> CalibrationStepId.VE_MODEL
         FUEL_TRIM -> CalibrationStepId.FUEL_TRIM
         PLSOL -> CalibrationStepId.BOOST_REQUEST

@@ -31,8 +31,8 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
 
 /**
- * End-to-end verification of the rail groups, step tabs, screen routing, Signal Chain's page,
- * PFI Share gating, and single draft-bar placement across every section of an open car.
+ * End-to-end verification of the rail groups, step tabs, screen routing, PFI Share gating, and single draft-bar
+ * placement across every section of an open car.
  */
 @OptIn(ExperimentalTestApi::class)
 @Tag("replay")
@@ -81,7 +81,6 @@ class CalibrationStepsReplayTest : ReplayTestBase() {
                 CalibrationStepId.ALPHA_N -> inStepContent(hasTestTag("alphan-write-band"))
                 CalibrationStepId.DISPLACEMENT -> inStepContent(hasTestTag("displacement-write-band"))
                 CalibrationStepId.TORQUE_TIMING -> inStepContent(hasTestTag("torque-timing-page"))
-                CalibrationStepId.SIGNAL_CHAIN -> inStepContent(hasTestTag("signalchain-screen"))
                 CalibrationStepId.BOOST_REQUEST -> inStepContent(hasTestTag("plsol-view-pills") or hasText("Request"))
                 CalibrationStepId.THROTTLE_HANDOFF -> inStepContent(hasText("Boost Chart"))
                 CalibrationStepId.BOOST_CONTROL -> inStepContent(hasTestTag("ldrpid-views") or hasTestTag("ldrpid-platform-unsupported"))
@@ -92,6 +91,7 @@ class CalibrationStepsReplayTest : ReplayTestBase() {
                 CalibrationStepId.SPEED_LIMIT -> inStepContent(hasTestTag("speed-limit-page-write-band"))
                 CalibrationStepId.WHEELS_GEARS -> inStepContent(hasTestTag("wheels-gears-page-write-band"))
                 CalibrationStepId.TRACTION -> inStepContent(hasTestTag("traction-page-write-band"))
+                else -> error("No screen marker is written down for $step")
             }
         }
         // Check pills of TORQUE_TIMING
@@ -164,29 +164,29 @@ class CalibrationStepsReplayTest : ReplayTestBase() {
     }
 
     @Test
-    fun `VE Model and Signal Chain each open their own page`() {
+    fun `VE Model and Boost Control each open their own page`() {
         LogsCar.install(EcuPlatform.ME7, me7Bin, me7Xdf).use { car ->
             car.fixture.applyBundledProfile("/profiles/MBox.mxtprofile.json")
             val nav = NavigationState()
             val chooser = FakeFileChooser()
             runReplayUiTest(size = Size(1600f, 1100f), testTimeout = 5.minutes) {
                 showCarApp(chooser, nav)
-                openStep(CalibrationStepId.SIGNAL_CHAIN)
+                openStep(CalibrationStepId.BOOST_CONTROL)
                 importOnTool(chooser, me7WotLogs)
-                waitUntil("Signal Chain's analysis of the WOT rows", timeoutMillis = 30_000) {
-                    inStepContent(hasTestTag("sc-headline"))
+                waitUntil("Boost Control's page", timeoutMillis = 30_000) {
+                    inStepContent(hasTestTag("ldrpid-views"))
                 }
 
                 openStep(CalibrationStepId.VE_MODEL)
                 assertStepSelected(CalibrationStepId.VE_MODEL)
                 waitUntil("the VE Model page", timeoutMillis = 30_000) {
-                    inStepContent(hasTestTag("vemodel-screen")) && !inStepContent(hasTestTag("signalchain-screen"))
+                    inStepContent(hasTestTag("vemodel-screen")) && !inStepContent(hasTestTag("ldrpid-views"))
                 }
 
-                openStep(CalibrationStepId.SIGNAL_CHAIN)
-                assertStepSelected(CalibrationStepId.SIGNAL_CHAIN)
-                waitUntil("Signal Chain again", timeoutMillis = 30_000) {
-                    inStepContent(hasTestTag("signalchain-screen")) && !inStepContent(hasTestTag("vemodel-screen"))
+                openStep(CalibrationStepId.BOOST_CONTROL)
+                assertStepSelected(CalibrationStepId.BOOST_CONTROL)
+                waitUntil("Boost Control again", timeoutMillis = 30_000) {
+                    inStepContent(hasTestTag("ldrpid-views")) && !inStepContent(hasTestTag("vemodel-screen"))
                 }
             }
         }

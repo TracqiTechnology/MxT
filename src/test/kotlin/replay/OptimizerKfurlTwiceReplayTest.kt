@@ -18,9 +18,6 @@ import androidx.compose.ui.test.hasText
 import domain.port.CalibrationMapSlot
 import org.junit.jupiter.api.Tag
 import replay.OptimizerW9Interactions.applyProfile
-import replay.OptimizerW9Interactions.awaitAnalysis
-import replay.OptimizerW9Interactions.offeredExports
-import replay.OptimizerW9Interactions.selectLink
 import ui.navigation.NavigationState
 import ui.screens.axisrescaler.InMemoryClipboard
 import java.io.File
@@ -34,9 +31,7 @@ import support.runReplayUiTest
 
 /**
  * The two 551M pressure views describe the same storage. The 5120 BIN selects
- * the matching views, so Signal Chain and VE Model can use both without a Setup assignment.
- *
- * Expected values: the PLSOL/VE numbers are the bound derived by hand in [OptimizerChain] ("551M, PLSOL and VE").
+ * the matching views, so VE Model can use both without a Setup assignment.
  */
 @Tag("replay")
 @OptIn(ExperimentalTestApi::class)
@@ -44,7 +39,6 @@ class OptimizerKfurlTwiceReplayTest {
 
     private companion object {
         val WINDOW = Size(1800f, 2400f)
-        val KFURL_MAPS = setOf("kfurl", "kfprg", "kfpbrk")
     }
 
     @Test
@@ -68,23 +62,11 @@ class OptimizerKfurlTwiceReplayTest {
                     }
                     waitForIdle()
                     useOpenCar(pair.platform)
-                    openStep(CalibrationStepId.SIGNAL_CHAIN)
-                    awaitAnalysis(pair.wotRows)
-
+                    openStep(CalibrationStepId.VE_MODEL)
                     assertFalse(CalibrationMapSlot.KFURL.storageKey in open.fixture.calibration.selectedMapAssignments())
-                    assertEquals(0, count("sc-kfurl-twice"))
                     val visibleKfurl = open.fixture.tables.single { it.first.tableName == "KFURL" }.first
                     assertEquals(0x1BDCA, visibleKfurl.zAxis.address)
                     assertTrue(visibleKfurl.zAxis.equation.startsWith("0.0000022888"), visibleKfurl.zAxis.equation)
-                    assertEquals(KFURL_MAPS, offeredExports().filter { it in KFURL_MAPS }.toSet())
-                    assertEquals(OptimizerChain.ME7.plsolCard.replace("1488", "1,488"), cardText("sc-ok-PLSOL"), "PLSOL card")
-                    assertEquals(OptimizerChain.ME7.veCard.replace("1488", "1,488"), cardText("sc-ok-VE"), "VE card")
-                    selectLink("PLSOL")
-                    assertEquals(OptimizerChain.ME7.plsolFinding, textOfTag("sc-finding"), "PLSOL finding")
-                    selectLink("PLSOL")
-                    selectLink("VE")
-                    assertEquals(OptimizerChain.ME7.veFinding, textOfTag("sc-finding"), "VE finding")
-                    openStep(CalibrationStepId.VE_MODEL)
                     waitUntil("VE Model offers its write", timeoutMillis = 120_000) {
                         onAllNodes(veModelWrite).fetchSemanticsNodes().isNotEmpty()
                     }
@@ -92,7 +74,6 @@ class OptimizerKfurlTwiceReplayTest {
                         veModelBand().let { "KFURL" in it && "KFPRG" in it && "KFPBRK" in it }
                     }
                     assertContentEquals(stock, open.bytes(), "nothing is written before the tuner asks")
-
                 }
             }
         } finally {
@@ -112,17 +93,10 @@ class OptimizerKfurlTwiceReplayTest {
         get() = hasText("Write", substring = true) and hasClickAction() and isEnabled() and
             hasAnyAncestor(hasTestTag("vemodel-write-band"))
 
-    private fun ComposeUiTest.count(tag: String): Int =
-        onAllNodes(hasTestTag(tag), useUnmergedTree = true).fetchSemanticsNodes().size
-
     private fun ComposeUiTest.allNodes(tag: String): List<SemanticsNode> =
         onAllNodes(hasTestTag(tag), useUnmergedTree = true).fetchSemanticsNodes()
 
     private fun allText(node: SemanticsNode): String =
         (node.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } + node.children.map(::allText))
             .filter { it.isNotBlank() }.joinToString(" ")
-
-    private fun ComposeUiTest.cardText(tag: String): String? =
-        onAllNodes(hasTestTag(tag), useUnmergedTree = true).fetchSemanticsNodes().firstOrNull()
-            ?.config?.getOrNull(SemanticsProperties.Text)?.joinToString("") { it.text }
 }

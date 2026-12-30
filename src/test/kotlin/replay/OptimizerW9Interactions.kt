@@ -35,7 +35,7 @@ import kotlin.math.min
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/** Screen steps of the Signal Chain real-app workflow (W9), kept out of the shared replay helpers. */
+/** Screen steps of Boost Control's real-app workflow (W9), kept out of the shared replay helpers. */
 object OptimizerW9Interactions {
 
     private const val TIMEOUT_MS = 180_000L
@@ -96,47 +96,43 @@ object OptimizerW9Interactions {
         waitForIdle()
     }
 
-    /** The logs bar of a car's Optimizer: "<n> logs from R0 · <rows> WOT rows · <lo>–<hi> rpm", n counted by the test. */
+    /** Boost Control's logs bar: "<n> logs from Rev. 0 · <rows> WOT rows", n counted by the test. */
     @OptIn(ExperimentalTestApi::class)
     fun ComposeUiTest.assertLogsBar(files: Int, wotRows: Int) {
         val noun = if (files == 1) "log" else "logs"
         val shown = with(RevisionLogsInteractions) { toolLogsLabel() }.orEmpty()
         kotlin.test.assertTrue(
-            Regex("$files $noun from Rev\\. 0 \\u00B7 ${"%,d".format(java.util.Locale.ROOT, wotRows)} WOT rows \\u00B7 [0-9,]+\\u2013[0-9,]+ rpm").matches(shown),
+            Regex("$files $noun from Rev\\. 0 \\u00B7 ${"%,d".format(java.util.Locale.ROOT, wotRows)} WOT rows").matches(shown),
             "the logs bar: $shown"
         )
     }
 
-    /** The chain has judged [wotRows] rows: its logs bar counts them and nothing is being read. */
+    /** Boost Control has read its logs: its logs bar counts [wotRows] rows and nothing is being read. */
     @OptIn(ExperimentalTestApi::class)
     fun ComposeUiTest.awaitAnalysis(wotRows: Int) {
-        val counted = " \u00B7 ${"%,d".format(java.util.Locale.ROOT, wotRows)} WOT rows \u00B7 "
+        val counted = "\u00B7 ${"%,d".format(java.util.Locale.ROOT, wotRows)} WOT rows"
         fun shown() = textUnder("tool-logs-label")
-        // Logs with no WOT row are judged too: the chain says so and the logs bar counts nothing.
-        if (wotRows == 0) {
-            waitUntil("no row reached WOT", timeoutMillis = TIMEOUT_MS) { textUnder("sc-empty") == "No row reached WOT" }
-            return
-        }
         try {
             waitUntil(timeoutMillis = TIMEOUT_MS) {
-                onAllNodes(hasTestTag("sc-analysing"), useUnmergedTree = true).fetchSemanticsNodes().isEmpty() &&
-                    shown()?.contains(counted) == true
+                onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo)).fetchSemanticsNodes()
+                    .isEmpty() && shown()?.contains(counted) == true
             }
         } catch (e: Throwable) {
-            throw AssertionError("the chain counts no $wotRows WOT rows; the logs bar shows ${shown()}", e)
+            throw AssertionError("Boost Control counts no $wotRows WOT rows; the logs bar shows ${shown()}", e)
         }
     }
 
-    /** The rows the chain counts, once nothing is being read and the count has stood for a second. */
+    /** The rows Boost Control counts, once nothing is being read and the count has stood for a second. */
     @OptIn(ExperimentalTestApi::class)
     fun ComposeUiTest.settledWotRows(): Int {
         fun rows() = Regex("([0-9,]+) WOT rows").find(textUnder("tool-logs-label").orEmpty())
             ?.groupValues?.get(1)?.replace(",", "")?.toInt()
         var last = rows()
         var since = System.nanoTime()
-        waitUntil("the chain's row count settles", timeoutMillis = TIMEOUT_MS) {
+        waitUntil("Boost Control's row count settles", timeoutMillis = TIMEOUT_MS) {
             val read = rows()
-            if (read != last || onAllNodes(hasTestTag("sc-analysing"), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()) {
+            if (read != last || onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo))
+                    .fetchSemanticsNodes().isNotEmpty()) {
                 last = read
                 since = System.nanoTime()
             }
@@ -147,15 +143,13 @@ object OptimizerW9Interactions {
 
     /**
      * [awaitAnalysis] for a session that reads KFLDIMX as the duty the logs held, with KFLDRL as the file has it:
-     * ticks "KFLDIMX from steady duty" on Boost Control where it is not ticked yet, and returns to Signal Chain.
+     * ticks "KFLDIMX from steady duty" on Boost Control where it is not ticked yet.
      */
     @OptIn(ExperimentalTestApi::class)
     fun ComposeUiTest.awaitSteadyDutyAnalysis(wotRows: Int) {
-        awaitAnalysis(wotRows)
         openStep(CalibrationStepId.BOOST_CONTROL)
-        steadyDutyOnBoostControl()
-        openStep(CalibrationStepId.SIGNAL_CHAIN)
         awaitAnalysis(wotRows)
+        steadyDutyOnBoostControl()
     }
 
     /** On Boost Control, ticks "KFLDIMX from steady duty" in its options where it is not ticked. */
@@ -213,105 +207,8 @@ object OptimizerW9Interactions {
     }
 
     @OptIn(ExperimentalTestApi::class)
-    private fun ComposeUiTest.number(tag: String): Double? = textUnder(tag)?.toDoubleOrNull()
+    fun ComposeUiTest.number(tag: String): Double? = textUnder(tag)?.toDoubleOrNull()
 
-    private val steps = listOf("TORQUE", "VE", "BOOST")
-
-    /** The maps the band offers per step, once no step's page has changed its offer for a second. */
-    @OptIn(ExperimentalTestApi::class)
-    private fun ComposeUiTest.bandSteps(): Map<String, List<String>> {
-        fun now() = steps.mapNotNull { step ->
-            textUnder("sc-maps-$step")?.let { step to it.split(" \u00B7 ") }
-        }.toMap()
-        var last = now()
-        var since = System.nanoTime()
-        waitUntil("the band offers a settled set of maps", timeoutMillis = TIMEOUT_MS) {
-            val read = now()
-            val analysing = onAllNodes(hasTestTag("sc-analysing"), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
-            if (read != last || analysing) {
-                last = read
-                since = System.nanoTime()
-            }
-            // No band at all is an answer too, once it has stood long enough for the step pages to have calculated.
-            System.nanoTime() - since > if (read.isEmpty()) 10_000_000_000L else 1_000_000_000L
-        }
-        return last
-    }
-
-    /** MED17's KFLMIOP and KFLMIRL under the keys the sessions use. */
-    private fun key(map: String) = map.lowercase(java.util.Locale.ROOT).replace("kflmi", "kfmi")
-
-    /** The maps Signal Chain's band offers to write. */
-    @OptIn(ExperimentalTestApi::class)
-    fun ComposeUiTest.offeredExports(): List<String> = bandSteps().values.flatten().map(::key)
-
-    /** Unticks the step that writes [map]; its other maps go with it. */
-    @OptIn(ExperimentalTestApi::class)
-    fun ComposeUiTest.uncheckExport(map: String) {
-        val step = bandSteps().entries.first { (_, maps) -> maps.any { key(it) == map } }.key
-        val tick = onNodeWithTag("sc-tick-$step")
-        if (tick.fetchSemanticsNode().config.getOrNull(SemanticsProperties.ToggleableState) == ToggleableState.On) {
-            tick.scrolledToIfScrollable().performClick()
-            waitForIdle()
-        }
-        tick.assertIsOff()
-    }
-
-    /**
-     * Writes the ticked steps, which name [maps] maps, to Rev. [draftNumber]'s draft, confirmed with "Yes";
-     * returns what the band then says.
-     */
-    @OptIn(ExperimentalTestApi::class)
-    fun ComposeUiTest.exportSelected(maps: Int, draftNumber: Int = 1, asked: (String) -> Unit = {}): String {
-        val ticked = bandSteps().filterKeys {
-            onNodeWithTag("sc-tick-$it").fetchSemanticsNode().config.getOrNull(SemanticsProperties.ToggleableState) ==
-                ToggleableState.On
-        }.values.flatten().distinct()
-        assertEquals(maps, ticked.size, "the ticked steps' maps: $ticked")
-        askWrite()
-        val question = with(TunerSession404e) { allTexts() }.single { "Write " in it && it.endsWith("?") }
-        assertTrue("Rev. $draftNumber" in question && ticked.all { it in question }, "the question: $question")
-        asked(question)
-        return confirmWrite()
-    }
-
-    /** Presses the band's Write and returns the warnings its question carries, null where it carries none. */
-    @OptIn(ExperimentalTestApi::class)
-    fun ComposeUiTest.askWrite(): String? {
-        bandSteps()
-        onNode(ComposeInteractions.bandWriteButton("sc-write-band")).performClick()
-        waitForIdle()
-        waitUntil("the band asks before writing", timeoutMillis = TIMEOUT_MS) {
-            onAllNodes(hasTestTag("write-confirm-yes")).fetchSemanticsNodes().isNotEmpty()
-        }
-        return textUnder("sc-write-warnings")
-    }
-
-    /** Answers the band's question with "Yes" and returns what the band then says. */
-    @OptIn(ExperimentalTestApi::class)
-    fun ComposeUiTest.confirmWrite(): String = confirmed(hasTestTag("write-confirm-yes"), "sc-write-band")
-
-    /** Presses [confirm] and returns what the band [band] then says; the clock is held so success cannot time out. */
-    @OptIn(ExperimentalTestApi::class)
-    private fun ComposeUiTest.confirmed(confirm: SemanticsMatcher, band: String): String {
-        fun status(): String? {
-            val texts = onAllNodes(hasAnyAncestor(hasTestTag(band)), useUnmergedTree = true).fetchSemanticsNodes()
-                .flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty() }.map { it.text }
-            return texts.firstOrNull { it == "Written successfully" || it.startsWith("Write failed") }
-                ?: "no status line after confirming; the band reads $texts".takeIf { texts.isNotEmpty() }
-        }
-        mainClock.autoAdvance = false
-        try {
-            onNode(confirm).performClick()
-            mainClock.advanceTimeBy(500)
-            return status() ?: "no status line after confirming"
-        } finally {
-            mainClock.autoAdvance = true
-            waitForIdle()
-        }
-    }
-
-    /** Every cell text of the KFLDIMX table under [prefix]. */
     @OptIn(ExperimentalTestApi::class)
     fun ComposeUiTest.kfldimxTexts(prefix: String): List<String?> =
         List(OptimizerW9.ROWS * OptimizerW9.COLS) { textOfTag("$prefix-cell-${it / OptimizerW9.COLS}-${it % OptimizerW9.COLS}") }
@@ -349,14 +246,6 @@ object OptimizerW9Interactions {
 
     fun suggestedDuty(cell: OptimizerW9.Cell, overheadPercent: Double): Double =
         if (cell.logged) min(cell.duty * (1.0 + overheadPercent / 100.0), 100.0) else cell.duty
-
-    /** The chain's boost node names the signal the actual boost came from. */
-    @OptIn(ExperimentalTestApi::class)
-    fun ComposeUiTest.assertBoostChannel(expected: String?) {
-        if (expected == null) return
-        val signal = Regex("Actual boost: (\\w+)").find(expected)!!.groupValues[1]
-        assertEquals(signal, textOfTag("sc-node-3"), "the boost signal the chain names")
-    }
 
     /**
      * A copy of the DS1 [log] without its pvdg1_w column, in a directory of its own:
@@ -399,21 +288,16 @@ object OptimizerW9Interactions {
         )
     }
 
-    /** The band's Boost step writes KFLDIMX alone, and Boost Control's KFLDRL view says why. */
+    /** On Boost Control, the page's write is KFLDIMX alone, and its KFLDRL view says why. */
     @OptIn(ExperimentalTestApi::class)
-    fun ComposeUiTest.assertBoostStepWritesKfldimxAlone() {
-        assertEquals(listOf("kfldimx"), bandSteps()["BOOST"]?.map(::key))
-        openStep(CalibrationStepId.BOOST_CONTROL)
+    fun ComposeUiTest.assertBoostControlWritesKfldimxAlone() {
         openView("KFLDRL")
         assertNoKfldrlSuggestion()
-        openStep(CalibrationStepId.SIGNAL_CHAIN)
-    }
-
-    /** Opens the rows behind a link card of the chain ([id] is the LinkId name: TORQUE, PLSOL, BOOST, VE). */
-    @OptIn(ExperimentalTestApi::class)
-    fun ComposeUiTest.selectLink(id: String) {
-        onNodeWithTag("sc-rows-$id").performScrollTo().performClick()
-        waitForIdle()
+        openView("KFLDIMX")
+        assertTrue(
+            onAllNodes(hasTestTag("ldrpid-write-kfldrl-tick")).fetchSemanticsNodes().isEmpty(),
+            "Boost Control offers no KFLDRL write"
+        )
     }
 
     @OptIn(ExperimentalTestApi::class)

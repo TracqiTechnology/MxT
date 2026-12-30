@@ -7,11 +7,10 @@ import domain.math.map.Map3d
 import domain.model.ldrpid.BoostControlProposal
 import domain.model.optimizer.LogSummary
 import domain.model.optimizer.OptimizerCalculator
-import domain.model.optimizer.SignalChain
 import domain.model.simulator.plant.EcuCalibrationSnapshot
 
 /**
- * Encapsulates ECU-family-specific Optimizer behavior: signal chain structure, tab set,
+ * Encapsulates ECU-family-specific Optimizer behavior: tab set
  * and dispatching into the right optimization pipeline without `if (isMed17)` in UI/CLI/Agent.
  */
 interface EcuOptimizerAdapter {
@@ -72,9 +71,6 @@ interface EcuOptimizerAdapter {
 
     /** True when this ECU family has a calibratable static VE (`KFPBRK`) tab. */
     val hasStaticVeTab: Boolean
-
-    /** Signal-chain links evaluated for this ECU family. */
-    val checkedLinks: List<SignalChain.LinkId>
 
     /**
      * The map that allows a row at this point less load than its torque limit does, so that a row below its target

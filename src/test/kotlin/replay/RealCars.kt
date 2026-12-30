@@ -139,39 +139,12 @@ object RealCars {
     ) + if (pair.label.startsWith("404H")) mapOf("KFLDRL" to "KFLDRL") else emptyMap() // the others have no KFLDRL
 
     /**
-     * The tunes whose torque limit allows as much load as their temperature limit or more, so that after "more" no logged row is
-     * short of its target because of torque, and Signal Chain asks for no KFMIOP. LogOracle counted each from the BIN and the logs.
-     * Car by car: any other car that loses its KFMIOP proposal fails. The corpus names the definition after a comma.
-     */
-    private val notHeldByTorque = setOf(
-        "404A OTS stage-2-850cc", "404A OTS stage-2-980cc", "404A OTS stage-2x-980cc",
-        "404E OTS stage-1", "404E OTS stage-2", "404E OTS stage-2-850cc", "404E OTS stage-2-980cc",
-        "404E OTS stage-2x-850cc", "404E OTS stage-2x-980cc", "404E OTS stage-3-alpha", "404E OTS stage-4-alpha",
-        "404H OTS stage-2x-980cc",
-        "404J OTS stage-2-980cc", "404J OTS stage-2x-980cc",
-        "404L OTS stage-2", "404L OTS stage-2x-980cc",
-    )
-
-    /** After "less" the lowered Max Load caps KFMIRL below the temperature limit, so torque holds logged rows back. LogOracle counted each. */
-    private val heldByTorqueOnLess = notHeldByTorque
-
-    /**
      * What a session on [pair] must have written and seen. A step passes over a map the definition does not have,
      * so a map that goes missing (a renamed slot, a broken profile) fails here instead of shortening the session.
      */
     fun required(pair: BinPair, tune: Tune): List<String> {
         val boost = listOf("KFMIOP", "KFMIOP load axis", "KFMIRL", "KFZWOP", "KFZW", "KFLDRL", "KFLDIMX")
-        // A staged tune can have its torque rows so high that KFMIOP cannot hold more; the Optimizer then says so instead.
-        // With LDRXN lowered, Signal Chain writes KFMIRL if a KFMIRL speed reads a raised KFMIOP row.
-        // The real-tune proof checks the inverse when written and checks the untouched rows when only KFMIOP moves.
-        val car = pair.label.substringBefore(", ")
-        // On these two the MED17 write lifts the torque limits, so after "more" torque holds no row back.
-        val lifted = tune == Tune.MORE && car in setOf("404H stock", "404L stock")
-        val free = lifted || car in notHeldByTorque && !(tune == Tune.LESS && car in heldByTorqueOnLess)
-        val torque = if (free) listOf("no row held back by torque")
-            else if (pair.platform == "ME7" && tune == Tune.LESS) listOf("KFMIOP (Optimizer)", "KFMIRL (Optimizer) | KFMIOP rows no KFMIRL speed reads")
-            else listOf("KFMIOP (Optimizer) | KFMIOP rows at their ceiling", "KFMIRL (Optimizer) | KFMIOP rows at their ceiling")
-        val optimizer = torque + listOf("KFLDIMX (Optimizer)", "KFLDIMX cells the logs reach", "KFLDRL (Optimizer)")
+        val fromLogs = listOf("KFLDIMX (Optimizer)", "KFLDIMX cells the logs reach", "KFLDRL (Optimizer)")
         val peaks = listOf("Simulated peak boost (mbar)", "Simulated peak load (%)", "Simulated power (hp)")
         val fitted = "Distance from the boost target (mbar)"
         val simulator = peaks + listOf("Simulated boost over the pull (mbar)", "Simulated load over the pull (%)", "Simulated power over the pull (hp)")
@@ -191,14 +164,14 @@ object RealCars {
                 pair.isKp && "16Bit" in pair.xdfPath -> peaks
                 else -> listOf("KRKTE", "TVUB", "TEMIN", "WDKUGDN", "MLHFM", "MLHFM (open loop)", "FKKVS", "KFVPDKSD", "DSLGRAD", "LDRXN", "LDRXNZK", "KFLDHBN", "KFDLULS",
                     "KFMIZUFIL | KFMI_UM", "LAMFA", "KFLBTS", "TABGBTS", "KFLDRQ") +
-                    boost + optimizer + "KFPBRK (Optimizer)" + simulator + fitted +
+                    boost + fromLogs + "KFPBRK (Optimizer)" + simulator + fitted +
                     // The 2017 XDFs, the kfldhbn16 one and the KPs read KFTARX with an axis the ECU does not use, which Intake Temp refuses.
                     (if (Regex("(20190711|0002|5120-16bit-kfzw)\\.xdf$").containsMatchIn(pair.xdfPath)) setOf("KFTARX", "LDIATA | no duty in mild air for LDIATA to take out") else emptySet()) - (if (pair.isKp) setOf("MLHFM", "MLHFM (open loop)") else emptySet())
             }
             // The big definitions leave out Dyno Spectrum's ignition maps, and KFLDRL, without which LDRPID cannot work.
-            "MED17" -> listOf("TVUB", "KFLDRQ") + injectors + switched + trims + optimizer + (boost - "KFZWOP") + simulator + fitted +
+            "MED17" -> listOf("TVUB", "KFLDRQ") + injectors + switched + trims + fromLogs + (boost - "KFZWOP") + simulator + fitted +
                 (if (pair.label in setOf("404E stock", "404H stock")) listOf("MED17 pressure sensors") else emptyList()) -
-                (if (!isBig(pair)) emptySet() else setOf("KFZW", "KFLDRQ") + switched + trims + torque +
+                (if (!isBig(pair)) emptySet() else setOf("KFZW", "KFLDRQ") + switched + trims +
                     if ("KFLDRL" in picks(pair)) emptySet() else setOf("KFLDRL", "KFLDRL (Optimizer)", "KFLDIMX", "KFLDIMX (Optimizer)", "KFLDIMX cells the logs reach", fitted)) +
                 nativeTrims
             "MED9" -> listOf("KRKTE") + boost - setOf("KFLDRL", "KFLDIMX") + simulator - // its logs hold too little boost data for LDRPID

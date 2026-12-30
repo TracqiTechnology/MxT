@@ -21,6 +21,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import ui.screens.vemodel.VeModelViewModel
+import ui.screens.ldrpid.LdrpidViewModel
 
 /**
  * Issue #449: a write names the target its question was asked about. When the draft changes
@@ -468,4 +470,85 @@ class WriteQuestionTargetTest {
             }
         }
     }
+
+    // ── VE Model and Boost Control ─────────────────────────────────────────
+
+    /**
+     * Asks a page to write from a public WOT log, finishes the draft and opens the next one, and answers yes: neither
+     * revision changes. Before that, saying no writes nothing into the draft that was asked about.
+     */
+    private fun <VM : Any> assertPageWritesOnlyItsOwnDraft(
+        tmp: File,
+        viewModel: (org.koin.core.scope.Scope, CarContext) -> VM,
+        read: (VM, File) -> Unit,
+        ask: (VM) -> Unit,
+        asked: (VM) -> Boolean,
+        no: (VM) -> Unit,
+        yes: (VM) -> BinWriteOutcome?,
+        close: (VM) -> Unit,
+    ) {
+        val (bin, xdf) = copyPublicMe7(tmp)
+        val log = File("example/me7/logs/me7/log_typical_20180722_131032.csv")
+        TestCarFixture.unconfined(File(tmp, "store")).use { fixture ->
+            val opened = fixture.openCar(family = EcuPlatform.ME7, bin = bin, xdf = xdf, openDraft = false)
+            fixture.applyBundledProfile("/profiles/MBox.mxtprofile.json")
+            val car = DraftCar(opened.car.id, fixture.store.carDir(opened.car.id))
+            val draft = fixture.openDraft()
+            val ctx = CarContext.forPlatform(EcuPlatform.ME7)
+            val (scope, _) = MxTKoin.openCarScope(fixture.koin, ctx, "page-question")
+            val vm = viewModel(scope, ctx)
+            try {
+                read(vm, log)
+                val before = draft.binFile.readBytes()
+                ask(vm)
+                assertTrue(asked(vm), "the page asks before it writes")
+                no(vm)
+                assertTrue(!asked(vm), "no leaves no question")
+                assertContentEquals(before, draft.binFile.readBytes(), "no writes nothing")
+
+                ask(vm)
+                assertTrue(asked(vm), "the page asks again")
+                fixture.drafts.finish(car, "Rev 1")
+                val finished = fixture.store.revisionBin(opened.car.id, 1)
+                val untouched = finished.readBytes()
+                val next = fixture.openDraft()
+                assertEquals(2, next.number)
+
+                // A page that dropped its question when the draft changed answers nothing; one that kept it refuses.
+                val outcome = yes(vm)
+                assertTrue(outcome == null || outcome == BinWriteOutcome.Error(DRAFT_CHANGED), "$outcome")
+                assertContentEquals(untouched, next.binFile.readBytes(), "Rev. 2")
+                assertContentEquals(untouched, finished.readBytes(), "Rev. 1")
+            } finally {
+                close(vm)
+                scope.close()
+            }
+        }
+    }
+
+    @Test
+    fun `VE Model writes nothing on no, or on a yes to a draft that was replaced`(@TempDir tmp: File) =
+        assertPageWritesOnlyItsOwnDraft<VeModelViewModel>(
+            tmp,
+            viewModel = { scope, ctx -> scope.get { parametersOf(ctx) } },
+            read = { vm, log -> vm.onToolLogsChanged("sig", listOf(log), "1 log", hasLogs = true) },
+            ask = { it.requestWrite() },
+            asked = { it.uiState.value.pendingWrite != null },
+            no = { it.dismissWrite() },
+            yes = { it.confirmWrite() },
+            close = { it.close() },
+        )
+
+    @Test
+    fun `Boost Control writes nothing on no, or on a yes to a draft that was replaced`(@TempDir tmp: File) =
+        assertPageWritesOnlyItsOwnDraft<LdrpidViewModel>(
+            tmp,
+            viewModel = { scope, ctx -> scope.get { parametersOf(ctx) } },
+            read = { vm, log -> vm.onToolLogsChanged("sig", listOf(log), "1 log", hasLogs = true) },
+            ask = { it.requestWrite() },
+            asked = { it.uiState.value.pendingWrite != null },
+            no = { it.dismissWrite() },
+            yes = { it.confirmWrite() },
+            close = { it.close() },
+        )
 }

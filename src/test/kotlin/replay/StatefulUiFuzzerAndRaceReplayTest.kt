@@ -56,7 +56,7 @@ import support.runReplayUiTest
  *  1. Out-of-order tab switching, draft branching from older revisions, partial edits, bad TSV pastes,
  *     and read-only vs draft transitions on ME7 and MED17 — checking hard invariants after EVERY step.
  *  2. Async interruption races: clicking Finish Draft / switching to a 0-log revision IMMEDIATELY
- *     after triggering a multi-log IO parse on Fuel Trim, LDRPID, Closed Loop, PLSOL, and Optimizer,
+ *     after triggering a multi-log IO parse on Fuel Trim, LDRPID, Closed Loop, PLSOL,
  *     verifying stale background `Dispatchers.IO` results NEVER overwrite the new 0-log revision's UI.
  */
 @OptIn(ExperimentalTestApi::class)
@@ -253,8 +253,8 @@ class StatefulUiFuzzerAndRaceReplayTest : ProjectReplayTest() {
                         }
                     }
                     4 -> {
-                        openStep(CalibrationStepId.SIGNAL_CHAIN)
-                        stepDesc = "step=$step openStep(SIGNAL_CHAIN)"
+                        openStep(CalibrationStepId.BOOST_REQUEST)
+                        stepDesc = "step=$step openStep(BOOST_REQUEST)"
                     }
                     5 -> {
                         openSection("Setup")
@@ -395,8 +395,8 @@ class StatefulUiFuzzerAndRaceReplayTest : ProjectReplayTest() {
                         }
                     }
                     4 -> {
-                        openStep(CalibrationStepId.SIGNAL_CHAIN)
-                        stepDesc = "step=$step openStep(SIGNAL_CHAIN)"
+                        openStep(CalibrationStepId.BOOST_REQUEST)
+                        stepDesc = "step=$step openStep(BOOST_REQUEST)"
                     }
                     5 -> {
                         openSection("Revisions")
@@ -449,12 +449,6 @@ class StatefulUiFuzzerAndRaceReplayTest : ProjectReplayTest() {
         }
         val ds1Log3Rev1 = File(raceLogDir, "r1_2024-10-25_17.50.39_log.csv").apply {
             writeBytes(ds1Log3.readBytes() + "\n".toByteArray())
-        }
-        val ds1Log2Rev2 = File(raceLogDir, "r2_2023-05-19_21.31.12_log.csv").apply {
-            writeBytes(ds1Log2.readBytes() + "\n\n".toByteArray())
-        }
-        val ds1Log3Rev2 = File(raceLogDir, "r2_2024-10-25_17.50.39_log.csv").apply {
-            writeBytes(ds1Log3.readBytes() + "\n\n".toByteArray())
         }
         val storeRoot = tempDir("mxt-r3-race-med17-store")
         val gate = WorkGate()
@@ -517,17 +511,6 @@ class StatefulUiFuzzerAndRaceReplayTest : ProjectReplayTest() {
             assertEquals(
                 oneLog, text("tool-logs-label"),
                 "RACE BUG: stale LDRPID IO callback replaced the one log's rows with the superseded set's"
-            )
-
-            // ── Race C: Signal Chain — rapid Reload + Finish R3 mid-analysis ──
-            createDraftAndWait()
-            openStep(CalibrationStepId.SIGNAL_CHAIN)
-            importOnTool(chooser, listOf(ds1Log2Rev2, ds1Log3Rev2), revision = 2)
-            waitUntil(timeoutMillis = WAIT_MS) { exists("tool-logs-reload") && exists("sc-headline") }
-            reloadHeldUntil(gate) { finishDraftAndWait("R3 MidParse Chain") }
-            assertFalse(
-                exists("sc-headline"),
-                "RACE BUG: stale Signal Chain IO callback painted old results onto 0-log R3!"
             )
 
             assertEquals(stockSha, sha256(r0Bin.readBytes()), "R0.bin must remain untouched after async races")

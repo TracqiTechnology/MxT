@@ -1,5 +1,10 @@
 package ui
 
+import data.contract.LogHeaderConfig
+import domain.model.optimizer.OptimizerCalculator
+import ecu.registry.EcuModules
+import data.parser.xdf.XdfParser
+import data.parser.bin.BinParser
 import agent.MxTAgentEngine
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -29,10 +34,6 @@ import support.PrivateTestData
 import support.RequiresPrivateTestData
 import support.TestCarFixture
 import support.runReplayUiTest
-import domain.model.optimizer.SignalChain
-import ui.screens.signalchain.SignalChainLogs
-import ui.screens.signalchain.SignalChainScreen
-import ui.screens.signalchain.SignalChainViewModel
 import ui.screens.simulator.SimulatorScreen
 import ui.screens.simulator.SimulatorToolLogsInput
 import ui.screens.simulator.SimulatorViewModel
@@ -53,7 +54,7 @@ import kotlin.test.assertTrue
  *     all 20 DS1 switch slots (`Gasoline 0..9` and `Ethanol 0..9`) in the UI.
  *  2. MED17 Optimizer fueling-health analysis enforces DNWA's `5.0 ms` HPFP DI on-time ceiling on `404H`
  *     DNWA cars (`1333 cc/min` GDI / `GDI+-PFI` definitions) while preserving DAZA's `6.0 ms` ceiling on
- *     `404E` DAZA cars, across both [SignalChainViewModel] and headless [MxTAgentEngine].
+ *     `404E` DAZA cars, across headless [MxTAgentEngine].
  */
 @OptIn(ExperimentalTestApi::class)
 @RequiresPrivateTestData
@@ -219,7 +220,7 @@ class Med17Ds1ReleasePolishTddTest {
     }
 
     @Test
-    fun `MED17 Signal Chain enforces 5_0 ms DNWA HPFP DI on-time ceiling on 404H while keeping 6_0 ms DAZA ceiling on 404E`(
+    fun `MED17 mxt_optimize enforces 5_0 ms DNWA HPFP DI on-time ceiling on 404H while keeping 6_0 ms DAZA ceiling on 404E`(
         @TempDir dir: File
     ) {
         val xdf404h = PrivateTestData.file("example/med17/404H/404H_normal.xdf").copyTo(File(dir, "404H_normal.xdf"))
@@ -230,97 +231,56 @@ class Med17Ds1ReleasePolishTddTest {
         val log545ms = writeDs1WotLog(dir, "wot_di_545ms.csv", peakDiMs = 5.45)
         val log635ms = writeDs1WotLog(dir, "wot_di_635ms.csv", peakDiMs = 6.35)
 
-        // 1. DNWA 404H in OptimizerViewModel: 5.45 ms exceeds DNWA's 5.0 ms HPFP ceiling -> MUST alert!
-        TestCarFixture.unconfined(File(dir, "opt-dnwa-store")).use { fx ->
-            fx.openCar(
-                family = EcuPlatform.MED17,
-                bin = bin404h,
-                xdf = xdf404h,
-                carName = "2020 RS3 DNWA",
-                openDraft = false,
-                awaitParse = true
-            )
-            fx.applyBundledProfile("/profiles/MED17_162_RS3_TTRS_2_5T_DNWA.mxtprofile.json")
-            val ctx = CarContext.forCar(fx.openCar!!)
-            val (scope, _) = MxTKoin.openCarScope(fx.koin, ctx, "opt-dnwa-test")
-            try {
-                val vm = scope.get<SignalChainViewModel> { parametersOf(ctx) }
-                vm.onLogsChanged(SignalChainLogs("dnwa-545", "dnwa-545", listOf(log545ms), log545ms.name))
-                val alert = assertNotNull(vm.directInjectorLimit(), "DNWA at 5.45 ms DI must be a limit")
-                assertTrue(
-                    alert.startsWith("Direct injectors past 5 ms in "),
-                    "DNWA at 5.45 ms DI must warn against the 5.0 ms DNWA HPFP ceiling, got: $alert"
-                )
-
-                // Custom GDI datasheet flow (e.g. 1150 cc/min @ 100 bar) on a 404H DNWA XDF must retain DNWA's 5.0 ms HPFP ceiling
-                fx.settings.saveDualInjectionSettings(
-                    fx.settings.loadDualInjectionSettings().copy(directInjectorFlowRateCcMin = 1150.0)
-                )
-                assertEquals(
-                    alert, vm.directInjectorLimit(),
-                    "404H DNWA with custom GDI flow setting must retain 5.0 ms DNWA ceiling"
-                )
-            } finally {
-                scope.close()
+        /** The DI on-time warnings of a headless mxt_optimize of [log] on [bin]. */
+        fun ceilingWarnings(store: String, xdf: File, bin: File, log: File): List<String> =
+            MxTAgentEngine(File(dir, store)).use { engine ->
+                assertTrue(engine.callTool("mxt_load_ecu", buildJsonObject {
+                    put("platform", "MED17")
+                    put("definition_path", xdf.absolutePath)
+                    put("bin_path", bin.absolutePath)
+                })["ok"]!!.jsonPrimitive.boolean)
+                assertTrue(engine.callTool("mxt_logs", buildJsonObject {
+                    put("action", "load")
+                    put("path", log.absolutePath)
+                })["ok"]!!.jsonPrimitive.boolean)
+                val optJson = engine.callTool("mxt_optimize", buildJsonObject {})
+                assertTrue(optJson["ok"]!!.jsonPrimitive.boolean, "mxt_optimize failed: $optJson")
+                optJson["warnings"]!!.jsonArray.map { it.jsonPrimitive.content }.filter { "HPFP ceiling" in it }
             }
-        }
 
-        // 2. Headless MxTAgentEngine on 404H DNWA (mxt_load_ecu without explicit profile): 5.45 ms MUST also surface DNWA 5.0 ms warning!
-        MxTAgentEngine(File(dir, "agent-dnwa-store")).use { engine ->
-            assertTrue(engine.callTool("mxt_load_ecu", buildJsonObject {
-                put("platform", "MED17")
-                put("definition_path", xdf404h.absolutePath)
-                put("bin_path", bin404h.absolutePath)
-            })["ok"]!!.jsonPrimitive.boolean)
-            assertTrue(engine.callTool("mxt_logs", buildJsonObject {
-                put("action", "load")
-                put("path", log545ms.absolutePath)
-            })["ok"]!!.jsonPrimitive.boolean)
-            val optJson = engine.callTool("mxt_optimize", buildJsonObject {})
-            assertTrue(optJson["ok"]!!.jsonPrimitive.boolean, "404H mxt_optimize failed: $optJson")
-            val warnings = optJson["warnings"]!!.jsonArray.map { it.jsonPrimitive.content }
-            assertTrue(
-                warnings.any { it.contains("5.0 ms") && it.contains("DNWA") },
-                "Headless 404H mxt_optimize warnings must include 5.0 ms DNWA HPFP alert, got: $warnings"
+        val dnwa = ceilingWarnings("agent-dnwa-store", xdf404h, bin404h, log545ms)
+        assertTrue(
+            dnwa.any { it.contains("5.0 ms") && it.contains("DNWA") },
+            "Headless 404H mxt_optimize warnings must include 5.0 ms DNWA HPFP alert, got: $dnwa"
+        )
+        assertEquals(emptyList(), ceilingWarnings("agent-daza-store", xdf404e, bin404e, log545ms),
+            "DAZA at 5.45 ms DI is below the 6.0 ms ceiling")
+        val daza = ceilingWarnings("agent-daza-over-store", xdf404e, bin404e, log635ms)
+        assertTrue(
+            daza.any { it.contains("6.0 ms") && it.contains("DAZA") },
+            "DAZA at 6.35 ms DI must emit 6.0 ms DAZA HPFP ceiling alert, got: $daza"
+        )
+
+        // A flow typed for other injectors does not move the ceiling the definition says (1150 on DNWA, 1333 on DAZA).
+        fun ceilingWithFlow(xdf: File, bin: File, flowCcMin: Double): Double {
+            val definitions = xdf.inputStream().use { XdfParser.parseToList(it) }.second
+            val tables = bin.inputStream().use { BinParser.parseToList(it, definitions) }
+            val parsed = EcuModules.forPlatform(EcuPlatform.MED17).logs.parseOptimizerLogs(
+                listOf(log545ms), log545ms.name, 80.0, { _, _ -> }, LogHeaderConfig()
             )
+            return assertNotNull(
+                OptimizerCalculator.analyzeMed17(
+                    values = parsed.me7FormatValues,
+                    kfldrlMap = null,
+                    kfldimxMap = null,
+                    rawMed17Values = parsed.rawMed17Values,
+                    directInjectorFlowCcMin = flowCcMin,
+                    allTables = tables,
+                ).med17FuelingHealth
+            ).diHpfpCeilingMs
         }
-
-        // 3. DAZA 404E in OptimizerViewModel: 5.45 ms is safely below DAZA's 6.0 ms ceiling (NO alert), while 6.35 ms alerts 6.0 ms DAZA!
-        TestCarFixture.unconfined(File(dir, "opt-daza-store")).use { fx ->
-            fx.openCar(
-                family = EcuPlatform.MED17,
-                bin = bin404e,
-                xdf = xdf404e,
-                carName = "2018 RS3 DAZA",
-                openDraft = false,
-                awaitParse = true
-            )
-            fx.applyBundledProfile("/profiles/MED17_162_RS3_TTRS_2_5T_DAZA.mxtprofile.json")
-            val ctx = CarContext.forCar(fx.openCar!!)
-            val (scope, _) = MxTKoin.openCarScope(fx.koin, ctx, "opt-daza-test")
-            try {
-                val vm = scope.get<SignalChainViewModel> { parametersOf(ctx) }
-                vm.onLogsChanged(SignalChainLogs("daza-545", "daza-545", listOf(log545ms), log545ms.name))
-                assertNotNull(vm.uiState.value.chain(), "the DAZA pull is judged")
-                assertEquals(null, vm.directInjectorLimit(), "DAZA at 5.45 ms DI is below 6.0 ms ceiling")
-
-                vm.onLogsChanged(SignalChainLogs("daza-635", "daza-635", listOf(log635ms), log635ms.name))
-                val over = assertNotNull(vm.directInjectorLimit(), "DAZA at 6.35 ms DI must be a limit")
-                assertTrue(
-                    over.startsWith("Direct injectors past 6 ms in "),
-                    "DAZA at 6.35 ms DI must emit 6.0 ms DAZA HPFP ceiling alert, got: $over"
-                )
-
-                // Upgraded GDI injectors (1333 cc/min) on a 404E DAZA XDF must retain DAZA's 6.0 ms HPFP cam ceiling
-                fx.settings.saveDualInjectionSettings(
-                    fx.settings.loadDualInjectionSettings().copy(directInjectorFlowRateCcMin = 1333.0)
-                )
-                vm.onLogsChanged(SignalChainLogs("daza-upg-545", "daza-upg-545", listOf(log545ms), log545ms.name))
-                assertEquals(null, vm.directInjectorLimit(), "Upgraded-GDI 404E DAZA at 5.45 ms must retain 6.0 ms DAZA ceiling")
-            } finally {
-                scope.close()
-            }
-        }
+        assertEquals(5.0, ceilingWithFlow(xdf404h, bin404h, 1150.0), "404H DNWA with a custom GDI flow")
+        assertEquals(6.0, ceilingWithFlow(xdf404e, bin404e, 1333.0), "404E DAZA with upgraded GDI injectors")
     }
 
     /**
@@ -383,57 +343,6 @@ class Med17Ds1ReleasePolishTddTest {
             }
         }
     }
-
-    @Test
-    fun `Signal Chain shows the direct injector limit once`(@TempDir dir: File) {
-        val xdf404h = PrivateTestData.file("example/med17/404H/404H_normal.xdf").copyTo(File(dir, "404H_normal.xdf"))
-        val bin404h = PrivateTestData.file("example/med17/404H/ots/ots-stage-2x-980cc.bin").copyTo(File(dir, "404H_st2x.bin"))
-
-        TestCarFixture.unconfined(File(dir, "opt-details-store")).use { fx ->
-            val opened = fx.openCar(
-                family = EcuPlatform.MED17,
-                bin = bin404h,
-                xdf = xdf404h,
-                carName = "2020 RS3 DNWA",
-                openDraft = false,
-                awaitParse = true
-            )
-            fx.applyBundledProfile("/profiles/MED17_162_RS3_TTRS_2_5T_DNWA.mxtprofile.json")
-            fx.logLibrary.import(opened.car, 0, listOf(writeDs1WotLog(dir, "wot_di_545ms.csv", peakDiMs = 5.45))).forEach {
-                assertTrue(it is ImportResult.Imported, "Expected DS1 log to import: $it")
-            }
-
-            runReplayUiTest(size = Size(1600f, 1400f)) {
-                setContent {
-                    MxTTheme {
-                        fx.ProvideKoin {
-                            ProvideCarScope(CarContext.forCar(fx.openCar!!), "opt-details-scope") {
-                                SignalChainScreen()
-                            }
-                        }
-                    }
-                }
-                waitUntil(timeoutMillis = 15_000L) {
-                    onAllNodesWithTag("sc-limit-0", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
-                }
-                waitForIdle()
-                assertEquals(
-                    1,
-                    onAllNodes(hasText("Direct injectors past 5 ms", substring = true), useUnmergedTree = true)
-                        .fetchSemanticsNodes().size,
-                    "The DI on-time alert is said once"
-                )
-            }
-        }
-    }
-
-    private fun domain.model.optimizer.SignalChain.Outcome?.ready() = (this as? SignalChain.Outcome.Ready)?.chain
-
-    private fun ui.screens.signalchain.SignalChainUiState.chain() = outcome.ready()
-
-    /** What Signal Chain says of the direct injectors' on-time, or null where it is no limit. */
-    private fun SignalChainViewModel.directInjectorLimit(): String? =
-        uiState.value.chain()?.limits?.singleOrNull { it.kind == SignalChain.LimitKind.DIRECT_INJECTORS }?.message
 
     private fun writeDs1WotLog(dir: File, name: String, peakDiMs: Double): File = File(dir, name).apply {
         val sb = StringBuilder()

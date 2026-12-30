@@ -10,7 +10,6 @@ import domain.model.optimizer.OptimizerCalculator.BoostControlMode
 import domain.model.optimizer.OptimizerCalculator.OptimizerResult
 import domain.model.optimizer.PidGainOptimizer
 import domain.model.optimizer.PullSegmenter
-import domain.model.optimizer.SignalChain
 import domain.model.optimizer.SuggestedMaps
 import domain.model.simulator.EnvironmentalCorrector
 import domain.model.simulator.Me7Simulator
@@ -34,12 +33,6 @@ open class StaticVeOptimizerPipeline(
 
     override val supported: Boolean = true
     override val hasStaticVeTab: Boolean = true
-    override val checkedLinks: List<SignalChain.LinkId> = listOf(
-        SignalChain.LinkId.TORQUE,
-        SignalChain.LinkId.PLSOL,
-        SignalChain.LinkId.BOOST,
-        SignalChain.LinkId.VE
-    )
 
     override fun analyze(request: EcuOptimizerAdapter.AnalysisRequest): OptimizerResult {
         val values = request.values

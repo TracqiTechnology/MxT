@@ -26,7 +26,7 @@
   <a href="#details">Details</a>
 </p>
 
-MxT keeps a car's stock BIN, definition files, revisions and logs together, and gives you the tools to turn one revision into the next: fueling and injector scaling, MAF correction, torque and load tables, ignition timing and boost control, a log plotter with a virtual dyno, an Signal Chain that corrects boost control and the VE model from WOT logs, and a simulator that previews a draft before you flash it.
+MxT keeps a car's stock BIN, definition files, revisions and logs together, and gives you the tools to turn one revision into the next: fueling and injector scaling, MAF correction, torque and load tables, ignition timing and boost control, a log plotter with a virtual dyno, boost control and VE model corrections from WOT logs, and a simulator that previews a draft before you flash it.
 
 > [!WARNING]
 > MxT is free software written by some guy on the internet. ***MxT comes with no warranty.*** Use at your own risk.
@@ -147,15 +147,11 @@ Tools that read logs show a logs bar, for example *3 logs from Rev. 0*, with **C
 
 On ME7, the draft bar shows the BIN's checksums: **Checksums OK**, or for example **2 of 68 checksums to fix · Fix**. MxT recalculates them on each write to a supported ME7 BIN; if they are ever wrong, **Fix** repairs them. For MED17, MED9 and Motronic, MxT does not update checksums: let your flashing tool correct them.
 
-### 5. Optimize from WOT logs
+### 5. Correct boost control and filling from WOT logs
 
-**Boost → Signal Chain** reads the revision's wide-open-throttle pulls and finds where the chain from torque request to boost breaks. It shows each link, marks the one to **Fix first**, and names what the logs reached: sensor, injector and turbo limits.
+**Boost → Boost Control** reads the revision's wide-open-throttle pulls and calculates KFLDRL and KFLDIMX. **Air Model → VE Model** fits KFURL, KFPRG and KFPBRK to the same pulls. Each page writes its own maps into the draft.
 
-<img src="/documentation/images/workflow/me7-optimizer.png" alt="Signal Chain: the four links with VE Model (KFURL) marked Fix first">
-
-Each link's card opens its step: **Torque & Timing**, **VE Model** or **Boost Control**. In Signal Chain's write band, tick the steps to write their maps into the draft together; each map is the one its own page calculates.
-
-Work in passes. Address the first flagged link, then finish, flash and collect fresh logs before evaluating the next correction. [How Signal Chain works](#how-signal-chain-works) has the algorithm.
+Work in passes: correct boost control first, then finish, flash and collect fresh logs before the VE model. [Corrections from WOT logs](#corrections-from-wot-logs) has the method.
 
 ### 6. Preview the draft in the Simulator
 
@@ -213,7 +209,7 @@ Each ECU family has its own Calibration and Tools tabs. The table lists supporte
 | **Fueling** | Injectors · MAF | Injectors · PFI Share · Fuel Trim | Injectors | Injectors · MAF |
 | **Air Model** | MAP Sensor · VE Model · Alpha-N | — | VE Model · Alpha-N | Alpha-N |
 | **Torque & Timing** | Torque & Timing (`KFMIOP`, `KFMIRL`, `KFZWOP`, `KFZW`) | Torque & Timing (`KFMIOP`, `KFMIRL`, `KFZW`, `Knock`) | Torque & Timing (`KFMIOP`, `KFMIRL`, `KFZWOP`, `KFZW`) | Torque & Timing (`KFMDOPT`, `KFZWOPT`, `KFZW`) |
-| **Boost** | Signal Chain · Boost Request · Throttle Handoff · Boost Control · Intake Temp | Signal Chain · Boost Request · Boost Control | Signal Chain · Boost Request · Throttle Handoff · Boost Control | Boost Control |
+| **Boost** | Boost Request · Throttle Handoff · Boost Control · Intake Temp | Boost Request · Boost Control | Boost Request · Throttle Handoff · Boost Control | Boost Control |
 | **Engine Speed** | Rev Limit (with launch control) · Idle | — | — | — |
 | **Drivetrain** | Speed Limit · Wheels & Gears · Traction | — | — | — |
 | **Simulate** | Yes | Yes | Yes | Not yet |
@@ -235,7 +231,7 @@ MED9 has no **MAF** step: it corrects a voltage-based MLHFM, and the MED9 MAF is
 
 MxT covers both **Hardware calibration** and **Log-driven optimization** across **Fueling**, **Air Model**, **Torque & Timing** and **Boost**, and who needs each is different.
 
-**Signal Chain: yes, you probably need it.** It analyzes WOT logs and corrects your boost control (KFLDRL/KFLDIMX) and volumetric efficiency model (KFPBRK) so that actual pressure tracks requested pressure and actual load tracks requested load. This is useful at **any power level**: even a completely stock K03 car benefits from having an accurate VE model and properly linearized wastegate duty cycle. If your car runs a supported Bosch ECU and you datalog, Signal Chain can improve your tune.
+**Log-driven corrections: yes, you probably need them.** Boost Control (KFLDRL/KFLDIMX) and VE Model (KFPBRK) read WOT logs so that actual pressure tracks requested pressure and actual load tracks requested load. This is useful at **any power level**: even a completely stock K03 car benefits from having an accurate VE model and properly linearized wastegate duty cycle. If your car runs a supported Bosch ECU and you datalog, they can improve your tune.
 
 **Calibration: only if you've changed hardware.** The Calibration tools (fueling, MAF scaling, torque/load tables, ignition timing, throttle transition) are for engines where the base maps no longer match reality, typically because you've upgraded turbos, injectors, MAF housings, or increased the MAP sensor limit.
 
@@ -383,14 +379,13 @@ The physics doesn't change between platforms. The ECU's opinion about how to man
 | **Air Metering** | MAF voltage (MLHFM, 512 pts, V → kg/h) | Pressure-based. Adaptive VE model (`fupsrls_w`) — no MAF to calibrate. | MAF voltage (MLHFM, 256 pts, V → kg/h) | MAF period (MSHFMTPH, µs → kg/h) |
 | **Fuel Constant** | KRKTE (ms/%) | Dual KRKATE (`KRKATE_PFI` + `KRKATE_GDI`, ms/%) | FGAT0 (dimensionless × 128) + KHFM (MAF-to-load constant) | KRKATE (ms/%), with optional rail-pressure adjustment in the KRKATE view |
 | **MAF Scaling** | MLHFM linearization from trims and wideband (MAF step) | N/A — adaptive VE handles air metering | MLHFM linearization (same tools, 256-pt curve) | Period-based (MSHFMTPH) — no correction in MxT yet |
-| **VE Model** | KFURL / KFPBRK (static). Recalibrate by hand or from logs on Signal Chain. | Adaptive (`fupsrls_w` / `pbrints_w`). ECU adjusts continuously. | Static, no MAP sensor — load inferred entirely from MAF | Static (KFURL / KFPBRK), same as ME7 |
+| **VE Model** | KFURL / KFPBRK (static). Recalibrate by hand or from logs on VE Model. | Adaptive (`fupsrls_w` / `pbrints_w`). ECU adjusts continuously. | Static, no MAP sensor — load inferred entirely from MAF | Static (KFURL / KFPBRK), same as ME7 |
 | **Torque Tables** | KFMIOP / KFMIRL (load ↔ torque, %) | KFLMIOP / KFLMIRL (same math). DS1 auto-detects scalar mode. | KFMDOPT (torque at optimum timing, Nm). One-directional — no inverse map. | KFMIOP / KFMIRL (same as ME7) |
 | **Ignition Timing** | KFZWOP + KFZW/2 (single map set) | KFZW/2 on Torque & Timing, with native and DS1 switch maps. KFZWOP in Axis Rescaler. | KFZWOPT + KFZW (same concept, different names) | KFZWOP + software-dependent KFZW/KFZW2 sets; supported MED9.1 versions select fuel-quality variants via VKKRAQU |
 | **Throttle Model** | KFVPDKSD + WDKUGDN (throttle body choke) | Internal — not calibratable here | N/A — no throttle transition map | KFVPDKLD (same concept as KFVPDKSD) |
 | **Boost Control** | KFLDRL / KFLDIMX (pressure-based, mbar) | Same maps, same PID algorithm | KFLDP / KFLDS / KFLDTV (load-based, ms/rev) | KFLDRL / KFLDIMX (same as ME7) |
 | **Fuel Trim** | MAF step (narrowband O2 + trims, wideband) → correct MLHFM | `rk_w` STFT/LTFT → correct base fuel mass map | MAF step → correct MLHFM (same tool, 256-pt curve) | Not available in MxT for MED9 (no MLHFM) |
 | **Log Format** | ME7Logger CSV (K-line serial) | Dyno Spectrum (DS1) CSV. MxT adapter translates automatically. | ME7Logger CSV (K-line serial) | ME7Logger CSV or MxT Logger CSV (K-line KWP2000) |
-| **Signal Chain** | 3-link signal chain: torque → VE (KFPBRK) → boost. MAF saturation detection + MAP auto-classification. | 2-link signal chain: torque → boost, plus adaptive VE (`fupsrls_w`) & DI/PFI fueling health validation. | Not supported yet: no Motronic chain (no MAP sensor, load in ms/rev). | 3-link signal chain: torque → VE (KFPBRK) → boost. Same as ME7. |
 | **Architecture** | C166 16-bit, 512 KB–1 MB BIN | TriCore 32-bit, large BIN | C166 16-bit | MPC562 (PowerPC 32-bit BE), 2 MB BIN |
 
 A car shows only the tabs that apply to its ECU family. MxT detects the family from the stock BIN when you create the car (**+ New car**), and you can correct it there.
@@ -442,7 +437,6 @@ For step-by-step instructions, screenshots, and algorithm descriptions, see the 
 
 | Tab | ECU families | Description |
 |------|:--------:|-------------|
-| **[Signal Chain](documentation/me7-calibration-guide.md#optimizer)** | ME7, MED17, MED9 | Read the WOT logs, find the link from requested load to boost and load reached to fix first, and write what the step pages calculate, together. [How Signal Chain works](#how-signal-chain-works). |
 | **[PLSOL](documentation/me7-calibration-guide.md#plsol---pressure-to-load-conversion)** | ME7, MED17, MED9 | Ask for boost or load and write it: LDRXN, LDRXNZK and KFLDHBN (ME7, MED9), or the boost and load limits of each DS1 map switch (MED17). Pressure ↔ load ↔ airflow ↔ horsepower charts with a WOT log overlay, and automatic KFURL auto-fill (ME7) or `fupsrls_w` extraction (MED17). |
 | **[KFVPDKSD](documentation/me7-calibration-guide.md#kfvpdksd-throttle-transition)** | ME7, MED9 | Calculate throttle-to-boost handoff pressure ratios from logged data. Named KFVPDKLD on MED9. |
 | **[LDRPID](documentation/me7-calibration-guide.md#ldrpid-feed-forward-pid)** | All | Generate feed-forward PID linearization (KFLDRL/KFLDIMX) from WOT logs. One of the highest-value calibrations you can do, stock or modified. |
@@ -674,20 +668,18 @@ KP files available from https://files.s4wiki.com/defs/ can be used alongside the
 
 </details>
 
-<a id="how-the-optimizer-works"></a>
+<a id="corrections-from-wot-logs"></a>
 
-### How Signal Chain works
+### Corrections from WOT logs
 
 <details>
-<summary>The three phases, sensor saturation detection and how to iterate</summary>
+<summary>Boost control first, then the VE model, and how to iterate</summary>
 
-**Signal Chain** (formerly the Optimizer screen) is where MxT goes from "useful calculator" to "how did we live without this."
+Boost Control and VE Model read WOT (Wide Open Throttle) logs and calculate corrections so that **actual pressure tracks pssol** (requested pressure) and **actual load tracks requested load**.
 
-It analyzes WOT (Wide Open Throttle) logs and recommends corrections to the torque, boost control and volumetric efficiency maps so that **actual pressure tracks pssol** (requested pressure) and **actual load tracks the target load** the file holds (LDRXN on ME7 and MED9; on MED17 the lower of its torque and temperature limits).
+The core philosophy is that ME7's internal physical model — converting between pressure and load via KFURL and KFPBRK — is mathematically sound. If the base maps are calibrated correctly, the ECU's requested values should match reality (barring mechanical limitations such as turbo overspooling, knock limiting, boost leaks, etc.). The model works — you just have to give it the right numbers.
 
-The core philosophy is that ME7's internal physical model — converting between pressure and load via KFURL and KFPBRK — is mathematically sound. If the base maps are calibrated correctly, the ECU's requested values should match reality (barring mechanical limitations such as turbo overspooling, knock limiting, boost leaks, etc.). When there is a discrepancy, the analysis identifies exactly *where* the error is and each step page calculates the map change. The model works — you just have to give it the right numbers.
-
-The correction works in three phases. Each one builds on the last — don't skip ahead.
+The correction works in two phases. The second builds on the first — don't skip ahead.
 
 #### Phase 1: Boost Control (pssol vs. pvdks_w → KFLDRL / KFLDIMX)
 
@@ -699,50 +691,27 @@ Before load can be accurate, the turbo must hit the pressure the ECU is requesti
 
 #### Phase 2: VE Model (rl vs. rlsol → KFPBRK corrections)
 
-Once Phase 1 is complete (actual pressure tracks pssol), the analysis evaluates whether the load is correct. If your MAF is properly scaled but actual load (`rl_w`) consistently misses requested load (`rlsol_w`), the ECU's mathematical conversion between pressure and load needs adjustment via KFPBRK.
+Once Phase 1 is complete (actual pressure tracks pssol), check whether the load is correct. If your MAF is properly scaled but actual load (`rl_w`) consistently misses requested load (`rlsol_w`), the ECU's mathematical conversion between pressure and load needs adjustment via KFPBRK.
 
 **Algorithm:**
 
 **VE Model** fits the VE maps to the logged pressures and load. The [ME7 guide](documentation/me7-calibration-guide.md#ve-model) has the method.
 
-MED17 does not use KFPBRK — it has an adaptive volumetric efficiency model (`fupsrls_w`). Phase 2 on MED17 still analyzes the load ratio but focuses on validating that the adaptive model is converging correctly. If the load ratio is persistently off, it typically points to a mechanical issue (boost leak, wastegate, turbo limitation) rather than a map that needs editing.
-
-#### Phase 3: Intervention Check (Torque Limiters)
-
-Sometimes the target load won't be reached because a torque monitor or intervention is secretly capping the request before it ever reaches the boost controller. These are the invisible walls that make you think your boost control is broken when it's actually working perfectly — it's just being told to target less than you think.
-
-**Algorithm:**
-
-1. Compare `rlsol_w` (the final load request) against the file's target load at that engine speed
-2. If `rlsol_w < target × 0.95` during WOT from 3500 rpm, count the row as held back on the **Torque** link
-3. If `pvdks_w` consistently falls more than 50 mbar below `pssol_w`, flag a **Boost Target Not Reached** warning
-
-#### Sensor Voltage Saturation Detection (ME7)
-
-All ME7 analog sensors output 0–5 V. When a tuned engine pushes a sensor beyond its measurement range, the voltage clips and the ECU can no longer see the real value. Signal Chain detects this automatically and warns you — because garbage in, garbage out.
-
-| Sensor | Log Signal | What Saturates | Stock Max | Upgrade Path |
-|--------|-----------|----------------|-----------|--------------|
-| **MAF (HFM5)** | `uhfm_w` | Airflow exceeds MLHFM top voltage bin | ~4.96 V (~370 g/s) | Rescale MLHFM for larger MAF housing |
-| **MAP (3-bar)** | `pvdks_w` | Boost exceeds sensor ceiling | ~2550 mbar | Upgrade to 4-bar MAP sensor |
-| **MAP (4-bar)** | `pvdks_w` | Boost exceeds sensor ceiling | ~3500 mbar | Upgrade to 5-bar MAP sensor |
-| **MAP (5-bar)** | `pvdks_w` | Boost exceeds sensor ceiling | ~4500 mbar | 6-bar or dual-sensor setup |
-
-When any sensor is saturated, Signal Chain warns that it was at its limit. Include `uhfm_w` (MAF voltage) in your ME7Logger configuration for full saturation detection.
+MED17 does not use KFPBRK and has no VE Model page: its volumetric efficiency model (`fupsrls_w`) adapts by itself. If its load stays off, that typically points to a mechanical issue (boost leak, wastegate, turbo limitation) rather than a map that needs editing.
 
 #### Usage
 
-Signal Chain is designed for iterative use. Rome wasn't built in one WOT pull.
+Work iteratively. Rome wasn't built in one WOT pull.
 
 1. **First pass:** Fix boost control (Phase 1). Write the suggested KFLDRL and KFLDIMX, then take new logs.
 2. **Second pass:** With boost on-target, fix the VE model (Phase 2). Write the suggested KFPBRK, then take new logs.
-3. **Verify:** On the final pass, both pressure and load charts should show tight tracking between requested and actual values. Warnings should be clear.
+3. **Verify:** On the final pass, logged pressure and load should track the requested values closely.
 
 If the maps are calibrated correctly, `pssol` should match `pvdks_w` and `rlsol` should match `rl_w` — the ECU's physical model just works. That's the whole point.
 
-For the map definitions and log headers Signal Chain needs (assigned in **Setup**), step-by-step usage and platform-specific signal names, see the calibration guides:
-- **[ME7 Signal Chain](documentation/me7-calibration-guide.md#optimizer)** — ME7Logger signal names, KFPBRK corrections, MAF voltage saturation
-- **[MED17 Signal Chain](documentation/med17-calibration-guide.md#optimizer-med17)** — DS1 signal names, adaptive VE model validation
+For the map definitions and log headers these pages need (assigned in **Setup**), step-by-step usage and platform-specific signal names, see the calibration guides:
+- **[ME7 LDRPID](documentation/me7-calibration-guide.md#ldrpid-feed-forward-pid)** and **[ME7 VE Model](documentation/me7-calibration-guide.md#ve-model)** — ME7Logger signal names, KFPBRK corrections
+- **[MED17 LDRPID](documentation/med17-calibration-guide.md#ldrpid-feed-forward-pid)** — DS1 signal names
 
 </details>
 

@@ -416,7 +416,7 @@ class Med9EndToEndTuneWorkflowTest {
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     @Test
-    fun `MED9 transposed KFLDRL, KFLDIMX, KFMIRL, and PID maps round-trip through LdrpidViewModel, mxt_optimize, and Signal Chain's boost step`(
+    fun `MED9 transposed KFLDRL, KFLDIMX, KFMIRL, and PID maps round-trip through LdrpidViewModel, mxt_optimize, and Boost Control's one write`(
         @TempDir tmp: File
     ) {
         assertTrue(MED9_BIN.isFile, "BIN not found: ${MED9_BIN.path}")
@@ -615,17 +615,19 @@ class Med9EndToEndTuneWorkflowTest {
             ldrVm.requestWriteKfldimx()
             assertEquals(domain.port.BinWriteOutcome.Success, ldrVm.confirmWrite(), "LdrpidViewModel MED9 KFLDIMX write failed")
 
-            // Signal Chain writes this step's batch: the maps keep the file's native MED9 shapes.
-            val step = assertIs<ui.screens.signalchain.StepWrite.Ready>(ldrVm.stepWrite())
+            // The page's one write of both: the maps keep the file's native MED9 shapes.
+            ldrVm.requestWrite()
+            val asked = assertIs<ui.screens.ldrpid.LdrpidPendingWrite.Both>(ldrVm.uiState.value.pendingWrite)
+            val batch = listOfNotNull(asked.kfldrl, asked.kfldrlTwin) + assertNotNull(asked.kfldimx).buildBatch()
             fun written(definition: data.parser.xdf.TableDefinition) =
-                assertNotNull(step.batch.firstOrNull { it.first.tableName == definition.tableName }, definition.tableName).second
+                assertNotNull(batch.firstOrNull { it.first.tableName == definition.tableName }, definition.tableName).second
             val imx = written(imxPair.first)
             assertEquals(8, imx.zAxis.size, "KFLDIMX must have 8 rows (native MED9 storage)")
             assertEquals(16, imx.zAxis[0].size, "KFLDIMX must have 16 cols (native MED9 storage)")
             val drl = written(drlPair.first)
             assertEquals(10, drl.zAxis.size, "KFLDRL on MED9 must keep 10 duty rows (native storage), not 16 RPM rows")
             assertEquals(16, drl.zAxis[0].size, "KFLDRL on MED9 must keep 16 RPM cols (native storage), not 10 duty cols")
-            assertEquals(domain.port.BinWriteOutcome.Success, realGateway.writeBatchToDraft(step.batch))
+            assertEquals(domain.port.BinWriteOutcome.Success, ldrVm.confirmWrite())
 
             scope.close()
         } finally {

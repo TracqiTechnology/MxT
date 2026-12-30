@@ -72,7 +72,7 @@ A new MED17 car without a profile starts with gasoline density of 0.7135 g/cc an
 
 The 2.5T cars make insane power very easily and get into high load territory fast. The EA855 EVO responds aggressively to bolt-on modifications — a downpipe and tune can push you well past the stock load range. It's the kind of engine that rewards bolt-ons so generously that people forget to recalibrate the ECU until something stops adding up. Once you're running aftermarket turbos, you'll need to rescale KFMIOP/KFMIRL and redo the entire PID setup (KFLDRL + every table in the PID chain) because the stock PID was linearized for a turbo that doesn't exist on your car anymore.
 
-**When you need Signal Chain only (no calibration):**
+**When log-driven corrections are enough (no calibration):**
 - Stock or lightly modified turbo (stock frame turbo with tune)
 - Stock MAP sensor range is adequate
 - Boost and load are within the stock table axes
@@ -107,7 +107,7 @@ By the groups and steps of the car's rail.
 
 **Boost**
 
-8. [Signal Chain](#optimizer-med17)
+8. [Corrections from WOT logs](#corrections-from-wot-logs-med17)
 9. Boost Request: [PLSOL (Pressure to Load Conversion)](#plsol-pressure-to-load-conversion)
 10. Boost Control: [LDRPID (Feed-Forward PID)](#ldrpid-feed-forward-pid)
 
@@ -347,45 +347,21 @@ Use **KFZW** to review or edit the selected ignition map. On a DS1 definition, t
 
 ## Boost
 
-### Signal Chain (MED17)
+### Corrections from WOT logs (MED17)
 
-#### Optimizer (MED17)
-
-What the Optimizer screen did is now **Signal Chain**, the first screen of **Boost** on the car's rail. Each map it used to
-write belongs to its own step page, and Signal Chain writes what those pages calculate, together.
-
-It reads the revision's WOT logs and shows the chain from load request to boost. MED17 has two checked links, each with a
-card for its step, and two steps the ECU adapts itself, drawn dashed:
-
-| Link | Step | Maps |
-|------|------|------|
-| Torque | **Torque & Timing** | KFMIOP, KFMIRL |
-| Boost | **Boost Control** | KFLDRL or KFLDIMX |
-
-There is no VE link: the adaptive `fupsrls_w` handles it, so a load that stays off with boost on target points to hardware
-(boost leak, wastegate, turbo) rather than to a map.
-
-Each card says how many WOT rows were on target, and the link to work on is marked **Fix first**. **Show rows** draws
-requested against actual over engine speed. The load target is the file's at each engine speed; it is not typed. It is
-the lower of the torque limit (KLMDMXNMOT and KFMDRLMXNMOT, read as load through KFMIRL) and the temperature limit
-KFRLXTSRN, and LDRXN where the file has neither. A row that asks for less than KFRLXTSRN allows, because another limit
-holds it, is counted apart.
-A warning appears only for what the logs reached, including direct injectors past their window.
+[LDRPID](#ldrpid-feed-forward-pid) reads the revision's full-throttle pulls and writes KFLDRL or KFLDIMX into the
+draft. MED17 has no VE Model page: the adaptive `fupsrls_w` handles filling, so a load that stays off with boost on
+target points to hardware (boost leak, wastegate, turbo) rather than to a map.
 
 #### Prerequisites
 
-Before using Signal Chain, you should have already:
+Before using it, you should have already:
 
 1. **Calibrated KRKATE_PFI and KRKATE_GDI** (Fueling → Injectors) for both injector banks
 2. **Defined KFMIOP/KFMIRL** (torque and load tables) scaled for your hardware
 3. **Rough KFLDRL baseline** from Boost Control or manual tuning
 
 MED17's adaptive VE model (`fupsrls_w`) eliminates the need for manual MAF scaling.
-
-#### How It Works
-
-Each map comes from its step page's own calculation: [KFMIOP](#kfmiop-loadfill-to-torque),
-[KFMIRL](#kfmirl-torque-to-loadfill) and [LDRPID](#ldrpid-feed-forward-pid). Set the Max Load and review the torque batch on **Torque & Timing**.
 
 #### What to Log (DS1)
 
@@ -406,12 +382,10 @@ Get WOT pulls across the full RPM range. DS1 logs need no log header setup: MxT 
 
 #### Usage
 
-1. Open **Signal Chain** under **Boost**
-2. Import the logs or pick them with **Change logs**. Each step reads its own page's choice of logs; where it differs, the
-   step says which
-3. MAP Tolerance, KFLDIMX Overhead and Min Throttle Angle are on **Setup**, under **Signal Chain Parameters**
-4. In the write band, tick the steps to write and press **Write**. All of it goes into the draft in one write, or nothing
-   does
+1. Open **Boost Control** under **Boost**
+2. Import the logs or pick them with **Change logs**
+3. MAP Tolerance, KFLDIMX Overhead and Min Throttle Angle are on **Setup**, under **Boost Control Parameters**
+4. Press the page's **Write**
 5. Preview the draft on **Simulate**, which shows the predicted boost and load against their targets. **Simulator inputs**
    counts what it read from each BIN, and **Show list** names each map or constant with its address, or the default used in
    its place, or that it is not modelled. A figure marked **default** rests on such a default in one of the two BINs.
@@ -441,11 +415,9 @@ Get WOT pulls across the full RPM range. DS1 logs need no log header setup: MxT 
    The **ECU** and **Engine** error figures under the title, and **Open this run in the Plotter**, work as described in
    the [ME7 guide](me7-calibration-guide.md). Simulated values the DS1 logs have no channel for, such as the parts of
    the boost controller's duty, appear under names that start with `sim_`
-6. Flash, log again, and work on the next link
+6. Flash, log again, and take the next correction
 
-<img src="/documentation/images/med17/optimizer_med17.png" alt="MED17 Signal Chain" width="800">
-
-`mxt-cli optimize` and the MCP tool `mxt_optimize` run the same analysis headless.
+`mxt-cli optimize` and the MCP tool `mxt_optimize` analyse the same logs headless.
 
 ---
 

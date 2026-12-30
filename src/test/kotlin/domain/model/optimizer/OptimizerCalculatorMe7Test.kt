@@ -291,4 +291,20 @@ class OptimizerCalculatorMe7Test {
                 "Pull end RPM ${pull.rpmEnd} out of bounds")
         }
     }
+
+    /**
+     * Raw log, read with awk, never through MxT: the first WOT row (wdkba >= 80) of
+     * log_typical_20180722_131032.csv has rpm 1880, rl 60, rl_w 60.1875.
+     */
+    @Test
+    fun `a log with both rl and rl_w has its load read from rl`() {
+        val data = Me7LogParser().parseLogFile(
+            Me7LogParser.LogType.OPTIMIZER, File("example/me7/logs/me7/log_typical_20180722_131032.csv")
+        )
+        val first = OptimizerCalculator.analyze(values = data, kfldrlMap = null, kfldimxMap = null, kfpbrkMap = null)
+            .wotEntries.first()
+        assertEquals(1880.0, first.rpm, 1e-9)
+        assertEquals(60.0, first.actualLoad, 1e-9)
+        assertEquals(60.1875, first.engineLoadRlW, 1e-9)
+    }
 }

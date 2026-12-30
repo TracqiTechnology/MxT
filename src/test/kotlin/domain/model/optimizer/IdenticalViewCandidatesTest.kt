@@ -220,4 +220,14 @@ class IdenticalViewCandidatesTest {
         val rawAfter = readU16Le(binAfter.readBytes(), gradAfter.first.zAxis.address)
         assertEquals(rawBefore, rawAfter, "DSLGRAD raw counts must match before ($rawBefore) and after ($rawAfter) parser change")
     }
+
+    @Test
+    fun `KFURL selection uses an assignment, never guesses between two definitions`() {
+        assertEquals(KfurlSelection.Assigned("b"), KfurlSelection.of(listOf("a", "b"), assigned = "b"))
+        assertEquals(KfurlSelection.Single("a"), KfurlSelection.of(listOf("a"), assigned = null))
+        assertEquals(KfurlSelection.NoneDefined, KfurlSelection.of(emptyList<String>(), assigned = null))
+        assertEquals(KfurlSelection.DefinedTwice(2), KfurlSelection.of(listOf("a", "b"), assigned = null))
+        // an assignment that is not one of the definitions (another definition file) counts as none
+        assertEquals(KfurlSelection.DefinedTwice(2), KfurlSelection.of(listOf("a", "b"), assigned = "c"))
+    }
 }
