@@ -1,6 +1,5 @@
 package domain.model.simulator.plant
 
-import agent.AgentProjectService
 import agent.MxTAgentEngine
 import agent.MxTMcpServer
 import androidx.compose.foundation.layout.Box
@@ -50,9 +49,11 @@ import ecu.registry.EcuModules
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.double
+import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -71,6 +72,7 @@ import java.nio.file.Files
 import kotlin.math.abs
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
 /**
@@ -297,7 +299,7 @@ class SimulatorWiringFixesTest {
     }
 
     @Test
-    fun `agent mxt_simulate invalidates plant cache when base BIN changes on disk`() {
+    fun `agent mxt_simulate answers from the files as they are on disk`() {
         val dir = Files.createTempDirectory("mxt-agent-cache-test").toFile()
         try {
             val storeDir = File(dir, "store")
@@ -306,7 +308,7 @@ class SimulatorWiringFixesTest {
             val candBin = File("example/me7/bin/8D0907551M-0002 (16Bit KFZW).bin").copyTo(File(dir, "cand.bin"))
 
             MxTAgentEngine(storeDir).use { engine ->
-                val loadRes = engine.callTool(
+                fun load() = engine.callTool(
                     "mxt_load_ecu",
                     buildJsonObject {
                         put("bin_path", baseBin.absolutePath)
@@ -314,81 +316,39 @@ class SimulatorWiringFixesTest {
                         put("platform", "ME7")
                     }
                 )
+                val loadRes = load()
                 assertEquals("true", loadRes["ok"]?.jsonPrimitive?.content, "load_ecu failed: $loadRes")
 
-                // 1st simulate call populates engine.cachedPlant
-                val sim1 = engine.callTool(
-                    "mxt_simulate",
-                    buildJsonObject {
-                        put("mode", "plant")
-                        put("base_bin", baseBin.absolutePath)
-                        put("candidate_bin", candBin.absolutePath)
-                    }
-                )
-                assertEquals("true", sim1["ok"]?.jsonPrimitive?.content, "1st sim failed: $sim1")
-                val cachedBefore = engine.cachedPlant
-                assertTrue(cachedBefore != null, "Expected cachedPlant to be populated")
+                fun simulate(ethanol: Double? = null): JsonObject {
+                    val answer = engine.callTool(
+                        "mxt_simulate",
+                        buildJsonObject {
+                            put("mode", "plant")
+                            put("base_bin", baseBin.absolutePath)
+                            put("candidate_bin", candBin.absolutePath)
+                            ethanol?.let { put("ethanol_pct", it) }
+                        }
+                    )
+                    assertEquals("true", answer["ok"]?.jsonPrimitive?.content, "simulate failed: $answer")
+                    return answer
+                }
+                fun JsonObject.figure(side: String, key: String) = getValue(side).jsonObject.getValue(key).jsonPrimitive.double
 
-                // 1b) Identical repeat call MUST hit the cache (proves cache invalidation checks below are not vacuously true)
-                val simHit = engine.callTool(
-                    "mxt_simulate",
-                    buildJsonObject {
-                        put("mode", "plant")
-                        put("base_bin", baseBin.absolutePath)
-                        put("candidate_bin", candBin.absolutePath)
-                    }
-                )
-                assertEquals("true", simHit["ok"]?.jsonPrimitive?.content)
-                assertTrue(engine.cachedPlant === cachedBefore, "Unchanged repeat call must reuse cachedPlant (cache hit)")
+                val first = simulate()
+                assertEquals(first, simulate(), "The same files must give the same answer")
 
-                // Mutate baseBin on disk (bump lastModified + write a different KRKTE via another file or touch)
-                // Write a real map edit into baseBin by replacing bytes at KRKTE offset or bumping timestamp & editing
+                // KRKTE of the base BIN written on disk: the car is fitted to it, so the candidate's trim moves.
                 val krkteDef = engine.tableDefs.first { it.tableName.equals("KRKTE", ignoreCase = true) }
                 val bytes = baseBin.readBytes()
                 val addr = krkteDef.zAxis.address
                 bytes[addr] = ((bytes[addr].toInt() and 0xFF) xor 0x3F).toByte()
                 baseBin.writeBytes(bytes)
-                // Ensure mtime strictly advances even on coarse filesystems
                 baseBin.setLastModified(System.currentTimeMillis() + 2000L)
+                val rewritten = simulate()
+                assertNotEquals(first.figure("candidate", "mean_stft_pct"), rewritten.figure("candidate", "mean_stft_pct"), "A rewritten base BIN must give new figures")
+                assertEquals("KRKTE", rewritten["map_changes"]!!.jsonArray.single().jsonObject["map"]!!.jsonPrimitive.content)
 
-                // 2nd simulate call MUST detect the modified base BIN and rebuild cachedPlant!
-                val sim2 = engine.callTool(
-                    "mxt_simulate",
-                    buildJsonObject {
-                        put("mode", "plant")
-                        put("base_bin", baseBin.absolutePath)
-                        put("candidate_bin", candBin.absolutePath)
-                    }
-                )
-                assertEquals("true", sim2["ok"]?.jsonPrimitive?.content, "2nd sim failed: $sim2")
-                val cachedAfter = engine.cachedPlant
-                assertTrue(
-                    cachedAfter !== cachedBefore,
-                    "cachedPlant must be invalidated and rebuilt when base BIN is modified on disk"
-                )
-                assertTrue(
-                    abs((cachedAfter?.baseCalibration?.krkte ?: 0.0) - (cachedBefore?.baseCalibration?.krkte ?: 0.0)) > 1e-4,
-                    "Rebuilt plant baseCalibration must reflect the updated KRKTE on disk"
-                )
-
-                // 3) Changing map_switch MUST invalidate cachedPlant
-                val simSwitch = engine.callTool(
-                    "mxt_simulate",
-                    buildJsonObject {
-                        put("mode", "plant")
-                        put("base_bin", baseBin.absolutePath)
-                        put("candidate_bin", candBin.absolutePath)
-                        put("map_switch", "Ethanol 2")
-                    }
-                )
-                assertEquals("true", simSwitch["ok"]?.jsonPrimitive?.content)
-                val cachedAfterSwitch = engine.cachedPlant
-                assertTrue(
-                    cachedAfterSwitch !== cachedAfter,
-                    "Changing map_switch must invalidate cachedPlant"
-                )
-
-                // 4) Modifying a loaded log file on disk MUST invalidate cachedPlant
+                // A loaded log written on disk is read again.
                 val logFile = File(dir, "me7_pull.csv").apply {
                     writeText(
                         buildString {
@@ -402,100 +362,28 @@ class SimulatorWiringFixesTest {
                     )
                 }
                 engine.loadedLogFiles = mutableListOf(logFile)
-                val simLog1 = engine.callTool(
-                    "mxt_simulate",
-                    buildJsonObject {
-                        put("mode", "plant")
-                        put("base_bin", baseBin.absolutePath)
-                        put("candidate_bin", candBin.absolutePath)
-                    }
-                )
-                assertEquals("true", simLog1["ok"]?.jsonPrimitive?.content)
-                val cachedLog1 = engine.cachedPlant
+                val withLog = simulate()
                 logFile.appendText("0.840,6200,100.0,185.0,185.0,2050.0,2050.0,1000.0,68.0\n")
                 logFile.setLastModified(System.currentTimeMillis() + 3000L)
-                val simLog2 = engine.callTool(
-                    "mxt_simulate",
-                    buildJsonObject {
-                        put("mode", "plant")
-                        put("base_bin", baseBin.absolutePath)
-                        put("candidate_bin", candBin.absolutePath)
-                    }
-                )
-                assertEquals("true", simLog2["ok"]?.jsonPrimitive?.content)
-                assertTrue(
-                    engine.cachedPlant !== cachedLog1,
-                    "Modifying loaded log file on disk must invalidate cachedPlant"
+                val longer = simulate()
+                assertEquals(
+                    withLog["calibrated_from_samples"]!!.jsonPrimitive.int + 1,
+                    longer["calibrated_from_samples"]!!.jsonPrimitive.int,
+                    "The row appended to the log must be read"
                 )
 
-                // 5) Passing ethanol_pct=85.0 What-If override must shift simulated STFT strongly lean (>+15%)
-                val simE85 = engine.callTool(
-                    "mxt_simulate",
-                    buildJsonObject {
-                        put("mode", "plant")
-                        put("base_bin", baseBin.absolutePath)
-                        put("candidate_bin", candBin.absolutePath)
-                        put("ethanol_pct", 85.0)
-                    }
-                )
-                assertEquals("true", simE85["ok"]?.jsonPrimitive?.content)
-                val candStftE85 = simE85["candidate"]!!.jsonObject["mean_stft_pct"]!!.jsonPrimitive.double
+                val candStftE85 = simulate(ethanol = 85.0)["candidate"]!!.jsonObject["mean_stft_pct"]!!.jsonPrimitive.double
                 assertTrue(candStftE85 > 15.0, "mxt_simulate ethanol_pct=85.0 must shift STFT lean (>+15%), got $candStftE85")
 
-                // 5b) Toggling hack5120 AND calling reparseActiveBin MUST invalidate cachedPlant
-                val beforeHack = engine.cachedPlant
+                // The 5120-hack mode halves or doubles every pressure read, and another platform reads other maps.
+                val before = simulate()
                 engine.hack5120 = !engine.hack5120
-                val simHack = engine.callTool(
-                    "mxt_simulate",
-                    buildJsonObject {
-                        put("mode", "plant")
-                        put("base_bin", baseBin.absolutePath)
-                        put("candidate_bin", candBin.absolutePath)
-                    }
-                )
-                assertEquals("true", simHack["ok"]?.jsonPrimitive?.content)
-                assertTrue(engine.cachedPlant !== beforeHack, "Toggling hack5120 must invalidate cachedPlant")
-                engine.hack5120 = false
-
-                // 5c) Changing engine.platform MUST invalidate cachedPlant, and reloading via mxt_load_ecu MUST clear cache
-                val beforePlatform = engine.cachedPlant
+                assertNotEquals(before.figure("base", "peak_boost_mbar"), simulate().figure("base", "peak_boost_mbar"), "Toggling hack5120 must give new figures")
+                engine.hack5120 = !engine.hack5120
                 engine.platform = EcuPlatform.MED9
-                val simPlatform = engine.callTool(
-                    "mxt_simulate",
-                    buildJsonObject {
-                        put("mode", "plant")
-                        put("base_bin", baseBin.absolutePath)
-                        put("candidate_bin", candBin.absolutePath)
-                    }
-                )
-                assertEquals("true", simPlatform["ok"]?.jsonPrimitive?.content)
-                assertTrue(engine.cachedPlant !== beforePlatform, "Changing platform must invalidate cachedPlant")
-
-                val reloadRes = engine.callTool(
-                    "mxt_load_ecu",
-                    buildJsonObject {
-                        put("bin_path", baseBin.absolutePath)
-                        put("definition_path", xdf.absolutePath)
-                        put("platform", "ME7")
-                    }
-                )
+                assertEquals("MED9", simulate()["platform"]!!.jsonPrimitive.content)
+                val reloadRes = load()
                 assertEquals("true", reloadRes["ok"]?.jsonPrimitive?.content)
-                assertEquals(null, engine.cachedPlant, "mxt_load_ecu reload must clear cachedPlant")
-                assertEquals(null, engine.cachedPlantKey, "mxt_load_ecu reload must clear cachedPlantKey")
-
-                // Re-populate cache, then prove reparseActiveBin also clears cachedPlant & cachedPlantKey
-                engine.callTool(
-                    "mxt_simulate",
-                    buildJsonObject {
-                        put("mode", "plant")
-                        put("base_bin", baseBin.absolutePath)
-                        put("candidate_bin", candBin.absolutePath)
-                    }
-                )
-                assertTrue(engine.cachedPlant != null)
-                AgentProjectService.reparseActiveBin(engine)
-                assertEquals(null, engine.cachedPlant, "reparseActiveBin must clear cachedPlant")
-                assertEquals(null, engine.cachedPlantKey, "reparseActiveBin must clear cachedPlantKey")
 
                 // 6) Verify MCP tools/list schema advertises map_switch, ethanol_pct, fupsrls, pbrints_mbar and auto gear description on mxt_simulate
                 val mcpResp = MxTMcpServer(engine).handleMessage("""{"jsonrpc":"2.0","id":1,"method":"tools/list"}""")!!
@@ -623,6 +511,12 @@ class SimulatorWiringFixesTest {
         assertEquals(191.0, fallbackRes.ldrxnTarget, 0.5, "useNativeModel=false must fall back to ME7 static chain")
     }
 
+    /** Where the base BIN's injector constants were read, as `mxt_simulate` answers it. */
+    private fun injectorConstants(answer: JsonObject): List<String> =
+        answer.getValue("coverage").jsonObject.getValue("base").jsonObject.getValue("from_bin").jsonArray.map { it.jsonObject }
+            .filter { it.getValue("name").jsonPrimitive.content.startsWith("KRK") }
+            .map { "${it.getValue("definition_name").jsonPrimitive.content}@${it["address_hex"]?.jsonPrimitive?.content}" }
+
     @Test
     @RequiresPrivateTestData
     fun `agent mxt_simulate static mode on MED17 uses native psrs_w and KLMDMXNMOT instead of ME7 LDRXN 191`() {
@@ -694,7 +588,7 @@ class SimulatorWiringFixesTest {
                     }
                 )
                 assertEquals("true", plantG0["ok"]?.jsonPrimitive?.content)
-                val krkteG0 = engine.cachedPlant!!.baseCalibration.krktePfi!!
+                val constantsG0 = injectorConstants(plantG0)
                 val plantE2 = engine.callTool(
                     "mxt_simulate",
                     buildJsonObject {
@@ -705,10 +599,10 @@ class SimulatorWiringFixesTest {
                     }
                 )
                 assertEquals("true", plantE2["ok"]?.jsonPrimitive?.content)
-                val krkteE2 = engine.cachedPlant!!.baseCalibration.krktePfi!!
+                val constantsE2 = injectorConstants(plantE2)
                 assertTrue(
-                    krkteE2 > krkteG0 * 1.4,
-                    "Agent plant mode map_switch='Ethanol 2' must forward to MED17 snapshot: G0=$krkteG0 E2=$krkteE2"
+                    constantsE2.isNotEmpty() && constantsE2 != constantsG0,
+                    "Agent plant mode map_switch='Ethanol 2' must forward to MED17 snapshot: G0=$constantsG0 E2=$constantsE2"
                 )
             }
         } finally {

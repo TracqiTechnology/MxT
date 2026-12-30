@@ -9,21 +9,32 @@ import agent.AgentJson.okObj
 import agent.AgentJson.reqDbl
 import agent.AgentJson.reqStr
 import agent.AgentJson.str
+import data.contract.Me7LogFileContract
+import data.logs.LogKind
+import data.logs.LogVerdicts
+import data.logs.RevisionLogStore
+import data.project.Car
+import data.project.MapAssignment
 import data.writer.XdfPatchWriter
 import domain.model.logplotter.PlotterUnits
 import domain.model.logplotter.VirtualDynoCalculator
 import domain.model.optimizer.OptimizerCalculator
 import domain.model.simulator.PidSimulator
-import domain.model.simulator.plant.ClosedLoopEngineSimulator
-import domain.model.simulator.plant.EcuCalibrationSnapshot
-import domain.model.simulator.plant.EnginePlantCalibrator
-import domain.model.simulator.plant.PlantLogLoader
+import domain.model.simulator.coverage.CoverageSource
+import domain.model.simulator.coverage.SimulatedFigure
+import domain.model.simulator.coverage.SimulatorCoverage
+import domain.model.simulator.plant.MapChangeSummary
 import domain.model.simulator.plant.PullSimulationResult
-import domain.model.simulator.plant.SimulationConditions
-import domain.model.simulator.plant.WidebandLog
+import domain.port.SimulationBinChoice
+import domain.port.SimulationLogRef
+import domain.port.SimulationRunRequest
+import domain.port.defaultSimulationLogs
+import ecu.api.EcuLogAdapter.LogConsumer
 import ecu.api.EcuPhysicsModel
+import ecu.registry.EcuModules
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -37,6 +48,8 @@ import java.util.Locale
  */
 internal object AgentSimulationAndExportService {
 
+    private const val DEFAULT_DS1_LABEL = "Gasoline 0"
+
     fun simulate(engine: MxTAgentEngine, args: JsonObject): JsonObject {
         val mode = args.str("mode")?.lowercase(Locale.ROOT) ?: "plant"
         return when (mode) {
@@ -44,64 +57,16 @@ internal object AgentSimulationAndExportService {
                 require(engine.tableDefs.isNotEmpty() && engine.activeBinFile != null) {
                     "Load an ECU BIN + definition before running the 50 Hz plant simulator."
                 }
-                val baseBin = args.str("base_bin")?.let { File(it) } ?: engine.baseBinFile ?: engine.activeBinFile!!
-                val candBin = args.str("candidate_bin")?.let { File(it) } ?: engine.writableDraftBin() ?: engine.activeBinFile!!
                 engine.rereadCar()
-                val dynoProfile = engine.dynoProfile
-                val selectedMaps = engine.activeCar()?.setup?.maps.orEmpty()
-                val mapSwitch = args.str("map_switch") ?: "Gasoline 0"
-                val baseSnap = EcuCalibrationSnapshot.fromBin(
-                    baseBin, engine.tableDefs, engine.platform,
-                    label = baseBin.name, ds1MapSwitchLabel = mapSwitch, hack5120 = engine.hack5120Of(baseBin), selectedMaps = selectedMaps
-                )
-                val candSnap = EcuCalibrationSnapshot.fromBin(
-                    candBin, engine.tableDefs, engine.platform,
-                    label = candBin.name, ds1MapSwitchLabel = mapSwitch, hack5120 = engine.hack5120Of(candBin), selectedMaps = selectedMaps
-                )
-
-                val samples = if (engine.loadedLogFiles.isNotEmpty()) {
-                    val widebands = engine.loadedAfrFiles.mapNotNull(WidebandLog::read)
-                    engine.loadedLogFiles.flatMap {
-                        PlantLogLoader.loadFiles(listOf(it), engine.platform, hack5120Fallback = engine.hack5120Of(it), widebands = widebands)
-                    }
-                } else emptyList()
-
-                val plantCacheKey = buildString {
-                    append(baseBin.canonicalPath).append('|').append(baseBin.lastModified()).append('|').append(baseBin.length())
-                    append('|').append(engine.platform.name).append('|').append(engine.hack5120Of(baseBin)).append('|').append(mapSwitch)
-                    append('|').append(dynoProfile.hashCode())
-                    for (lf in engine.loadedLogFiles + engine.loadedAfrFiles) {
-                        append(';').append(lf.canonicalPath).append(':').append(lf.lastModified()).append(':').append(lf.length())
-                        append(':').append(engine.hack5120Of(lf))
-                    }
-                }
-                val plant = engine.cachedPlant?.takeIf { engine.cachedPlantKey == plantCacheKey }
-                    ?: EnginePlantCalibrator.calibrate(samples, baseSnap, dynoProfile = dynoProfile).also {
-                        engine.cachedPlant = it
-                        engine.cachedPlantKey = plantCacheKey
-                    }
-
-                val defaults = ClosedLoopEngineSimulator.defaultConditionsFor(plant)
-                val cond = SimulationConditions(
-                    startRpm = args.dbl("start_rpm") ?: defaults.startRpm,
-                    endRpm = args.dbl("end_rpm") ?: defaults.endRpm,
-                    baroMbar = args.dbl("baro_mbar") ?: defaults.baroMbar,
-                    iatC = args.dbl("iat_c") ?: defaults.iatC,
-                    gear = args.int("gear") ?: defaults.gear,
-                    hardwareInjectorFlowRatio = args.dbl("injector_flow_ratio") ?: 1.0,
-                    targetLoadOverridePct = args.dbl("target_load_pct"),
-                    ethanolPctOverride = args.dbl("ethanol_pct"),
-                )
-
-                val cmp = ClosedLoopEngineSimulator.compareBins(
-                    plant, baseSnap, candSnap, cond,
-                    feedForward = engine.activeCar()?.setup?.feedForward == true
-                )
+                val cmp = engine.simulationGateway.runComparison(plantRequest(engine, args))
+                val reasons = engine.withheldMaps.associate { it.name to it.reason }
+                val baseCoverage = cmp.baseCoverage.withReasons(reasons)
+                val candidateCoverage = cmp.candidateCoverage.withReasons(reasons)
                 okObj {
                     put("mode", "closed_loop_plant_50hz")
                     put("platform", engine.platform.name)
-                    put("calibrated_from_samples", plant.summary.totalSamples)
-                    put("calibrated_wot_pulls", plant.summary.wotPullCount)
+                    put("calibrated_from_samples", cmp.plant.summary.totalSamples)
+                    put("calibrated_wot_pulls", cmp.plant.summary.wotPullCount)
                     put("base", simMetricsJson(cmp.baseResult))
                     put("candidate", simMetricsJson(cmp.candidateResult))
                     putJsonObject("delta") {
@@ -111,11 +76,18 @@ internal object AgentSimulationAndExportService {
                         put("pull_time_delta_sec", num(cmp.candidateResult.metrics.pullTimeSec - cmp.baseResult.metrics.pullTimeSec, 3))
                         put("mean_boost_err_delta_mbar", num(cmp.candidateResult.metrics.meanAbsBoostErrorMbar - cmp.baseResult.metrics.meanAbsBoostErrorMbar, 1))
                         put("high_knock_steps_delta", cmp.candidateResult.metrics.highKnockRiskSteps - cmp.baseResult.metrics.highKnockRiskSteps)
+                        put("worst_lean_lambda_error_delta", num(cmp.candidateResult.metrics.worstLeanLambdaError - cmp.baseResult.metrics.worstLeanLambdaError, 3))
                     }
                     put("highlights", JsonArray(cmp.highlights.map { JsonPrimitive(it) }))
-                    put("calibration_warnings", JsonArray(plant.summary.warnings.map { JsonPrimitive(it) }))
-                    put("calibration_notes", JsonArray(plant.summary.notes.map { JsonPrimitive(it) }))
+                    put("calibration_warnings", JsonArray(cmp.plant.summary.warnings.map { JsonPrimitive(it) }))
+                    put("calibration_notes", JsonArray(cmp.plant.summary.notes.map { JsonPrimitive(it) }))
                     put("changed_maps_count", cmp.mapChanges.size)
+                    put("map_changes", JsonArray(cmp.mapChanges.map { mapChangeJson(it) }))
+                    putJsonObject("coverage") {
+                        put("base", coverageJson(baseCoverage))
+                        put("candidate", coverageJson(candidateCoverage))
+                    }
+                    put("defaulted_figures", figuresJson((baseCoverage + candidateCoverage.entries).defaultedFigures()))
                 }
             }
 
@@ -125,17 +97,13 @@ internal object AgentSimulationAndExportService {
                 val baro = args.dbl("baro_mbar") ?: 1013.0
                 val iat = args.dbl("iat_c") ?: 25.0
                 val gear = args.int("gear") ?: 3
-                val mapSwitch = args.str("map_switch") ?: "Gasoline 0"
+                engine.rereadCar()
                 val ecuModule = engine.ecuModule
-                val selectedMaps = engine.activeCar()?.setup?.maps.orEmpty()
-                val snap = EcuCalibrationSnapshot.fromMapList(
-                    mapList = engine.mapList,
-                    platform = engine.platform,
-                    label = engine.activeBinFile?.name ?: "Active BIN",
-                    binFile = engine.activeBinFile,
-                    ds1MapSwitchLabel = mapSwitch,
-                    hack5120 = engine.hack5120,
-                    selectedMaps = selectedMaps
+                val bin = engine.activeBinFile
+                val snap = engine.simulationGateway.calibrationOf(
+                    carRequest(engine).copy(ds1MapSwitchLabel = args.str("map_switch") ?: DEFAULT_DS1_LABEL),
+                    SimulationBinChoice("active", bin?.name ?: "Active BIN", bin ?: File(""), engine.hack5120),
+                    engine.mapList
                 )
                 val cal = snap.toMe7CalibrationSet().copy(
                     ldrxn = snap.ldrxnAt(rpm) ?: 191.0
@@ -296,6 +264,174 @@ internal object AgentSimulationAndExportService {
         }
     }
 
+    /** What the Simulate page takes from the open car and BIN, before the BINs, logs and conditions of one run. */
+    private fun carRequest(engine: MxTAgentEngine): SimulationRunRequest {
+        val car = engine.activeCar()
+        val profile = car?.profileFrom(MxTAgentEngine.bundledProfiles, engine.store.loadUserProfiles())
+        val camHeader = Me7LogFileContract.Header.INTAKE_CAM_ANGLE_HEADER
+        return SimulationRunRequest(
+            platform = engine.platform,
+            hack5120 = engine.hack5120,
+            hasOpenCar = car != null,
+            openCarProfileName = profile?.name,
+            allProfiles = listOfNotNull(profile),
+            // An open car's profile decides both, and a bare BIN takes the platform's.
+            primaryDisplacementLiters = 0.0,
+            primaryNumCylinders = 0,
+            activeBinFile = engine.activeBinFile,
+            // None, so that every BIN is read from disk: one written outside this session is not read again here.
+            activeTables = emptyList(),
+            activeDefinitions = engine.tableDefs,
+            baseChoice = null,
+            candidateChoice = null,
+            baseRevisionNumber = null,
+            effectiveLogs = emptyList(),
+            useCarHistory = false,
+            sameEcuLogsByRevision = emptyMap(),
+            baroOverrideMbar = null,
+            iatOverrideC = null,
+            injectorFlowRatio = 1.0,
+            targetLoadOverridePct = null,
+            gear = 0,
+            ds1MapSwitchLabel = DEFAULT_DS1_LABEL,
+            selectedMaps = car?.let { mapAssignments(engine, it) }.orEmpty(),
+            feedForward = car?.setup?.feedForward == true,
+            dynoProfile = engine.dynoProfile,
+            // As the page reads it: from the car's own log headers.
+            camAngleColumn = car?.setup?.settings?.logHeaders?.get(camHeader.name) ?: camHeader.defaultHeader
+        )
+    }
+
+    /**
+     * The car's Setup, else, for a revision that goes with another definition, that definition's: the app switches to them
+     * when it opens the revision. A draft goes with the definition in use.
+     */
+    private fun mapAssignments(engine: MxTAgentEngine, car: Car): Map<String, MapAssignment> {
+        val revision = engine.activeRevisionNumber?.takeIf { engine.activeDraft == null }
+        val other = revision?.let { car.definitionFor(it) }
+            ?.takeIf { it.definitions.normalized() != car.definitions.normalized() }
+        return other?.maps ?: car.setup.maps
+    }
+
+    private fun plantRequest(engine: MxTAgentEngine, args: JsonObject): SimulationRunRequest {
+        val car = engine.activeCar()
+        val opened = engine.writableDraftBin() ?: engine.activeBinFile!!
+        val candidate = args.str("candidate_bin")?.let { File(it) } ?: opened
+        val base = args.str("base_bin")?.let { File(it) } ?: defaultBaseBin(engine, car, opened)
+        for (bin in listOf(base, candidate)) require(bin.isFile) { "BIN not found: ${bin.path}" }
+        val baseRevision = car?.let { engine.store.revisionOpenAs(it, base)?.number }
+        val mapSwitch = args.str("map_switch")?.takeIf { it.isNotBlank() }
+        return carRequest(engine).withLogs(engine, car, baseRevision).copy(
+            baseChoice = SimulationBinChoice("base", base.name, base, engine.hack5120Of(base)),
+            candidateChoice = SimulationBinChoice("candidate", candidate.name, candidate, engine.hack5120Of(candidate)),
+            baseRevisionNumber = baseRevision,
+            baroOverrideMbar = args.dbl("baro_mbar"),
+            iatOverrideC = args.dbl("iat_c"),
+            injectorFlowRatio = args.dbl("injector_flow_ratio") ?: 1.0,
+            targetLoadOverridePct = args.dbl("target_load_pct"),
+            gear = args.int("gear") ?: 0,
+            startRpmOverride = args.dbl("start_rpm"),
+            endRpmOverride = args.dbl("end_rpm"),
+            ethanolPctOverride = args.dbl("ethanol_pct"),
+            // A slot that is not named comes from the logs.
+            ds1MapSwitchLabel = mapSwitch ?: DEFAULT_DS1_LABEL,
+            ds1SwitchAutoDetect = mapSwitch == null
+        )
+    }
+
+    /** The base BIN the page starts on: the open draft's parent, else the revision on the car, else the oldest. */
+    private fun defaultBaseBin(engine: MxTAgentEngine, car: Car?, opened: File): File {
+        if (car == null) return engine.baseBinFile ?: engine.activeBinFile!!
+        fun bin(number: Int) = engine.store.revisionBin(car.id, number).takeIf { it.isFile }
+        engine.activeDraft?.let { return bin(it.parent) ?: opened }
+        return car.revisions.firstOrNull { it.onTheCar }?.let { bin(it.number) }?.takeUnless { it.canonicalFile == opened.canonicalFile }
+            ?: car.revisions.sortedBy { it.number }.firstNotNullOfOrNull { bin(it.number) }
+            ?: engine.baseBinFile
+            ?: opened
+    }
+
+    /**
+     * The logs of a run: the ECU logs the session was told to load, else the car's, picked as the page picks them. A
+     * wideband log loaded beside the car's own is read with them.
+     */
+    private fun SimulationRunRequest.withLogs(engine: MxTAgentEngine, car: Car?, baseRevision: Int?): SimulationRunRequest {
+        fun ref(file: File, revision: Int, kind: LogKind?) =
+            SimulationLogRef(file.path, "", revision, file, engine.hack5120Of(file), kind)
+        fun widebands(revision: Int) = engine.loadedAfrFiles.map { ref(it, revision, LogKind.WIDEBAND_CSV) }
+        if (car == null || engine.logsPicked) {
+            fun revisionOf(file: File) = car?.let { engine.store.revisionHolding(it, file)?.number } ?: engine.activeRevisionNumber ?: 0
+            val logs = engine.loadedLogFiles.map { ref(it, revisionOf(it), null) } + widebands(engine.activeRevisionNumber ?: 0)
+            return copy(effectiveLogs = logs.distinctBy { it.file.canonicalPath })
+        }
+
+        val kinds = EcuModules.forPlatform(car.family).logs.supportedLogKinds(LogConsumer.SIMULATOR)
+        val byRevision = engine.logStore.listCar(car).mapValues { (_, logs) ->
+            logs.filter { it.facts.kind in kinds && !LogVerdicts.otherEcu(car, it.facts) }
+                .map { SimulationLogRef(it.id, it.sha256, it.revision, it.file, engine.hack5120Of(it.file), it.facts.kind) }
+        }
+        val openRevision = engine.activeRevisionNumber ?: car.resolvedActiveRevision()?.number
+        val unfiled = RevisionLogStore.UNASSIGNED_REVISION
+        return copy(
+            effectiveLogs = defaultSimulationLogs(byRevision, byRevision[openRevision].orEmpty(), baseRevision),
+            useCarHistory = true,
+            sameEcuLogsByRevision = byRevision + (unfiled to byRevision[unfiled].orEmpty() + widebands(unfiled))
+        )
+    }
+
+    private fun mapChangeJson(change: MapChangeSummary): JsonObject = buildJsonObject {
+        put("map", change.mapName)
+        // A settings block, or a map with nothing to measure, is only named, as on the page.
+        if (change.totalCells == 0) return@buildJsonObject
+        put("unit", change.unit)
+        put("changed_cells", change.cellsChanged)
+        put("total_cells", change.totalCells)
+        put("axis_changed", change.axesChanged)
+        put("max_signed_delta", num(change.maxSignedDelta, 4))
+        put("mean_signed_delta", num(change.meanSignedDelta, 4))
+    }
+
+    private fun figuresJson(figures: Set<SimulatedFigure>): JsonArray = JsonArray(figures.sorted().map { JsonPrimitive(it.name) })
+
+    /** Where one BIN's simulated ECU got its maps: from the BIN, from a default, or nowhere. */
+    private fun coverageJson(coverage: SimulatorCoverage): JsonObject {
+        fun entries(fields: (CoverageSource) -> (JsonObjectBuilder.() -> Unit)?) = JsonArray(
+            coverage.entries.mapNotNull { entry ->
+                val source = fields(entry.source) ?: return@mapNotNull null
+                buildJsonObject {
+                    put("name", entry.name)
+                    source()
+                    put("figures", figuresJson(entry.figures))
+                }
+            }
+        )
+        return buildJsonObject {
+            put("from_bin_count", coverage.read)
+            put("defaulted_count", coverage.defaulted)
+            put("not_modelled_count", coverage.notModelled)
+            put("defaulted_figures", figuresJson(coverage.defaultedFigures()))
+            put("from_bin", entries { source ->
+                (source as? CoverageSource.FromBin)?.let { read ->
+                    {
+                        put("definition_name", read.definitionName)
+                        read.address?.let { put("address_hex", "0x${it.toString(16)}") }
+                        read.note?.let { put("note", it) }
+                    }
+                }
+            })
+            put("defaulted", entries { source ->
+                (source as? CoverageSource.Defaulted)?.let { defaulted ->
+                    {
+                        put("default_value", defaulted.value)
+                        defaulted.reason?.let { put("reason", it) }
+                    }
+                }
+            })
+            put("not_modelled", entries { source ->
+                (source as? CoverageSource.NotModelled)?.let { left -> { left.note?.let { put("note", it) } } }
+            })
+        }
+    }
+
     private fun simMetricsJson(r: PullSimulationResult): JsonObject = buildJsonObject {
         put("label", r.calibrationLabel)
         put("peak_hp", num(r.metrics.peakPowerHp, 1))
@@ -318,6 +454,12 @@ internal object AgentSimulationAndExportService {
         put("moderate_knock_risk_steps", r.metrics.moderateKnockRiskSteps)
         put("torque_capped_steps", r.metrics.torqueCappedSteps)
         put("dominant_bottleneck", r.metrics.dominantBottleneck.name)
+        if (r.steps.isNotEmpty()) {
+            put("predicted_lambda_at_peak_hp", num(r.steps.maxBy { it.powerHp }.predictedLambda, 3))
+            put("min_predicted_lambda", num(r.steps.minOf { it.predictedLambda }, 3))
+            put("mean_predicted_lambda", num(r.steps.map { it.predictedLambda }.average(), 3))
+            put("mean_target_lambda", num(r.steps.map { it.targetLambda }.average(), 3))
+        }
     }
 
     private fun fmtCsv(v: Double): String =

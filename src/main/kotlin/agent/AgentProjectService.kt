@@ -146,9 +146,11 @@ internal object AgentProjectService {
                 // Auto-attach logs from the target revision (or all revisions if none on target)
                 val revLogs = if (revNum != null) engine.logStore.list(car.id, revNum).map { it.file } else emptyList()
                 val initialLogs = revLogs.ifEmpty { engine.logStore.listCar(car).values.flatten().map { it.file } }
-                if (initialLogs.isNotEmpty() && args.bool("load_logs", default = true)) {
+                val loadLogs = args.bool("load_logs", default = true)
+                if (initialLogs.isNotEmpty() && loadLogs) {
                     AgentLogAndDynoService.setLogFiles(engine, initialLogs, replace = true)
                 }
+                engine.logsPicked = !loadLogs
 
                 okObj {
                     put("action", "open_car")
@@ -667,8 +669,6 @@ internal object AgentProjectService {
         engine.joinedDefinitions = if (binary != CalibrationPlatform.MED17_DS1) emptySet()
             else parsed.drop(defs.distinct().size).mapTo(HashSet()) { it.first }
         readAxisFamilies(engine, bytes)
-        engine.cachedPlant = null
-        engine.cachedPlantKey = null
         return platforms
     }
 
@@ -734,8 +734,6 @@ internal object AgentProjectService {
                 engine.hack5120 = CalibrationPlatformService.effectiveHack5120(engine.binaryPlatform, car = hack5120 ?: before)
             }
             readAxisFamilies(engine, bytes)
-            engine.cachedPlant = null
-            engine.cachedPlantKey = null
         }
         followHack5120(engine, before)
     }

@@ -1,7 +1,6 @@
 package domain.model.simulator.replay
 
 import data.adapter.PlantSimulationGateway
-import data.contract.Me7LogFileContract
 import data.logs.LogKind
 import data.model.EcuPlatform
 import data.parser.xdf.XdfParser
@@ -57,8 +56,7 @@ class SimulatorCorpusAccuracyTest {
                 useCarHistory = true, sameEcuLogsByRevision = drives, baroOverrideMbar = null, iatOverrideC = null,
                 injectorFlowRatio = 1.0, targetLoadOverridePct = null, gear = 3, ds1MapSwitchLabel = "Gasoline 0",
                 revisionBins = drives.keys.associateWith { choice }
-            ),
-            Me7LogFileContract.Header.INTAKE_CAM_ANGLE_HEADER.defaultHeader
+            )
         )
         val found = buildMap {
             report.closedLoop?.let {
