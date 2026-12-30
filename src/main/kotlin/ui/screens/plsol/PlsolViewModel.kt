@@ -508,7 +508,15 @@ class PlsolViewModel(
             )
         }
         loadJob = viewModelScope.launch {
+            var fullPedal = emptyList<EngineLogSample>()
             try {
+                // The limit chart reads by signal: a log the load parser below refuses still has its points.
+                if (usesAdaptiveVe && files.isNotEmpty()) {
+                    fullPedal = session.logs.loadIntakeTempRows(files, session.workspace::hack5120Of).map { it.sample }
+                        .filter { it.isWot && it.actualMapMbar.isFinite() }
+                }
+                if (runId != loadGeneration.get()) return@launch
+
                 val parsed = session.logs.parsePlsolLogs(
                     ecuModule = session.ecuModule,
                     files = files,
@@ -526,14 +534,6 @@ class PlsolViewModel(
                     withContext(session.dispatchers.io) {
                         PlsolRpmCalculator.readWotRpmPoints(files, headers, session.workspace::hack5120Of)
                     }
-                } else {
-                    emptyList()
-                }
-                if (runId != loadGeneration.get()) return@launch
-
-                val fullPedal = if (usesAdaptiveVe && parsed.problem == null && files.isNotEmpty()) {
-                    session.logs.loadIntakeTempRows(files, session.workspace::hack5120Of).map { it.sample }
-                        .filter { it.isWot && it.actualMapMbar.isFinite() }
                 } else {
                     emptyList()
                 }
@@ -691,7 +691,7 @@ class PlsolViewModel(
                             loggedPoints = emptyList(),
                             loggedPointsMbar = emptyList(),
                             loggedWotRpmPoints = emptyList(),
-                            fullPedalRows = emptyList(),
+                            fullPedalRows = fullPedal,
                             logProblem = e.message ?: e::class.simpleName ?: "Failed to read logs",
                             skippedNote = null,
                             showProgress = false

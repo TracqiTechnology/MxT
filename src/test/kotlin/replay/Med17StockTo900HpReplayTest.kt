@@ -623,9 +623,10 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                 keepOnly(logWot1.name, logAgg2.name)
                 // The chart shows the rows of the map switch it is on; the first log was driven on 1.
                 onNodeWithTag("plsol-switch-1").performScrollTo().performClick()
-                waitUntil(timeoutMillis = 60_000L) { InjectionW7.run { limitChartSeries() }.any { it.name == "Logged (WOT)" } }
-                val plsolMbar = InjectionW7.run { limitChartSeries() }
-                assertTrue(plsolMbar.any { it.points.size >= 10 }, "PLSOL must plot the MED17 logs over the boost limit")
+                fun loggedCount() =
+                    InjectionW7.run { limitChartSeries() }.singleOrNull { it.name == "Logged (WOT)" }?.points?.size ?: 0
+                waitUntil(timeoutMillis = 60_000L) { loggedCount() > 0 }
+                assertTrue(loggedCount() >= 10, "PLSOL must plot the MED17 logs over the boost limit: ${loggedCount()}")
                 assertTrue(!exists("plsol-unit-toggle"), "MED17 Boost Request must be mbar absolute only")
 
                 // ── R2 Step 9: another Max Load raise, with the two highest RPM breakpoints edited. ──

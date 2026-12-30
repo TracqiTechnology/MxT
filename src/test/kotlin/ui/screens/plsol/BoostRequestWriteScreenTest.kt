@@ -5,6 +5,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteraction
@@ -744,11 +745,19 @@ class BoostRequestWriteScreenTest {
      * A logger file of full-pedal and part-pedal rows: (rpm, pedal %, pvdg1_w mbar, map switch or none). The manifold
      * pressure psrg_w reads 40 mbar under it, behind the throttle, where the limit does not act.
      */
-    private fun wotLog(dir: File, name: String, switched: Boolean, vararg rows: List<Int>) = File(dir, name).apply {
+    private fun wotLog(
+        dir: File,
+        name: String,
+        switched: Boolean,
+        vararg rows: List<Int>,
+        manifold: Boolean = true,
+    ) = File(dir, name).apply {
+        val channels = "TIME,nmot_w,wped_w,wdkba,rl_w,pu_w," + (if (manifold) "psrg_w," else "") + "pvdg1_w"
         writeText(
-            (listOf("; MxT Logger Export", "TIME,nmot_w,wped_w,wdkba,rl_w,pu_w,psrg_w,pvdg1_w" + if (switched) ",mapswitch" else "") +
+            (listOf("; MxT Logger Export", channels + if (switched) ",mapswitch" else "") +
                 rows.mapIndexed { i, row ->
-                    "${i * 0.1},${row[0]},${row[1]},${row[1]},120,990,${row[2] - 40},${row[2]}" + if (switched) ",${row[3]}" else ""
+                    "${i * 0.1},${row[0]},${row[1]},${row[1]},120,990," + (if (manifold) "${row[2] - 40}," else "") +
+                        "${row[2]}" + if (switched) ",${row[3]}" else ""
                 }).joinToString("\n") + "\n"
         )
     }
@@ -792,6 +801,25 @@ class BoostRequestWriteScreenTest {
 
         vm.loadLogFiles(listOf(wotLog(dir, "cruise.csv", switched = false, listOf(2500, 30, 1100))), "cruise")
         awaitLogged(null)
+    }
+
+    @Test
+    @RequiresPrivateTestData
+    fun `a log the load curve cannot use still shows its full-pedal points on the limit chart`(
+        @TempDir dir: File
+    ) = onDs1({ emptyList() }) { _, vm, _ ->
+        fun message(tag: String) = onNodeWithTag(tag, useUnmergedTree = true)
+        // No pressure behind the throttle, which the load curve needs and the limit chart does not.
+        val partial = wotLog(dir, "no-manifold.csv", switched = false, listOf(3000, 100, 2100), manifold = false)
+
+        vm.loadLogFiles(listOf(partial), "partial")
+        awaitLogged(listOf(3000.0 to 2100.0))
+        message("plsol-log-problem").assertTextContains("no-manifold.csv", substring = true)
+
+        val complete = wotLog(dir, "complete.csv", switched = false, listOf(4000, 100, 2250))
+        vm.loadLogFiles(listOf(partial, complete), "both")
+        awaitLogged(listOf(3000.0 to 2100.0, 4000.0 to 2250.0))
+        onNodeWithText("Skipped 1 incomplete log(s): no-manifold.csv", substring = true).assertExists()
     }
 
     @Test
