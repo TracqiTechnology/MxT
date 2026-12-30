@@ -4,6 +4,8 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import ui.components.ChartSeries
 import ui.components.ChartSeriesKey
@@ -268,6 +270,13 @@ object InjectionW7 {
     fun ComposeUiTest.chartSeries(): List<ChartSeries> =
         onNode(SemanticsMatcher.keyIsDefined(ChartSeriesKey), useUnmergedTree = true)
             .fetchSemanticsNode().config[ChartSeriesKey]
+
+    /** The series of MED17 Boost Request's chart of boost against load, where the logs are drawn. */
+    @OptIn(ExperimentalTestApi::class)
+    fun ComposeUiTest.loadChartSeries(): List<ChartSeries> = onNode(
+        SemanticsMatcher.keyIsDefined(ChartSeriesKey) and hasAnyAncestor(hasTestTag("plsol-load-chart")),
+        useUnmergedTree = true,
+    ).fetchSemanticsNode().config[ChartSeriesKey]
 
     /** The [index]th text field labelled [label], in screen order. */
     @OptIn(ExperimentalTestApi::class)

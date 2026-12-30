@@ -457,13 +457,13 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
                 openStep(CalibrationStepId.BOOST_REQUEST)
                 importOnTool(chooser, listOf(wotLog2))
                 keepOnly(wotLog1.name, wotLog2.name)
-                waitUntil(timeoutMillis = WAIT_MS) { InjectionW7.run { chartSeries() }.size == 2 }
+                waitUntil(timeoutMillis = WAIT_MS) { InjectionW7.run { loadChartSeries() }.size == 2 }
                 for (mean in listOf(InjectionW7.MEAN_BARO, InjectionW7.MEAN_TANS, InjectionW7.MEAN_FUPSRL, InjectionW7.MEAN_PBRINTS)) {
                     waitUntil(timeoutMillis = 15_000L) {
                         runCatching { InjectionW7.run { fieldHolding(mean) }.assertExists() }.isSuccess
                     }
                 }
-                val pts = InjectionW7.run { chartSeries() }.single { it.name == "Boost for the load" }.points.toMap()
+                val pts = InjectionW7.run { loadChartSeries() }.single { it.name == "Boost for the load" }.points.toMap()
                 for ((load, hpa) in listOf(50.0, 100.0, 150.0).zip(PLSOL_MEANS_HPA)) {
                     val shown = pts[load] ?: fail("Step 4 PLSOL Boost for the load missing load $load")
                     assertEquals(hpa, shown, 0.15, "Step 4 PLSOL Boost for the load @ $load")

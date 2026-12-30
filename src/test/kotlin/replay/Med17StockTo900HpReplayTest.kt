@@ -626,8 +626,8 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                 // ── R2 Step 8: PLSOL multi-log MED17 BGRLSOL on 4200 mbar aggressive log (mbar absolute only) ─
                 openStep(CalibrationStepId.BOOST_REQUEST)
                 keepOnly(logWot1.name, logAgg2.name)
-                waitUntil(timeoutMillis = 60_000L) { InjectionW7.run { chartSeries() }.size == 2 }
-                val plsolMbar = InjectionW7.run { chartSeries() }
+                waitUntil(timeoutMillis = 60_000L) { InjectionW7.run { loadChartSeries() }.size == 2 }
+                val plsolMbar = InjectionW7.run { loadChartSeries() }
                 assertTrue(plsolMbar.any { it.points.size >= 10 }, "PLSOL must plot full MED17 BGRLSOL boost curve")
                 assertTrue(!exists("plsol-unit-toggle"), "MED17 Boost Request must be mbar absolute only")
 

@@ -709,14 +709,14 @@ private fun Med17BoostRequestBody(
 
         val limit = state.rpmCurves[PlsolUiState.LIMIT_REQUEST]
         if (limit != null) {
-            Box(modifier = Modifier.fillMaxWidth().height(340.dp)) {
+            Box(modifier = Modifier.fillMaxWidth().height(340.dp).testTag("plsol-limit-chart")) {
                 LimitRequestChart(limit, state, selectedPill)
             }
         }
         // Boost against load is where the logs show: a log has no place on the limit's engine speed chart yet.
         val loadChart = limit == null ||
             (selectedPill == BoostRequestPill.REQUEST && state.loggedPointsMbar.isNotEmpty())
-        if (loadChart) Box(modifier = Modifier.fillMaxWidth().height(340.dp)) {
+        if (loadChart) Box(modifier = Modifier.fillMaxWidth().height(340.dp).testTag("plsol-load-chart")) {
             when (selectedPill) {
                 BoostRequestPill.REQUEST -> {
                     val series = buildList {
