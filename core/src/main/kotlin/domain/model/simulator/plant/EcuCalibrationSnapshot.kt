@@ -134,6 +134,18 @@ data class EcuCalibrationSnapshot(
     val fzwwlrln: Map3d? = null,
     /** The definition each map above was read from; empty on a snapshot built by hand. */
     val sources: Map<SimulatorInput, CoverageSource.FromBin> = emptyMap(),
+    /** ME7 outflow factor by pressure ratio (X). */
+    val klaf: Map3d? = null,
+    /** ME7 throttle opening (%) by RPM (X) and normalized kg/h (Y). */
+    val kfwdkmsn: Map3d? = null,
+    /** ME7 throttle opening (%) at [pspvdkug], by RPM. */
+    val wdkugdn: Map3d? = null,
+    /** ME7 fresh-air conversion from % load × RPM to kg/h. */
+    val kumsrl: Double? = null,
+    /** ME7 transition pressure ratio. Null if unreadable. */
+    val pspvdkug: Double? = null,
+    /** False when the loaded definitions cannot identify one usable KFPRG for the angle model. */
+    val kfprgUsableForThrottle: Boolean = true,
 ) {
     /** Effective scalar KRKTE used for fuel-scaling ratio comparisons across platforms. */
     val effectiveKrkte: Double?
@@ -539,7 +551,7 @@ data class EcuCalibrationSnapshot(
 
     private fun diffAgainstRaw(candidate: EcuCalibrationSnapshot): List<MapChangeSummary> {
         val changes = mutableListOf<MapChangeSummary>()
-        fun compareMap(name: String, unit: String, a: Map3d?, b: Map3d?) {
+        fun compareMap(name: String, unit: String, a: Map3d?, b: Map3d?, cellTolerance: Double = 1e-4) {
             if (a == null || b == null) return
             val rows = minOf(a.zAxis.size, b.zAxis.size)
             val cols = minOf(a.zAxis.firstOrNull()?.size ?: 0, b.zAxis.firstOrNull()?.size ?: 0)
@@ -555,7 +567,7 @@ data class EcuCalibrationSnapshot(
                     if (!va.isFinite() || !vb.isFinite()) continue
                     totalCells++
                     val d = vb - va
-                    if (abs(d) > 1e-4) {
+                    if (abs(d) > cellTolerance) {
                         changedCells++
                         sumDelta += d
                         if (abs(d) > abs(maxSignedDelta)) maxSignedDelta = d
@@ -613,6 +625,11 @@ data class EcuCalibrationSnapshot(
         compareScalar("LDRQ0S", "", ldrq0s, candidate.ldrq0s)
         compareMap("KFURL", "%/hPa", kfurl, candidate.kfurl)
         compareMap("KFPRG", "hPa", kfprg, candidate.kfprg)
+        compareMap("KLAF", "", klaf, candidate.klaf, cellTolerance = 1e-8)
+        compareMap("KFWDKMSN", "%", kfwdkmsn, candidate.kfwdkmsn)
+        compareMap("WDKUGDN", "%", wdkugdn, candidate.wdkugdn)
+        compareScalar("KUMSRL", "kg/h per rpm per %", kumsrl, candidate.kumsrl)
+        compareScalar("PSPVDKUG", "ratio", pspvdkug, candidate.pspvdkug)
         compareMap("KFPBRK", "", kfpbrk, candidate.kfpbrk)
         compareMap("MLHFM", "", mlhfm, candidate.mlhfm)
         compareScalar("KRKTE", "ms/%", krkte, candidate.krkte)
@@ -1133,6 +1150,9 @@ data class EcuCalibrationSnapshot(
                 SimulatorInput.DS1_BOOST_TARGET to ds1BoostTarget,
                 SimulatorInput.KFURL to kfurl,
                 SimulatorInput.KFPRG to kfprg,
+                SimulatorInput.KLAF to extras.klaf,
+                SimulatorInput.KFWDKMSN to extras.kfwdkmsn,
+                SimulatorInput.WDKUGDN to extras.wdkugdn,
                 SimulatorInput.KFPBRK to kfpbrk,
                 SimulatorInput.KFFWTBR to kffwtbr,
                 SimulatorInput.FWFTBRTA to fwftbrta,
@@ -1156,6 +1176,8 @@ data class EcuCalibrationSnapshot(
             sourced(SimulatorInput.KFMIOP, rawKfmiopPair)
             sourced(SimulatorInput.FKKVS, fkkvsPair)
             sourcedScalar(SimulatorInput.MDNORM, mdnorm)
+            sourced(SimulatorInput.KUMSRL, catalogSources[SimulatorInput.KUMSRL])
+            sourced(SimulatorInput.PSPVDKUG, catalogSources[SimulatorInput.PSPVDKUG])
             sourcedScalar(SimulatorInput.PVDSRXABS, pvdsrxabs)
             sourcedScalar(SimulatorInput.LDRQ0S, ldrq0s)
             sourcedScalar(SimulatorInput.TABGBTS, tabgbts)
@@ -1250,7 +1272,13 @@ data class EcuCalibrationSnapshot(
                 kfzwwlnm = kfzwwlnmPair?.second,
                 kfzwwlrl = kfzwwlrl,
                 fzwwlrln = fzwwlrlnPair?.second,
-                sources = sources
+                sources = sources,
+                klaf = extras.klaf,
+                kfwdkmsn = extras.kfwdkmsn,
+                wdkugdn = extras.wdkugdn,
+                kumsrl = extras.kumsrl,
+                pspvdkug = extras.pspvdkug,
+                kfprgUsableForThrottle = extras.kfprgUsableForThrottle,
             )
         }
 

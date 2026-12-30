@@ -1,7 +1,7 @@
 package domain.model.simulator.coverage
 
-/** A number or chart on Simulate that a map feeds. */
-enum class SimulatedFigure { BOOST, WASTEGATE_DUTY, LOAD, LAMBDA, FUEL_TRIM, IGNITION, KNOCK, TORQUE, POWER, INJECTION }
+/** A number or chart on Simulate or its Plotter run that a map feeds. */
+enum class SimulatedFigure { BOOST, WASTEGATE_DUTY, LOAD, LAMBDA, FUEL_TRIM, IGNITION, KNOCK, TORQUE, POWER, INJECTION, THROTTLE }
 
 /** Where the simulated ECU got one of its maps or constants. */
 sealed interface CoverageSource {

@@ -115,7 +115,13 @@ interface EcuMapCatalog {
         /** True when [lamfa] (including `null`) is authoritative and must skip generic Bosch-symbol fallback. */
         val lamfaAuthoritative: Boolean = false,
         /** What this ECU family calls [imxAmbOffset]. */
-        val imxAmbOffsetName: String = "BstCtl_rIntglLimAmbT_M"
+        val imxAmbOffsetName: String = "BstCtl_rIntglLimAmbT_M",
+        val klaf: Map3d? = null,
+        val kfwdkmsn: Map3d? = null,
+        val wdkugdn: Map3d? = null,
+        val kumsrl: Double? = null,
+        val pspvdkug: Double? = null,
+        val kfprgUsableForThrottle: Boolean = false,
     )
 
     /** Ordered Setup -> Map Definitions slots for this ECU family. */

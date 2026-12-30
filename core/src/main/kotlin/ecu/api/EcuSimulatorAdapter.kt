@@ -95,6 +95,16 @@ interface EcuSimulatorAdapter {
     /** True when the ECU closes its throttle to hold the manifold at the request once boost runs over it (ME7 BGPSSOL, KFVPDKSD/E). */
     val throttleHoldsRequest: Boolean get() = false
 
+    /** Plate opening (%) while the ECU holds manifold pressure. NaN where it cannot be calculated. */
+    fun closingThrottlePct(
+        calibration: EcuCalibrationSnapshot,
+        rpm: Double,
+        requestedLoadPct: Double,
+        requestedManifoldMbar: Double,
+        preThrottleMbar: Double,
+        iatC: Double,
+    ): Double = Double.NaN
+
     /** Primary bundled `.mxtprofile.json` resource path for headless snapshot loading. */
     val defaultProfileResourcePath: String
 

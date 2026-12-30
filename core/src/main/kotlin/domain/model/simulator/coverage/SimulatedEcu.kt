@@ -109,6 +109,9 @@ interface SimulatedEcu {
             // With no KFLDIMX the I-term may go up to the duty ceiling, which is TVLDMX where the BIN has one.
             SimulatorInput.KFLDIMX -> if (input.presentIn(snapshot)) read()
             else snapshot.tvldmx?.let { CoverageSource.Defaulted("$it % (TVLDMX)") } ?: absent()
+            SimulatorInput.PSPVDKUG -> if (taken(input)) {
+                snapshot.sources[input] ?: CoverageSource.Defaulted("${snapshot.pspvdkug}")
+            } else absent()
             SimulatorInput.LDRXNZK, SimulatorInput.KFTARXZK -> when {
                 !input.presentIn(snapshot) -> absent()
                 logs.knockFallback -> read()

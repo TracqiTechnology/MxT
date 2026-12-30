@@ -6,11 +6,15 @@ import domain.model.platform.CalibrationPlatformService
 import data.parser.xdf.TableDefinition
 import domain.model.simulator.coverage.SimulatorInput
 import domain.model.simulator.coverage.SourcedMapCatalog
+import domain.model.simulator.plant.EcuCalibrationSnapshot
 import data.project.MapAssignment
 import domain.math.map.Map3d
 import domain.model.calibration.MapSlotResolver
+import domain.model.kfvpdksd.Kfvpdksd
 import domain.model.me7.Hack5120Mode
 import domain.model.me7.Me7ProtectionMaps
+import domain.model.wdkugdn.Wdkugdn
+import domain.model.wdkugdn.WdkugdnInputs
 import domain.port.CalibrationMapSlot
 import ecu.api.EcuMapCatalog
 import ecu.api.EcuMapCatalog.MapSlot
@@ -97,8 +101,8 @@ object Me7MapCatalog : EcuMapCatalog, SourcedMapCatalog {
             ?: ctx.nameAnyPair("KFURL")
         val kfurl = kfurlPair?.let { (def, map) -> normalizeKfurl(def, map, ctx.effectiveHack5120) }
 
-        val kfprgPair = ctx.bySlot(CalibrationMapSlot.KFPRG)
-            ?: ctx.byProfilePair("KFPRG")
+        val assignedKfprg = ctx.bySlot(CalibrationMapSlot.KFPRG) ?: ctx.byProfilePair("KFPRG")
+        val kfprgPair = assignedKfprg
             ?: CalibrationPlatformService.preferredMe7View("KFPRG", ctx.mapList, ctx.effectiveHack5120)
             ?: resolveNativeKfprg(ctx.mapList)
             ?: ctx.nameAnyPair("KFPRG")
@@ -178,6 +182,36 @@ object Me7MapCatalog : EcuMapCatalog, SourcedMapCatalog {
         val krkte = krktePair?.let { ctx.scalar(it.second) }
         note(SimulatorInput.KRKTE, krktePair)
 
+        val boundaryViews = ctx.mapList.filter { (def, _) -> matchesSymbolOrExactDescription(def, "PSPVDKUG") }
+        val boundaryView = boundaryViews.singleOrNull()
+        val pspvdkug = when {
+            boundaryViews.isEmpty() -> Wdkugdn.PSPVDKUG
+            boundaryView == null -> null
+            else -> {
+                val (def, map) = boundaryView
+                val decoded = Kfvpdksd.readPspvdkug(listOf(def.copy(tableName = "PSPVDKUG") to map))
+                (decoded as? Kfvpdksd.Companion.Pspvdkug.Found)?.counts?.times(Kfvpdksd.RATIO_PER_COUNT)
+            }
+        }
+        if (pspvdkug != null) note(SimulatorInput.PSPVDKUG, boundaryView)
+
+        val klaf = simulatorMap(ctx, SimulatorInput.KLAF)?.let { (def, map) ->
+            flowFactorCurve(map, pspvdkug)?.let { def to it }
+        }
+        val flow = simulatorMap(ctx, SimulatorInput.KFWDKMSN, CalibrationMapSlot.KFWDKMSN)?.let { (def, map) ->
+            throttleOpeningMap(def, map)?.let { def to it }
+        }
+        val wdkugdn = simulatorMap(ctx, SimulatorInput.WDKUGDN, CalibrationMapSlot.WDKUGDN)?.takeIf { (def, map) ->
+            isAngleMap(def, map) && (map.xAxis.size == 1 || map.yAxis.size == 1)
+        }
+        val kumsrl = WdkugdnInputs.kumsrl(ctx.mapList) as? WdkugdnInputs.Kumsrl.Found
+        val kumsrlPair = kumsrl?.let { value -> ctx.mapList.single { it.first === value.definition } }
+            ?.takeIf { it.second.zAxis.singleOrNull()?.singleOrNull() != null }
+        note(SimulatorInput.KLAF, klaf)
+        note(SimulatorInput.KFWDKMSN, flow)
+        note(SimulatorInput.WDKUGDN, wdkugdn)
+        note(SimulatorInput.KUMSRL, kumsrlPair)
+
         val extras = PlatformSnapshotMaps(
             kfldhbn = kfldhbn,
             kfurl = kfurl,
@@ -204,10 +238,69 @@ object Me7MapCatalog : EcuMapCatalog, SourcedMapCatalog {
             kfldimxIsRelativePressure = true,
             kfldrlAuthoritative = true,
             krkteAuthoritative = true,
-            lamfaAuthoritative = true
+            lamfaAuthoritative = true,
+            klaf = klaf?.second,
+            kfwdkmsn = flow?.second,
+            wdkugdn = wdkugdn?.second,
+            kumsrl = kumsrl?.value?.takeIf { kumsrlPair != null },
+            pspvdkug = pspvdkug,
+            kfprgUsableForThrottle = kfprg != null && isGrid(kfprg) &&
+                unambiguousKfprg(ctx, kfprgPair?.first, assignedKfprg != null),
         )
         return extras to sources
     }
+
+    private fun simulatorMap(
+        ctx: SnapshotResolutionContext,
+        input: SimulatorInput,
+        slot: CalibrationMapSlot? = null,
+    ): Pair<TableDefinition, Map3d>? =
+        slot?.let(ctx.bySlot) ?: ctx.mapList.filter { (def, _) -> matchesSymbolOrExactDescription(def, input.boschName) }.singleOrNull()
+
+    private fun unambiguousKfprg(ctx: SnapshotResolutionContext, chosen: TableDefinition?, assigned: Boolean): Boolean {
+        if (chosen == null) return false
+        fun namesKfprg(def: TableDefinition) =
+            matchesSymbolOrExactDescription(def, "KFPRG") || CalibrationPlatformService.me7Symbol(def) == "KFPRG"
+        if (!assigned && !namesKfprg(chosen)) return false
+        return ctx.mapList.none { (def, _) ->
+            val competing = if (assigned) {
+                def.tableName == chosen.tableName && def.tableDescription == chosen.tableDescription && def.zAxis.unit == chosen.zAxis.unit
+            } else namesKfprg(def)
+            competing && (def.zAxis.address != chosen.zAxis.address ||
+                def.zAxis.rowCount != chosen.zAxis.rowCount || def.zAxis.columnCount != chosen.zAxis.columnCount)
+        }
+    }
+
+    private fun isAngleMap(def: TableDefinition, map: Map3d): Boolean =
+        (def.zAxis.unit.isBlank() || "%" in def.zAxis.unit || def.zAxis.unit.equals("percent", ignoreCase = true)) &&
+            isGrid(map) && map.zAxis.all { row -> row.all { it in 0.0..100.0 } }
+
+    private fun flowFactorCurve(map: Map3d, boundary: Double?): Map3d? {
+        if (!isGrid(map) || (map.xAxis.size != 1 && map.yAxis.size != 1)) return null
+        val curve = if (map.yAxis.size == 1) map else Map3d.transpose(map)
+        val ratios = curve.xAxis
+        if (ratios.size < 2 || ratios.first() < 0.0 || ratios.last() > 1.0) return null
+        val factors = curve.zAxis.single()
+        if (factors.indices.any { factors[it] !in 0.0..1.0 || (ratios[it] < 1.0 && factors[it] == 0.0) }) return null
+        return curve.takeIf { boundary == null || boundary in ratios.first()..ratios.last() }
+    }
+
+    private fun throttleOpeningMap(def: TableDefinition, map: Map3d): Map3d? {
+        if (!isAngleMap(def, map) || map.xAxis.size < 2 || map.yAxis.size < 2) return null
+        val xFlow = def.xAxis?.unit?.trim().equals("kg/h", ignoreCase = true)
+        val yFlow = def.yAxis?.unit?.trim().equals("kg/h", ignoreCase = true)
+        if (xFlow && yFlow) return null
+        val rpmOnX = yFlow || (!xFlow && EcuCalibrationSnapshot.isRpmOnXAxis(map))
+        val oriented = if (rpmOnX) map else Map3d.transpose(map)
+        return oriented.takeIf { it.xAxis.last() >= 1000.0 && it.xAxis.first() >= 0.0 && it.yAxis.first() >= 0.0 }
+    }
+
+    private fun isGrid(map: Map3d): Boolean =
+        increasing(map.xAxis) && increasing(map.yAxis) && map.zAxis.size == map.yAxis.size &&
+            map.zAxis.all { row -> row.size == map.xAxis.size && row.all { it.isFinite() } }
+
+    private fun increasing(axis: Array<Double>): Boolean =
+        axis.isNotEmpty() && axis.all { it.isFinite() } && (1 until axis.size).all { axis[it] > axis[it - 1] }
 
     private fun scaleMapZ(m: Map3d, factor: Double): Map3d = Map3d(
         m.xAxis.copyOf(),

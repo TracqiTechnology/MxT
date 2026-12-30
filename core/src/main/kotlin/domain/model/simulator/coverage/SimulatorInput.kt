@@ -8,6 +8,7 @@ import domain.model.simulator.coverage.SimulatedFigure.KNOCK
 import domain.model.simulator.coverage.SimulatedFigure.LAMBDA
 import domain.model.simulator.coverage.SimulatedFigure.LOAD
 import domain.model.simulator.coverage.SimulatedFigure.POWER
+import domain.model.simulator.coverage.SimulatedFigure.THROTTLE
 import domain.model.simulator.coverage.SimulatedFigure.TORQUE
 import domain.model.simulator.coverage.SimulatedFigure.WASTEGATE_DUTY
 import domain.model.simulator.plant.EcuCalibrationSnapshot
@@ -60,6 +61,13 @@ enum class SimulatorInput(
     CAM_ANGLE("cam angle (log)", PRESSURES, "first cam row of KFURL and KFPRG"),
     FUPSRLS("fupsrls_w (log)", PRESSURES, "KFURL and KFPRG"),
     PBRINTS("pbrints_w (log)", PRESSURES, "0 hPa"),
+
+    // Throttle opening in the Plotter
+    KUMSRL("KUMSRL", setOf(THROTTLE), absentNote = "throttle angle blank", presentIn = { it.kumsrl != null }),
+    KLAF("KLAF", setOf(THROTTLE), absentNote = "throttle angle blank", presentIn = { it.klaf != null }),
+    KFWDKMSN("KFWDKMSN", setOf(THROTTLE), absentNote = "throttle angle blank", presentIn = { it.kfwdkmsn != null }),
+    WDKUGDN("WDKUGDN", setOf(THROTTLE), absentNote = "upper throttle range blank", presentIn = { it.wdkugdn != null }),
+    PSPVDKUG("PSPVDKUG", setOf(THROTTLE), absentNote = "throttle angle blank", presentIn = { it.pspvdkug != null }),
 
     // Boost control
     KFLDRL("KFLDRL", setOf(WASTEGATE_DUTY, BOOST), "duty passed through", presentIn = { it.kfldrl != null }),

@@ -502,9 +502,10 @@ object ClosedLoopEngineSimulator {
         // ── Link 4: Physical airflow & ECU measured load ───────────────
         // Past the request the ECU closes the throttle, and the engine gets the pressure and load asked for whatever the turbo makes.
         val breathed = if (simAdapter.throttleHoldsRequest) plant.airflow.breathedPressure(pvdksIn, pssol) else pvdksIn
+        val throttleCloses = breathed < pvdksIn
         val drawn = plant.airflow.trueLoadPct(rpm, breathed, baro, iat, clt, referenceBase)
         val rlTrue = if (simAdapter.throttleHoldsRequest) min(drawn, rlsol) else drawn
-        val open = if (breathed < pvdksIn) plant.airflow.trueLoadPct(rpm, pvdksIn, baro, iat, clt, referenceBase) else drawn
+        val open = if (throttleCloses) plant.airflow.trueLoadPct(rpm, pvdksIn, baro, iat, clt, referenceBase) else drawn
         val nextPvdks = plant.turbo.nextAbsPressure(pvdksIn, rpm, wgdc, baro, iat, dt, flowShare = rlTrue / open)
         val airflowKgH = plant.airflow.trueAirflowKgH(rpm, rlTrue)
         val measuredLoad = simAdapter.computeEcuMeasuredLoad(
@@ -662,7 +663,7 @@ object ClosedLoopEngineSimulator {
             torqueNm = torqueNm,
             powerHp = powerHp,
             dominantError = dominant,
-            throttleCloses = breathed < pvdksIn,
+            throttleCloses = throttleCloses,
             overboostCut = overboostCut,
             expectedKnockRetardDeg = retard,
             effectiveInjectionMs = injection.effectiveMs,
@@ -673,7 +674,7 @@ object ClosedLoopEngineSimulator {
             iatC = iat,
             ldptvPct = if (plant.turbo.isExternalBoostControl) Double.NaN else control.boost.ldptvPct,
             ldrdtvPct = if (plant.turbo.isExternalBoostControl) Double.NaN else control.boost.ldrdtvPct,
-            throttlePct = if (breathed < pvdksIn) Double.NaN else 100.0,
+            throttlePct = if (throttleCloses) simAdapter.closingThrottlePct(calibration, rpm, rlsol, pssol, pvdksIn, iat) else 100.0,
             camAngleDeg = plant.airflow.camAngleAt(rpm) ?: Double.NaN,
             exhaustTempC = exhaustTempC,
             trimApplied = closedLoopWideband,

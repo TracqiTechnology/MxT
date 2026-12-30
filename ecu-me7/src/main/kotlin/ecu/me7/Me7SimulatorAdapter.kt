@@ -8,8 +8,10 @@ import domain.model.simulator.coverage.IgnitionRequest
 import domain.model.simulator.coverage.SimulatorDefaults
 import domain.model.simulator.coverage.SimulatorInput
 import domain.model.simulator.plant.EcuCalibrationSnapshot
+import domain.model.wdkugdn.Wdkugdn
 import ecu.shared.Me7StyleSimulatorAdapter
 import kotlin.math.abs
+import kotlin.math.sqrt
 
 /**
  * Closed-loop simulator adapter for Bosch ME7.x (`LDRXN * KFTARX`, `KFMIOP <-> KFMIRL`,
@@ -28,8 +30,47 @@ object Me7SimulatorAdapter : Me7StyleSimulatorAdapter(
 
     /** ME7 adds KFLDIWL to the I-term limit too (LDRPID, me7-raw.txt:143580-143635). */
     override fun inputs(): List<SimulatorInput> = super.inputs().flatMap {
-        if (it != SimulatorInput.KFLDIOPU) listOf(it)
-        else listOf(it, SimulatorInput.KFLDIWL, SimulatorInput.COOLANT_TEMPERATURE)
+        when (it) {
+            SimulatorInput.KFLDIOPU -> listOf(it, SimulatorInput.KFLDIWL, SimulatorInput.COOLANT_TEMPERATURE)
+            SimulatorInput.KFPRG -> listOf(it, SimulatorInput.KUMSRL, SimulatorInput.KLAF, SimulatorInput.KFWDKMSN,
+                SimulatorInput.WDKUGDN, SimulatorInput.PSPVDKUG)
+            else -> listOf(it)
+        }
+    }
+
+    override fun closingThrottlePct(
+        calibration: EcuCalibrationSnapshot,
+        rpm: Double,
+        requestedLoadPct: Double,
+        requestedManifoldMbar: Double,
+        preThrottleMbar: Double,
+        iatC: Double,
+    ): Double {
+        // FUEDK forms the manifold request from fresh load and residual pressure (me7/me7-raw.txt:130327-130341).
+        // The surrogate pressure used with no KFPRG cannot supply a throttle angle.
+        if (calibration.kfprg == null || !calibration.kfprgUsableForThrottle) return Double.NaN
+        val kumsrl = calibration.kumsrl?.takeIf { it.isFinite() && it > 0.0 } ?: return Double.NaN
+        val klaf = calibration.klaf ?: return Double.NaN
+        val kfwdkmsn = calibration.kfwdkmsn ?: return Double.NaN
+        val boundary = calibration.pspvdkug?.takeIf { it > 0.0 && it < 1.0 } ?: return Double.NaN
+        val ratio = requestedManifoldMbar / preThrottleMbar
+        if (ratio !in 0.0..<1.0) return Double.NaN
+
+        val angle = if (ratio > boundary) {
+            // FUEDK interpolates between WDKUGDN and full opening (me7/me7-raw.txt:130413-130425).
+            val boundaryAngle = calibration.wdkugdn?.let { EcuCalibrationSnapshot.lookup1dByRpm(it, rpm) }
+                ?: return Double.NaN
+            boundaryAngle + (100.0 - boundaryAngle) * ((ratio - boundary) / (1.0 - boundary))
+        } else {
+            // Requested fresh-air flow (FUEDK me7/me7-raw.txt:130365-130395, 130484-130485).
+            // BGMSZS normalizes it by pre-throttle pressure, intake temperature and KLAF (me7/me7-raw.txt:52933-52944, 52995-53010).
+            val densityFactor = preThrottleMbar / Wdkugdn.REFERENCE_PVDK_HPA * sqrt(273.0 / (273.0 + iatC))
+            val flowFactor = klaf.lookup(ratio, 0.0)
+            val normalizedFlow = requestedLoadPct * kumsrl * rpm / (densityFactor * flowFactor)
+            if (!normalizedFlow.isFinite() || normalizedFlow < 0.0) return Double.NaN
+            kfwdkmsn.lookup(rpm, normalizedFlow)
+        }
+        return angle.coerceAtMost(Math.nextDown(100.0))
     }
 
     /** ME7's KFLDIOPU corrects from sea level: near zero there, leaving KFLDIWL out takes next to nothing with it. */
