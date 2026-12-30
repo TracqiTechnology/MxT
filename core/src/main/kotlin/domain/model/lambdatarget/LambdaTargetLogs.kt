@@ -23,6 +23,7 @@ data class LambdaTargetLogDot(
     val mapSwitch: Int? = null,
     val gasolineWeight: Double = 1.0,
     val ethanolWeight: Double = 1.0,
+    val mixedWithoutCurve: Boolean = false,
 )
 
 /**
@@ -62,16 +63,21 @@ object LambdaTargetLogs {
         val filtered = when (mode) {
             LambdaTargetMode.ME7_LAMFA, LambdaTargetMode.MED17_STOCK -> dots
             LambdaTargetMode.MED17_DS1 -> dots.filter { dot ->
-                val switchOk = dot.mapSwitch == null || dot.mapSwitch == selectedSwitch
                 val fuelOk = when (selectedFuel) {
                     Ds1Fuel.GASOLINE -> dot.gasolineWeight >= 0.5
                     Ds1Fuel.ETHANOL -> dot.ethanolWeight >= 0.5
                 }
-                switchOk && fuelOk
+                onSwitch(dot, selectedSwitch) && fuelOk
             }
         }
         return downsample(filtered).map { it.rpm to it.lambda }
     }
+
+    fun hasMixedRowsWithoutCurve(dots: List<LambdaTargetLogDot>, selectedSwitch: Int): Boolean =
+        dots.any { it.mixedWithoutCurve && onSwitch(it, selectedSwitch) }
+
+    private fun onSwitch(dot: LambdaTargetLogDot, selectedSwitch: Int): Boolean =
+        dot.mapSwitch == null || dot.mapSwitch == selectedSwitch
 
     private fun readMe7Dots(
         files: List<File>,
@@ -234,6 +240,7 @@ object LambdaTargetLogs {
                             mapSwitch = sw,
                             gasolineWeight = weights.gasoline,
                             ethanolWeight = weights.ethanol,
+                            mixedWithoutCurve = weights.mixedWithoutCurve,
                         )
                     )
                 }

@@ -11,8 +11,10 @@ import domain.model.lambdatarget.LambdaTargetKey
 import domain.model.lambdatarget.LambdaTargetLogDot
 import domain.model.lambdatarget.LambdaTargetLogs
 import domain.model.lambdatarget.LambdaTargetMode
+import domain.model.med17.rows.BlendCurve
 import domain.model.med17.rows.BlendKind
 import domain.model.med17.rows.Ds1BlendCurves
+import domain.model.med17.rows.mixedFuelWithoutCurveWarning
 import domain.port.BinWriteOutcome
 import domain.port.CalibrationState
 import domain.session.CarSession
@@ -139,7 +141,9 @@ class LambdaTargetViewModel(
     private var isWriting: Boolean = false
     private var writeOutcome: BinWriteOutcome? = null
 
-    private var logSignature: String? = null
+    private data class LogRead(val signature: String?, val files: List<File>, val fuelCurve: BlendCurve?)
+
+    private var logRead: LogRead? = null
     private var logJob: Job? = null
     private var rawLogDots: List<LambdaTargetLogDot> = emptyList()
     private var readingLogs: Boolean = false
@@ -255,6 +259,7 @@ class LambdaTargetViewModel(
                 }
             }
 
+            val fileAppeared = resolvedFile == null && newFile != null
             resolvedFile = newFile
             if (newCal.mapSource != null && (newCal.tables.isNotEmpty() || parseError != null)) {
                 lastMapSource = newCal.mapSource
@@ -270,7 +275,15 @@ class LambdaTargetViewModel(
                 }
             }
 
-            publishLocked()
+            val request = logRead
+            val fuelCurve = if (request != null) Ds1BlendCurves.from(newCal.tables)[BlendKind.FUEL] else null
+            if (request != null && request.files.isNotEmpty() && newFile != null &&
+                (fileAppeared || unrelatedFile || request.fuelCurve != fuelCurve)
+            ) {
+                readLogsLocked(request.copy(fuelCurve = fuelCurve))
+            } else {
+                publishLocked()
+            }
         }
     }
 
@@ -365,35 +378,31 @@ class LambdaTargetViewModel(
         }
     }
 
-    fun syncLogs(signature: String?, files: List<File>) {
-        val gen: Long
-        val calSnapshot: CalibrationState
-        synchronized(stateLock) {
-            if (signature == logSignature) return
-            logSignature = signature
-            logJob?.cancel()
-            rawLogDots = emptyList()
-            if (files.isEmpty()) {
-                readingLogs = false
-                publishLocked()
-                return
-            }
-            readingLogs = true
-            gen = generation
-            calSnapshot = calibration
-            publishLocked()
-        }
+    fun syncLogs(signature: String?, files: List<File>) = synchronized(stateLock) {
+        val curve = Ds1BlendCurves.from(calibration.tables)[BlendKind.FUEL]
+        val request = LogRead(signature, files, curve)
+        if (request != logRead) readLogsLocked(request)
+    }
+
+    private fun readLogsLocked(request: LogRead) {
+        logRead = request
+        logJob?.cancel()
+        rawLogDots = emptyList()
+        readingLogs = request.files.isNotEmpty()
+        publishLocked()
+        if (!readingLogs) return
+
+        val gen = generation
         logJob = scope.launch {
             val dots = try {
                 withContext(session.dispatchers.io) {
                     val ws = session.workspace.state.value
-                    val blendCurve = Ds1BlendCurves.from(calSnapshot.tables)[BlendKind.FUEL]
                     LambdaTargetLogs.readFullThrottleDots(
                         platform = session.context.family,
-                        files = files,
+                        files = request.files,
                         me7Headers = ws.logHeaders,
                         med17Headers = ws.med17LogHeaders,
-                        fuelBlendCurve = blendCurve,
+                        fuelBlendCurve = request.fuelCurve,
                     )
                 }
             } catch (e: CancellationException) {
@@ -402,7 +411,7 @@ class LambdaTargetViewModel(
                 emptyList()
             }
             synchronized(stateLock) {
-                if (generation != gen || logSignature != signature) return@synchronized
+                if (generation != gen || logRead !== request) return@synchronized
                 rawLogDots = dots
                 readingLogs = false
                 publishLocked()
@@ -583,6 +592,9 @@ class LambdaTargetViewModel(
         }
 
         val dots = LambdaTargetLogs.dotsForSelection(rawLogDots, file.mode, selectedFuel, selectedSwitch)
+        val mixedWithoutCurve = file.mode == LambdaTargetMode.MED17_DS1 &&
+            LambdaTargetLogs.hasMixedRowsWithoutCurve(rawLogDots, selectedSwitch)
+        val warnings = if (mixedWithoutCurve) file.warnings + mixedFuelWithoutCurveWarning(BlendKind.FUEL) else file.warnings
 
         val currentTargetText = when (file.mode) {
             LambdaTargetMode.ME7_LAMFA, LambdaTargetMode.MED17_STOCK -> singleTargetText.orEmpty()
@@ -640,7 +652,7 @@ class LambdaTargetViewModel(
             mode = file.mode,
             hasAnyWritable = true,
             missingMessage = null,
-            warnings = file.warnings,
+            warnings = warnings,
             targetInputText = currentTargetText,
             targetPlaceholder = targetPlaceholder,
             fileFullLoadLabel = fileFullLoadLabel,

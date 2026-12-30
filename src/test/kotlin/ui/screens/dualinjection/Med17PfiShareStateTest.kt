@@ -3,15 +3,27 @@
 package ui.screens.dualinjection
 
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.graphics.toAwtImage
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.text.AnnotatedString
 import data.contract.Med17LogFileContract
 import data.model.EcuPlatform
 import data.parser.xdf.TableDefinition
@@ -30,26 +42,29 @@ import di.fakeTableDef
 import domain.math.map.Map3d
 import domain.model.med17.switches.Med17FuelSwitchSelection
 import domain.port.BinWriteOutcome
+import domain.port.CalibrationMapSlot
 import domain.port.CalibrationState
 import domain.port.DualInjectionSettings
 import domain.port.PrimaryFuelingSettings
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.test.StandardTestDispatcher
-import org.junit.jupiter.api.io.TempDir
-import org.koin.core.parameter.parametersOf
-import support.runDesktopComposeUiTest
-import ui.components.ChartSeriesKey
-import ui.theme.MxTTheme
 import java.io.File
 import java.io.IOException
 import java.nio.file.Path
 import java.time.Instant
+import javax.imageio.ImageIO
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.test.StandardTestDispatcher
+import org.junit.jupiter.api.io.TempDir
+import org.koin.core.parameter.parametersOf
+import support.runDesktopComposeUiTest
+import ui.components.ChartSeriesKey
+import ui.components.tq.ScreenGround
+import ui.theme.MxTTheme
 
 /** Med17 PFI Share over two map switches whose KRKATE constants differ. */
 class Med17PfiShareStateTest {
@@ -306,6 +321,96 @@ class Med17PfiShareStateTest {
         }
 
     @Test
+    fun `an assigned GDI table leaves the On-time constant blank`(@TempDir tmp: Path) =
+        withPage(tmp, includeGdiKrkate = false, invalidSlot = CalibrationMapSlot.KRKTE_GDI) { vm, writer, _ ->
+            assertEquals("", vm.uiState.value.split.diKrkte)
+            assertEquals("6.0", vm.uiState.value.split.targetDiOnTimeMs)
+
+            vm.setPressureAlreadyCompensated(true)
+            vm.updateTargetDiOnTime("3.0")
+            typeMissingConstant("pfi-krkte-direct", "0.060000")
+            waitForIdle()
+            assertEquals("0.060000", vm.uiState.value.split.diKrkte)
+            val shown = vm.uiState.value.split.suggestedTableMap!!
+            // At 200 % load, the typed GDI constant gives 12 ms. Limiting DI to 3 ms leaves 75 % for PFI.
+            assertEquals(75.0, shown.zAxis[1][1], 0.05)
+            assertEquals(BinWriteOutcome.Success, vm.writePfiShare())
+            val gas = writer.writtenBatches.last().second.single { it.first.tableName == "PFI share normal op HOM warm Gasoline 0" }
+            assertEquals(shown.zAxis[1][1], gas.second.zAxis[1][1] * 100.0, 0.05)
+        }
+
+    @Test
+    fun `an assigned PFI table leaves the On-time constant blank`(@TempDir tmp: Path) =
+        withPage(tmp, invalidSlot = CalibrationMapSlot.KRKTE_PFI) { vm, _, _ ->
+            assertEquals("", vm.uiState.value.split.portKrkte)
+            typeMissingConstant("pfi-krkte-port", "0.060000")
+            waitForIdle()
+            vm.selectPfiMapSwitch(1)
+            waitForIdle()
+            assertEquals("0.060000", vm.uiState.value.split.portKrkte)
+            vm.setPressureAlreadyCompensated(true)
+            vm.setSplitPfiShareSource(PfiShareSource.MANUAL)
+            vm.updateSplitManualPfiShare("50")
+            vm.updateSplitTargetLoad("100")
+            vm.updateSplitTargetRpm("4000")
+            vm.calculateAtRpm()
+            // Half of 100 % load at 0.060 ms/% is a 3 ms port pulse.
+            assertContains(vm.uiState.value.split.logStatus.orEmpty(), "Port (PFI) on-time:   3.0000 ms")
+        }
+
+    private fun ComposeUiTest.typeMissingConstant(tag: String, value: String) {
+        onNodeWithTag("pfi-on-time-open").performScrollTo().performClick()
+        val field = onNodeWithTag(tag)
+        field.assertIsEnabled().assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("")))
+        field.performTextReplacement(value)
+    }
+
+    @Test
+    fun `PFI Share warns only while the picked rows need a missing fuel blend curve`(@TempDir tmp: Path) {
+        val log = mapOf(
+            Med17LogFileContract.Header.RPM_COLUMN_HEADER to listOf(4000.0, 4000.0),
+            Med17LogFileContract.Header.ENGINE_LOAD_HEADER to listOf(100.0, 200.0),
+            Med17LogFileContract.Header.PFI_SPLIT_FACTOR_HEADER to listOf(0.0, 0.0),
+            Med17LogFileContract.Header.FUEL_INJECTOR_ON_TIME_HEADER to listOf(8.0, 12.0),
+            Med17LogFileContract.Header.THROTTLE_PLATE_ANGLE_HEADER to listOf(99.0, 99.0),
+            Med17LogFileContract.Header.MAP_SWITCH_HEADER to listOf(0.0, 1.0),
+            Med17LogFileContract.Header.ETHANOL_CONTENT_HEADER to listOf(40.0, 100.0),
+        )
+        val warning = "Fuel blend curve is not in this definition: mixed rows count for both fuels"
+        val dark = mutableStateOf(true)
+        withPage(tmp, parsedLog = log, darkTheme = dark) { vm, _, _ ->
+            vm.loadPfiLogs(listOf(tmp.resolve("pull.csv").toFile()))
+            waitUntil(timeoutMillis = 10_000) {
+                dispatcher.scheduler.advanceUntilIdle()
+                vm.uiState.value.split.hasLogDiTime && !vm.uiState.value.split.showProgress
+            }
+            onAllNodesWithText(warning).assertCountEquals(1)
+            val report = File("build/reports/med17-fuel-rows").apply { mkdirs() }
+            for (theme in listOf("dark", "light")) {
+                runOnIdle { dark.value = theme == "dark" }
+                ImageIO.write(onRoot().captureToImage().toAwtImage(), "png", report.resolve("pfi-share-mixed-1100x800-$theme.png"))
+            }
+            runOnIdle { dark.value = true }
+
+            vm.selectPfiMapSwitch(1)
+            waitForIdle()
+            onAllNodesWithText(warning).assertCountEquals(0)
+
+            vm.setAllPfiMapSwitches(true)
+            waitForIdle()
+            onAllNodesWithText(warning).assertCountEquals(1)
+            calibration.updateState { state ->
+                state.copy(tables = state.tables.map { (def, map) ->
+                    if (def.tableName == "Fuel Blend Curve") def.copy(tableName = "Ethanol % to fuel blend") to map
+                    else def to map
+                })
+            }
+            waitForIdle()
+            onAllNodesWithText(warning).assertCountEquals(0)
+        }
+    }
+
+    @Test
     fun `extended load bins follow the picked switches unless toggled by the user`(@TempDir tmp: Path) {
         val log = mapOf(
             Med17LogFileContract.Header.RPM_COLUMN_HEADER to listOf(4000.0, 4000.0),
@@ -360,6 +465,8 @@ class Med17PfiShareStateTest {
         width: Int = 1100,
         parsedLog: Map<Med17LogFileContract.Header, List<Double>>? = null,
         includeGdiKrkate: Boolean = true,
+        invalidSlot: CalibrationMapSlot? = null,
+        darkTheme: MutableState<Boolean> = mutableStateOf(true),
         block: ComposeUiTest.(DualInjectionViewModel, FakeBinWriteGateway, FakeCarSettingsRepository) -> Unit,
     ) =
         runDesktopComposeUiTest(width = width, height = 800) {
@@ -385,13 +492,17 @@ class Med17PfiShareStateTest {
             } else {
                 emptyList()
             }
-            val tables = listOf(
-                blendCurve,
+            val pfiConstants = listOf(
                 constant("KRKATEPFI Gasoline 0", 0.23),
                 constant("KRKATEPFI Gasoline 1", 0.115),
                 constant("KRKATEPFI Ethanol 0", 0.345),
                 constant("KRKATEPFI Ethanol 1", 0.1725),
-            ) + gdiConstants + listOf(
+            ).takeUnless { invalidSlot == CalibrationMapSlot.KRKTE_PFI }.orEmpty()
+            val invalid = invalidSlot?.let {
+                fakeTableDef("Assigned table", "Assigned table", "ms/%", 2, 2, zAddress = 0x90) to
+                    Map3d(arrayOf(100.0, 200.0), arrayOf(4000.0, 6000.0), Array(2) { Array(2) { 0.020 } })
+            }
+            val tables = listOfNotNull(blendCurve, invalid) + pfiConstants + gdiConstants + listOf(
                 share("PFI share normal op HOM warm Gasoline 0"),
                 share("PFI share normal op HOM warm Gasoline 1"),
                 share("PFI share normal op HOM warm Ethanol 0"),
@@ -409,6 +520,7 @@ class Med17PfiShareStateTest {
             val cal = FakeCalibrationRepository(
                 CalibrationState(tables = tables, tableDefinitions = tables.map { it.first }, binFile = binFile, mapSource = binFile),
             )
+            if (invalidSlot != null && invalid != null) cal.assignSlot(invalidSlot, invalid)
             calibration = cal
             val draft = Draft(carId = "c-pfi", number = 1, parent = 0, binFile = binFile, createdAt = Instant.EPOCH)
             val writer = FakeBinWriteGateway(WriteTarget.ToDraft(draft))
@@ -440,9 +552,9 @@ class Med17PfiShareStateTest {
                 val (scope, _) = MxTKoin.openCarScope(koinApp.koin, ctx, "pfi")
                 val vm = scope.get<DualInjectionViewModel> { parametersOf(ctx) }
                 setContent {
-                    MxTTheme {
+                    MxTTheme(darkTheme = darkTheme.value) {
                         CompositionLocalProvider(LocalMxTKoin provides koinApp.koin) {
-                            Med17PfiShareScreen(viewModel = vm)
+                            ScreenGround { Med17PfiShareScreen(viewModel = vm) }
                         }
                     }
                 }

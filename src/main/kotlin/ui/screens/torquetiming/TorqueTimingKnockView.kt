@@ -14,6 +14,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import domain.model.kfzw.KfzwKnockOverlay
+import domain.model.med17.rows.BlendKind
+import domain.model.med17.rows.mixedFuelWithoutCurveWarning
 import ui.components.MapTable
 import ui.components.tq.Kicker
 import ui.components.tq.Plate
@@ -88,6 +90,14 @@ internal fun TorqueTimingKnockView(
                         style = TqTheme.typography.bodySmall,
                         color = colors.warn,
                         modifier = Modifier.testTag("kfzw-knock-missing-table"),
+                    )
+                }
+
+                if (zw.knockMixedWithoutCurve) {
+                    Text(
+                        mixedFuelWithoutCurveWarning(BlendKind.IGNITION),
+                        style = TqTheme.typography.bodySmall,
+                        color = colors.warn,
                     )
                 }
 

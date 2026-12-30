@@ -105,4 +105,19 @@ class FuelTrimRowWeightsTest {
         val combined = assertNotNull(fuelTrimResidualFactor(accepted, weights, ETHANOL, setOf(2, 5), settings) { 1.0 }.multiplier)
         assertEquals(1.128, combined, 1e-12)
     }
+    @Test
+    fun `pure content supplies the shared table majority and qualifies minority residuals`() {
+        val content = listOf(0.0, 0.0, 0.0, 100.0, 100.0, 40.0)
+        val weights = FuelTrimRowWeights.from(
+            mapOf(H.RPM_COLUMN_HEADER to List(6) { 2200.0 }, H.ETHANOL_CONTENT_HEADER to content), null,
+        )
+        val rows = listOf(1.0, 1.0, 1.0, 1.20, 1.20, 1.08).mapIndexed { index, factor ->
+            FuelTrimAcceptedRow(index, 2200.0, 60.0, factor)
+        }
+        val settings = FuelTrimSettings(minimumSamples = 2)
+        assertEquals(FuelTrimSharedFuels(GASOLINE, ETHANOL), FuelTrimSharedFuels.from(rows, weights, 2))
+        assertEquals(FuelTrimSharedFuels(GASOLINE, null), FuelTrimSharedFuels.from(rows.filterNot { it.index == 4 }, weights, 2))
+        val residual = fuelTrimResidualFactor(rows, weights, ETHANOL, setOf(0), settings) { 1.0 }
+        assertEquals(1.16, assertNotNull(residual.multiplier), 1e-12)
+    }
 }

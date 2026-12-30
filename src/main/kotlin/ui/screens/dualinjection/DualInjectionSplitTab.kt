@@ -28,7 +28,12 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import di.rememberDualInjectionViewModel
+import domain.model.med17.rows.BlendKind
+import domain.model.med17.rows.mixedFuelWithoutCurveWarning
 import domain.port.BinWriteOutcome
+import java.io.File
+import kotlin.math.abs
+import kotlin.math.round
 import kotlinx.coroutines.delay
 import ui.components.ChartSeries
 import ui.components.LineChart
@@ -52,9 +57,6 @@ import ui.screens.logs.LogTool
 import ui.screens.logs.ToolLogsBar
 import ui.screens.logs.rememberToolLogs
 import ui.theme.TqTheme
-import java.io.File
-import kotlin.math.abs
-import kotlin.math.round
 
 /**
  * MED17 `CalibrationStepId.PFI_SHARE` screen (`Med17PfiShare` artboard).
@@ -235,6 +237,14 @@ fun Med17PfiShareScreen(
                         Text((split.logError ?: split.logStatus).orEmpty(), style = TqTheme.typography.bodySmall, color = colors.bad)
                     }
                 }
+            }
+
+            if (split.logDrivenResult?.mixedWithoutCurve == true) {
+                Text(
+                    mixedFuelWithoutCurveWarning(BlendKind.FUEL),
+                    style = TqTheme.typography.bodySmall,
+                    color = colors.warn,
+                )
             }
 
             val railWarnings = remember(split.railDiagnostics) {

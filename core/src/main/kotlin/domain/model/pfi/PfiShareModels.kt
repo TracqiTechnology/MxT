@@ -131,7 +131,8 @@ data class LogDrivenPfiTuneResult(
     val overTargetCells: Int,
     val maxLoggedDiMs: Double,
     val ethanolPercent: Double?,
-    val mapSwitch: Int?
+    val mapSwitch: Int?,
+    val mixedWithoutCurve: Boolean = false,
 )
 
 /**

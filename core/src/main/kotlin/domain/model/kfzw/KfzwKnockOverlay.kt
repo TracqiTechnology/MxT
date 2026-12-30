@@ -54,7 +54,8 @@ data class KfzwKnockOverlayResult(
     val maxKrObservedDeg: Double,
     val affectedCellCount: Int,
     /** Samples counted for this map only because the log does not say where the cam was. */
-    val samplesWithoutCam: Int = 0
+    val samplesWithoutCam: Int = 0,
+    val mixedWithoutCurve: Boolean = false,
 ) {
     /** Whether the cells stand on [map]'s breakpoints. */
     fun isOn(map: Map3d?): Boolean = map != null && xAxis.contentEquals(map.xAxis.toDoubleArray()) && yAxis.contentEquals(map.yAxis.toDoubleArray())
@@ -157,7 +158,8 @@ object KfzwKnockOverlay {
         knockThresholdDeg: Double = DEFAULT_KNOCK_THRESHOLD_DEG,
         safetyMarginFactor: Double = 1.0,
         minLoadPct: Double = DEFAULT_MIN_LOAD_PCT,
-        camSwitched: Boolean? = null
+        camSwitched: Boolean? = null,
+        mixedFuelRow: ((EngineLogSample) -> Boolean)? = null,
     ): KfzwKnockOverlayResult {
         require(knockThresholdDeg.isFinite() && knockThresholdDeg > 0.0) {
             "knockThresholdDeg must be finite and positive"
@@ -198,6 +200,7 @@ object KfzwKnockOverlay {
         var totalKnockEvents = 0
         var peakKr = 0.0
         var withoutCam = 0
+        var mixedWithoutCurve = false
 
         for (s in samples) {
             if (!isEligible(s, minLoadPct)) continue
@@ -213,6 +216,7 @@ object KfzwKnockOverlay {
             }
 
             totalUsed++
+            if (!mixedWithoutCurve && mixedFuelRow?.invoke(s) == true) mixedWithoutCurve = true
             sampleCounts[row][col]++
             val kr = if (s.maxKnockRetardDeg.isFinite()) abs(s.maxKnockRetardDeg) else 0.0
             if (kr >= knockThresholdDeg) {
@@ -264,7 +268,8 @@ object KfzwKnockOverlay {
             knockEventSamples = totalKnockEvents,
             maxKrObservedDeg = peakKr,
             affectedCellCount = affectedCells,
-            samplesWithoutCam = withoutCam
+            samplesWithoutCam = withoutCam,
+            mixedWithoutCurve = mixedWithoutCurve,
         )
     }
 
@@ -321,11 +326,19 @@ object KfzwKnockOverlay {
         allSwitches: Boolean = false
     ): List<Pair<Pair<TableDefinition, Map3d>, List<EngineLogSample>>> {
         val catalog = policy.discoverTargets(CalibrationMapFamily.KFZW_MAIN, tables)
-        if (!catalog.hasSwitchSlots) {
-            return catalog.nativeTables.map { it to samples }
-        }
-        val result = LinkedHashMap<Int, Pair<Pair<TableDefinition, Map3d>, List<EngineLogSample>>>()
         val curve = Ds1BlendCurves.from(tables)[BlendKind.IGNITION]
+        return partitionDs1KnockTargets(catalog, curve, samples, selectedSwitches, allSwitches)
+    }
+
+    private fun partitionDs1KnockTargets(
+        catalog: MapWriteTargetPolicy.SwitchCatalog,
+        curve: BlendCurve?,
+        samples: List<EngineLogSample>,
+        selectedSwitches: Set<Int>,
+        allSwitches: Boolean,
+    ): List<Pair<Pair<TableDefinition, Map3d>, List<EngineLogSample>>> {
+        if (!catalog.hasSwitchSlots) return catalog.nativeTables.map { it to samples }
+        val result = LinkedHashMap<Int, Pair<Pair<TableDefinition, Map3d>, List<EngineLogSample>>>()
         for (target in ds1SwitchTargets(catalog, samples, selectedSwitches, allSwitches)) {
             for ((fuel, slots) in listOf(Fuel.GASOLINE to catalog.gasolineSlots, Fuel.ETHANOL to catalog.ethanolSlots)) {
                 val ran = target.samples.filter { fuel.weight(it, curve) > 0.0 }
@@ -413,7 +426,12 @@ object KfzwKnockOverlay {
         knockThresholdDeg: Double = DEFAULT_KNOCK_THRESHOLD_DEG,
         minLoadPct: Double = DEFAULT_MIN_LOAD_PCT
     ): Map<Int, KfzwKnockOverlayResult> {
-        val targets = partitionDs1KnockTargets(policy, tables, samples, selectedSwitches, allSwitches)
+        val catalog = policy.discoverTargets(CalibrationMapFamily.KFZW_MAIN, tables)
+        val curve = Ds1BlendCurves.from(tables)[BlendKind.IGNITION]
+        val targets = partitionDs1KnockTargets(catalog, curve, samples, selectedSwitches, allSwitches)
+        val mixedFuelRow: ((EngineLogSample) -> Boolean)? = if (catalog.hasSwitchSlots) {
+            { sample -> Med17RowWeights.fuelWeights(BlendKind.IGNITION, Med17LogRow.of(sample), curve).mixedWithoutCurve }
+        } else null
         return targets.associate { (pair, swSamples) ->
             pair.first.zAxis.address to analyzeSamples(
                 samples = swSamples,
@@ -421,7 +439,8 @@ object KfzwKnockOverlay {
                 knockThresholdDeg = knockThresholdDeg,
                 safetyMarginFactor = safetyMarginFactor,
                 minLoadPct = minLoadPct,
-                camSwitched = null
+                camSwitched = null,
+                mixedFuelRow = mixedFuelRow,
             )
         }
     }

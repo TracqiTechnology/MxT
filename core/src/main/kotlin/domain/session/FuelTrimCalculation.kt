@@ -20,6 +20,7 @@ import domain.model.fueltrim.fuelTrimResidualFactor
 import domain.model.kfmiop.Kfmiop
 import domain.model.med17.rows.BlendKind
 import domain.model.med17.rows.Ds1BlendCurves
+import domain.model.med17.rows.mixedFuelWithoutCurveWarning
 import domain.model.med17.switches.Med17FuelBank
 import domain.model.med17.switches.Med17FuelSwitchSelection
 import domain.model.range.RangeQuantity
@@ -215,16 +216,23 @@ fun planFuelTrim(
     )
 
     return runCatching {
+        var mixedWithoutCurve = accepted.any { rows[it.index].fuel.mixedWithoutCurve }
         val historical = readBase(baseBin, (selected.map { it.tableDefinition } + reference.tableDefinition +
             constantSlots.map { it.definition }).distinct()).getOrThrow().toMap()
         val analysis = mutableMapOf<Triple<List<Double>, List<Double>, Med17FuelBank?>, FuelTrimDiagnosticResult>()
         fun analyze(map: Map3d, bank: Med17FuelBank?): FuelTrimDiagnosticResult {
             val key = Triple(map.xAxis.toList(), map.yAxis.toList(), bank)
             return analysis.getOrPut(key) {
-                analyzeFuelTrimData(logData, settings, map, rowWeight = { index ->
-                    if (switched.isNotEmpty() && !rows[index].onSwitches(targetSwitches)) 0.0
-                    else rows[index].forFuel(bank)
-                })
+                analyzeFuelTrimData(
+                    logData, settings, map,
+                    rowWeight = { index ->
+                        if (switched.isNotEmpty() && !rows[index].onSwitches(targetSwitches)) 0.0
+                        else rows[index].forFuel(bank)
+                    },
+                    acceptedRow = { row ->
+                        if (switched.isNotEmpty() && rows[row.index].fuel.mixedWithoutCurve) mixedWithoutCurve = true
+                    },
+                )
             }
         }
 
@@ -303,6 +311,7 @@ fun planFuelTrim(
         }
         if (missingBase > 0) notes += "$missingBase tables missing in ${baseLabel ?: "the logs' revision"}"
         if (erased.isNotEmpty()) notes += "${erased.size} erased flash slots skipped"
+        if (mixedWithoutCurve) notes += mixedFuelWithoutCurveWarning(BlendKind.FUEL)
         storageLimitNote(writes.keys.sumOf { heldAtLimit[it] ?: 0 })?.let(notes::add)
         result.copy(
             grid = grid, writes = writes.values.toList(), constants = constantWrite,

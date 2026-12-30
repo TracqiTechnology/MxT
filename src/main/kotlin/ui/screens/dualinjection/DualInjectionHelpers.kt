@@ -197,12 +197,13 @@ internal object DualInjectionHelpers {
         val autoDiFormatted = binKrkateContext?.blendedGdiKrkate?.let { format6(it) }
             ?: directBeforeE0?.let { format6(it) }
 
+        val settled = cal.binLoaded && !cal.isReading && !cal.isRereadPending
         val refreshPort = (state.split.portKrkte.isBlank() || state.split.portKrkte == prevAutoPort) &&
-            autoPortFormatted != null
+            (autoPortFormatted != null || settled)
         val refreshDi = (state.split.diKrkte.isBlank() || state.split.diKrkte == prevAutoDi) &&
-            autoDiFormatted != null
-        val nextPortKrkte = if (refreshPort) autoPortFormatted!! else state.split.portKrkte
-        val nextDiKrkte = if (refreshDi) autoDiFormatted!! else state.split.diKrkte
+            (autoDiFormatted != null || settled)
+        val nextPortKrkte = if (refreshPort) autoPortFormatted.orEmpty() else state.split.portKrkte
+        val nextDiKrkte = if (refreshDi) autoDiFormatted.orEmpty() else state.split.diKrkte
 
         val targetDiText = if (!state.split.targetDiUserEdited) {
             val defaultMs = Med17InjectorCalculator.defaultTargetDiOnTimeMs(
@@ -785,13 +786,12 @@ internal object DualInjectionHelpers {
         nativeMap: Pair<TableDefinition, Map3d>?,
         selectedSwitch: Int,
     ): Pair<Double?, Double?> {
-        val nativeVal = nativeMap?.second?.zAxis?.firstOrNull()?.firstOrNull()
+        val nativeVal = krkateValue(nativeMap)
         if (!catalog.hasSwitchSlots) return nativeVal to null
-        val gasVal = catalog.gasolineSlots.firstOrNull { it.mapSwitchIndex == selectedSwitch }
-            ?.map?.zAxis?.firstOrNull()?.firstOrNull() ?: nativeVal
-        val ethVal = catalog.ethanolSlots.firstOrNull { it.mapSwitchIndex == selectedSwitch }
-            ?.map?.zAxis?.firstOrNull()?.firstOrNull()
-        return gasVal to ethVal
+        fun read(slots: List<MapWriteTargetPolicy.SwitchSlot>): Double? = slots
+            .firstOrNull { it.mapSwitchIndex == selectedSwitch }
+            ?.let { krkateValue(it.definition to it.map) }
+        return (read(catalog.gasolineSlots) ?: nativeVal) to read(catalog.ethanolSlots)
     }
 
     fun buildPressureContext(split: SplitCalculatorTabState): InjectionPressureContext {

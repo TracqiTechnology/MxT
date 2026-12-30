@@ -5,7 +5,9 @@ import data.model.EcuPlatform
 import data.parser.xdf.AxisDefinition
 import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
+import domain.model.med17.switches.Med17FuelBank
 import domain.session.buildPfiShareWriteBatch
+import domain.session.planPfiShareWriteBatch
 import ecu.registry.EcuModules
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -106,6 +108,37 @@ class PfiSharePoolingTest {
         Header.ETHANOL_CONTENT_HEADER to listOf(ethanolPct, ethanolPct),
         Header.FUEL_BLEND_HEADER to listOf(ethanolPct, ethanolPct),
     )
+
+    @Test
+    fun `pure logged content gives measured cells and DI corrections to its own bank`() {
+        val tables = ds1Tables(switches = listOf(1))
+        val catalog = PfiShareCalculator.enumerateDs1PfiShareTables(tables)
+
+        fun solve(content: Double) = planPfiShareWriteBatch(
+            catalog = catalog, tables = tables, policy = policy, targetSwitches = listOf(1),
+            logData = twoSwitchLog(ethanolPct = content) - Header.FUEL_BLEND_HEADER,
+            useLoggedDi = true, targetDi = 6.0, loadBins = loadBins,
+            fallbackPortKrkte = 0.24, fallbackDirectKrkte = 0.032,
+            pressure = alreadyCompensated, lambda = 1.0, deadTime = 0.0, diWindowDeg = null,
+        )
+
+        val gasoline = solve(0.0)
+        val ethanol = solve(100.0)
+        val gas = Med17FuelBank.GASOLINE
+        val eth = Med17FuelBank.ETHANOL
+        assertEquals(1, gasoline.solveFor(1, gas)!!.logDriven!!.measuredCells)
+        assertEquals(0, gasoline.solveFor(1, eth)!!.logDriven!!.measuredCells)
+        assertEquals(0, ethanol.solveFor(1, gas)!!.logDriven!!.measuredCells)
+        assertEquals(1, ethanol.solveFor(1, eth)!!.logDriven!!.measuredCells)
+        for ((plan, bank) in listOf(gasoline to gas, ethanol to eth)) {
+            // At 4000 rpm and 100% load, the logged 8 ms in its own bank needs 1 - 6 / 8 = 25% port share.
+            assertEquals(25.0, plan.solveFor(1, bank)!!.reverse.suggestedPfiShare[6][0], 1e-9)
+        }
+
+        val mixed = solve(40.0)
+        assertEquals(1, mixed.solveFor(1, gas)!!.logDriven!!.measuredCells)
+        assertEquals(1, mixed.solveFor(1, eth)!!.logDriven!!.measuredCells)
+    }
 
     @Test
     fun `rows on switch 1 and switch 4 pool into every written gasoline warm table`() {

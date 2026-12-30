@@ -139,6 +139,32 @@ class Med17InjectorsCapabilityAndWriteTest {
     }
 
     @Test
+    fun `an assigned injector table stays selected with no current constant`(@TempDir dir: File) =
+        runDesktopComposeUiTest(width = 1100, height = 800) {
+            val bin = dir.resolve("injector-table.bin").apply { writeBytes(ByteArray(0x200)) }
+            val portDef = fakeTableDef("Assigned port table", unit = "ms/%", rows = 2, cols = 2, zAddress = 0x100)
+            val directDef = fakeTableDef("Assigned direct table", unit = "ms/%", rows = 2, cols = 2, zAddress = 0x120)
+            val table = Map3d(arrayOf(100.0, 200.0), arrayOf(2000.0, 4000.0), Array(2) { Array(2) { 0.020 } })
+            withPage(
+                bin, listOf(portDef to table, directDef to table),
+                DualInjectionSettings(portInjectorFlowRateCcMin = 440.0, directInjectorFlowRateCcMin = 1077.0),
+                calibration = { cal ->
+                    cal.assignSlot(CalibrationMapSlot.KRKTE_PFI, portDef to table)
+                    cal.assignSlot(CalibrationMapSlot.KRKTE_GDI, directDef to table)
+                },
+            ) { _, _ ->
+                val vm = checkNotNull(activeVm)
+                assertEquals(directDef, vm.uiState.value.direct.gdiMap?.first)
+                assertEquals(null, vm.uiState.value.direct.beforeE0)
+                onNodeWithText("—").assertExists()
+                onNodeWithTag("med17-injectors-view-port").performClick()
+                assertEquals(portDef, vm.uiState.value.port.pfiMap?.first)
+                assertEquals(null, vm.uiState.value.port.beforeE0)
+                onNodeWithText("—").assertExists()
+            }
+        }
+
+    @Test
     fun `Port Injector writes all DS1 switch slots without native and refuses stale BIN`(
         @TempDir tempDir: Path,
     ) = runDesktopComposeUiTest(width = 1100, height = 800) {
