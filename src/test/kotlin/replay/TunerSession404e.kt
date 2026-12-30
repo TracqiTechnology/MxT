@@ -40,6 +40,7 @@ import java.security.MessageDigest
 import kotlin.math.abs
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import kotlin.test.fail
 
 /**
@@ -499,10 +500,11 @@ object TunerSession404e {
                 else same.map { "$name (z 0x${it.z.address!!.toString(16)})" }
             }.sorted()
         val xdfNames = labels(listed)
-        if (variant == VARIANTS.getValue("404E")) assertEquals(SHARERS_404E.sorted(), xdfNames, "404E XDF axis readers")
+        if (variant == VARIANTS.getValue("404E")) assertTrue(SHARERS_404E.sorted() == xdfNames, "404E XDF axis readers")
         assertEquals(variant.sharersSha, sha256(xdfNames.joinToString("\n").toByteArray()), "XDF axis readers")
         val copies = unlistedCopies(raw, listed.filter { it.isIgnitionAngle }, before)
-        assertEquals(labels(listed + copies), shown.sorted(), "one prompt entry for each physical axis reader")
+        val expected = labels(listed + copies)
+        assertTrue(expected == shown.sorted(), "one prompt entry for each physical axis reader (expected ${expected.size}, found ${shown.size})")
     }
 
     // ── KFLMIRL is the inverse of the KFLMIOP on disk ─────────────────────

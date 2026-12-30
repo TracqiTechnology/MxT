@@ -28,13 +28,19 @@ private fun ComposeUiTest.assert5200MbarLoadBreakpoint(column: Int) {
 }
 
 @OptIn(ExperimentalTestApi::class)
-class Med17KfmiopPressureRoundTripE2ETest : Med17ScreenTestBase() {
+class Med17KfmiopMaxLoadE2ETest : Med17ScreenTestBase() {
     @Test
-    fun `typing 5200 mbar on 404E shows the corresponding load breakpoint`() = runSkikoComposeUiTest(size = Size(1800f, 1400f)) {
+    fun `typing Max Load on MED17 shows the new load breakpoint`() = runSkikoComposeUiTest(size = Size(1800f, 1400f)) {
         setFixtureContent { TorqueTimingScreen(navState = null, initialPill = TorqueTimingPill.KFMIOP) }
         waitForIdle()
-        onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("5200")
-        assert5200MbarLoadBreakpoint(13)
+        val raw = replay.RawXdf(XDF_FILE)
+        val bytes = stockBinCopy.readBytes()
+        val iop = raw.tables.first { it.description.startsWith("KFMIOP ") }
+        val target = replay.med17MaxLoadTarget(raw, iop, bytes, 1.10)
+        onNodeWithTag("med17-max-load").performTextReplacement(target.toString())
+        waitForIdle()
+        assertEquals(target, nodeText("kfmiop-shared-x_cell_0_13").toDouble(), iop.otherAxis(bytes).oneCount(bytes) + 0.005)
+        onNodeWithTag("torque-timing-mode-charts").assertDoesNotExist()
     }
 }
 

@@ -56,7 +56,6 @@ import ui.screens.me7maps.Me7ProtectionViewModel
 import ui.screens.mlhfm.MlhfmViewModel
 import ui.screens.plotter.LogPlotterViewModel
 import ui.screens.plsol.PlsolViewModel
-import ui.screens.range.RangeViewModel
 import ui.screens.signalchain.SignalChainViewModel
 import ui.screens.simulator.SimulatorViewModel
 import ui.screens.torquetiming.TorqueTimingViewModel
@@ -189,10 +188,6 @@ fun rememberLambdaTargetViewModel(): LambdaTargetViewModel =
 @Composable
 fun rememberFuelTrimViewModel(): FuelTrimViewModel =
     rememberCarScopedViewModel("standalone-ft")
-
-@Composable
-fun rememberRangeViewModel(): RangeViewModel =
-    rememberCarScopedViewModel("standalone-range")
 
 @Composable
 fun rememberAxisRescalerViewModel(): AxisRescalerViewModel =

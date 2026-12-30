@@ -231,7 +231,6 @@ private fun CarRailItem.section(): CarSection = when (this) {
     CarRailItem.REVISIONS -> CarSection.Revisions
     CarRailItem.LOGGER -> CarSection.Logger
     CarRailItem.PLOTTER -> CarSection.Plotter()
-    CarRailItem.RANGE,
     CarRailItem.FUELING,
     CarRailItem.AIR_MODEL,
     CarRailItem.TORQUE_TIMING,

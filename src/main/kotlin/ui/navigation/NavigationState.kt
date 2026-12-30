@@ -24,7 +24,6 @@ enum class CarRailItem(
     REVISIONS("Revisions"),
     LOGGER("Logger"),
     PLOTTER("Plotter"),
-    RANGE(CalibrationGroupId.RANGE.label, calibrationGroup = CalibrationGroupId.RANGE),
     FUELING(CalibrationGroupId.FUELING.label, calibrationGroup = CalibrationGroupId.FUELING),
     AIR_MODEL(CalibrationGroupId.AIR_MODEL.label, calibrationGroup = CalibrationGroupId.AIR_MODEL),
     TORQUE_TIMING(CalibrationGroupId.TORQUE_TIMING.label, calibrationGroup = CalibrationGroupId.TORQUE_TIMING),
@@ -307,7 +306,7 @@ class NavigationState(
                 val allowed = buildList {
                     add(workflow.nomenclature.kfmiopLabel)
                     if (workflow.capabilities.hasKfmirl) add(workflow.nomenclature.kfmirlLabel)
-                    add(workflow.nomenclature.kfzwopLabel)
+                    if (workflow.platform != EcuPlatform.MED17) add(workflow.nomenclature.kfzwopLabel)
                     if (workflow.capabilities.hasCamSwitchedTiming) add("KFZWOP2")
                     add("KFZW")
                     if (workflow.capabilities.hasCamSwitchedTiming) add("KFZW2")

@@ -5,6 +5,10 @@ import domain.model.kfmiop.Me7KfmiopMonitor
 import domain.model.kfmiop.Me7TorqueSensorBaseline
 import domain.model.kfmirl.KfmirlInverse
 import domain.model.me7.TorqueReference
+import domain.model.med17.torque.Med17TorqueMaps
+import domain.model.med17.torque.Med17TorqueMonitorSource
+import domain.model.med17.torque.Med17TorquePlanner
+import data.model.EcuPlatform
 import domain.model.range.RangeAxes
 import domain.model.sharedaxis.SharedAxisWritePlanner
 import domain.port.CalibrationMapSlot.KFMIOP
@@ -14,6 +18,19 @@ import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.TORQUE_TIMING
 import kotlinx.coroutines.withContext
 
 internal fun torqueTimingProbe(workflow: EcuWorkflowDescriptor): StepProbe {
+    if (workflow.platform == EcuPlatform.MED17) {
+        return StepProbe(FlowStop(TORQUE_TIMING, "KFMIOP"), maps = { inputs ->
+            val tables = inputs.tables
+            val monitor = Med17TorqueMonitorSource.find(inputs.calibration)
+            val monitorAxis = monitor.optimum?.first?.yAxis
+            (listOfNotNull(inputs.map(KFMIOP), inputs.map(KFMIRL), monitor.optimum) +
+                Med17TorqueMaps.normalization(tables) + Med17TorqueMaps.driverPedals(tables) +
+                Med17TorqueMaps.torqueLimits(tables) + Med17TorquePlanner.monitorTables(tables))
+                .map { it.first }
+                .plus(monitorAxis?.let { monitor.families.on(it).maps.map { reader -> reader.definition } }.orEmpty())
+                .distinctBy { it.zAxis.address }
+        })
+    }
     val owned = ownership(TORQUE_TIMING, "KFMIOP", listOf(KFMIOP), "MDNORM", "KFMDS", "KFMI_UM")
     if (!Me7TorqueSensorBaseline.appliesTo(workflow)) return owned
 

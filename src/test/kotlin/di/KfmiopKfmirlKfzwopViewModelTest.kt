@@ -117,8 +117,12 @@ class KfmiopKfmirlKfzwopViewModelTest {
         return def to Map3d(xLoad, yRpm, zIgn)
     }
 
-    /** The torque page of an ME7 with [syntheticKfmiop] and [syntheticKfmirl], whose top rpm differ: 6500 and 6800. */
-    private fun torquePage(tmp: File, check: (ui.screens.torquetiming.TorqueTimingViewModel, FakeCalibrationRepository, FakeBinWriteGateway) -> Unit) = runTest {
+    /** A page with [syntheticKfmiop] and [syntheticKfmirl], whose top rpm differ: 6500 and 6800. */
+    private fun torquePage(
+        tmp: File,
+        platform: EcuPlatform = EcuPlatform.ME7,
+        check: (ui.screens.torquetiming.TorqueTimingViewModel, FakeCalibrationRepository, FakeBinWriteGateway) -> Unit,
+    ) = runTest {
         val bin = File(tmp, "r1.bin").apply { writeBytes(ByteArray(64)) }
         val kfmiop = syntheticKfmiop()
         val kfmirl = syntheticKfmirl()
@@ -133,11 +137,13 @@ class KfmiopKfmirlKfzwopViewModelTest {
             listOf(fakeMxTModule(TestDispatcherProvider(StandardTestDispatcher(testScheduler)), cal, writer, settings, FakeSharedAxisWorkspace()))
         )
         try {
-            val ctx = CarContext.forPlatform(EcuPlatform.ME7)
+            val ctx = CarContext.forPlatform(platform)
             val (scope, _) = MxTKoin.openCarScope(koinApp.koin, ctx, "torque-page")
             val ttVm = scope.get<ui.screens.torquetiming.TorqueTimingViewModel> { parametersOf(ctx) }
-            ttVm.updateDesiredMaxMapPressure("3000")
-            ttVm.updateDesiredMaxBoostPressure("2500")
+            if (platform != EcuPlatform.MED17) {
+                ttVm.updateDesiredMaxMapPressure("3000")
+                ttVm.updateDesiredMaxBoostPressure("2500")
+            }
             check(ttVm, cal, writer)
             scope.close()
         } finally {
@@ -146,6 +152,38 @@ class KfmiopKfmirlKfzwopViewModelTest {
     }
 
     private fun FakeBinWriteGateway.names() = writtenBatches.last().second.map { it.first.tableName }
+
+    @Test
+    fun `MED17 hand-tuned torque and load follow only their counterpart engine speed`(@TempDir tmp: File) =
+        torquePage(tmp, EcuPlatform.MED17) { page, _, writer ->
+            val vm = assertNotNull(page.kfmiop)
+            val base = assertNotNull(vm.uiState.value.kfmiopCalculated)
+            val inverse = assertNotNull(vm.uiState.value.kfmirl.calculated)
+            val row = 1
+            vm.commitKfmiopCells(listOf(ui.components.MapCellCommit(row, 2, base.zAxis[row][2] + 4.0)))
+            val requested = assertNotNull(vm.uiState.value.kfmirl.output)
+            for (r in requested.zAxis.indices) {
+                if (r == row) assertFalse(inverse.zAxis[r].contentEquals(requested.zAxis[r]))
+                else assertContentEquals(inverse.zAxis[r], requested.zAxis[r])
+            }
+            page.requestWrite()
+            assertEquals(BinWriteOutcome.Success, page.confirmWrite())
+            assertEquals(listOf("KFMIOP", "KFMIRL"), writer.names())
+            assertEquals(base.zAxis[row][2] + 4.0, writer.writtenBatches.last().second.first().second.zAxis[row][2])
+
+            vm.resetTargetToCurrent()
+            val torque = assertNotNull(vm.uiState.value.kfmiopCalculated)
+            val loads = assertNotNull(vm.uiState.value.kfmirl.calculated)
+            vm.commitKfmirlCells(listOf(ui.components.MapCellCommit(row, 2, loads.zAxis[row][2] + 4.0)))
+            val output = assertNotNull(vm.uiState.value.writableKfmiop)
+            for (r in output.zAxis.indices) {
+                if (r == row) assertFalse(torque.zAxis[r].contentEquals(output.zAxis[r]))
+                else assertContentEquals(torque.zAxis[r], output.zAxis[r])
+            }
+            page.requestWrite()
+            assertEquals(BinWriteOutcome.Success, page.confirmWrite())
+            assertEquals(loads.zAxis[row][2] + 4.0, writer.writtenBatches.last().second.last().second.zAxis[row][2])
+        }
 
     @Test
     fun `one write puts KFMIOP and the KFMIRL that is its inverse in the file`(@TempDir tmp: File) = torquePage(tmp) { ttVm, _, writer ->
@@ -322,7 +360,7 @@ class KfmiopKfmirlKfzwopViewModelTest {
     }
 
     @Test
-    fun `KFMIOP MED17 MDNORM auto-fit writes atomic 2-table batch and cancels envelope load on CarScope close`(
+    fun `KFMIOP MED17 Max Load writes atomic 2-table batch and cancels envelope load on CarScope close`(
         @TempDir tmp: File
     ) = runTest {
         val bin = File(tmp, "med17.bin").apply { writeBytes(ByteArray(64)) }
@@ -351,7 +389,11 @@ class KfmiopKfmirlKfzwopViewModelTest {
 
         val writer = FakeBinWriteGateway(
             WriteTarget.ToDraft(Draft(carId = "s6", number = 1, parent = 0, binFile = bin, createdAt = Instant.EPOCH))
-        )
+        ).apply {
+            encodableRangeResolver = { axis ->
+                if (axis.address == kfmiop.first.zAxis.address) 0.0..99.998 else 0.0..2550.0
+            }
+        }
         val settings = FakeCarSettingsRepository(
             initialKfmiop = KfmiopSettings(maxMapPressure = 3000.0, maxBoostPressure = 3600.0)
         )
@@ -381,29 +423,21 @@ class KfmiopKfmirlKfzwopViewModelTest {
             val (scope, _) = MxTKoin.openCarScope(koinApp.koin, ctx, "med17-mdnorm")
             val ttVm = scope.get<ui.screens.torquetiming.TorqueTimingViewModel> { parametersOf(ctx) }
             val vm = assertNotNull(ttVm.kfmiop)
-            ttVm.updateDesiredMaxMapPressure("3000")
-            ttVm.updateDesiredMaxBoostPressure("3600")
-
+            ttVm.updateMed17MaxLoad("228")
             assertTrue(vm.uiState.value.supportsMdnormScaling)
             assertEquals(600.0, vm.uiState.value.currentMdnormNm)
-            assertTrue(vm.uiState.value.needsHigherMdnorm, "High boost target should exceed 100% torque and request higher MDNORM")
-
-            // Auto-fit MDNORM brings torque back inside encodable range and writes atomically
-            ttVm.autoFitMdnorm()
+            assertEquals(720.0, vm.uiState.value.targetMdnormNm)
             assertTrue(vm.uiState.value.mdnormChanged)
             assertNull(vm.uiState.value.torqueRefusal)
             assertTrue(vm.uiState.value.canWrite)
 
             ttVm.requestWrite()
-            val pending = ttVm.uiState.value.pendingWrite
-            assertNotNull(pending)
+            val pending = assertNotNull(ttVm.uiState.value.pendingWrite)
             assertTrue(pending.baseText.contains("MDNORM"))
             assertEquals(BinWriteOutcome.Success, ttVm.confirmWrite())
             val batchNames = writer.writtenBatches.single().second.map { it.first.tableName }
             assertEquals(listOf("KFMIOP", "MDNORM"), batchNames)
-            ttVm.updateDesiredMaxMapPressure("3000")
-            ttVm.updateDesiredMaxBoostPressure("3600")
-            ttVm.autoFitMdnorm()
+            ttVm.updateMed17MaxLoad("228")
             assertTrue(vm.uiState.value.mdnormChanged)
             ttVm.resetTargetToCurrent()
             assertFalse(vm.uiState.value.mdnormChanged, "Reset Target returns to the file's torque scale")
@@ -579,7 +613,12 @@ class KfmiopKfmirlKfzwopViewModelTest {
     @Test
     fun `KFMIOP ViewModel allows 100 pct torque on truncated 16-bit XDF slope without MDNORM refusal`(@TempDir tmp: File) = runTest {
         val bin = File(tmp, "med17_trunc.bin").apply { writeBytes(ByteArray(64)) }
-        val base = syntheticKfmiop()
+        val (definition, stock) = syntheticKfmiop()
+        val base = definition to Map3d(
+            stock.xAxis, stock.yAxis, Array(4) { row ->
+                Array(5) { column -> if (column == 4) 100.0 else stock.zAxis[row][column] }
+            },
+        )
         // Truncated 16-bit torque slope (e.g., MED9 1K090711S.xdf X*0.001525878906): zMax = 99.99847410471,
         // so 100.0% exceeds zMax by 100/65536 + 1.64e-8% (within single-count rounding slack, < 100/65536 + 1e-6).
         val truncZMax = 65535.0 * 0.001525878906
@@ -598,14 +637,13 @@ class KfmiopKfmirlKfzwopViewModelTest {
             WriteTarget.ToDraft(Draft(carId = "s7", number = 1, parent = 0, binFile = bin, createdAt = Instant.EPOCH))
         ).apply {
             encodableRangeResolver = { axis ->
-                when (axis.unit) {
-                    "%" -> 0.0..truncZMax
-                    "Nm" -> 0.0..2550.0
+                when (axis.address) {
+                    base.first.zAxis.address -> 0.0..truncZMax
+                    mdnormDef.zAxis.address -> 0.0..2550.0
                     else -> 0.0..65535.0
                 }
             }
         }
-        // maxMapPressure == maxBoostPressure -> Kfmiop peak cell hits exactly 100.0%
         val settings = FakeCarSettingsRepository(
             initialKfmiop = KfmiopSettings(maxMapPressure = 3000.0, maxBoostPressure = 3000.0)
         )
@@ -616,11 +654,9 @@ class KfmiopKfmirlKfzwopViewModelTest {
             val ctx = CarContext.forPlatform(EcuPlatform.MED17)
             val (scope, _) = MxTKoin.openCarScope(koinApp.koin, ctx, "med17-trunc-slope")
             val vm = scope.get<KfmiopViewModel> { parametersOf(ctx) }
-            vm.updateDesiredMaxMapPressure("3000")
-            vm.updateDesiredMaxBoostPressure("3000")
+            vm.updateMed17MaxLoad("228")
             val state = vm.uiState.value
             assertNull(state.torqueRefusal, "100% torque on truncated 16-bit slope must not be refused: ${state.torqueRefusal}")
-            assertFalse(state.needsHigherMdnorm, "100% torque on truncated 16-bit slope must not demand higher MDNORM")
             assertTrue(state.canWrite)
             assertNotNull(state.atMaximumNotice)
             val displayedPeak = state.finalOutputKfmiop!!.zAxis.flatMap { it.asList() }.max()
@@ -628,12 +664,10 @@ class KfmiopKfmirlKfzwopViewModelTest {
             val cappedPeak = state.writableKfmiop!!.zAxis.flatMap { it.asList() }.max()
             assertEquals(truncZMax, cappedPeak, 1e-12, "Writable map must cap 100% cell to truncZMax")
 
-            // Genuine overflow just beyond 1 count (~1.33 counts above truncZMax: 3000.015/3000 -> 100.0005%,
-            // strictly between 1 count + 1e-6 and 1.5 counts) must STILL refuse and request higher MDNORM
-            vm.updateDesiredMaxBoostPressure("3000.015")
+            // A hand edit genuinely outside the one-count slack must still be refused.
+            vm.commitKfmiopCells(listOf(ui.components.MapCellCommit(0, 4, 100.0005)))
             advanceUntilIdle()
             assertNotNull(vm.uiState.value.torqueRefusal)
-            assertTrue(vm.uiState.value.needsHigherMdnorm)
             assertFalse(vm.uiState.value.canWrite)
 
             vm.close()

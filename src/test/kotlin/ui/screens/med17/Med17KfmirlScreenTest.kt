@@ -21,7 +21,7 @@ import support.runComposeUiTest
 @OptIn(ExperimentalTestApi::class)
 class Med17KfmirlScreenTest : Med17ScreenTestBase() {
 
-    /** The torque page on its KFLMIRL view, with KFLMIOP left as the file holds it. */
+    /** The torque page on its KFMIRL view, with KFMIOP left as the file holds it. */
     private fun androidx.compose.ui.test.ComposeUiTest.openKfmirl() {
         setFixtureContent { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFMIRL) }
         waitForIdle()
@@ -74,7 +74,7 @@ class Med17KfmirlScreenTest : Med17ScreenTestBase() {
     fun kfmirlWriteButtonEnabled() = runComposeUiTest {
         openKfmirl()
         moveARequestRpmBreakpoint()
-        onNodeWithText("Write KFLMIRL to Rev. 1").assertIsEnabled()
+        onNodeWithText("Write KFMIRL to Rev. 1").assertIsEnabled()
     }
 
     @Test
@@ -85,8 +85,8 @@ class Med17KfmirlScreenTest : Med17ScreenTestBase() {
         moveARequestRpmBreakpoint()
 
         // Click Write
-        onNodeWithText("Write KFLMIRL to Rev. 1").performClick()
-        onNodeWithText("Are you sure you want to write KFLMIRL to the binary?").assertExists()
+        onNodeWithText("Write KFMIRL to Rev. 1").performClick()
+        onNodeWithText("Are you sure you want to write KFMIRL to the binary?").assertExists()
         onNodeWithText("Yes").performClick()
         waitForIdle()
 
@@ -102,7 +102,7 @@ class Med17KfmirlScreenTest : Med17ScreenTestBase() {
         clearMap(CalibrationMapSlot.KFMIRL)
         openKfmirl()
 
-        onNodeWithText("KFLMIRL is not in this definition").assertExists()
+        onNodeWithText("KFMIRL is not in this definition").assertExists()
         onNodeWithText("Write", substring = true).assertIsNotEnabled()
     }
 
@@ -115,10 +115,10 @@ class Med17KfmirlScreenTest : Med17ScreenTestBase() {
     @Test
     fun kfmirlScreenShowsPlatformAwareLabel() = runComposeUiTest {
         openKfmirl()
-        // MED17 platform should show KFLMIRL consistently
-        onAllNodesWithText("KFLMIRL", substring = true)
+        // MED17 platform should show KFMIRL consistently
+        onAllNodesWithText("KFMIRL", substring = true)
             .fetchSemanticsNodes().isNotEmpty().let {
-                assertTrue(it, "MED17 KFMIRL screen should display KFLMIRL labels")
+                assertTrue(it, "MED17 KFMIRL screen should display KFMIRL labels")
             }
     }
 }

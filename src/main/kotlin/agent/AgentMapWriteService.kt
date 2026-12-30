@@ -347,6 +347,7 @@ internal object AgentMapWriteService {
         writes: List<Pair<TableDefinition, Map3d>>,
         dryRun: Boolean,
         postProcessSibling: ((TableDefinition, Map3d, Map3d) -> Map3d)? = null,
+        preparedPlan: domain.model.sharedaxis.SharedAxisWritePlan? = null,
     ): JsonObject {
         val draftBin = engine.writableDraftBin()
         if (!dryRun && draftBin == null) {
@@ -356,7 +357,7 @@ internal object AgentMapWriteService {
             )
         }
         val targetFile = draftBin ?: engine.activeBinFile ?: return errorObj("No BIN file loaded", code = "no_bin")
-        val plan = SharedAxisWritePlanner.planBatchWithSiblings(
+        val plan = preparedPlan ?: SharedAxisWritePlanner.planBatchWithSiblings(
             tableDefinitions = engine.definitionsInBin,
             tables = engine.mapList,
             binFile = targetFile,

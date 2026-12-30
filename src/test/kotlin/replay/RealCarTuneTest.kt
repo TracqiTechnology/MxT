@@ -215,7 +215,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
                     step("protection temperature") { limit("TABGBTS", "fueling", "me7-fuelmap", 1 + tune.by(0.05), tune.sign) }
                     step("boost sensor") { boostSensor() }
                     step("map-switch ignition") { switchIgnition() }
-                    step("optimal ignition") { ignition(CalibrationMapSlot.KFZWOP) }
+                    if (pair.platform != "MED17") step("optimal ignition") { ignition(CalibrationMapSlot.KFZWOP) }
                     step("the monitor follows optimal timing") { timingMonitor() }
                     step("ignition") { ignition(CalibrationMapSlot.KFZW) }
                     step("Simulate the tune") { simulate() }
@@ -496,6 +496,10 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             val table = table(CalibrationMapSlot.KFMIOP)
             val before = bin()
             proof.assertShows("KFMIOP on opening", table.z, before, cells("kfmiop-output"))
+            if (pair.platform == "MED17") {
+                med17MaxLoad(table, before)
+                return
+            }
             val analyzed = analyzedPressures()
             assertEquals(2, analyzed.size, "$name: KFMIOP shows the sensor's and the boost maximum")
             // The sensor limit moves a little further than the boost, so 100 % torque stays inside the table. A staged
@@ -538,6 +542,56 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
                 }
             }
             proof.wroteAxis(step, "KFMIOP load axis", table.otherAxis(before), before, after, shownLoad, tune.sign)
+            awaitApp(CalibrationMapSlot.KFMIOP)
+        }
+
+        private fun SkikoComposeUiTest.med17MaxLoad(table: RawXdf.Table, before: ByteArray) {
+            val load = table.otherAxis(before)
+            val ceiling = load.values(before).flatten().last()
+            val factor = if (tune == Tune.MORE) 1.10 else {
+                val rawRequest = Med17RawTorqueRequest(xdf, before)
+                val conditions = oracle.med17PullConditions()
+                check(conditions.isNotEmpty()) { "the logs must include full-pedal pull speeds" }
+                if (conditions.all { (rpm, gear) -> rawRequest.limitAt(rpm, gear) >= rawRequest.maximumTorque - 0.01 }) {
+                    // A staged tune can ask for far more load than its turbo gives: less boost there starts at 200 %.
+                    if (ceiling > 300) 200 / ceiling else 0.85
+                } else {
+                    val stockFloor = conditions.minOf { (rpm, gear, temperature) ->
+                        minOf(rawRequest.at(rpm, gear), rawRequest.simulatorLimitAt(rpm, gear, temperature))
+                    }
+                    minOf(0.85, 0.95 * stockFloor / ceiling)
+                }
+            }
+            val target = med17MaxLoadTarget(proof.xdf, table, before, factor)
+            onNodeWithTag("med17-max-load").performTextReplacement(target.toString())
+            // Exercise the tuner choice to write the torque request first while retaining ignition and the monitor.
+            for (tag in listOf("med17-ignition-axis-tick", "med17-monitor-tick")) {
+                val toggled = onAllNodesWithTag(tag).fetchSemanticsNodes().any {
+                    it.config.getOrNull(SemanticsProperties.ToggleableState) == androidx.compose.ui.state.ToggleableState.On
+                }
+                if (toggled) click(tag)
+            }
+            val shownLoad = axis("kfmiop-shared-x")
+            val shown = cells("kfmiop-output")
+            val requests = projectFixture!!.findMap(CalibrationMapSlot.KFMIRL)?.let { table(CalibrationMapSlot.KFMIRL) }
+            if (requests != null) {
+                tab("KFMIRL")
+                requestsShown = cells("kfmirl-calculated")
+                tab("KFMIOP")
+            }
+            writeTorquePage()
+            val after = bin()
+            torqueWrite = before to after
+            val step = "Max Load"
+            val md = proof.xdf.med17TorqueTable("MDNORM").z
+            val normBefore = md.values(before).single().single()
+            val normAfter = md.values(after).single().single()
+            assertEquals(target, load.values(after).flatten().last(), load.oneCount(before) / 2 + 1e-6)
+            assertEquals(normBefore * target / ceiling, normAfter, md.oneCount(before) / 2 + 1e-6)
+            proof.assertTorqueRescaled(step, table, before, after, normAfter / normBefore)
+            proof.wrote(step, "KFMIOP", table, before, after, shown, direction = 0,
+                shares = listOfNotNull(requests) + proof.xdf.med17TorqueFollowers(), movesAxes = true)
+            proof.wroteAxis(step, "KFMIOP load axis", load, before, after, shownLoad, tune.sign)
             awaitApp(CalibrationMapSlot.KFMIOP)
         }
 
@@ -1179,13 +1233,16 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             val maps = number(textUnder("kfzw-switch-coverage-note")).toInt()
             assertTrue(textUnder("kfzw-switch-coverage-note").startsWith("$maps of $maps "), "$name: not every switch map is active: ${textUnder("kfzw-switch-coverage-note")}")
             val before = bin()
-            val top = number(axis("kfzw-switch-x").last())
-            val target = "%.0f".format(Locale.ROOT, top * (1 + tune.by(0.10)))
-            onNodeWithTag("kfzw-switch-target-max-load").performScrollTo().performTextReplacement(target)
+            val originalAxis = axis("kfzw-switch-x").map(::number)
+            val column = if (tune == Tune.MORE) originalAxis.lastIndex else originalAxis.lastIndex - 1
+            val point = originalAxis[column]
+            val target = maxOf(point * (1 + tune.by(0.10)), (originalAxis[column - 1] + point) / 2)
+            val typed = "%.2f".format(Locale.ROOT, target)
+            editCell("kfzw-switch-x_cell_0_$column", typed)
             val shown = axis("kfzw-switch-x")
             val warned = exists("kfzw-switch-upward-extrap-warning")
             val listed = writeTorquePage()
-            proof.rescaledCopies("Map-switch ignition", before, bin(), maps, target.toDouble(), shown, listed, warned)
+            proof.rescaledCopies("Map-switch ignition", before, bin(), maps, column, typed.toDouble(), shown, listed, warned)
             awaitApp(CalibrationMapSlot.KFZW)
         }
 
@@ -1856,6 +1913,13 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             }
             val speeds = generateSequence(maxOf(stock.first().first, tuned.first().first)) { it + 50 }.takeWhile { it <= minOf(stock.last().first, tuned.last().first) }.toList()
             val before = speeds.map { stock.at(it) }.average(); val after = speeds.map { tuned.at(it) }.average()
+            if (med17 && tune == Tune.LESS && chart == "sim-chart-boost" && !calibrated) {
+                val baseDemand = Med17RawTorqueRequest(xdf, this@Drive.stock)
+                val tunedDemand = Med17RawTorqueRequest(xdf, bin())
+                assertTrue(request.all { it.second <= tunedDemand.maximum + 0.05 }, "MED17 simulated request exceeds the stored Max Load")
+                assertTrue(oracle.med17PullConditions().all { (rpm, gear) -> tunedDemand.at(rpm, gear) < baseDemand.at(rpm, gear) },
+                    "MED17 detune must lower the decoded full-pedal request over the logged pull")
+            }
             if (!proof.changesBoost) { // the definition holds none of the maps the simulator takes boost and load from
                 assertEquals(before, after, 1e-9, "$name: $what with the same boost maps")
                 return
@@ -1878,12 +1942,19 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             val slack = if ("power" in what) 0.01 else 0.0005
             // Fitted boost control moves a staged MED17 tune's overshoot along the pull: up to 0.8 % of boost, 0.6 % of load, 1.2 % of power.
             val ceilingSlack = if (!med17) slack else if ("power" in what) 0.015 else 0.01
-            // KFMIRL keeps its cells above KFMIOP's highest torque (KfmirlInverse, rule 4), 400 % load on a staged tune. Where
-            // the BIN's own load limit is the lower of the two, that limit goes on deciding, and boost stays as it was.
-            val held = "OTS" in pair.label && tune == Tune.LESS && limit != null && request.count { (rpm, load) -> abs(load - limit.at(rpm)) < 0.5 } > 0.8 * request.size
+            // The file's own load limit can stay below the lowered Max Load and still decide the request at most speeds.
+            val held = "OTS" in pair.label && tune == Tune.LESS && limit != null &&
+                request.count { (rpm, load) -> abs(load - limit.at(rpm)) < 0.5 } > 0.8 * request.size
             if (atCeiling) assertTrue(after >= before * (1 - ceilingSlack), "$name: $what must not go down: $before -> $after")
             else if (outOfReach) assertTrue((after / before - 1) * tune.sign > -slack, "$name: $what must not go ${if (tune.sign > 0) "down" else "up"}: $before -> $after")
-            else if (held && !calibrated) assertTrue(after <= before * (1 + slack), "$name: $what must not go up: $before -> $after")
+            else if (held && !calibrated) {
+                val fileLimit = checkNotNull(limit)
+                if (request.any { (rpm, load) -> load < fileLimit.at(rpm) - 0.5 }) {
+                    assertTrue(after < before, "$name: $what must go down where lowered Max Load decides: $before -> $after")
+                } else {
+                    assertTrue(after <= before, "$name: $what must not go up: $before -> $after")
+                }
+            }
             // Fitted boost control brings a car up to its target where the BIN's fell short; a wastegate at 0 % duty makes no less boost either.
             else if (calibrated && tune == Tune.LESS) assertTrue(after <= before * 1.02, "$name: $what must not go up: $before -> $after")
             else assertTrue((after / before - 1) * tune.sign > 0.005, "$name: $what must go ${if (tune.sign > 0) "up" else "down"} by more than 0.5 %: $before -> $after")

@@ -6,47 +6,27 @@ import data.project.draft.Draft
 import data.project.draft.FirstDraftWrite
 import data.project.draft.WriteTarget
 import di.FakeBinWriteGateway
-import di.FakeCalibrationExportGateway
 import di.FakeCalibrationRepository
-import di.FakeCarSettingsRepository
-import di.FakeLogPlotterRepository
-import di.FakeLogSessionRepository
-import di.FakeLoggerGateway
-import di.FakeProjectWorkspaceRepository
-import di.FakeSharedAxisWorkspace
-import di.FakeSimulationGateway
 import di.MxTKoin
 import di.TestDispatcherProvider
 import di.fakeMxTModule
 import di.fakeTableDef
 import domain.math.map.Map3d
-import domain.model.kfmiop.Kfmiop
-import domain.model.range.RangeAnchorAxis
-import domain.model.range.RangeAxisSpec
-import domain.model.range.RangeQuantity
-import domain.model.range.RangeSpec
-import domain.model.range.RangeSyntheticBin
 import domain.port.CalibrationMapSlot
 import domain.port.CalibrationState
-import domain.session.CarSession
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.koin.core.parameter.parametersOf
-import ui.screens.range.RangeViewModel
 import java.io.File
 import java.time.Instant
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertNotEquals
-import kotlin.test.assertNotNull
-import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * #471: KFZW and Range must clear typed edits when Rev. 0 opens again before the page sees
+ * #471: KFZW must clear typed edits when Rev. 0 opens again before the page sees
  * Rev. 1's re-read tables (StateFlow conflating the intermediate mapSource change), while
  * keeping typed edits when Rev. 1 itself opens via [FirstDraftWrite].
  */
@@ -84,45 +64,6 @@ class KfzwAndRangeRevisionChangeTest {
             assertFalse(vm.uiState.value.activeSwitchIsEdited, "typed switch cells must be cleared on Rev. 0 reopen")
             assertEquals(STOCK_IGN, vm.uiState.value.activeSwitchOutput?.zAxis?.first()?.first(), "active switch cell back to stock")
         }
-
-    // ── Range page ──────────────────────────────────────────────────────────
-
-    @Test
-    fun `Range keeps typed ticks, tops and breakpoints when Rev 1 opens by the first write`(@TempDir dir: File) =
-        rangePage(dir) { vm, calibration, rev0, rev1, typedRow ->
-            calibration.updateState { it.copy(binFile = rev1.binFile, firstDraftWrite = FirstDraftWrite(rev0, rev1)) }
-            assertFalse(vm.uiState.value.rows.first { it.id == "load-fuel" }.ticked, "tick stays while Rev. 1 is read")
-            assertEquals(140.0, vm.uiState.value.rows.first { it.id == "load-fuel" }.newTop, "top stays while Rev. 1 is read")
-            assertEquals(typedRow, vm.uiState.value.selected?.breakpoints?.first()?.new, "edited row stays while Rev. 1 is read")
-
-            // Rev. 1 tables arrive with only load-ign moved; load-fuel stays unmoved and keeps what was typed.
-            val moved = calibration.state.value.tables.map { (def, map) ->
-                if (def.tableName != "IGN main") def to map
-                else def to Map3d(arrayOf(10.0, 25.0, 45.0, 65.0, 85.0, 120.0), map.yAxis, map.zAxis)
-            }
-            calibration.updateState { it.copy(tables = moved, mapSource = rev1.binFile) }
-            assertFalse(vm.uiState.value.rows.first { it.id == "load-fuel" }.ticked, "unmoved tick stays after Rev. 1 is read")
-            assertEquals(140.0, vm.uiState.value.rows.first { it.id == "load-fuel" }.newTop, "unmoved top stays after Rev. 1 is read")
-            assertEquals(typedRow, vm.uiState.value.selected?.breakpoints?.first()?.new, "unmoved edited row stays after Rev. 1 is read")
-        }
-
-    @Test
-    fun `Range clears typed ticks, tops and breakpoints when Rev 0 opens again before Rev 1 maps arrive`(@TempDir dir: File) =
-        rangePage(dir) { vm, calibration, rev0, rev1, typedRow ->
-            val stock = calibration.state.value
-            // Simulate StateFlow conflation dropping the intermediate mapSource = rev1 state:
-            // Range sees binFile = rev1 (with Rev. 0 tables) followed immediately by stock (Rev. 0).
-            calibration.updateState { it.copy(binFile = rev1.binFile, firstDraftWrite = FirstDraftWrite(rev0, rev1)) }
-            calibration.updateState { stock }
-
-            assertEquals(rev0, calibration.state.value.binFile, "premise: Rev. 0 is open again")
-            val fuelRow = vm.uiState.value.rows.first { it.id == "load-fuel" }
-            assertTrue(fuelRow.ticked, "typed untick must be cleared on Rev. 0 reopen")
-            assertEquals(130.0, fuelRow.newTop, "typed top must be cleared back to logged peak (130)")
-            assertNotEquals(typedRow, vm.uiState.value.selected?.breakpoints?.first()?.new, "typed breakpoints must be cleared")
-        }
-
-    // ── harnesses ───────────────────────────────────────────────────────────
 
     private fun kfzwSwitchPage(
         dir: File,
@@ -171,73 +112,6 @@ class KfzwAndRangeRevisionChangeTest {
             }
         } finally {
             koin.close()
-        }
-    }
-
-    private fun rangePage(
-        dir: File,
-        block: (RangeViewModel, FakeCalibrationRepository, File, Draft, List<Double>) -> Unit
-    ) {
-        val bin = RangeSyntheticBin()
-        val fuelLoad = bin.axis("fuel-load", 0x100, listOf(10, 20, 40, 60, 80, 100))
-        val ignLoad = bin.axis("ign-load", 0x200, listOf(10, 25, 45, 65, 85, 100))
-        val rpm = bin.axis("rpm", 0x300, listOf(1000, 2000, 3000))
-        bin.map(
-            "FUEL mass", 0x1000, fuelLoad, rpm,
-            listOf(1000, 2000, 3000).map { n -> listOf(10, 20, 40, 60, 80, 100).map { it * 10 + n / 100 } },
-            perCount = 0.001,
-        )
-        bin.map(
-            "IGN main", 0x1100, ignLoad, rpm,
-            listOf(listOf(40, 36, 30, 22, 16, 12), listOf(44, 40, 33, 26, 19, 15), listOf(48, 43, 37, 29, 22, 17)),
-            perCount = 0.75, unit = "°CRK",
-        )
-        val spec = RangeSpec(
-            axes = listOf(
-                RangeAxisSpec("load-fuel", "Load · fuel mass", RangeQuantity.LOAD, "%", RangeAnchorAxis.X, { t -> t.filter { it.first.tableName == "FUEL mass" } }, "FUEL mass", "FUEL mass"),
-                RangeAxisSpec("load-ign", "Load · ignition", RangeQuantity.LOAD, "%", RangeAnchorAxis.X, { t -> t.filter { it.first.tableName == "IGN main" } }, "IGN main", "IGN main"),
-            ),
-            kindOf = RangeSyntheticBin::kindByName,
-        )
-        val rev0 = bin.file
-        val rev1 = Draft("car", number = 1, parent = 0, binFile = File(dir, "R1.bin").also { rev0.copyTo(it) }, createdAt = Instant.EPOCH)
-        val calibration = FakeCalibrationRepository(bin.calibration().copy(mapSource = rev0))
-        val logs = FakeLogSessionRepository().apply {
-            nextKfmiopEnvelope = Kfmiop.LoggedEnvelopeSummary(
-                wotSampleCount = 10, peakLoadPercent = 130.0, p95LoadPercent = 130.0, peakBoostMbarAbs = 2000.0,
-                peakRpm = 3400.0, meanFupsrls = null, meanPbrintsMbar = null, currentLoadCeiling = null,
-                currentRpmCeiling = null, exceedsCurrentLoadCeiling = false, exceedsCurrentRpmCeiling = false,
-            )
-        }
-        val session = CarSession(
-            context = CarContext.forPlatform(EcuPlatform.MED17),
-            calibration = calibration,
-            binWriter = bin.gateway(WriteTarget.ToNewDraft("car", number = 1, parent = 0)),
-            settings = FakeCarSettingsRepository(),
-            logs = logs,
-            sharedAxes = FakeSharedAxisWorkspace(),
-            workspace = FakeProjectWorkspaceRepository(),
-            simulator = FakeSimulationGateway(),
-            plotter = FakeLogPlotterRepository(),
-            loggerGateway = FakeLoggerGateway(),
-            exporter = FakeCalibrationExportGateway(),
-            dispatchers = TestDispatcherProvider(Dispatchers.Unconfined),
-        )
-        val vm = RangeViewModel(session, spec)
-        try {
-            vm.syncLogs("sig", listOf(File(dir, "run.csv")))
-            vm.select("load-fuel")
-            vm.setTicked("load-fuel", false)
-            vm.setTop("load-fuel", "140")
-            val keys = vm.uiState.value.selected!!.breakpoints.first().keys
-            val typedRow = listOf(10.0, 22.0, 44.0, 70.0, 105.0, 140.0)
-            vm.setBreakpoints("load-fuel", keys, typedRow)
-            assertFalse(vm.uiState.value.rows.first { it.id == "load-fuel" }.ticked, "premise: untick held")
-            assertEquals(140.0, vm.uiState.value.rows.first { it.id == "load-fuel" }.newTop, "premise: top held")
-            assertEquals(typedRow, vm.uiState.value.selected!!.breakpoints.first().new, "premise: edited row held")
-            block(vm, calibration, rev0, rev1, typedRow)
-        } finally {
-            vm.close()
         }
     }
 

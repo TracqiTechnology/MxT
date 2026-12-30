@@ -347,11 +347,11 @@ class TuneProof(val pair: BinPair, val tune: Tune, val xdf: RawXdf) {
     }
 
     /**
-     * The [count] ignition maps of the map switch on a load axis that now ends at [target]. The definition's other maps
+     * The [count] ignition maps of the map switch on a load axis with one edited [column] at [target]. The other maps
      * on the same axis must be named in the dialog ([listed]) and follow. Each one still gives, at every engine speed
      * and load it covered before, the angle it gave there.
      */
-    fun rescaledCopies(step: String, before: ByteArray, after: ByteArray, count: Int, target: Double, shown: List<String>, listed: List<String>, warned: Boolean) {
+    fun rescaledCopies(step: String, before: ByteArray, after: ByteArray, count: Int, column: Int, target: Double, shown: List<String>, listed: List<String>, warned: Boolean) {
         val changed = xdf.tables.filter { t -> t.x?.address != null && t.y?.address != null && listOfNotNull(t.x, t.y, t.z).any { it.values(before) != it.values(after) } }.distinctBy { it.z.address }
         val copies = changed.filter { Regex(".* (Gasoline|Ethanol) \\d+").matches(it.name) }
         val unlisted = unlistedCopies(xdf, changed.filter { it.isIgnitionAngle }, before)
@@ -373,8 +373,11 @@ class TuneProof(val pair: BinPair, val tune: Tune, val xdf: RawXdf) {
                 assertTrue(new[r][c] <= old[r].last() + t.z.oneCount(before) * 1.01, "$pair ${tune.word}: $step: ${t.name}[$r][$c] is more advanced than the map ever was at that speed, and the screen did not warn")
         }
         assertTrue(copies.all { it.otherAxis(before).address == load.address }, "$pair ${tune.word}: $step: the switch maps read different load axes")
-        assertEquals(target, load.values(after).flatten().last(), load.oneCount(after) * 1.01, "$pair ${tune.word}: $step: the end of the load axis")
-        wroteAxis(step, "KFZW load axis x $count", load, before, after, shown, tune.sign)
+        val oldLoads = load.values(before).flatten()
+        val newLoads = load.values(after).flatten()
+        assertTrue(abs(target - newLoads[column]) <= load.oneCount(after) * 1.01, "$step: edited ignition load breakpoint")
+        assertTrue(oldLoads.indices.all { it == column || oldLoads[it] == newLoads[it] }, "$step: the other ignition breakpoints stay as stored")
+        wroteAxis(step, "KFZW load axis x $count", load, before, after, shown, tune.sign, column)
         wrote(step, "KFZW x $count", copies.first { it.z.values(before) != it.z.values(after) }, before, after, direction = 0, shares = changed + unlisted, movesAxes = true)
     }
 
@@ -441,8 +444,8 @@ class TuneProof(val pair: BinPair, val tune: Tune, val xdf: RawXdf) {
         wrote(step, "rk_w homogeneous", corrected.first(), before, after, direction = 0, shares = changed, movesAxes = true)
     }
 
-    /** An axis written with a map: the screen's breakpoints are in the BIN and its last one moved [direction]. */
-    fun wroteAxis(step: String, what: String, axis: RawXdf.Axis, before: ByteArray, after: ByteArray, shown: List<String>, direction: Int) {
+    /** An axis written with a map: the screen's breakpoints are in the BIN and its edited point moved [direction]. */
+    fun wroteAxis(step: String, what: String, axis: RawXdf.Axis, before: ByteArray, after: ByteArray, shown: List<String>, direction: Int, column: Int = shown.lastIndex) {
         val old = axis.values(before).flatten(); val new = axis.values(after).flatten()
         assertEquals(new.size, shown.size, "$pair ${tune.word}: $what: breakpoints on screen")
         // A staged tune may end an axis by repeating its last breakpoint; MxT must not add a repeat of its own.
@@ -453,9 +456,9 @@ class TuneProof(val pair: BinPair, val tune: Tune, val xdf: RawXdf) {
             if (abs(value - new[i]) > 10.0.pow(-decimals) * 0.501 + axis.oneCount(after) * 1.001)
                 fail("$pair ${tune.word}: $what[$i] shows ${shown[i]} but the BIN holds ${new[i]}")
         }
-        val moved = new.last() - old.last()
-        if (direction != 0) assertTrue(moved * direction > 0, "$pair ${tune.word}: $step: the end of $what must go ${if (direction > 0) "up" else "down"}: ${old.last()} -> ${new.last()}")
-        lines += Line(step, what, old.last(), new.last(), new.indices.count { new[it] != old[it] })
+        val moved = new[column] - old[column]
+        if (direction != 0) assertTrue(moved * direction > 0, "$pair ${tune.word}: $step: breakpoint $column of $what must go ${if (direction > 0) "up" else "down"}")
+        lines += Line(step, what, old[column], new[column], new.indices.count { new[it] != old[it] })
     }
 
     /** A step with no map of its own (a check, the simulator, a finding), with a before and after reading. */

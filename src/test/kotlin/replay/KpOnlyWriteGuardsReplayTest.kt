@@ -106,34 +106,8 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
             0x11D32 to "22 26 29 2c 2d 2e 2e 2f 30 34 34 32 33 34 34 35"
         )
 
-        /**
-         * KFZW switch-map batch rescale to target max load `100.5 %` on `0x100ff` (`12 x u8 * 0.75`):
-         * stock counts `13 .. 255` (`9.75 .. 191.25 %`, span `242` counts = `181.5 %`).
-         * `100.5 %` = `134 * 0.75`, so `(100.5 - 9.75) / (191.25 - 9.75) = 121 / 242 = 0.5` exact:
-         *  - new `0x100ff` counts = `trunc(13 + 0.5 * (raw[i] - 13))` = `0d 12 18 20 28 30 38 47 57 67 76 86`.
-         *  - In `KFZWMS` (`0x11bb0`, signed bytes * 0.75), row 7 stock cols 2 | 3 are `0x81 (-127)` at `27 %` and
-         *    `0x01 (+1)` at `39 %`. New col 4 is `40 * 0.75 = 30 %` (`t = 0.25`): `-127 + 0.25 * 128 = -95 = 0xa1`
-         *    (unsigned misread would give `129 - 32 = +97 = 0x61`); new col 5 is `48 * 0.75 = 36 %` (`t = 0.75`):
-         *    `-127 + 0.75 * 128 = -31 = 0xe1` (unsigned misread would give `0x21`).
-         */
-        const val SWITCH_X8_WRITTEN = "0d1218202830384857677686"
-        val SWITCH_TABLES_WRITTEN = mapOf(
-            0x11BB0 to
-                "818181819fdaf7f4f2f1f0f0818181819ed8f4f0edebebec818181819ed8f4f2f0efefef818181819edaf6f5f3efefef" +
-                "818181819edaf6f5f3efefef818181819edaf6f5f3efefef818181819edaf6f5f4f3f2f281818181a1e1fff9f5f5f4f4" +
-                "81818181a3e6050002f5f5f581818181a3e604fafbf6f6f681818181a2e604fcfcfdfcfc81818181a0e0ffffff000000" +
-                "81818181a2e304040504050581818181a2e607080807070781818181a4eb0e0f100f0e0e81818181a6f115131414110f",
-            KFZW_Z to
-                "2222221c1816130f080000fe262626211d1a17120a04020028282825221f1c17120a08042727272624221f1a15120d09" +
-                "272727262523211c1a16120e2b2b2b272523211d1b17130f2b2b2b27262423201d1914103636352f2c292724211d1915" +
-                "39383733302d2b26221e1b1737363632302f2d28221e1a16373636302d2b2927231e19143736342f2c2c2a27211c1814" +
-                "37373734322f2d271f1a17133737373532302d27201a18163737373533322f2a26201c19373737363432302c2a24221f",
-            0x11D32 to
-                "2d2d2d2925201b1004fbf8f42f2f2f2b282520150800fffd3333332f2b2723180d090705353535322e2a251d130e0c0b" +
-                "37373733302a261f1813100c39393935302b27221d15120e3a3a3a36312c28241e1614113d3c3b36322c2925201b1814" +
-                "3e3d3c37332e2b27221d18143f3e3d3835322f2a241f1b173f3e3d3835322f28221d19153f3e3d3834312e28201a1714" +
-                "3f3e3e3935312e29221b18153f3f3f393632302b241e19153f3f3f393633312d261f1d1b3f3f3f393634322e2823201e"
-        )
+        private const val KFZWMS_Z = 0x11BB0
+        private const val KFZW2_Z = 0x11D32
 
         /**
          * KFMIRL (`z = 0x14bee`, `x = 0x14bd6`, `y = 0x14bb6`):
@@ -398,43 +372,39 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
 
     /**
      * #209 (KFZW switch-map batch allowed + reopen): on `EcuPlatform.MED17` with scalar `KVB` selected for KFMIOP on
-     * screen so `KfzwScreen` enters multi-switch-map mode through real UI, adding `KFZW` and `KFZW2` and rescaling to
-     * `100.5 %` load writes `0x100ff`, resamples `KFZW`, `KFZW2` and counted `KFZWMS` (as signed bytes: `0xA1` and
-     * `0xE1` at `0x11C08..0x11C09`), and persists after reopen.
+     * screen so `KfzwScreen` enters multi-switch-map mode through real UI. The two edited load breakpoints
+     * resample `KFZW`, `KFZW2` and counted `KFZWMS` and persist after reopening.
      */
     @Test
     fun `KP only - KFZW switch-map batch rescales KFZW and KFZW2, resamples counted KFZWMS as signed and reopens`() =
         kpOnly(kp = LegacyKpFixtures.withDs1Marker(publicFixture(KP)), platform = EcuPlatform.MED17) { s ->
             val stock = s.bytes()
             assertLoadBreakpointPremise(stock)
-            val want = stock.copyOf().also { image ->
-                image.putHex(KFZW_X, SWITCH_X8_WRITTEN)
-                for ((z, hex) in SWITCH_TABLES_WRITTEN) image.putHex(z, hex)
-            }
+            val want = switchColumnsResampled(stock)
             app {
                 openSwitchMapsAndAddKfzwPair()
-                onNodeWithTag("kfzw-switch-target-max-load").performTextReplacement("100.5")
-                waitForIdle()
+                editSwitchBreakpoints()
                 pageWriteButton().assertIsEnabled().performClick()
                 waitForIdle()
-                assertEquals(KFZW_LOAD_SHARERS - "KFZW2", listedMaps().sorted(), "the sharers outside the switch batch")
+                assertEquals(KFZW_LOAD_SHARERS, listedMaps().sorted(), "the other readers of the edited ignition axis")
                 assertTrue(RESAMPLES_LISTED in tagText("shared-axis-warning"), "dialog confirms resampling")
                 onNode(hasTestTag("write-confirm-yes") and hasText("Write anyway")).performClick()
                 waitForIdle()
 
                 assertEquals("Written successfully", pageStatus(), "write status")
-                assertEquals(0xA1 to 0xE1, s.bytes().u8(0x11C08) to s.bytes().u8(0x11C09), "signed KFZWMS z[7][4..5]")
+                val signedCell = KFZWMS_Z + 7 * 12 + 2
+                assertEquals(0xA1 to 0xE1, s.bytes().u8(signedCell) to s.bytes().u8(signedCell + 1), "signed KFZWMS z[7][2..3]")
                 assertImage(want, s.bytes())
                 s.awaitShownMatchesDisk()
                 waitForIdle()
-                assertEquals("100.5", tagText("kfzw-calculated-x-11"), "re-read top load breakpoint")
+                assertEquals("30", tagText("kfzw-calculated-x-2"), "re-read edited load breakpoint")
             }
             reopened(s, kp = s.xdfFile, platform = EcuPlatform.MED17) { fresh ->
                 app {
                     openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
-                    assertEquals("100.5", tagText("kfzw-calculated-x-11"), "top load breakpoint after reopening")
+                    assertEquals("30", tagText("kfzw-calculated-x-2"), "edited load breakpoint after reopening")
                 }
-                assertEquals(-95 * 0.75, parsed("KFZWMS").zAxis[7][4], 1e-9, "KFZWMS z[7][4] signed after reopening")
+                assertEquals(-95 * 0.75, parsed("KFZWMS").zAxis[7][2], 1e-9, "KFZWMS z[7][2] signed after reopening")
                 assertImage(want, fresh.bytes())
             }
         }
@@ -453,11 +423,10 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
             val stock = s.bytes()
             app {
                 openSwitchMapsAndAddKfzwPair()
-                onNodeWithTag("kfzw-switch-target-max-load").performTextReplacement("100.5")
-                waitForIdle()
+                editSwitchBreakpoints()
                 pageWriteButton().assertIsEnabled().performClick()
                 waitForIdle()
-                assertEquals(KFZW_LOAD_SHARERS - "KFZW2", listedMaps().sorted(), "the sharers outside the switch batch")
+                assertEquals(KFZW_LOAD_SHARERS, listedMaps().sorted(), "the other readers of the edited ignition axis")
                 assertTrue(DOES_NOT_RESAMPLE in tagText("shared-axis-warning"), "dialog does not claim resampling")
                 onNode(hasTestTag("write-confirm-yes") and hasText("Write anyway")).performClick()
                 waitForIdle()
@@ -795,13 +764,33 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
     private fun publicFixture(relative: String): File =
         ReplayFixtures.file(relative).also { assertTrue(it.isFile, "Public fixture missing: ${it.path}") }
 
+    private fun ComposeUiTest.editSwitchBreakpoints() {
+        editCell("kfzw-switch-x_cell_0_2", "30")
+        editCell("kfzw-switch-x_cell_0_3", "36")
+        waitForIdle()
+    }
+
+    /** The public KP stores 0.75 load and angle counts. Move 27 and 39 to their quarter points. */
+    private fun switchColumnsResampled(stock: ByteArray): ByteArray = stock.copyOf().apply {
+        assertEquals(36 to 52, stock.u8(KFZW_X + 2) to stock.u8(KFZW_X + 3), "original load breakpoints")
+        this[KFZW_X + 2] = 40
+        this[KFZW_X + 3] = 48
+        for (map in listOf(KFZW_Z, KFZW2_Z, KFZWMS_Z)) for (row in 0 until 16) {
+            val cell = map + row * 12 + 2
+            val left = stock[cell].toInt()
+            val right = stock[cell + 1].toInt()
+            this[cell] = kotlin.math.round((3 * left + right) / 4.0).toInt().toByte()
+            this[cell + 1] = kotlin.math.round((left + 3 * right) / 4.0).toInt().toByte()
+        }
+    }
+
     private fun ComposeUiTest.openSwitchMapsAndAddKfzwPair() {
         openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
         // Select scalar 1x1 KVB for KFMIOP on MED17 to enter multi-switch-map mode through real UI.
-        openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIOP")
+        openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
         onNodeWithTag("torque-timing-select-map").performClick()
         waitForIdle()
-        onNodeWithText("Select KFLMIOP Map").assertExists()
+        onNodeWithText("Select KFMIOP Map").assertExists()
         onNode(hasSetTextAction() and hasText("Filter")).performTextReplacement("KVB")
         waitForIdle()
         onNodeWithTag("map-picker-item-KVB").performClick()

@@ -346,9 +346,9 @@ class StatefulUiFuzzerAndRaceReplayTest : ProjectReplayTest() {
             CalibrationStepId.PFI_SHARE to null,
             CalibrationStepId.FUEL_TRIM to null,
             CalibrationStepId.BOOST_REQUEST to null,
-            CalibrationStepId.TORQUE_TIMING to "KFLMIOP",
-            CalibrationStepId.TORQUE_TIMING to "KFLMIRL",
-            CalibrationStepId.TORQUE_TIMING to "KFZWOP",
+            CalibrationStepId.TORQUE_TIMING to "KFMIOP",
+            CalibrationStepId.TORQUE_TIMING to "KFMIRL",
+            CalibrationStepId.TORQUE_TIMING to "Knock",
             CalibrationStepId.TORQUE_TIMING to "KFZW",
             CalibrationStepId.BOOST_CONTROL to null,
         )
@@ -381,9 +381,9 @@ class StatefulUiFuzzerAndRaceReplayTest : ProjectReplayTest() {
                                 importOnTool(chooser, listOf(ds1Log), revision = targetRev)
                                 logsImportedOnR0 = true
                             }
-                            view == "KFLMIOP" -> if (exists("kfmiop-target-boost-pressure")) {
-                                val probe = listOf("3100", "NaN", "-1", "3400", "Infinity")[rng.nextInt(5)]
-                                typeInto("kfmiop-target-boost-pressure", probe)
+                            view == "KFMIOP" -> if (exists("med17-max-load")) {
+                                val probe = listOf("310", "NaN", "-1", "340", "Infinity")[rng.nextInt(5)]
+                                typeInto("med17-max-load", probe)
                             }
                             calStep == CalibrationStepId.PFI_SHARE -> {
                                 if (exists("pfi-on-time-open")) {

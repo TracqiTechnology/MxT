@@ -15,7 +15,7 @@ The calibration tools in this guide are tabs of **Calibration** on a MED17 car's
 The tools share the same car, draft and logs:
 
 * **Setup holds the car.** Its name, customer, BIN and definitions are on **Setup**. **In use** marks the definition the tools read, **Use** switches, and **Add definition** registers another and puts it in use. The choice stays with what is open, the draft or the revision being viewed, and changes no other one. The map each tool reads and writes is assigned under **Maps in the definition** (**Choose** where it says **Not found**, **Change** otherwise). A profile under **Profiles** applies its assignments. DS1 logs need no log header setup.
-* **Tools write only into a draft.** The stock BIN is Rev. 0 and stays locked. The first write starts a draft from the revision on screen. From stock, the button reads **Write KFLMIOP to Rev. 1**. The changes picker in the bar lists changed maps and lets you discard the draft. MxT does not update MED17 checksums: your flashing tool has to.
+* **Tools write only into a draft.** The stock BIN is Rev. 0 and stays locked. The first write starts a draft from the revision on screen. The changes picker in the bar lists changed maps and lets you discard the draft. MxT does not update MED17 checksums: your flashing tool has to.
 * **Logs are filed on the revision that was on the car when they were recorded.** The correction tools VE Model, Closed Loop, Open Loop MAF, Knock and PID gains start with that revision's logs where the step is available. Boost Control and Intake Temp pool logs from revisions whose measured full-throttle boost agrees with the revision on the car. Fuel Trim, PFI Share and Boost Request pool revisions whose fueling agrees.
 
 When no revision is marked **On the car**, the correction tools start with the open revision. If it has no compatible logs, VE Model and PID gains can use the newest revision with compatible logs unless the recorded boost shows a disagreement. The import button files new logs under the open revision.
@@ -45,7 +45,7 @@ MED17 follows the same torque-based architecture as ME7 — torque request, load
 | VE Model | KFURL/KFPBRK (static maps) | Adaptive (`fupsrls_w` / `pbrints_w`) |
 | Throttle Model | KFVPDKSD + WDKUGDN | Different architecture (not calibratable here) |
 | Alpha-N | msdk_w vs mshfm_w diagnostic | Not applicable |
-| Torque Tables | KFMIOP / KFMIRL | KFLMIOP / KFLMIRL (same math, different names) |
+| Torque Tables | KFMIOP / KFMIRL | KFMIOP / KFMIRL, with MDNORM and pedal maps following Max Load |
 | Fuel Trim | Closed/Open Loop (MAF correction via O2) | rk_w STFT/LTFT analysis (Fuel Trim tab) |
 | Boost PID | KFLDRL / KFLDIMX | Same maps, same PID — but non-linear response with aftermarket hardware |
 | Log Format | ME7Logger CSV | DS1 CSV |
@@ -70,7 +70,7 @@ A new MED17 car without a profile starts with gasoline density of 0.7135 g/cc an
 
 ## Do I Need Calibration? (MED17 Hardware Reference)
 
-The 2.5T cars make insane power very easily and get into high load territory fast. The EA855 EVO responds aggressively to bolt-on modifications — a downpipe and tune can push you well past the stock load range. It's the kind of engine that rewards bolt-ons so generously that people forget to recalibrate the ECU until something stops adding up. Once you're running aftermarket turbos, you'll need to rescale KFLMIOP/KFLMIRL and redo the entire PID setup (KFLDRL + every table in the PID chain) because the stock PID was linearized for a turbo that doesn't exist on your car anymore.
+The 2.5T cars make insane power very easily and get into high load territory fast. The EA855 EVO responds aggressively to bolt-on modifications — a downpipe and tune can push you well past the stock load range. It's the kind of engine that rewards bolt-ons so generously that people forget to recalibrate the ECU until something stops adding up. Once you're running aftermarket turbos, you'll need to rescale KFMIOP/KFMIRL and redo the entire PID setup (KFLDRL + every table in the PID chain) because the stock PID was linearized for a turbo that doesn't exist on your car anymore.
 
 **When you need Signal Chain only (no calibration):**
 - Stock or lightly modified turbo (stock frame turbo with tune)
@@ -79,7 +79,7 @@ The 2.5T cars make insane power very easily and get into high load territory fas
 
 **When you need full calibration:**
 - Aftermarket turbo that exceeds the stock MAP sensor range
-- Load exceeds the KFLMIOP axis ceiling
+- Load exceeds the KFMIOP axis ceiling
 - LDRPID pre-control is completely wrong for the new turbo response
 - You've changed injectors on either bank (port or direct or both)
 
@@ -89,64 +89,27 @@ The 2.5T cars make insane power very easily and get into high load territory fas
 
 By the groups and steps of the car's rail.
 
-**Range**
-
-1. [Range (Stretch the Axes the Logs Run Past)](#range-stretch-the-axes-the-logs-run-past)
-
 **Fueling**
 
-2. Injectors: [Fueling (KRKATE & Injector Scaling)](#fueling-krkate--injector-scaling)
-3. PFI Share: [Dual Injection (KRKATE_PFI & KRKATE_GDI)](#dual-injection-krkate_pfi--krkate_gdi)
-4. Fuel Trim: [Fuel Trim (rk_w Correction)](#fuel-trim-rk_w-correction)
+1. Injectors: [Fueling (KRKATE & Injector Scaling)](#fueling-krkate--injector-scaling)
+2. PFI Share: [Dual Injection (KRKATE_PFI & KRKATE_GDI)](#dual-injection-krkate_pfi--krkate_gdi)
+3. Fuel Trim: [Fuel Trim (rk_w Correction)](#fuel-trim-rk_w-correction)
 
 **Air Model**
 
-5. [Pressure Sensors](#pressure-sensors)
+4. [Pressure Sensors](#pressure-sensors)
 
 **Torque & Timing**
 
-6. [KFLMIOP (Load/Fill to Torque)](#kflmiop-loadfill-to-torque)
-7. [KFLMIRL (Torque to Load/Fill)](#kflmirl-torque-to-loadfill)
-8. [KFZWOP (Optimal Ignition Timing)](#kfzwop-optimal-ignition-timing)
-9. [KFZW/2 (Ignition Timing)](#kfzw2-ignition-timing)
+5. [KFMIOP (Load/Fill to Torque)](#kfmiop-loadfill-to-torque)
+6. [KFMIRL (Torque to Load/Fill)](#kfmirl-torque-to-loadfill)
+7. [KFZW Ignition](#kfzw-ignition)
 
 **Boost**
 
-10. [Signal Chain](#optimizer-med17)
-11. Boost Request: [PLSOL (Pressure to Load Conversion)](#plsol-pressure-to-load-conversion)
-12. Boost Control: [LDRPID (Feed-Forward PID)](#ldrpid-feed-forward-pid)
-
----
-
-## Range
-
-### Range (Stretch the Axes the Logs Run Past)
-
-A car that makes more than the file was built for runs off the end of its load or rpm axes. Past the last breakpoint
-the ECU holds the last column or row. **Range** stretches the ignition and lambda-target load axes. The fuel-mass
-load and RPM axes are edited on **Fuel Trim**.
-
-The **Axes** table shows the maps on each axis, the top in the file, the highest logged load and the new top.
-An axis the logs run past is ticked and opens with the next storable value at or above the logged peak. Type
-another top to change it. Range takes the highest load from pulls across the car's revisions.
-
-**What happens to the breakpoints.** The number of breakpoints stays the same. The lower half stays where it was, the
-old top stays a breakpoint and the new top is the last one. MxT puts at least one breakpoint between the two tops and
-keeps old breakpoints in the other places. Of the ways to choose them, it proposes the one that changes the maps least
-at or below the old top. It limits added ignition advance and movement toward leaner lambda targets, compared with
-a plain stretch of the upper half. Edit or paste the **Rescaled** row to use your own breakpoints.
-
-**What changes.** Every map on a moved axis is read off at the new breakpoints, linear between the old ones. So a map
-keeps its value at each new breakpoint up to the old top, but between the last kept breakpoint and the old top a value
-can change, because a breakpoint there may be gone. **Largest change** shows how much, per kind of map; check it before
-you write. Past the old top the load axis follows each map's own slope. MxT includes the maps it finds in the car's
-definition library and any ignition copies it can identify in the file.
-
-**Writing.** The button names the number of axes and maps. The write moves every ticked axis and all of its maps into
-the draft in one step, or writes nothing. MxT refuses it when another table overlaps an axis, or when a map cannot be
-resampled or stored. After the write the other steps read the new axes.
-
-<img src="/documentation/images/med17/range_med17.png" alt="MED17 Range with ignition and lambda-target load rows" width="800">
+8. [Signal Chain](#optimizer-med17)
+9. Boost Request: [PLSOL (Pressure to Load Conversion)](#plsol-pressure-to-load-conversion)
+10. Boost Control: [LDRPID (Feed-Forward PID)](#ldrpid-feed-forward-pid)
 
 ---
 
@@ -342,142 +305,43 @@ The write puts the constants that changed into the draft in one batch, eight at 
 
 ## Torque & Timing
 
-### KFLMIOP (Load/Fill to Torque)
+Open **Torque & Timing** and enter **Max Load** in percent. The field starts at the top of the active file's KFMIOP. No logs are required. Review the map previews and the pinned write band, which shows the affected maps, full-pedal demand and any raised torque limit. The write applies the changed tables and axes together in one draft.
 
-KFLMIOP is the optimum torque table — and it's the map that confuses more people than any other. Most of that confusion comes from the word "torque," because KFLMIOP doesn't contain torque values in any physical unit. It contains *normalized* torque — a value between 0% and 100% that represents the ratio of current load to the maximum load the MAP sensor can see.
+### KFMIOP (Load/Fill to Torque)
 
-#### DS1 Scalar Mode
+KFMIOP maps relative load and RPM to optimum torque as a percentage of `MDNORM`. When Max Load changes, MxT scales `MDNORM` by new Max Load divided by the file's Max Load and rounds it to a value the definitions can store. The same value goes into `MDNORM`, `MoF_trqNorm_C` and `MoX_trqNorm_C` where present. Driver pedal maps in the active definition scale by the stored MDNORM change to preserve their share of normalized torque. The band shows their count and the highest full-pedal demand before and after the change.
 
-On MED17 with DS1 aftermarket calibrations, KFLMIOP is often reduced to a **scalar constant** (a 1x1 map with no axes). DS1 bypasses the native torque-demand architecture entirely — it uses only the boost pressure target as the output regulator, so the full torque normalization table is unnecessary. MxT auto-detects this condition and switches to scalar rescaling mode. Instead of the full table rescale workflow, you just enter a target max load percentage and MxT handles the rest. The KFLMIOP scalar is typically set to 400% on stock DS1 setups.
+On a definition that exposes KFMIOP as a single ceiling value, **Max Load** writes that ceiling and the applicable followers. A torque map that cannot store the requested value stops the batch. The band names missing tables and shows which available changes can still be written.
 
-Understanding this normalization is the key to everything that follows. Get it right and the rest of the calibration tables fall into place. Get it wrong and you'll spend weeks chasing torque monitoring interventions that make no sense.
+<img src="/documentation/images/workflow/med17-calibration.png" alt="MED17 KFMIOP preview and write band after setting Max Load" width="800">
 
-Note that KFLMIRL is the inverse of KFLMIOP, not the other way around.
+#### Torque monitor
 
-#### MDNORM (2D table)
+The **Torque monitor** tick starts on whenever the stored MDNORM changes, including when it decreases. The batch scales the monitor pedal maps, both full-pedal maxima and `MoX_trqOfs_MAP` in Nm. If the offset exceeds its storage limit, the band counts the cells held at that limit. `KFMIW_UM` moves to the new load ceiling and reads from the new KFMIOP surface. Shared readers such as `KFZWW_UM` move with it and hold the last stored column past the old top. Percentage tolerances and the offset-reduction curve keep their stored values.
 
-Where KFLMIOP is a full table, its values are normalised to MDNORM (Nm). Raise MDNORM when you extend load past about 400 %, or the top cells run out of range at 99.998 %.
+If the monitor pedal map still reflects an earlier, lower MDNORM, the tick is offered off when the draft is reopened. The band compares full-pedal demand with the file's monitor maximum while it is off. Tick it to bring the available monitor tables into line with the current calibration.
 
-#### Tuning Philosophy
+### KFMIRL (Torque to Load/Fill)
 
-KFLMIOP describes the optimum engine torque at each load/RPM point, but it does so as a normalization relative to the MAP sensor's maximum measurement capability.
+KFMIRL converts requested torque at each RPM back to load. It follows the KFMIOP preview on table-based definitions and keeps generated requests within a changed Max Load. Editing an individual cell in either table updates the corresponding RPM row of the other table. Review both previews before writing.
 
-"Torque" here is a value between 0 and 1 (or 0% and 100%). Each cell in KFLMIOP represents: *at this load and RPM, what fraction of the MAP sensor's maximum theoretical load does optimum torque represent?*
+MxT raises the held torque-limit cells that sit below the top of the KFMIRL torque axis. Cells already at or above the top keep their stored values. The band names and counts the limits that change. A slightly lower Max Load can increase boost on a stock file when those limits previously held the request below the new setting.
 
-This is the part that breaks when you change hardware. If you upgrade to bigger turbos that can produce more pressure than the MAP sensor can measure, you need a bigger MAP sensor — and the moment you change the MAP sensor limit, *the denominator changes for every cell in the table*. KFLMIOP needs to be rescaled, not extrapolated.
+Simulate can show the whole Max Load after this write while the full-pedal request in the file is lower.
 
-MxT handles this by taking your new maximum MAP pressure, rescaling the load axis via PLSOL, and then renormalizing the torque values. KFLMIOP can also be converted to a boost table via the PLSOL calculation after you've derived peak load. Unless you have access to a dyno, there's no way to derive OEM-quality KFLMIOP for your specific hardware. MxT's rescaling is a principled approximation — better than extrapolating or just widening the axis and hoping for the best.
+<img src="/documentation/images/med17/kfmirl_med17.png" alt="MED17 KFMIRL preview on the new torque-to-load calibration" width="800">
 
-Additional empirical tuning points:
+### KFZW Ignition
 
-* Any part of KFLMIOP (load/RPM range) that can only be reached above ~60% wped_w is unrestricted and can be raised to keep mimax high such that requested load does not get capped.
-* Ensure that mibas remains below miszul to avoid intervention (which you will see in mizsolv) by lowering KFLMIOP in areas reachable by actual measured load. This mainly becomes a concern in the middle of KFLMIOP.
+The **Ignition** tick starts on for a changed Max Load if the file's ignition axes reach its current Max Load. If an ignition load axis already stops short, review the proposal and tick it to move the family. A typed KFZW load or RPM breakpoint turns on the tick and keeps the other breakpoints as entered or stored. Turning off the tick restores the file's breakpoints. The **Lambda target** tick starts off.
 
-#### Usage
+For an extended load axis, the proposal retains the old top and lower breakpoints, then finds room for new points above the old top. It reads the maps at the proposed breakpoints and follows the old edge slope past the top. Ignition goes no lower than its supported floor, and past the old RPM edge it holds the last row. The KFZW preview marks cells outside the old range with a dashed border. Review them before writing.
 
-All MED17 torque and timing maps share the unified **Torque & Timing** page (`KFLMIOP`, `KFLMIRL`, `KFZWOP`, `KFZW`, `Knock`) with **MDNORM** beside the target rows and one pinned write band.
+The ticks count the maps on the shared axis, including verified ignition copies and any compatible DS1 switch tables found in the car's definition library. When a DS1 binary is open with a stock definition, these switch tables can move with the native maps. The band reports any switch slots it cannot verify. The lambda group includes the knock-enrichment multiplier and gear-dependent enrichment on definitions that provide them. Some DS1 definitions omit those helpers.
 
-* On opening, **Target (Desired)** starts at **Current (Analyzed)** so zero maps are queued until you change a target, `MDNORM`, max load, axis, or cell.
-* On a DS1 definition (`404E_normal.xdf`), changing the target and `MDNORM` writes all **27 logical maps** in one atomic batch: `KFLMIOP` (1), `KFLMIRL` (1), `MDNORM` (1 logical entry updating all 3 synchronized `MDNORM` / `MoF_trqNorm_C` / `MoX_trqNorm_C` scalar addresses), all 4 `KFZWOP` mode maps (`Native`, `GDI`, `PFI`, `GDI+PFI`), and all 20 DS1 `KFZW` switch slots (`Gasoline 0..9` and `Ethanol 0..9`).
-* Use the **Charts** toggle inside the **KFLMIOP** pill for boost curves and deltas (`PSI` / `mbar abs`), and the **Gasoline** / **Ethanol** + `0..9` controls inside the **KFZW** pill to inspect or edit individual slots.
-* On **Knock**, the write band picker targets the logged DS1 `mapSwitch` slots (and fuel bank by logged `ethanolPct`), or **All 10 map switches**.
+Use **KFZW** to review or edit the selected ignition map. On a DS1 definition, the fuel and switch controls select the Gasoline or Ethanol slot. Use **Tools → Axis Rescaler** for KFZWOP. **Knock** remains the view for log-based timing corrections.
 
-<img src="/documentation/images/workflow/med17-calibration.png" alt="KFLMIOP on a DS1 car: the max load ceiling and the rescaled table" width="800">
-
-Note that KFLMIOP also produces axes for KFLMIOP, KFZWOP, and KFZW so you can scale your ignition timing correctly.
-
----
-
-### KFLMIRL (Torque to Load/Fill)
-
-KFLMIRL is the inverse of KFLMIOP. It exists entirely as a lookup optimization — so the ECU doesn't have to search KFLMIOP every time it wants to convert a torque request into a load request. If KFLMIOP says "at this load and RPM, optimum torque is X%," then KFLMIRL says "for X% torque at this RPM, the required load is Y%."
-
-This means KFLMIRL is mechanically derived from KFLMIOP. If you change KFLMIOP, you must regenerate KFLMIRL or the ECU's torque-to-load conversion won't match its load-to-torque conversion. The ECU will notice this inconsistency and it will not be subtle about letting you know. That is why both maps share the **KFLMIOP / KFLMIRL** page and its one write button.
-
-#### DS1 Scalar Mode
-
-When KFLMIOP is a DS1 scalar, KFLMIRL is rescaled along its own load axis to the target max load ceiling. MxT detects the scalar condition automatically and shows KFLMIRL under the max load ceiling — enter the target max load and the rescaled KFLMIRL is generated. No table inversion needed when the input is a single number. Until you change something on it, KFLMIRL stays as it is in the file and only the ceiling is written.
-
-<img src="/documentation/images/med17/kfmirl_med17.png" alt="KFLMIRL on a DS1 car: the load axis rescaled to the new ceiling" width="800">
-
-#### Algorithm
-
-Inverts the input for the output. That's it. It's a matrix inversion, not a personality test.
-
-#### Usage
-
-* Open the **KFLMIRL** view of the **KFLMIOP / KFLMIRL** page. **KFLMIRL (Calculated)** is the inverse of the KFLMIOP on the page; check it against **KFLMIRL (Original)**
-* To ask for another load at a torque request, type it into **KFLMIRL (Calculated)**. **Reset** goes back to the inverse. A later KFLMIOP write works KFLMIRL out afresh, so do this last
-* The RPM axis follows KFLMIOP's. Type a breakpoint to change it
-* **Write KFLMIOP + KFLMIRL to Rev. 1**. Tick **Keep KFLMIOP as it is** to write KFLMIRL alone
-
----
-
-### KFZWOP (Optimal Ignition Timing)
-
-If you modified KFLMIRL/KFLMIOP, you need to extend the KFZWOP axis to cover the new load range. KFZWOP defines the ignition advance at which the engine produces maximum torque (MBT) for each load/RPM point. If your load axis doesn't reach your actual operating range, the ECU is flying blind on timing.
-
-<img src="/documentation/images/med17/kfzwop_med17.png" alt="MED17 KFZWOP: the original map beside the rescaled one" width="800">
-
-#### Algorithm
-
-The input KFZWOP is taken to the new load axis (engine load from the generated KFLMIOP) in one of two ways:
-
-* **The edge is held** for a map that reads the same axis storage as KFLMIOP (KFZWOP modes on that axis) when KFLMIOP moves that axis. Each row is interpolated inside the old range and repeats its last value past it, which is what writing KFLMIOP leaves in the file.
-* **The row is extrapolated** linearly past the old end, never below −13.5°, for a map with a load axis of its own, and for the map whose breakpoints you type on its own page without a new target. KFLMIOP, which then only shares the axis, holds its edge.
-
-The page says which of the two it did.
-
-**Pay very close attention to the output.** Extrapolation works reasonably for linear functions. Ignition timing as a function of load is *not* a linear function — at high loads, optimal timing decreases rapidly to avoid detonation, and a linear extrapolation will happily suggest advancing timing into knock territory. The math doesn't know this. You do. Examine the output and make sure it's physically reasonable before using it. You will almost certainly have to rework the high-load end of the output manually.
-
-If you extrapolate ignition timing and flash it without checking, you deserve whatever happens next.
-
-#### The four mode maps
-
-MED17 keeps one KFZWOP per injection mode: native, GDI, PFI and GDI+PFI. DS1 does not replace them with map-switch tables, as it does with KFZW. Maps that share an axis are resampled together when you write.
-
-#### Usage
-
-KFZWOP and KFZW are pills of the **Torque & Timing** page. The one write band at the bottom names the maps that would change and writes them together.
-
-* The page reads KFZWOP from the BIN and takes its new load axis from KFLMIOP; edit the load and RPM axes if you need other breakpoints
-* **KFZWOP (Original)** is the map in the file and **KFZWOP (Calculated, Editable)** the one that is written. Type or paste into it to change the timing. **Reset** takes back what you typed. **Charts** shows both
-* A cell you typed keeps its load and RPM when you move an axis afterwards. MxT says how many cells are past the original axis range, and whether they were extrapolated or hold the edge value
-* **Write KFZWOP to Rev. 1**. Write KFLMIOP first: KFZWOP shares its load axis
-
----
-
-### KFZW/2 (Ignition Timing)
-
-Same story as KFZWOP — if you modified KFLMIRL/KFLMIOP, you need to extend KFZW/2 to cover the new load range. KFZW defines the *actual* ignition timing map (as opposed to KFZWOP's *optimal* timing), so the same warnings about extrapolation apply — arguably more so, since KFZW is what the ECU actually fires the spark plugs with.
-
-<img src="/documentation/images/med17/kfzw_med17.png" alt="MED17 KFZW in Multi-Switch mode with the DS1 fuel-blend maps" width="800">
-
-#### Algorithm
-
-The input KFZW/2 is extrapolated to the input KFZW/2 x-axis range (engine load from generated KFLMIOP). A KFZW that reads the same axis storage as KFLMIOP holds its edge instead, as KFZWOP does.
-
-**Pay very close attention to the output.** Same warning as KFZWOP — extrapolation of a non-linear function will produce garbage at the extremes. Optimal ignition advance does not increase linearly with load. At high loads, it decreases. A linear extrapolation doesn't know this and will suggest timing values that will detonate your engine. Check the output. Rework the high-load cells manually. This is not optional.
-
-#### Multi-Switch Mode (DS1 Fuel Blend Maps)
-
-On MED17 with DS1 aftermarket calibrations, KFZW uses a 20-slot map-switch architecture across two fuel banks (`Gasoline 0..9` and `Ethanol 0..9` — 10 map-switch slots × 2 fuel banks):
-
-| Switch Slot (`mapswitch`) | Gasoline Bank | Ethanol Bank |
-|--------------------------|---------------|--------------|
-| Slot `0`..`9` | `Gasoline 0` .. `Gasoline 9` | `Ethanol 0` .. `Ethanol 9` |
-
-On a DS1 car, you can open the Multi-Switch control to edit all ignition switch slots together. You can add individual switch maps from your XDF or load all discovered DS1 switch maps at once, rescale them to a new max load ceiling simultaneously, compare them side-by-side in tabs, and write them into the draft in one operation.
-
-This matters because when you rescale the load axis, *every* active ignition switch map needs to match — not just the one you're looking at. Having all Gasoline and Ethanol switch slots visible and rescalable together prevents the "I rescaled Gasoline 0 but forgot about Ethanol 2" class of mistakes. Those mistakes end with knock.
-
-#### Usage
-
-* Pick the **KFZW** pill on the **Torque & Timing** page. It takes its new load axis from KFLMIOP; edit the load and RPM axes if you need other breakpoints
-* **KFZW (Original)** is the map in the file and **KFZW (Calculated, Editable)** the one that is written. Type or paste into it to change the timing. **Reset** takes back what you typed. **Charts** shows both
-* A cell you typed keeps its load and RPM when you move an axis afterwards. MxT says how many cells are past the original axis range, and whether they were extrapolated or hold the edge value
-* **Write KFZW to Rev. 1** writes it
-* **DS1 multi-switch:** Open **Multi-Switch**, add each fuel-blend map from your XDF with **+ Add Switch Map** (or take them all with **Load All DS1 Switch Maps**), enter the new max load ceiling, and write them all to the draft at once
+<img src="/documentation/images/med17/kfzw_med17.png" alt="MED17 KFZW preview with the ignition load-axis family selected" width="800">
 
 ---
 
@@ -495,7 +359,7 @@ card for its step, and two steps the ECU adapts itself, drawn dashed:
 
 | Link | Step | Maps |
 |------|------|------|
-| Torque | **Torque & Timing** | KFLMIOP, KFLMIRL |
+| Torque | **Torque & Timing** | KFMIOP, KFMIRL |
 | Boost | **Boost Control** | KFLDRL or KFLDIMX |
 
 There is no VE link: the adaptive `fupsrls_w` handles it, so a load that stays off with boost on target points to hardware
@@ -513,16 +377,15 @@ A warning appears only for what the logs reached, including direct injectors pas
 Before using Signal Chain, you should have already:
 
 1. **Calibrated KRKATE_PFI and KRKATE_GDI** (Fueling → Injectors) for both injector banks
-2. **Defined KFLMIOP/KFLMIRL** (torque and load tables) scaled for your hardware
+2. **Defined KFMIOP/KFMIRL** (torque and load tables) scaled for your hardware
 3. **Rough KFLDRL baseline** from Boost Control or manual tuning
 
 MED17's adaptive VE model (`fupsrls_w`) eliminates the need for manual MAF scaling.
 
 #### How It Works
 
-Each map comes from its step page's own calculation: [KFLMIOP](#kflmiop-loadfill-to-torque),
-[KFLMIRL](#kflmirl-torque-to-loadfill) and [LDRPID](#ldrpid-feed-forward-pid). A KFLMIOP row whose new torque the map
-cannot store stays as the BIN has it and is named.
+Each map comes from its step page's own calculation: [KFMIOP](#kfmiop-loadfill-to-torque),
+[KFMIRL](#kfmirl-torque-to-loadfill) and [LDRPID](#ldrpid-feed-forward-pid). Set the Max Load and review the torque batch on **Torque & Timing**.
 
 #### What to Log (DS1)
 

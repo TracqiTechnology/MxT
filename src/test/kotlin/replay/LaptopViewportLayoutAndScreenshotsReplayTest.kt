@@ -367,14 +367,13 @@ class LaptopViewportLayoutAndScreenshotsReplayTest : ProjectReplayTest() {
             openStep(CalibrationStepId.BOOST_REQUEST)
             captureAndAudit("med17_07_plsol")
 
-            openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIOP")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
             captureAndAudit("med17_08_kflmiop")
 
-            openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIRL")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFMIRL")
             captureAndAudit("med17_09_kflmirl")
 
-            openStep(CalibrationStepId.TORQUE_TIMING, "KFZWOP")
-            captureAndAudit("med17_10_kfzwop")
+            onNodeWithTag("torque-timing-pill-kfzwop").assertDoesNotExist()
 
             openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
             captureAndAudit("med17_11_kfzw")

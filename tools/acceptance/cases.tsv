@@ -20,8 +20,8 @@ replay.Me7FullWorkflowReplayTest	16-bit KFZW ME7 car chains KFMIOP, KFMIRL, 16-b
 replay.Me7FullWorkflowReplayTest	complete 12-step ME7 calibration and optimizer workflow writes every correction cleanly into R1 and survives finish and restart
 replay.Med17BalazsFeedbackReplayTest	Axis Rescaler steps cleanly across multiple beyond-range columns on 404E KFZW and monotonically increasing maps without repeating one flat value
 replay.Med17BalazsFeedbackReplayTest	Fuel Trim pulls full 18 percent at default 5 percent outlier tolerance, bulk-applies all 63 tables atomically, and stays atomic on overflow
-replay.Med17BalazsFeedbackReplayTest	KFLMIOP scales accurately to 5200 mbar without 5186 offset, transfers to KFLMIRL both pre-write and post-write, and writes KFLMIOP, KFLMIRL, and KFZW cleanly
-replay.Med17BalazsFeedbackReplayTest	KFLMIOP, KFLMIRL, and KFZW all write cleanly on 404E OTS Stage 2, Stage 3, and Stage 4 tunes with 5200 mbar readback
+replay.Med17BalazsFeedbackReplayTest	KFMIOP follows Max Load, transfers to KFMIRL before and after the write, and writes KFZW separately
+replay.Med17BalazsFeedbackReplayTest	KFMIOP, KFMIRL, and KFZW all write cleanly on 404E OTS Stage 2, Stage 3, and Stage 4 tunes with Max Load readback
 replay.Med17BalazsFeedbackReplayTest	atomic Fuel Trim bulk apply succeeds on 100 percent of rk_w tables across all 22 real MED17 stock and OTS Stage 1-4 BINs
 replay.Med17BalazsFeedbackReplayTest	nativeOnlyDraftDoesNotOfferMapSwitchTargets
 replay.Med17BalazsFeedbackReplayTest	quickSelectMapSwitchChangesOnlyTheSixtySwitchedTables
@@ -29,7 +29,7 @@ replay.Med17BalazsFeedbackReplayTest	quickSelectMatchesExactNativeAndSwitchedTar
 replay.Med17BalazsFeedbackReplayTest	rejectedBulkApplyLeavesAllSixtyThreeTablesUntouched
 replay.Med17CalibrationMatrixReplayTest	MED17 Fuel Trim sweeps strict vs relaxed settings across all 6 real DS1 logs and performs second-pass R1 to R2 trim
 replay.Med17CalibrationMatrixReplayTest	MED17 Fueling and Dual Injection sweep E85 big injectors, offset slider, dual-fuel mode, pressure changes, and port share extremes
-replay.Med17CalibrationMatrixReplayTest	MED17 KFLMIOP and KFLMIRL sweep asymmetric boost targets and iterative R0 to R1 scale-up then R2 scale-down
+replay.Med17CalibrationMatrixReplayTest	MED17 KFMIOP and KFMIRL follow Max Load through successive scale-ups and a later scale-down
 replay.Med17CalibrationMatrixReplayTest	MED17 Optimizer sweeps KFLDIMX overhead, WOT throttle threshold, and MAP tolerance and writes monotonically bounded duty
 replay.Med17CalibrationStrategyReplayTest	DNWA keeps native trims and switched ignition together when the binary is DS1
 replay.Med17CalibrationStrategyReplayTest	new car judges the definition chosen during creation
@@ -39,15 +39,15 @@ replay.Med17CornerAndInvalidCasesReplayTest	MED17 injector pages refuse zero or 
 replay.Med17CornerAndInvalidCasesReplayTest	MED17 Optimizer handles incomplete DS1 log missing requested load cleanly alone and when mixed with a valid WOT log
 replay.Med17CornerAndInvalidCasesReplayTest	MED17 PLSOL guards against sparse NaN cells, keeps multi-file columns row-aligned, handles missing psrg_w, and loads real log without pbrints_w
 replay.Med17CornerAndInvalidCasesReplayTest	MED17 auto-configures Calibration without visiting Setup and refuses invalid KRKATE and KFLMIOP inputs
-replay.Med17CornerAndInvalidCasesReplayTest	MED17 refuses wrong-platform logs, enforces cold-start and zero-WOT guards across tools, refuses non-monotonic KFZWOP, and enforces FR Fuel Trim filters
-replay.Med17EmailWorkflowReplayTest	DAZA 404E Stage 4 UI workflow verifies Dual Injection 3 bar preset, 63 of 63 Fuel Trim bulk apply bytes, and log-derived Native MED17 PLSOL 5200 mbar Boost grid
-replay.Med17EmailWorkflowReplayTest	DNWA 404H OTS Stage 2X full UI workflow runs KRKATE E0-E100, Dual Injection 3 bar plus Reverse PFI, Fuel Trim real logs, KFLMIOP plus MDNORM, KFLMIRL, and KFZW
+replay.Med17CornerAndInvalidCasesReplayTest	MED17 refuses wrong-platform logs, enforces cold-start and zero-WOT guards across tools, refuses non-monotonic ignition breakpoints, and enforces FR Fuel Trim filters
+replay.Med17EmailWorkflowReplayTest	DAZA 404E Stage 4 UI workflow verifies Dual Injection 3 bar preset, 63 of 63 Fuel Trim bulk apply bytes, and a Max Load preview with revision logs present
+replay.Med17EmailWorkflowReplayTest	DNWA 404H OTS Stage 2X full UI workflow runs KRKATE E0-E100, Dual Injection 3 bar plus Reverse PFI, Fuel Trim real logs, KFMIOP plus MDNORM, KFMIRL, and KFZW
 replay.Med17FullWorkflowReplayTest	complete 10-step MED17 404E OTS stage-1 calibration and optimizer workflow writes every correction cleanly into R1 and survives finish and restart
 replay.Med17FullWorkflowReplayTest	complete 10-step MED17 404E stock calibration and optimizer workflow writes every correction cleanly into R1 and survives finish and restart
-replay.Med17FullWorkflowReplayTest	cross-variant MED17 calibration writes KFLMIOP, KFLMIRL, and KFZW through Finish and restart on 404A, 404G, 404H, 404J, and 404L
+replay.Med17FullWorkflowReplayTest	cross-variant MED17 calibration writes KFMIOP, KFMIRL, and KFZW through Finish and restart on 404A, 404G, 404H, 404J, and 404L
 replay.Med17FullWorkflowReplayTest	dazaDs1FullSession
 replay.NativeCalibrationStrategyReplayTest	stored stock fallback keeps corrected native addresses and excludes switch maps
 replay.NativeCalibrationStrategyReplayTest	replacing a BIN clears the family choice and the new car stores no strategy
 replay.NativeCalibrationStrategyReplayTest	native maps are writable immediately and an address outside the definition is refused
-replay.TunerSession404eTest	KFLMIOP, KFLMIRL and KFZW are rescaled, written and read back after reopening
+replay.TunerSession404eTest	KFMIOP, KFMIRL and KFZW are rescaled, written and read back after reopening
 ui.screens.med17.replay.Med17KfzwopSharedAxisReplayTest	404E - KFZWOP load-axis change writes the resampled linked-axis family in one confirmed batch

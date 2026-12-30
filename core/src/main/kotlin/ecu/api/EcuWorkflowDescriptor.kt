@@ -18,7 +18,6 @@ interface EcuWorkflowDescriptor {
 
     /** Platform-agnostic identifiers for Calibration groups in the rail. */
     enum class CalibrationGroupId {
-        RANGE,
         FUELING,
         AIR_MODEL,
         TORQUE_TIMING,
@@ -29,7 +28,6 @@ interface EcuWorkflowDescriptor {
 
     /** Platform-agnostic identifiers for Calibration steps inside a group. */
     enum class CalibrationStepId {
-        RANGE,
         INJECTORS,
         PFI_SHARE,
         FUEL_TRIM,

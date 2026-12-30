@@ -24,6 +24,7 @@ import domain.math.CellEdits
 import ui.components.MapCellCommit
 import ui.components.MapPickerDialog
 import ui.components.MapTable
+import ui.components.tq.StatusKind
 import ui.components.TypedCellActions
 import ui.components.tq.Plate
 import ui.components.tq.TqButtonSize
@@ -33,6 +34,7 @@ import ui.screens.kfmiop.KfmiopNotices
 import ui.screens.kfmirl.KfmirlNotices
 import ui.screens.kfzw.KfzwNotices
 import ui.screens.kfzw.KfzwTargetMaxLoadRow
+import ui.screens.kfzw.PageNotice
 import ui.screens.kfzw.SwitchMapList
 import ui.screens.kfzwop.KfzwopNotices
 import ui.theme.MxtDimens
@@ -152,11 +154,13 @@ internal fun TorqueTimingMapContent(
                         KfmiopPillContent(state, vm)
                     }
                     TorqueTimingPill.KFMIRL -> {
-                        KfmirlNotices(
-                            state.kfmiopState.kfmirl,
-                            onTargetMaxLoadChange = vm::updateKfmirlTargetMaxLoad,
-                            onScaleLoadZValuesChange = vm::setKfmirlScaleLoadZValues,
-                        )
+                        if (state.med17 == null) {
+                            KfmirlNotices(
+                                state.kfmiopState.kfmirl,
+                                onTargetMaxLoadChange = vm::updateKfmirlTargetMaxLoad,
+                                onScaleLoadZValuesChange = vm::setKfmirlScaleLoadZValues,
+                            )
+                        }
                         KfmirlPillContent(state, vm)
                     }
                     TorqueTimingPill.KFZWOP -> KfzwopPillContent(state, vm, switched = false)
@@ -180,7 +184,7 @@ private fun KfmiopPillContent(state: TorqueTimingUiState, vm: TorqueTimingViewMo
             val map = Map3d(arrayOf(0.0), arrayOf(0.0), arrayOf(arrayOf(scalar)))
             TorqueMapTable(
                 name = "Max Load", map = map, original = null, tag = "kfmiop", prefix = "kfmiop-output",
-                onEdited = { vm.updateEditedScalarValue(it.zAxis[0][0].toString()) },
+                onEdited = if (state.med17 == null) ({ vm.updateEditedScalarValue(it.zAxis[0][0].toString()) }) else null,
             )
         }
     } else {
@@ -192,6 +196,7 @@ private fun KfmiopPillContent(state: TorqueTimingUiState, vm: TorqueTimingViewMo
             tag = "kfmiop",
             prefix = "kfmiop-output",
             edits = iop.kfmiopEdits,
+            dashed = if (state.med17 != null) pastFileAxis(iop.normalizedKfmiop, output) else null,
             onCommitted = if (output == null) null else ({ vm.kfmiop?.commitKfmiopCells(it) }),
             onReset = if (iop.kfmiopEdits != null) ({ vm.kfmiop?.resetKfmiopCells() }) else null,
         )
@@ -224,6 +229,7 @@ private fun KfmirlPillContent(state: TorqueTimingUiState, vm: TorqueTimingViewMo
         map = irl.output ?: irl.original,
         tag = "kfmirl",
         edits = irl.edits,
+        dashed = if (state.med17 != null) pastFileAxis(irl.original, irl.output, loadInCells = true) else null,
         onCommitted = if (irl.output == null) null else ({ vm.kfmiop?.commitKfmirlCells(it) }),
         onReset = if (irl.edits != null) ({ vm.kfmiop?.resetKfmirlLoads() }) else null,
     )
@@ -298,17 +304,28 @@ private fun KfzwPillContent(state: TorqueTimingUiState, vm: TorqueTimingViewMode
         else -> zw.edits
     }
 
-    KfzwNotices(
-        state = zw,
-        switched = switched,
-        onApplyXAxis = vm::applyKfmiopLoadAxisToKfzw,
-        onApplyYAxis = vm::applyKfmiopRpmAxisToKfzw,
-    )
+    if (state.med17 == null) {
+        KfzwNotices(
+            state = zw,
+            switched = switched,
+            onApplyXAxis = vm::applyKfmiopLoadAxisToKfzw,
+            onApplyYAxis = vm::applyKfmiopRpmAxisToKfzw,
+        )
+    } else {
+        if (!switched && !useMulti && zw.isDs1MapSwitch && !zw.kfmiopIsScalar) {
+            PageNotice("DS1 reads its switch maps, not native KFZW.", "kfzw-ds1-notice")
+        }
+        val warning = if (useMulti) zw.switchUpwardExtrapolationWarning else zw.singleUpwardExtrapolationWarning
+        warning?.let {
+            PageNotice(it, if (useMulti) "kfzw-switch-upward-extrap-warning" else "kfzw-upward-extrap-warning", StatusKind.Bad)
+        }
+    }
     TorqueMapTable(
         name = "$name · ° crank",
         original = original,
         map = output,
         edits = edits,
+        dashed = if (state.med17 != null) pastFileAxis(original, output) else null,
         onEdited = {
             if (useMulti) {
                 vm.kfzw?.updateSwitchCalculated(it)
@@ -326,12 +343,8 @@ private fun KfzwPillContent(state: TorqueTimingUiState, vm: TorqueTimingViewMode
             }
         }) else null,
         onMapPasted = {
-            if (useMulti) {
-                vm.kfzw?.pasteSwitchMap(it)
-            } else {
-                vm.kfzw?.showSwitched(switched)
-                vm.kfzw?.pasteSingleMap(it)
-            }
+            if (!useMulti) vm.kfzw?.showSwitched(switched)
+            vm.pasteKfzwMap(it)
         },
         tag = if (switched) "kfzw2" else "kfzw",
     )
@@ -349,6 +362,7 @@ private fun TorqueMapTable(
     onCommitted: ((List<MapCellCommit>) -> Unit)? = null,
     onReset: (() -> Unit)? = null,
     onMapPasted: ((Map3d) -> String?)? = null,
+    dashed: ((Int, Int) -> Boolean)? = null,
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -368,6 +382,7 @@ private fun TorqueMapTable(
             testTagPrefix = prefix,
             typed = edits?.let { it::isTyped },
             ringed = cellChangedPredicate(original, map),
+            dashed = dashed,
         )
     } else {
         Text("No data", style = TqTheme.typography.bodySmall, color = TqTheme.colors.text2)
@@ -412,7 +427,9 @@ private fun KfzwModeRow(state: TorqueTimingUiState, vm: TorqueTimingViewModel) {
                 )
             }
         }
-        KfzwTargetMaxLoadRow(zw, onSingleChange = vm::updateKfzwTargetMaxLoad, onSwitchChange = vm::updateKfzwSwitchTargetMaxLoad)
+        if (state.med17 == null) {
+            KfzwTargetMaxLoadRow(zw, onSingleChange = vm::updateKfzwTargetMaxLoad, onSwitchChange = vm::updateKfzwSwitchTargetMaxLoad)
+        }
         if (zw.useMultiSwitchMode) {
             SwitchMapList(
                 state = zw,
@@ -422,6 +439,17 @@ private fun KfzwModeRow(state: TorqueTimingUiState, vm: TorqueTimingViewModel) {
                 onDiscoverAll = vm::discoverAllKfzwSwitchMaps,
             )
         }
+    }
+}
+
+private fun pastFileAxis(file: Map3d?, proposed: Map3d?, loadInCells: Boolean = false): ((Int, Int) -> Boolean)? {
+    if (file == null || proposed == null) return null
+    val topX = file.xAxis.lastOrNull() ?: return null
+    val topY = file.yAxis.lastOrNull() ?: return null
+    val fileLoad = file.zAxis.mapNotNull { it.maxOrNull() }.maxOrNull()
+    return { row, column ->
+        proposed.xAxis[column] > topX || proposed.yAxis[row] > topY ||
+            (loadInCells && fileLoad != null && proposed.zAxis[row][column] > fileLoad)
     }
 }
 

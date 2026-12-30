@@ -24,7 +24,7 @@ import kotlin.test.assertTrue
 /**
  * New car on a MED17 404E stock BIN: nothing in the BIN names a part number and two profiles fit its
  * XDF, so MxT preselects neither; the user picks the profile, Setup shows the MED17 section, and a
- * KFLMIOP edit is written to the working BIN while R0 stays the stock file.
+ * KFMIOP edit is written to the working BIN while R0 stays the stock file.
  *
  * Expected bytes are [Med17KfmiopReplayTest]'s, derived by hand from the XDF: y[12] of "Opt eng tq y
  * nmot_w(1/min)" is at file offset 0x4FCD6, stock `F0 55` (22000 x 0.25 = 5500 rpm), 5000 rpm = `20 4E`.
@@ -40,9 +40,10 @@ class NewCarMed17ReplayTest : ProjectReplayTest() {
     private val cell = "kfmiop-output-y_cell_0_12"
 
     @Test
-    fun `MED17 404E - no profile is preselected, the user picks, Setup and a KFLMIOP write into the draft work`() {
+    fun `MED17 404E - no profile is preselected, the user picks, Setup and a KFMIOP write into the draft work`() {
         val source = PrivateTestData.file("example/med17/404E/MED17_1_62_STOCK.bin")
         val xdfSource = PrivateTestData.file("example/med17/404E/404E_normal.xdf")
+        val torqueName = RawXdf(xdfSource).med17TorqueTable("KFMIOP").name
         val folder = tempDir("mxt-user-folder")
         val bin = source.copyTo(File(folder, source.name))
         xdfSource.copyTo(File(folder, xdfSource.name))
@@ -85,11 +86,11 @@ class NewCarMed17ReplayTest : ProjectReplayTest() {
 
             openSection("Setup")
             waitUntil(timeoutMillis = WAIT_MS) {
-                projectFixture!!.calibration.selectedMapAssignments()[CalibrationMapSlot.KFMIOP.storageKey]?.title == "Opt eng tq"
+                projectFixture!!.calibration.selectedMapAssignments()[CalibrationMapSlot.KFMIOP.storageKey]?.title == torqueName
             }
             assertEquals(xdfSource.name, text(setupFileNameTag("xdf")))
 
-            openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIOP")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
             waitUntil(timeoutMillis = WAIT_MS) { exists(cell) && runCatching { text(cell) == "5500.00" }.getOrDefault(false) }
             click("draft-create")   // writes go only into a draft
             waitForTag("draft-banner")
@@ -98,7 +99,7 @@ class NewCarMed17ReplayTest : ProjectReplayTest() {
             editCell(cell, "5000")
             onNodeWithTag(cell).assertTextEquals("5000.00")
             clickPageWrite()
-            onNodeWithText("Are you sure you want to write KFLMIOP and KFLMIRL to the binary?").assertExists()
+            onNodeWithText("Are you sure you want to write KFMIOP and KFMIRL to the binary?").assertExists()
             mainClock.autoAdvance = false   // keep the status text on screen long enough to read
             onNodeWithText("Yes").performClick()
             mainClock.advanceTimeByFrame()
@@ -111,7 +112,7 @@ class NewCarMed17ReplayTest : ProjectReplayTest() {
             assertContentEquals(stock, bin.readBytes(), "the BIN the user picked is unchanged")
             assertContentEquals(stockBytes, readBinBytes(store.revisionBin(car.id, 0), offset, 2), "R0 still has the stock bytes")
             assertContentEquals(stock, store.revisionBin(car.id, 0).readBytes())
-            waitForMap("Opt eng tq") { _, m -> m.yAxis.getOrNull(12) == 5000.0 }
+            waitForMap(torqueName) { _, m -> m.yAxis.getOrNull(12) == 5000.0 }
             waitForIdle()
             onNodeWithTag(cell).assertTextEquals("5000.00")
         }
@@ -123,11 +124,11 @@ class NewCarMed17ReplayTest : ProjectReplayTest() {
         assertEquals(EcuPlatform.MED17, projectFixture!!.controller.openEcuFamily.value)
         assertEquals(draftBin.absolutePath, projectFixture!!.controller.openBinFlow.value.absolutePath)
         projectFixture!!.awaitTables()
-        assertEquals("Opt eng tq", projectFixture!!.findMap(CalibrationMapSlot.KFMIOP)?.first?.tableName, "the KFLMIOP assignment after the restart")
+        assertTrue(torqueName == projectFixture!!.findMap(CalibrationMapSlot.KFMIOP)?.first?.tableName, "the KFMIOP assignment after the restart")
         assertContentEquals(editedBytes, readBinBytes(draftBin, offset, 2), "the draft's BIN keeps the edit")
         app(chooser) {
-            waitForMap("Opt eng tq") { _, m -> m.yAxis.getOrNull(12) == 5000.0 }
-            openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIOP")
+            waitForMap(torqueName) { _, m -> m.yAxis.getOrNull(12) == 5000.0 }
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
             waitUntil(timeoutMillis = WAIT_MS) { exists(cell) && runCatching { text(cell) == "5000.00" }.getOrDefault(false) }
         }
         assertContentEquals(stock, restarted.revisionBin(carId, 0).readBytes(), "R0 after the restart")

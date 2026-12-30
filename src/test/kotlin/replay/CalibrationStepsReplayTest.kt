@@ -86,7 +86,6 @@ class CalibrationStepsReplayTest : ReplayTestBase() {
                 CalibrationStepId.THROTTLE_HANDOFF -> inStepContent(hasText("Boost Chart"))
                 CalibrationStepId.BOOST_CONTROL -> inStepContent(hasTestTag("ldrpid-views") or hasTestTag("ldrpid-platform-unsupported"))
                 CalibrationStepId.INTAKE_TEMP -> inStepContent(hasTestTag("iat-title"))
-                CalibrationStepId.RANGE -> inStepContent(hasTestTag("range-page"))
                 CalibrationStepId.PRESSURE_SENSORS -> inStepContent(hasTestTag("pressure-sensors-page"))
                 CalibrationStepId.REV_LIMIT -> inStepContent(hasTestTag("rev-limit-page-write-band"))
                 CalibrationStepId.IDLE -> inStepContent(hasTestTag("idle-page-write-band"))
@@ -105,9 +104,13 @@ class CalibrationStepsReplayTest : ReplayTestBase() {
             waitUntil("$family KFZW view", timeoutMillis = 30_000) {
                 inStepContent(hasTestTag("torque-timing-pill-kfzw") and isSelected()) && inStepContent(hasTestTag("torque-timing-map-plate"))
             }
-            openStep(step, workflow.nomenclature.kfzwopLabel)
-            waitUntil("$family KFZWOP view", timeoutMillis = 30_000) {
-                inStepContent(hasTestTag("torque-timing-pill-kfzwop") and isSelected()) && inStepContent(hasTestTag("torque-timing-map-plate"))
+            if (family == EcuPlatform.MED17) {
+                assertTrue(!inStepContent(hasTestTag("torque-timing-pill-kfzwop")))
+            } else {
+                openStep(step, workflow.nomenclature.kfzwopLabel)
+                waitUntil("$family KFZWOP view", timeoutMillis = 30_000) {
+                    inStepContent(hasTestTag("torque-timing-pill-kfzwop") and isSelected()) && inStepContent(hasTestTag("torque-timing-map-plate"))
+                }
             }
         }
         // Check the port and direct views of INJECTORS where port injection is supported (MED17)

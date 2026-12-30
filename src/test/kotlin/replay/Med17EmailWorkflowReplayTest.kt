@@ -55,14 +55,12 @@ import kotlin.test.assertTrue
  *    (145@3bar -> 980@3bar exact flow ratio, no 4-bar mismatch!) + 21-slot write +
  *    Reverse PFI Auto-Tuner on real 2025-01-21 E83% log writing active DS1 Ethanol 2
  *    Z-only -> Fuel Trim on real 2026-03-22 + 2025-01-21 DS1 logs writing 3/3 native
- *    DNWA rk_w tables -> KFLMIOP 3500/5200 with MDNORM auto-fit atomic write (verifying
- *    raw MDNORM byte + success banner + post-write edit clearing) -> KFLMIRL transfer &
+ *    DNWA rk_w tables -> a higher Max Load with automatic MDNORM in one write (verifying
+ *    raw MDNORM byte + success banner + post-write edit clearing) -> KFMIRL transfer &
  *    write -> DNWA GDI+-PFI MAIN KFZW write -> Finish & restart.
  * 2. DAZA (404E OTS Stage 4 ALPHA): Dual Injection 3.0 bar preset + Split 4.0 bar
  *    rail separation -> Fuel Trim 63/63 atomic bulk apply using real 2026-03-22 +
- *    2025-01-21 DS1 logs (verifying Z-only bytes on disk) -> KFLMIOP Native MED17
- *    PLSOL applied from loaded revision logs (`kfmiop-apply-log-plsol`) reading
- *    actual `kfmiop-output_cell_*` Boost grid cells to confirm 5200 mbar without 5186 offset.
+ *    2025-01-21 DS1 logs (verifying Z-only bytes on disk) -> a Max Load preview independent of the revision logs.
  */
 @OptIn(ExperimentalTestApi::class)
 @Tag("replay")
@@ -126,7 +124,7 @@ class Med17EmailWorkflowReplayTest : ProjectReplayTest() {
     }
 
     @Test
-    fun `DNWA 404H OTS Stage 2X full UI workflow runs KRKATE E0-E100, Dual Injection 3 bar plus Reverse PFI, Fuel Trim real logs, KFLMIOP plus MDNORM, KFLMIRL, and KFZW`() {
+    fun `DNWA 404H OTS Stage 2X full UI workflow runs KRKATE E0-E100, Dual Injection 3 bar plus Reverse PFI, Fuel Trim real logs, KFMIOP plus MDNORM, KFMIRL, and KFZW`() {
         val packagedStore = PackagedReplay.storeFor("DNWA")
         val inputs = packagedStore?.resolve("inputs") ?: tempDir("mxt-dnwa-404h-car")
         val stockBin = prepareCarFiles(XDF_404H, BIN_404H_ST2X, inputs)
@@ -233,29 +231,24 @@ class Med17EmailWorkflowReplayTest : ProjectReplayTest() {
             val afterStep3 = r1.readBytes()
             assertChangedInside("Step 3 DNWA 3/3 rk_w bulk apply", beforeStep3, afterStep3, dnwaRkwRanges, requireAllRangesChanged = true)
 
-            // 4. KFLMIOP 3500 MAP / 5200 Boost -> MDNORM auto-fit -> atomic KFLMIOP + MDNORM write
-            openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIOP")
-            waitForTag("kfmiop-target-mdnorm")
-            onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("3500")
-            onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("5200")
-            waitForIdle()
-            onNodeWithTag("kfmiop-mdnorm-autofit").performScrollTo().performClick()
-            waitForIdle()
+            // 4. Max Load takes KFMIOP, KFMIRL and the normalization into one write.
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
+            waitForTag("med17-max-load")
+            val raw = RawXdf(PrivateTestData.file(XDF_404H))
+            val iop = raw.med17TorqueTable("KFMIOP")
             val beforeStep4 = r1.readBytes()
             val mdAddr = mdnormDef.zAxis.address
             val rawMdBeforeNm = (beforeStep4[mdAddr].toInt() and 0xFF) * 10.0
+            val loadTarget = med17MaxLoadTarget(raw, iop, beforeStep4, 1.15)
+            typeMed17MaxLoad(loadTarget)
             clickPageWrite()
-            confirm("Write anyway")
-            assertTrue(
-                pageStatus().contains("Written successfully"),
-                "DNWA KFLMIOP + MDNORM atomic write failed: ${pageStatus()}"
-            )
-            // Verify raw MDNORM byte at XDF address increased (independent of BinParser) and KFLMIOP Z bytes updated
+            confirmMed17TorqueWrite(raw, loadTarget) { r1.readBytes() }
+            // Verify raw MDNORM byte at XDF address increased (independent of BinParser) and KFMIOP Z bytes updated
             val afterStep4 = r1.readBytes()
             val rawMdAfterNm = (afterStep4[mdAddr].toInt() and 0xFF) * 10.0
             assertTrue(rawMdAfterNm > rawMdBeforeNm + 10.0, "Raw MDNORM byte at 0x${mdAddr.toString(16)} must increase: before=$rawMdBeforeNm after=$rawMdAfterNm")
             val kfmiopDef = projectFixture!!.findMap(CalibrationMapSlot.KFMIOP)!!.first
-            assertTrue(zByteRange(kfmiopDef).any { afterStep4[it] != beforeStep4[it] }, "KFLMIOP Z bytes must update on disk")
+            assertTrue(zByteRange(kfmiopDef).any { afterStep4[it] != beforeStep4[it] }, "KFMIOP Z bytes must update on disk")
             // Await the post-write re-parse. The written target is then no change to write, so there is nothing to refuse.
             awaitMapParsed {
                 projectFixture!!.tables.find { it.first.zAxis.address == mdAddr }?.second?.zAxis?.get(0)?.get(0) == rawMdAfterNm
@@ -265,10 +258,10 @@ class Med17EmailWorkflowReplayTest : ProjectReplayTest() {
             assertEquals(null, pageOffReason(), "no refusal for a target that is already in the file")
             assertEquals("Written successfully", pageStatus(), "the success stays after the post-write re-parse")
             // Another target is a change again, and this one cannot be encoded.
-            onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("5250")
+            onNodeWithTag("med17-max-load").performTextReplacement("0")
             waitForIdle()
             val postEditStatus = pageStatus()
-            assertTrue("exceeds the maximum encodable" in postEditStatus, "Editing after write must clear Success and surface refusal: '$postEditStatus'")
+            assertTrue("Max Load must exceed" in postEditStatus, "Editing after write must clear Success and surface refusal: '$postEditStatus'")
             assertFalse("Write failed:" in postEditStatus, "Pre-write refusal must never show false 'Write failed:' prefix: '$postEditStatus'")
             pageWriteButton().assertIsNotEnabled()
 
@@ -277,9 +270,9 @@ class Med17EmailWorkflowReplayTest : ProjectReplayTest() {
             waitForIdle()
             assertEquals(null, pageOffReason())
 
-            // 5. KFLMIRL went into the file with KFLMIOP
+            // 5. KFMIRL went into the file with KFMIOP
             val kfmirlDef = projectFixture!!.findMap(CalibrationMapSlot.KFMIRL)!!.first
-            assertTrue(zByteRange(kfmirlDef).any { afterStep4[it] != beforeStep4[it] }, "KFLMIRL Z bytes must update on disk")
+            assertTrue(zByteRange(kfmirlDef).any { afterStep4[it] != beforeStep4[it] }, "KFMIRL Z bytes must update on disk")
 
             // 6. DNWA KFZW write with Z + edited X-axis (475) disk proof
             openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
@@ -312,7 +305,7 @@ class Med17EmailWorkflowReplayTest : ProjectReplayTest() {
     }
 
     @Test
-    fun `DAZA 404E Stage 4 UI workflow verifies Dual Injection 3 bar preset, 63 of 63 Fuel Trim bulk apply bytes, and log-derived Native MED17 PLSOL 5200 mbar Boost grid`() {
+    fun `DAZA 404E Stage 4 UI workflow verifies Dual Injection 3 bar preset, 63 of 63 Fuel Trim bulk apply bytes, and a Max Load preview with revision logs present`() {
         val stockBin = prepareCarFiles(XDF_404E, BIN_404E_ST4, tempDir("mxt-daza-st4-car"))
         val stockBytes = stockBin.readBytes()
         val storeRoot = tempDir("mxt-daza-st4-store")
@@ -362,19 +355,19 @@ class Med17EmailWorkflowReplayTest : ProjectReplayTest() {
             val afterFt = r1.readBytes()
             assertChangedInside("DAZA 63/63 rk_w bulk apply", beforeFt, afterFt, rkw63Ranges, requireAllRangesChanged = true)
 
-            // 3. Apply the native MED17 PLSOL model from the logs and check the calculated load breakpoint.
-            openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIOP")
-            waitForTag("kfmiop-apply-log-plsol")
-            onNodeWithTag("kfmiop-apply-log-plsol").performScrollTo().performClick()
-            waitForIdle()
-            onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("5200")
-            onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("5200")
-            waitForIdle()
-            val fixture = projectFixture!!
-            val lastLoad = fixture.findMap(CalibrationMapSlot.KFMIOP)!!.second.xAxis.lastIndex
-            val model = fixture.settings.loadPlsolModelSettings()
+            // 3. Logs already on the revision do not set the Torque & Timing target.
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
+            waitForTag("med17-max-load")
+            onNodeWithTag("kfmiop-apply-log-plsol").assertDoesNotExist()
+            val raw = RawXdf(PrivateTestData.file(XDF_404E))
+            val iop = raw.med17TorqueTable("KFMIOP")
+            val loadTarget = med17MaxLoadTarget(raw, iop, afterFt, 1.08)
+            typeMed17MaxLoad(loadTarget)
+            val x = iop.otherAxis(afterFt)
+            val lastLoad = x.values(afterFt).flatten().lastIndex
             val load = tagText("kfmiop-shared-x_cell_0_$lastLoad").toDouble()
-            assertEquals(5200.0, load / model.kfurl + model.pbrints, 0.5, "the load breakpoint on the native sensor model")
+            assertEquals(loadTarget, load, x.oneCount(afterFt) + 0.01, "preview uses the typed Max Load")
+            assertContentEquals(afterFt, r1.readBytes(), "preview leaves the draft bytes unchanged")
             assertContentEquals(stockBytes, r0.readBytes(), "R0 must remain untouched")
         }
     }

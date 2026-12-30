@@ -407,7 +407,7 @@ class MxTMcpServer(
         )
         tool(
             name = "mxt_calibrate_med17",
-            description = "Run any Bosch MED17.1.62 (DAZA / DNWA / DS1) calibration calculator (fuel_trim, dual_injection, krkate, ldrpid, kfmiop, kfmirl, kfzw, kfzwop, plsol) with optional dry_run or apply_to_draft.",
+            description = "Run a Bosch MED17.1.62 calibration calculator with optional dry_run or apply_to_draft. KFMIOP takes target_max_load (%) and calculates MDNORM automatically. Old pressure and MDNORM target fields are refused.",
             properties = {
                 prop("calculator", "string", "One of: fuel_trim, dual_injection, krkate, ldrpid, kfmiop, kfmirl, kfzw, kfzwop, plsol")
                 prop("apply_to_draft", "boolean", "Commit calculated map(s) to the active draft BIN (default false)")
@@ -439,8 +439,11 @@ class MxTMcpServer(
                 prop("operating_gdi_bar", "number", "For dual_injection: operating GDI rail absolute pressure bar (default 240.0)")
                 prop("old_flow_cc", "number", "For scale_injector: stock flow cc/min")
                 prop("new_flow_cc", "number", "For scale_injector: new flow cc/min")
-                prop("target_map_mbar", "number", "For kfmiop: target MAP ceiling mbar")
-                prop("target_boost_mbar", "number", "For kfmiop: target boost ceiling mbar")
+                prop("target_max_load", "number", "For kfmiop: Max Load (%), with automatic MDNORM. Old pressure and MDNORM target fields are refused.")
+                prop("target_max_rpm", "number", "For kfmiop: optional RPM axis ceiling")
+                prop("include_ignition", "boolean", "For kfmiop: include the ignition axis family")
+                prop("include_lambda_target", "boolean", "For kfmiop: include the lambda-target axis family (default false)")
+                prop("include_monitor", "boolean", "For kfmiop: include the torque monitor (defaults on for a changed MDNORM)")
             },
             required = listOf("calculator"),
         )

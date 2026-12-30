@@ -134,7 +134,7 @@ class AgentIsolationAndPolicyTddTest {
     }
 
     @Test
-    fun `MED17 calcKfmiop uses EcuModule physics pressureToLoad with fupsrls and pbrints_mbar`(@TempDir dir: File) {
+    fun `MED17 calcKfmiop accepts Max Load and rejects legacy target fields`(@TempDir dir: File) {
         val binFile = File(dir, "med17_kfmiop.bin").apply { writeBytes(ByteArray(0x2000)) }
         val engine = MxTAgentEngine(storeRoot = File(dir, "store"))
         engine.platform = EcuPlatform.MED17
@@ -156,25 +156,24 @@ class AgentIsolationAndPolicyTddTest {
         engine.tableDefs = listOf(kfmiopDef)
         engine.mapList = listOf(kfmiopDef to kfmiopMap)
 
-        val res = engine.callTool("mxt_calibrate_med17", buildJsonObject {
+        for (field in listOf("target_map_mbar", "target_boost_mbar", "max_map_mbar", "max_boost_mbar", "target_mdnorm_nm")) {
+            val refused = engine.callTool("mxt_calibrate_med17", buildJsonObject {
+                put("calculator", "kfmiop")
+                put(field, 2800.0)
+                put("target_max_load", 315.0)
+                put("apply_to_draft", true)
+            })
+            assertFalse(refused["ok"]!!.jsonPrimitive.boolean, "$field must be refused even alongside Max Load")
+            assertTrue(refused["error"]!!.jsonPrimitive.content.contains("target_max_load"), refused.toString())
+            assertTrue(engine.pendingProposals.isEmpty())
+            assertEquals(ByteArray(0x2000).toList(), binFile.readBytes().toList())
+        }
+        val preview = engine.callTool("mxt_calibrate_med17", buildJsonObject {
             put("calculator", "kfmiop")
-            put("target_map_mbar", 2800.0)
-            put("fupsrls", 0.115)
-            put("pbrints_mbar", 70.0)
+            put("target_max_load", 315.0)
         })
-        assertTrue(res["ok"]!!.jsonPrimitive.boolean, "Expected ok=true, got $res")
-
-        // Independent hand derivation from MED17 Funktionsrahmen BGRLSOL Bild PSRS:
-        //   rl = (psrs_w - pbrints_w) * fupsrls_w = (2800.0 - 70.0) * 0.115 = 2730.0 * 0.115 = 313.95 %
-        // (distinct from ME7 kfurl=0.106 approximation ~296.8 %).
-        val expectedLoad = 313.95
-        val actualLoad = res["max_map_load_pct"]!!.jsonPrimitive.double
-        assertEquals(
-            expectedLoad,
-            actualLoad,
-            0.05,
-            "MED17 KFMIOP must match hand-derived BGRLSOL rl = (2800 - 70) * 0.115 = 313.95%"
-        )
+        assertTrue(preview["ok"]!!.jsonPrimitive.boolean, preview.toString())
+        assertEquals(315.0, preview["rescaled_load_axis"]!!.jsonArray.last().jsonPrimitive.double, 0.05)
     }
 
     @Test

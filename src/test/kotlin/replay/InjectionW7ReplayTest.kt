@@ -64,7 +64,6 @@ class InjectionW7ReplayTest {
 
     private companion object {
         val WINDOW = Size(1800f, 2000f)
-        const val KFZWOP_QUESTION = "Are you sure you want to write KFZWOP to the binary?"
         val PFI = InjectionW7.KRKTE_PFI
 
         /** Requested absolute pressure (hPa) at load 50 / 100 / 150, from the FR arithmetic in the PLSOL test's KDoc. */
@@ -80,21 +79,21 @@ class InjectionW7ReplayTest {
         val stock = s.bytes()
         var written = stock
         app {
-            openStep(CalibrationStepId.TORQUE_TIMING, "KFZWOP")
             val kfzwop = s.fixture.findMap(CalibrationMapSlot.KFZWOP)?.first ?: fail("the profile selected no KFZWOP")
+            openRescaler(kfzwop.tableName)
             assertEquals(InjectionW7.KFZWOP_Z, kfzwop.zAxis.address, "KFZWOP z address")
             assertEquals(InjectionW7.LOAD_AXIS, kfzwop.xAxis?.address, "KFZWOP load axis address")
             assertLoadAxisShown("stock", InjectionW7.LOAD_RAW.map { it * InjectionW7.LOAD_SCALE })
             assertColumnsShown(
-                "stock", "kfzwop-calculated",
+                "stock", "axis-output-map",
                 mapOf(9 to InjectionW7.COL9, 10 to InjectionW7.COL10, 11 to InjectionW7.COL11).mapValues { (_, words) ->
                     listOf(0, 4, 6, 11, 15).associateWith { words[it] }
                 }
             )
 
             // ── 1. Move the last load breakpoint ──
-            editCell("kfzwop-output-x_cell_0_11", InjectionW7.EDIT1)
-            assertColumnsShown("calculated, edit 1", "kfzwop-calculated", mapOf(11 to InjectionW7.EXACT1))
+            editCell("axis-output-x_cell_0_11", InjectionW7.EDIT1)
+            assertColumnsShown("calculated, edit 1", "axis-output-map", mapOf(11 to InjectionW7.EXACT1))
             writeKfzwop(s)
             val first = s.bytes()
             assertLoadWrite("first write", stock, first, col = 11, means = InjectionW7.COL10 to InjectionW7.COL11)
@@ -103,16 +102,14 @@ class InjectionW7ReplayTest {
 
             s.awaitShownMatchesDisk(listOf(kfzwop))
             val axis1 = InjectionW7.LOAD_RAW.map { it * InjectionW7.LOAD_SCALE }.dropLast(1) + 205.0078125
-            awaitCell("kfzwop-calculated-cell-4-11", degrees(24))
+            pickAxisRescalerMap(kfzwop.tableName)
+            awaitCell("axis-output-map-cell-4-11", degrees(24))
             assertLoadAxisShown("after the first write", axis1)
-            assertColumnsShown("after the first write", "kfzwop-calculated", mapOf(11 to InjectionW7.EXACT1))
+            assertColumnsShown("after the first write", "axis-output-map", mapOf(11 to InjectionW7.EXACT1))
 
             // ── 2. Then the one before it, on what was just written ──
-            mainClock.advanceTimeBy(3500) // the success text clears itself after 3 s
-            waitForIdle()
-            assertEquals("", pageStatus(), "the first write's status is gone before the second")
-            editCell("kfzwop-output-x_cell_0_10", InjectionW7.EDIT2)
-            assertColumnsShown("calculated, edit 2", "kfzwop-calculated", mapOf(10 to InjectionW7.EXACT2))
+            editCell("axis-output-x_cell_0_10", InjectionW7.EDIT2)
+            assertColumnsShown("calculated, edit 2", "axis-output-map", mapOf(10 to InjectionW7.EXACT2))
             writeKfzwop(s)
             written = s.bytes()
             assertLoadWrite("second write", first, written, col = 10, means = InjectionW7.COL9 to InjectionW7.COL10)
@@ -122,37 +119,35 @@ class InjectionW7ReplayTest {
             assertExact("second write keeps column 11", written, 11, InjectionW7.EXACT1)
 
             s.awaitShownMatchesDisk(listOf(kfzwop))
-            awaitCell("kfzwop-calculated-cell-4-10", degrees(26))
+            pickAxisRescalerMap(kfzwop.tableName)
+            awaitCell("axis-output-map-cell-4-10", degrees(26))
             assertKfzwopAfterBoth("after the second write")
         }
         // ── 3. Reopen the written BIN ──
         reopen(pair, s) { fresh ->
             assertContentEquals(written, fresh.bytes(), "the reopened BIN is the written one")
             app {
-                openStep(CalibrationStepId.TORQUE_TIMING, "KFZWOP")
-                awaitCell("kfzwop-calculated-cell-4-10", degrees(26))
+                openRescaler(fresh.fixture.findMap(CalibrationMapSlot.KFZWOP)!!.first.tableName)
+                awaitCell("axis-output-map-cell-4-10", degrees(26))
                 assertKfzwopAfterBoth("reopened")
             }
             assertContentEquals(written, fresh.bytes(), "looking changes nothing")
         }
     }
 
-    /** Write KFZWOP → the confirmation lists the maps on the shared breakpoints → "Write anyway". */
+    private fun SkikoComposeUiTest.openRescaler(map: String) {
+        AxisRescalerKfzwSession.run { openRail("Tools") }
+        openView("Axis Rescaler")
+        pickAxisRescalerMap(map)
+    }
+
+    /** Write in the Axis Rescaler: the band counts the maps on the shared breakpoints, the sharer among them. */
     private fun SkikoComposeUiTest.writeKfzwop(s: ReplaySession) {
-        val kfzwop = s.fixture.findMap(CalibrationMapSlot.KFZWOP)!!.first
-        val sharers = BinWriter.sharedAxisSiblings(kfzwop, s.shown.map { it.first })
-        pageWriteButton().performClick()
+        val before = s.bytes()
+        assertTrue(textExists("Write axes and 18 maps to Rev. 1"), "the band counts the maps on the axis")
+        ComposeInteractions.run { clickBandWrite("axis-write-band") }
+        assertTrue(waitFor(60_000) { !s.bytes().contentEquals(before) }, "nothing was written")
         waitForIdle()
-        onNodeWithText(KFZWOP_QUESTION, substring = true).assertExists()
-        val listed = tagText("shared-axis-affected-list").split("•").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
-        assertTrue(InjectionW7.SHARER in listed, "the dialog lists '${InjectionW7.SHARER}': $listed")
-        // Membership only: whatever the writer would resample, the user was told about.
-        val untold = sharers.map { it.tableName }.filter { name -> listed.none { it.startsWith(name.trim()) } }
-        assertEquals(emptyList(), untold, "maps on the shared axis the dialog does not list")
-        onNodeWithTag("write-confirm-yes").assertTextEquals("Write anyway")
-        onNodeWithTag("write-confirm-yes").performClick()
-        waitForIdle()
-        assertEquals("Written successfully", pageStatus(), "write status")
     }
 
     private fun assertLoadWrite(what: String, before: ByteArray, after: ByteArray, col: Int, means: Pair<List<Int>, List<Int>>) {
@@ -192,16 +187,16 @@ class InjectionW7ReplayTest {
     private fun SkikoComposeUiTest.assertLoadAxisShown(what: String, loads: List<Double>) {
         assertEquals(
             loads.map { AxisRescalerKfzwSession.axis(it) },
-            List(InjectionW7.COLS) { tagText("kfzwop-output-x_cell_0_$it") }, "$what: load axis on screen"
+            List(InjectionW7.COLS) { tagText("axis-output-x_cell_0_$it") }, "$what: load axis on screen"
         )
-        assertTrue(!exists("kfzwop-output-x_cell_0_${InjectionW7.COLS}"), "$what: a 13th load breakpoint")
+        assertTrue(!exists("axis-output-x_cell_0_${InjectionW7.COLS}"), "$what: a 13th load breakpoint")
     }
 
     private fun SkikoComposeUiTest.assertKfzwopAfterBoth(what: String) {
         val axis = InjectionW7.LOAD_RAW.map { it * InjectionW7.LOAD_SCALE }.dropLast(2) + 175.0078125 + 205.0078125
         assertLoadAxisShown(what, axis)
         assertColumnsShown(
-            what, "kfzwop-calculated",
+            what, "axis-output-map",
             mapOf(9 to listOf(4, 6, 11, 15).associateWith { InjectionW7.COL9[it] }, 10 to InjectionW7.EXACT2, 11 to InjectionW7.EXACT1)
         )
     }
@@ -399,9 +394,9 @@ class InjectionW7ReplayTest {
             // ── What the logs filled in is still there after leaving the screen ──
             filledCurves = requestedCurves()
             assertTrue(filledCurves != profileCurves, "the curves did not follow the log means")
-            openStep(CalibrationStepId.TORQUE_TIMING, "KFZWOP")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
             openStep(CalibrationStepId.BOOST_REQUEST)
-            assertInputs("back from KFZWOP", means, filledCurves)
+            assertInputs("back from KFZW", means, filledCurves)
         }
         assertContentEquals(stock, s.bytes(), "PLSOL writes nothing")
         // ── And in a fresh session, without applying a profile over the saved inputs ──
@@ -422,9 +417,9 @@ class InjectionW7ReplayTest {
                 typedCurves = requestedCurves()
                 assertRequested("the typed inputs, mbar absolute", TYPED_HPA)
                 assertTrue(typedCurves != filledCurves, "the curves did not follow the typed values")
-                openStep(CalibrationStepId.TORQUE_TIMING, "KFZWOP")
+                openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
                 openStep(CalibrationStepId.BOOST_REQUEST)
-                assertInputs("back from KFZWOP after typing", typed, typedCurves)
+                assertInputs("back from KFZW after typing", typed, typedCurves)
             }
             DraftSessions.reopenSameCar(fresh)
             app {
