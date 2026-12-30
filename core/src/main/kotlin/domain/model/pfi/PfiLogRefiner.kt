@@ -10,6 +10,7 @@ import domain.model.med17.rows.FuelWeights
 import domain.model.med17.rows.Med17LogRow
 import domain.model.med17.rows.Med17RowWeights
 import domain.model.med17.switches.Med17FuelBank
+import domain.session.krkateValue
 import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -154,13 +155,8 @@ internal object PfiLogRefiner {
         }
         val ethFrac = ((ethPct ?: 0.0) / 100.0).coerceIn(0.0, 1.0)
 
-        val mapByAddr = maps.associateBy { it.first.zAxis.address }
-        fun readScalar(def: TableDefinition?): Double? {
-            if (def == null) return null
-            val m = mapByAddr[def.zAxis.address]?.second ?: return null
-            val v = m.zAxis.firstOrNull()?.firstOrNull() ?: return null
-            return v.takeIf { it.isFinite() && it > 0.0 }
-        }
+        val byDefinition = maps.associateBy { it.first }
+        fun readScalar(def: TableDefinition?): Double? = krkateValue(def?.let(byDefinition::get))
 
         val pfiSlots = KrkteCalculator.enumerateDs1Slots(maps, isGdi = false)
         val gdiSlots = KrkteCalculator.enumerateDs1Slots(maps, isGdi = true)
@@ -174,19 +170,18 @@ internal object PfiLogRefiner {
         fun findNativeScalar(isGdi: Boolean): Double? {
             val named = if (isGdi) namedDirectKrkate else namedPortKrkate
             if (named != null && named.isFinite() && named > 0.0) return named
-            val found = maps.firstOrNull { (def, m) ->
-                if (def.zAxis.rowCount > 1 || def.zAxis.columnCount > 1) return@firstOrNull false
+            return maps.firstNotNullOfOrNull { (def, map) ->
+                if (def.zAxis.rowCount > 1 || def.zAxis.columnCount > 1) return@firstNotNullOfOrNull null
                 val text = "${def.tableDescription} ${def.tableName}"
                 val isSlot = text.contains("Gasoline", ignoreCase = true) || text.contains("Ethanol", ignoreCase = true)
-                if (isSlot) return@firstOrNull false
+                if (isSlot) return@firstNotNullOfOrNull null
                 val matches = if (isGdi) {
                     text.contains("KRKATE", ignoreCase = true) && !text.contains("KRKATEPFI", ignoreCase = true)
                 } else {
                     text.contains("KRKATEPFI", ignoreCase = true)
                 }
-                matches && (m.zAxis.firstOrNull()?.firstOrNull()?.let { it.isFinite() && it > 0.0 } == true)
+                if (matches) krkateValue(def to map) else null
             }
-            return found?.second?.zAxis?.firstOrNull()?.firstOrNull()
         }
 
         val slot = selectedSwitch ?: mapSw
@@ -378,6 +373,7 @@ internal object PfiLogRefiner {
         val weights = Array(rpmBins.size) { DoubleArray(loadBins.size) }
         val counts = Array(rpmBins.size) { IntArray(loadBins.size) }
         var maxLoggedDi = 0.0
+        var mixedWithoutCurve = false
 
         val gdiGasA = gdiGasKrkate?.takeIf { it.isFinite() && it > 0.0 }
         val gdiEthA = gdiEthKrkate?.takeIf { it.isFinite() && it > 0.0 }
@@ -413,6 +409,7 @@ internal object PfiLogRefiner {
                 null -> 1.0
             }
             if (fuelW <= 0.0) continue
+            if (fw?.mixedWithoutCurve == true) mixedWithoutCurve = true
 
             val rowSw = row?.let(Med17RowWeights::mapSwitch)
             val gdiGasB = if (rowSw != null) {
@@ -541,7 +538,8 @@ internal object PfiLogRefiner {
                 targetMapSwitch = if (rowSwitches == null) effectiveMapSwitch else null,
                 rowSwitches = rowSwitches,
             ),
-            mapSwitch = effectiveMapSwitch
+            mapSwitch = effectiveMapSwitch,
+            mixedWithoutCurve = mixedWithoutCurve,
         )
     }
 

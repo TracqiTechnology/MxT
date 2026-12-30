@@ -214,8 +214,7 @@ fun planPfiShareWriteBatch(
 
     fun scalarFor(slots: List<MapWriteTargetPolicy.SwitchSlot>, sw: Int, fallback: Double): Double =
         slots.firstOrNull { it.mapSwitchIndex == sw }
-            ?.map?.zAxis?.firstOrNull()?.firstOrNull()
-            ?.takeIf { it.isFinite() && it > 0.0 }
+            ?.let { krkateValue(it.definition to it.map) }
             ?: fallback
 
     val rowSwitches = targetSwitches.toSet().takeIf { it.isNotEmpty() }

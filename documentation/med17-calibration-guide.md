@@ -254,8 +254,9 @@ lets you adjust the filters.
 
 On DS1 the logged fuel blend weights each row between gasoline and ethanol. At 30% blend it counts as 0.7 gasoline
 and 0.3 ethanol. If the blend channel is missing, MxT uses the file's fuel blend curve and logged ethanol content.
-A row whose blend is unknown counts in full for both. On DAZA, logs from the picked switches are pooled for each
-fuel and that fuel's correction goes to the picked switches.
+Without a usable blend, 0% ethanol counts only for gasoline and 100% counts only for ethanol. Other rows with
+unknown blend count in full for both. Fuel Trim flags mixed rows when it cannot read a blend for them. On DAZA,
+logs from the picked switches are pooled for each fuel and that fuel's correction goes to the picked switches.
 
 On DNWA with DS1, the fuel with the larger total weight corrects the three shared tables. The other fuel's average
 residual after the table correction scales its direct and port injector constants on the picked switches. This
@@ -352,7 +353,9 @@ On a stock file the maps are found by name, without assigning them: the base ign
 * Maps with both cams at reference or both at target exist once for each injection mode, and each copy of an active state takes the same change.
 * With both cams at target and the flap open there are also three market maps. A market copy the definition does not list is written only if the file holds it byte for byte like the listed map; otherwise it is left alone and counted.
 
-On a DS1 file a row counts for the Gasoline and the Ethanol table of its map switch by the ignition blend: the logged blend, else the file's curve at the logged ethanol content, else both. Any share above 0 counts in full.
+On a DS1 file, Knock uses the logged ignition blend or the file's ignition blend curve at the logged ethanol content.
+Without either, 0% goes to Gasoline and 100% to Ethanol. Other rows with unknown blend count for both, with a warning
+for mixed ethanol content. Any positive share counts in full.
 
 ### Pedal maps
 

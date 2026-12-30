@@ -556,4 +556,20 @@ class LambdaTargetCalculatorTest {
         assertTrue(gasSw0.all { abs(it.second - 0.80) < 1e-6 })
         assertTrue(ethSw1.all { abs(it.second - 0.78) < 1e-6 })
     }
+    @Test
+    fun `Lambda Target dots split pure fuel endpoints without a blend curve`() {
+        val csv = File(tmp, "fuel.csv").apply {
+            writeText(
+                "Time(s),Speed(nmot_w),Throttle(wdkba),Lambda(lamsoni_w),Switch(mapswitch),Ethanol(ethanolpercent)\n" +
+                    "0.0,3000,95,0.80,0,0\n" +
+                    "0.1,3500,95,0.78,0,100\n" +
+                    "0.2,4000,95,0.83,0,40\n" +
+                    "0.3,4500,30,1.00,0,40\n",
+            )
+        }
+        val dots = LambdaTargetLogs.readFullThrottleDots(EcuPlatform.MED17, listOf(csv), emptyMap(), emptyMap())
+        fun shown(fuel: Ds1Fuel) = LambdaTargetLogs.dotsForSelection(dots, LambdaTargetMode.MED17_DS1, fuel, 0)
+        assertEquals(listOf(3000.0 to 0.80, 4000.0 to 0.83), shown(Ds1Fuel.GASOLINE))
+        assertEquals(listOf(3500.0 to 0.78, 4000.0 to 0.83), shown(Ds1Fuel.ETHANOL))
+    }
 }

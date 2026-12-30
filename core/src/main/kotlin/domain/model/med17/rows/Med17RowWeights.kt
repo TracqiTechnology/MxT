@@ -3,9 +3,17 @@ package domain.model.med17.rows
 import kotlin.math.roundToInt
 
 /** How much a row counts for the gasoline and for the ethanol table of one kind of map. */
-data class FuelWeights(val gasoline: Double, val ethanol: Double, val source: Source) {
-    enum class Source { LOGGED_BLEND, FILE_CURVE, UNKNOWN }
+data class FuelWeights(
+    val gasoline: Double,
+    val ethanol: Double,
+    val source: Source,
+    val mixedWithoutCurve: Boolean = false,
+) {
+    enum class Source { LOGGED_BLEND, FILE_CURVE, PURE_FUEL, UNKNOWN }
 }
+
+fun mixedFuelWithoutCurveWarning(kind: BlendKind): String =
+    "${kind.name.lowercase().replaceFirstChar { it.uppercase() }} blend curve is not in this definition: mixed rows count for both fuels"
 
 /** A camshaft at rest (factor 0) or at its desired position (factor 1). */
 enum class CamPosition { REFERENCE, TARGET }
@@ -47,7 +55,8 @@ object Med17RowWeights {
 
     /**
      * The row's weight for the gasoline and the ethanol table of [kind]: by the logged blend factor, else by the
-     * file's own [curve] at the logged ethanol content, else in full for both. 0 % is gasoline, 100 % ethanol.
+     * file's own [curve] at the logged ethanol content. Without either, pure fuels count for their own table
+     * and other rows count in full for both.
      */
     fun fuelWeights(kind: BlendKind, row: Med17LogRow, curve: BlendCurve?): FuelWeights {
         val logged = when (kind) {
@@ -60,7 +69,9 @@ object Med17RowWeights {
             val read = curve.blendAt(row.ethanolPct)
             if (read in PERCENT) return split(read, FuelWeights.Source.FILE_CURVE)
         }
-        return FuelWeights(1.0, 1.0, FuelWeights.Source.UNKNOWN)
+        val content = row.ethanolPct
+        if (content == 0.0 || content == 100.0) return split(content, FuelWeights.Source.PURE_FUEL)
+        return FuelWeights(1.0, 1.0, FuelWeights.Source.UNKNOWN, mixedWithoutCurve = content in PERCENT)
     }
 
     private fun split(blendPct: Double, source: FuelWeights.Source) =

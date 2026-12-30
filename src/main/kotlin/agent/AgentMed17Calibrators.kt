@@ -97,32 +97,31 @@ internal object AgentMed17Calibrators {
         }
     }
 
-    private enum class RequestedFuelKind(val defaultEthanolPct: Double) {
-        GASOLINE(0.0),
-        E85(85.0),
-        E100(100.0);
+    private enum class RequestedFuelKind {
+        GASOLINE,
+        E85,
+        E100;
 
         /** Which DS1 fuel tables naming the fuel asks for: its own, whatever the blend curve gives at its content. */
         val bankEthanolPct: Double get() = if (this == GASOLINE) 0.0 else 100.0
     }
 
-    /**
-     * The ethanol tables' share of the fuel blend over the rows a PFI share tune reads: at full throttle where the log
-     * has any, on [mapSwitch] where one is asked for. A row's share is its logged blend, else the file's [curve] at
-     * its ethanol content, else the content itself. Null when no row says.
-     */
-    private fun loggedEthanolShare(logData: Map<Header, List<Double>>, curve: BlendCurve?, mapSwitch: Int?): Double? {
+    /** A numeric share for ranking banks. Unknown row weights still count in full for each bank. */
+    private fun ethanolShare(row: Med17LogRow, curve: BlendCurve?): Double? {
+        val weights = Med17RowWeights.fuelWeights(BlendKind.FUEL, row, curve)
+        return if (weights.source != FuelWeights.Source.UNKNOWN) weights.ethanol
+        else row.ethanolPct.takeIf { it in 0.0..100.0 }?.div(100.0)
+    }
+
+    /** The ethanol share of the picked switches' logs, including rows that did not log a switch. */
+    private fun loggedEthanolShare(logData: Map<Header, List<Double>>, curve: BlendCurve?, switches: Set<Int>?): Double? {
         val throttle = logData[Header.THROTTLE_PLATE_ANGLE_HEADER]
         val rows = Med17LogRow.rows(logData).mapIndexed { i, row -> i to row }.filter { (_, row) ->
             val logged = Med17RowWeights.mapSwitch(row)
-            mapSwitch == null || logged == null || logged == mapSwitch
+            switches == null || logged == null || logged in switches
         }
         val wide = rows.filter { (i, _) -> (throttle?.getOrNull(i) ?: Double.NaN) >= 80.0 }
-        val shares = wide.ifEmpty { rows }.mapNotNull { (_, row) ->
-            val weights = Med17RowWeights.fuelWeights(BlendKind.FUEL, row, curve)
-            if (weights.source != FuelWeights.Source.UNKNOWN) weights.ethanol
-            else row.ethanolPct.takeIf { it in 0.0..100.0 }?.let { it / 100.0 }
-        }
+        val shares = wide.ifEmpty { rows }.mapNotNull { (_, row) -> ethanolShare(row, curve) }
         return shares.takeIf { it.isNotEmpty() }?.average()
     }
 
@@ -251,7 +250,7 @@ internal object AgentMed17Calibrators {
             }
         } else null
 
-        val nativeCurrent = catalog.nativeTables.firstOrNull()?.second?.zAxis?.firstOrNull()?.firstOrNull()
+        val nativeCurrent = catalog.nativeTables.firstNotNullOfOrNull(::krkateValue)
         val primaryCalculated = if (isEthanolOnly) e100Krkte else e0Krkte
         return okObj {
             put("calculator", "med17.krkate")
@@ -504,26 +503,17 @@ internal object AgentMed17Calibrators {
                     val ecuModule = engine.ecuModule
                     val family = if (isGdi) CalibrationMapFamily.KRKATE_GDI else CalibrationMapFamily.KRKATE_PFI
                     val catalog = ecuModule.writeTargetPolicy.discoverTargets(family, engine.mapList)
-                    val byAddr = engine.mapList.associateBy { it.first.zAxis.address }
-                    val targetDefs = buildList {
-                        addAll(catalog.gasolineSlots.map { it.definition })
-                        addAll(catalog.ethanolSlots.map { it.definition })
-                        catalog.nativeTables.forEach { (def, _) ->
-                            if (none { it.zAxis.address == def.zAxis.address }) add(def)
-                        }
-                    }
-                    val writes = targetDefs.mapNotNull { def ->
-                        val cur = byAddr[def.zAxis.address]?.second?.zAxis?.firstOrNull()?.firstOrNull()
-                            ?: return@mapNotNull null
-                        if (!cur.isFinite() || cur <= 0.0) return@mapNotNull null
-                        def to Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(cur * res.scaleFactor)))
+                    val targets = (catalog.allSwitchPairs + catalog.nativeTables).distinctBy { it.first.zAxis.address }
+                    val writes = targets.mapNotNull { target ->
+                        val cur = krkateValue(target) ?: return@mapNotNull null
+                        target.first to Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(cur * res.scaleFactor)))
                     }
                     if (writes.isEmpty()) {
                         return errorObj("No ${if (isGdi) "KRKATE" else "KRKATEPFI"} maps found to scale in loaded definitions")
                     }
                     scaledSlots = writes.size
                     writeRes = if (writes.size == 1) {
-                        val current = byAddr[writes.first().first.zAxis.address]?.second
+                        val current = targets.firstOrNull { it.first == writes.first().first }?.second
                         engine.commitOrPreviewBatch(writes.first(), current, dryRun = dryRun)
                     } else {
                         engine.commitMultiTableBatch(writes, dryRun = dryRun)
@@ -566,6 +556,14 @@ internal object AgentMed17Calibrators {
                     return errorObj(it.message ?: "Invalid fuel_type")
                 }
 
+                val ethanolOverride = args.dbl("ethanol_pct")
+                if (ethanolOverride != null && ethanolOverride !in 0.0..100.0) {
+                    return errorObj("ethanol_pct must be between 0 and 100")
+                }
+                val fuelCurve = Ds1BlendCurves.from(engine.mapList)[BlendKind.FUEL]
+                val requestedShare = ethanolOverride?.let { ethanolShare(Med17LogRow(ethanolPct = it), fuelCurve) }
+                    ?: fuelKind?.let { it.bankEthanolPct / 100.0 }
+
                 if (explicitMapSwitch == null) {
                     val catalog = PfiShareCalculator.enumerateDs1PfiShareTables(engine.mapList)
                     val policy = engine.ecuModule.writeTargetPolicy
@@ -582,11 +580,16 @@ internal object AgentMed17Calibrators {
                     val detectedEthanol = logData?.let {
                         PfiShareCalculator.extractLoggedEthanolPercent(it, rowSwitches = rowSwitches)
                     }
-                    val requestedEthanol = args.dbl("ethanol_pct") ?: fuelKind?.defaultEthanolPct
-                    val allowedFuelBanks: Set<Med17FuelBank>? = when {
-                        requestedEthanol == null -> null
-                        requestedEthanol >= 60.0 -> setOf(Med17FuelBank.ETHANOL)
-                        requestedEthanol <= 20.0 -> setOf(Med17FuelBank.GASOLINE)
+                    val loggedShare = logData?.let { loggedEthanolShare(it, fuelCurve, rowSwitches) }
+                    val displayBank = when {
+                        !catalog.hasDs1Slots -> null
+                        (requestedShare ?: loggedShare ?: 0.0) > 0.5 -> Med17FuelBank.ETHANOL
+                        else -> Med17FuelBank.GASOLINE
+                    }
+                    val allowedFuelBanks = when {
+                        displayBank == null || requestedShare == null -> null
+                        requestedShare == 0.0 || requestedShare == 1.0 -> setOf(displayBank)
+                        isLogDriven && loggedShare == null -> setOf(displayBank)
                         else -> null
                     }
                     val displaySwitch = when {
@@ -595,13 +598,6 @@ internal object AgentMed17Calibrators {
                         targetSwitches.isNotEmpty() -> targetSwitches.first()
                         else -> switches.first()
                     }
-                    val displayBank = if (catalog.hasDs1Slots) {
-                        when {
-                            allowedFuelBanks?.size == 1 -> allowedFuelBanks.single()
-                            (requestedEthanol ?: detectedEthanol)?.let { it >= 60.0 } == true -> Med17FuelBank.ETHANOL
-                            else -> Med17FuelBank.GASOLINE
-                        }
-                    } else null
 
                     fun assigned(slot: CalibrationMapSlot) =
                         MapSlotResolver.resolve(car?.setup?.maps?.get(slot.storageKey), engine.mapList)
@@ -612,8 +608,10 @@ internal object AgentMed17Calibrators {
                         logData,
                         selectedSwitch = targetSwitches.firstOrNull(),
                         rowSwitches = rowSwitches,
-                        namedPortKrkate = krkateValue(assigned(CalibrationMapSlot.KRKTE_PFI) ?: portCatalog.nativeTables.firstOrNull()),
-                        namedDirectKrkate = krkateValue(assigned(CalibrationMapSlot.KRKTE_GDI) ?: directCatalog.nativeTables.firstOrNull()),
+                        namedPortKrkate = krkateValue(assigned(CalibrationMapSlot.KRKTE_PFI))
+                            ?: portCatalog.nativeTables.firstNotNullOfOrNull(::krkateValue),
+                        namedDirectKrkate = krkateValue(assigned(CalibrationMapSlot.KRKTE_GDI))
+                            ?: directCatalog.nativeTables.firstNotNullOfOrNull(::krkateValue),
                     )
                     val fallbackPortKrkte = ctx?.blendedPfiKrkate?.let { String.format(Locale.ROOT, "%.6f", it).toDouble() }
                         ?: args.dbl("krkte_pfi")
@@ -704,6 +702,11 @@ internal object AgentMed17Calibrators {
                         return errorObj("No PFI_SHARE_WARM map found in loaded definitions")
                     }
                     val previewSolve = plan.solveFor(displaySwitch, displayBank)
+                    val previewWarm = when (previewSolve?.fuelBank) {
+                        Med17FuelBank.GASOLINE -> catalog.warmGasoline.firstOrNull { it.mapSwitchIndex == previewSolve.mapSwitch }?.definition
+                        Med17FuelBank.ETHANOL -> catalog.warmEthanol.firstOrNull { it.mapSwitchIndex == previewSolve.mapSwitch }?.definition
+                        null -> fallbackNativeWarm?.first
+                    }
                     val logDrivenPreview = previewSolve?.logDriven
                     if (isLogDriven && (logDrivenPreview == null || logDrivenPreview.measuredCells <= 0)) {
                         return errorObj(
@@ -756,7 +759,11 @@ internal object AgentMed17Calibrators {
                             put("over_target_cells", ld.overTargetCells)
                             put("max_logged_di_ms", num(ld.maxLoggedDiMs, 2))
                         }
-                        put("pfi_warm_map_found", plan.writes.firstOrNull()?.first?.tableName)
+                        put("pfi_warm_map_found", previewWarm?.tableName)
+                        allowedFuelBanks?.singleOrNull()?.let { bank ->
+                            val omitted = if (bank == Med17FuelBank.ETHANOL) "Gasoline" else "Ethanol"
+                            put("warning", "$omitted tables omitted")
+                        }
                         putJsonArray("pfi_warm_targets") {
                             plan.writes.forEach { (def, _) -> add(def.tableName) }
                         }
@@ -773,7 +780,7 @@ internal object AgentMed17Calibrators {
                     PfiShareCalculator.extractLoggedEthanolPercent(it, targetMapSwitch = mapSwitchArg)
                 }
 
-                val explicitEthanol = args.dbl("ethanol_pct") ?: fuelKind?.bankEthanolPct
+                val explicitEthanol = ethanolOverride ?: fuelKind?.bankEthanolPct
                 val explicitPortKrkte = args.dbl("krkte_pfi")
                 val explicitDirectKrkte = args.dbl("krkte_gdi")
                 val targetLambda = args.dbl("target_lambda") ?: 0.80
@@ -790,13 +797,7 @@ internal object AgentMed17Calibrators {
                 )
                 // Measured DI on-times are one fuel's, so a tune from the log goes to one bank: the larger share's.
                 val mainBankShare = if (isLogDriven && logData != null && pfiCatalog.hasSwitchSlots) {
-                    val curve = Ds1BlendCurves.from(engine.mapList)[BlendKind.FUEL]
-                    val share = if (explicitEthanol != null) {
-                        (curve?.blendAt(explicitEthanol)?.takeIf { it in 0.0..100.0 } ?: explicitEthanol) / 100.0
-                    } else {
-                        loggedEthanolShare(logData, curve, mapSwitchArg)
-                    }
-                    share?.takeIf { it > 0.0 && it < 1.0 }
+                    requestedShare ?: loggedEthanolShare(logData, fuelCurve, setOf(mapSwitchArg))
                 } else null
                 val ethanolArg = mainBankShare?.let { if (it > 0.5) 100.0 else 0.0 } ?: explicitEthanol ?: detectedEthanol
                 val policyTargets = ecuModule.writeTargetPolicy.resolveActiveTargets(
@@ -832,12 +833,14 @@ internal object AgentMed17Calibrators {
                     }
                 }
 
+                // Only scalar candidates can supply either injector constant in this lookup.
+                val scalarMaps = engine.mapList.filter { krkateValue(it) != null }
                 val snapCache = HashMap<String, EcuCalibrationSnapshot>()
                 fun snapshotFor(switchLabel: String): EcuCalibrationSnapshot? {
-                    if (engine.mapList.isEmpty()) return null
+                    if (scalarMaps.isEmpty()) return null
                     return snapCache.getOrPut(switchLabel) {
                         EcuCalibrationSnapshot.fromMapList(
-                            mapList = engine.mapList,
+                            mapList = scalarMaps,
                             platform = engine.platform,
                             label = engine.activeBinFile?.name ?: "Active BIN",
                             binFile = engine.activeBinFile,
@@ -959,7 +962,7 @@ internal object AgentMed17Calibrators {
                     put("krkte_gdi", num(directKrkte, 5))
                     detectedSwitch?.let { put("detected_map_switch", it) }
                     detectedEthanol?.let { put("detected_ethanol_pct", num(it, 1)) }
-                    mainBankShare?.let { ethanol ->
+                    mainBankShare?.takeIf { it > 0.0 && it < 1.0 }?.let { ethanol ->
                         val taken = if (ethanol > 0.5) "ethanol" else "gasoline"
                         val other = if (ethanol > 0.5) "GASOLINE" else "ETHANOL"
                         val percent = ((if (ethanol > 0.5) ethanol else 1.0 - ethanol) * 100.0).roundToInt()

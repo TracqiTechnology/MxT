@@ -60,6 +60,19 @@ class Med17RowWeightsTest {
     }
 
     @Test
+    fun `without a usable blend the pure fuels each count for their own table`() {
+        val unusable = BlendCurve(listOf(0.0, 100.0), listOf(-10.0, 110.0))
+        for (kind in BlendKind.entries) {
+            for (curve in listOf(null, unusable)) {
+                val gasoline = weights(Med17LogRow(ethanolPct = 0.0), curve, kind)
+                val ethanol = weights(Med17LogRow(ethanolPct = 100.0), curve, kind)
+                assertEquals(listOf(1.0, 0.0), listOf(gasoline.gasoline, gasoline.ethanol), kind.name)
+                assertEquals(listOf(0.0, 1.0), listOf(ethanol.gasoline, ethanol.ethanol), kind.name)
+            }
+        }
+    }
+
+    @Test
     fun `where nothing tells the fuel both tables count in full`() {
         val unknown = listOf(
             Med17LogRow() to curve,

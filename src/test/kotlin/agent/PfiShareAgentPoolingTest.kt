@@ -5,16 +5,34 @@ import data.model.EcuPlatform
 import data.parser.bin.BinParser
 import data.parser.xdf.XdfParser
 import data.profile.ConfigurationProfile
+import data.project.CarContext
 import data.project.CarDefinitions
+import data.project.MapAssignment
+import di.MxTKoin
 import domain.model.med17.switches.Med17FuelSwitchSelection
 import domain.model.pfi.InjectionPressureContext
 import domain.model.pfi.Med17InjectorCalculator
 import domain.model.pfi.PfiShareCalculator
 import domain.model.pfi.PressureCompensationMode
+import domain.port.CalibrationMapSlot
+import domain.session.CarFlowService
+import domain.session.FlowStop
+import domain.session.StepStatus
 import domain.session.buildPfiShareWriteBatch
 import domain.session.formatInjectorInput
 import domain.session.normalizeReferenceGdiPressureBar
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.INJECTORS
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.PFI_SHARE
 import ecu.registry.EcuModules
+import java.io.File
+import java.io.FileInputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.Locale
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.double
@@ -27,11 +45,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import java.io.File
-import java.io.FileInputStream
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
-import java.util.Locale
+import support.TestCarFixture
 
 /**
  * Verifies that `mxt_calibrate_med17` (`dual_injection`) matches the probe/page batch when
@@ -40,7 +54,12 @@ import java.util.Locale
  */
 class PfiShareAgentPoolingTest {
 
-    private fun buildSyntheticDs1Fixtures(dir: File): Triple<File, File, File> {
+    private fun buildSyntheticDs1Fixtures(
+        dir: File,
+        steepCurve: Boolean = false,
+        includeKrkate: Boolean = true,
+    ): Triple<File, File, File> {
+        dir.mkdirs()
         val buf = ByteBuffer.allocate(0x400).order(ByteOrder.LITTLE_ENDIAN)
         // Axes: load 100%, 200% (0x20); rpm 4000, 6000 (0x30)
         buf.putShort(0x20, 1000.toShort())
@@ -49,7 +68,7 @@ class PfiShareAgentPoolingTest {
         buf.putShort(0x32, 6000.toShort())
         // Blend curve X (0, 100) @ 0x40, Z (0, 100) @ 0x48
         buf.putShort(0x40, 0.toShort())
-        buf.putShort(0x42, 100.toShort())
+        buf.putShort(0x42, if (steepCurve) 20.toShort() else 100.toShort())
         buf.putShort(0x48, 0.toShort())
         buf.putShort(0x4A, 100.toShort())
         // KRKATE scalars (0.0001 * X):
@@ -90,7 +109,7 @@ class PfiShareAgentPoolingTest {
               <XDFAXIS id="x"><indexcount>1</indexcount></XDFAXIS><XDFAXIS id="y"><indexcount>1</indexcount></XDFAXIS>
               <XDFAXIS id="z"><EMBEDDEDDATA mmedaddress="0x${zAddr.toString(16)}" mmedelementsizebits="16" mmedrowcount="1" mmedcolcount="1"/><units>ms/%</units><MATH equation="0.0001 * X"><VAR id="X"/></MATH></XDFAXIS>
             </XDFTABLE>
-        """.trimIndent()
+        """.trimIndent().takeIf { includeKrkate }.orEmpty()
 
         val xdf = File(dir, "ds1_pool.xdf").apply {
             writeText(
@@ -101,7 +120,7 @@ class PfiShareAgentPoolingTest {
                     <DEFAULTS datasizeinbits="8" sigdigits="2" outputtype="1" signed="0" lsbfirst="1" float="0" />
                   </XDFHEADER>
                   <XDFTABLE uniqueid="0x1" flags="0x0">
-                    <title>Fuel Blend Curve</title>
+                    <title>${if (steepCurve) "Ethanol % to fuel blend" else "Fuel Blend Curve"}</title>
                     <description>DS1 Flex Fuel Blend Curve</description>
                     <XDFAXIS id="x"><EMBEDDEDDATA mmedaddress="0x40" mmedelementsizebits="16" mmedcolcount="2"/><indexcount>2</indexcount><units>%</units><MATH equation="1.0 * X"><VAR id="X"/></MATH></XDFAXIS>
                     <XDFAXIS id="y"><indexcount>1</indexcount></XDFAXIS>
@@ -283,6 +302,211 @@ class PfiShareAgentPoolingTest {
                 targets,
             )
             assertFalse(targets.any { it.contains("Ethanol") })
+        }
+    }
+
+    @Test
+    fun `pooled reverse writes both positive shares and previews the larger share`(@TempDir dir: File) {
+        val (mixed, _) = pooledSolve(dir.resolve("mixed"), "reverse_pfi_split", 15, fuelType = "GASOLINE")
+        assertEquals(bothTargets, targetsOf(mixed).sorted())
+        assertEquals(ethWarm0, mixed["pfi_warm_map_found"]!!.jsonPrimitive.content)
+        assertEquals(0.062, mixed["krkte_pfi"]!!.jsonPrimitive.double, 1e-6)
+        assertEquals(0.048, mixed["krkte_gdi"]!!.jsonPrimitive.double, 1e-6)
+        // 100 % load requires 4.8 ms on the ethanol constant; a 4 ms target leaves 16.7 % for PFI.
+        assertEquals(16.7, previewShare(mixed), 1e-6)
+        assertFalse("warning" in mixed)
+
+        val (pure, bytes) = pooledSolve(dir.resolve("pure"), "reverse_pfi_split", 30)
+        assertEquals(ethTargets, targetsOf(pure).sorted())
+        assertEquals(mixed["required_pfi_pct"], pure["required_pfi_pct"], "the ethanol preview is the same solve")
+        assertEquals("Gasoline tables omitted", pure["warning"]!!.jsonPrimitive.content)
+        for (range in listOf(0x100..0x103, 0x120..0x123)) {
+            assertTrue(range.all { bytes[it] == 100.toByte() })
+        }
+        for (base in listOf(0x140, 0x160)) {
+            assertEquals(listOf(40, 5, 5, 5), bytes.slice(base..base + 3).map { it.toInt() })
+        }
+        assertEquals(listOf(17, 58, 17, 58), bytes.slice(eth0Warm).map { it.toInt() })
+        assertEquals(listOf(40, 58, 17, 58), bytes.slice(0x150..0x153).map { it.toInt() })
+    }
+
+    @Test
+    fun `pooled log tune uses both banks only when the requested fuel has evidence`(@TempDir dir: File) {
+        val (mixed, _) = pooledSolve(dir.resolve("mixed"), "auto_tune_from_log", 15, loggedContent = "15")
+        assertEquals(bothTargets, targetsOf(mixed).sorted())
+        assertEquals(ethWarm0, mixed["pfi_warm_map_found"]!!.jsonPrimitive.content)
+        assertEquals(0.048, mixed["krkte_gdi"]!!.jsonPrimitive.double, 1e-6)
+        assertEquals(2, mixed["measured_cells"]!!.jsonPrimitive.content.toInt())
+        // At E15 the logged constant is 0.044 ms/%. Rescale the 8 ms row to 0.048, then solve to 4 ms.
+        assertEquals(54.2, previewShare(mixed), 1e-6)
+        assertFalse("warning" in mixed)
+
+        val (missing, bytes) = pooledSolve(dir.resolve("missing"), "auto_tune_from_log", 15)
+        assertEquals(ethTargets, targetsOf(missing).sorted())
+        assertEquals("Gasoline tables omitted", missing["warning"]!!.jsonPrimitive.content)
+        assertTrue(gas0Warm.all { bytes[it] == 100.toByte() })
+    }
+
+    @Test
+    fun `pooled fuel targeting handles no curve named E85 and the logged blend`(@TempDir dir: File) {
+        val (mixed, _) = pooledSolve(
+            dir.resolve("mixed"), "auto_tune_from_log", 85, loggedContent = "85", steepCurve = false,
+        )
+        assertEquals(bothTargets, targetsOf(mixed).sorted())
+        assertFalse("warning" in mixed)
+
+        val (missing, _) = pooledSolve(dir.resolve("missing"), "auto_tune_from_log", 85, steepCurve = false)
+        assertEquals(ethTargets, targetsOf(missing).sorted())
+        assertEquals("Gasoline tables omitted", missing["warning"]!!.jsonPrimitive.content)
+
+        val (tie, _) = pooledSolve(dir.resolve("tie"), "reverse_pfi_split", 10)
+        assertEquals(bothTargets, targetsOf(tie).sorted())
+        assertEquals("PFI share normal op HOM warm Gasoline 0", tie["pfi_warm_map_found"]!!.jsonPrimitive.content)
+
+        val (named, _) = pooledSolve(dir.resolve("named"), "reverse_pfi_split", fuelType = "E85", steepCurve = false)
+        assertEquals(ethTargets, targetsOf(named).sorted())
+
+        val (logged, _) = pooledSolve(
+            dir.resolve("logged"), "auto_tune_from_log", loggedContent = "100", loggedBlend = "0",
+        )
+        assertEquals(bothTargets, targetsOf(logged).sorted())
+        assertEquals("PFI share normal op HOM warm Gasoline 0", logged["pfi_warm_map_found"]!!.jsonPrimitive.content)
+        assertEquals(0.032, logged["krkte_gdi"]!!.jsonPrimitive.double, 1e-6)
+        assertFalse("warning" in logged)
+    }
+
+    private fun previewShare(result: JsonObject): Double =
+        result["required_pfi_pct"]!!.jsonArray[6].jsonArray[4].jsonPrimitive.double
+
+    private val ethWarm0 = "PFI share normal op HOM warm Ethanol 0"
+    private fun targets(bank: String) = listOf("avg temp", "warm").flatMap { mode ->
+        (0..1).map { "PFI share normal op HOM $mode $bank $it" }
+    }
+    private val gasTargets get() = targets("Gasoline")
+    private val ethTargets get() = targets("Ethanol")
+    private val bothTargets get() = (gasTargets + ethTargets).sorted()
+
+    private fun pooledSolve(
+        dir: File,
+        action: String,
+        ethanol: Int? = null,
+        fuelType: String? = null,
+        loggedContent: String = "",
+        loggedBlend: String = "",
+        steepCurve: Boolean = true,
+    ): Pair<JsonObject, ByteArray> {
+        val (xdf, bin, log) = buildSyntheticDs1Fixtures(dir, steepCurve)
+        bin.writeBytes(bin.readBytes().also { bytes ->
+            for (base in listOf(0x100, 0x110, 0x120, 0x130)) {
+                for (offset in 0..3) bytes[base + offset] = 100
+            }
+        })
+        val contentColumn = if (loggedContent.isNotEmpty()) ",ethanolpercent" else ""
+        val contentCell = if (loggedContent.isNotEmpty()) ",$loggedContent" else ""
+        val blendColumn = if (loggedBlend.isNotEmpty()) ",blendfuel" else ""
+        val blendCell = if (loggedBlend.isNotEmpty()) ",$loggedBlend" else ""
+        log.writeText(
+            "TIME,nmot_w,rl_w,wdkba,ti_l,InjSys_facPrtnPfiTar,mapswitch$contentColumn$blendColumn\n" +
+                "0.0,4000,100,99,8.0,0.0,0$contentCell$blendCell\n" +
+                "0.1,4000,200,99,12.0,0.0,1$contentCell$blendCell\n",
+        )
+        val draft = File(dir, "draft.bin")
+        return MxTAgentEngine(File(dir, "store")).use { engine ->
+            assertTrue(engine.callTool("mxt_load_ecu", buildJsonObject {
+                put("platform", "MED17")
+                put("definition_path", xdf.absolutePath)
+                put("bin_path", bin.absolutePath)
+                put("create_draft", true)
+                put("draft_path", draft.absolutePath)
+            })["ok"]!!.jsonPrimitive.boolean)
+            if (action == "auto_tune_from_log") {
+                assertTrue(engine.callTool("mxt_logs", buildJsonObject {
+                    put("action", "load"); put("path", log.absolutePath)
+                })["ok"]!!.jsonPrimitive.boolean)
+            }
+            val result = engine.callTool("mxt_calibrate_med17", buildJsonObject {
+                put("calculator", "dual_injection")
+                put("sub_action", action)
+                put("target_di_ms", 4.0)
+                put("pressure_compensated", true)
+                put("apply_to_draft", true)
+                ethanol?.let { put("ethanol_pct", it) }
+                fuelType?.let { put("fuel_type", it) }
+            })
+            assertTrue(result["ok"]!!.jsonPrimitive.boolean, "$result")
+            result to draft.readBytes()
+        }
+    }
+
+    @Test
+    fun `an assigned two by two table is never an agent injector constant`(@TempDir dir: File) {
+        val (xdf, bin, _) = buildSyntheticDs1Fixtures(dir, includeKrkate = false)
+        val wrong = "PFI share normal op HOM warm Gasoline 0"
+        bin.writeBytes(bin.readBytes().also { it[0x100] = 2 })
+
+        MxTAgentEngine(File(dir, "store")).use { engine ->
+            val car = engine.store.createCar(
+                engine.store.addCustomer("Shop").id, "Synthetic", EcuPlatform.MED17, bin,
+                CarDefinitions(xdf = xdf.absolutePath), null, null,
+            )
+            engine.store.updateCar(car.id) {
+                val assignment = MapAssignment(wrong, "DS1 warm gas 0", "%")
+                it.copy(setup = it.setup.copy(maps = mapOf(
+                    CalibrationMapSlot.KRKTE_PFI.storageKey to assignment,
+                    CalibrationMapSlot.KRKTE_GDI.storageKey to assignment,
+                )))
+            }
+            assertTrue(engine.callTool("mxt_project", buildJsonObject {
+                put("action", "open_car"); put("car_id", car.id)
+            })["ok"]!!.jsonPrimitive.boolean)
+            assertEquals(wrong, engine.activeCar()!!.setup.maps.getValue(CalibrationMapSlot.KRKTE_GDI.storageKey).title)
+
+            for (explicitSwitch in listOf(true, false)) {
+                for (overrideValues in listOf(false, true)) {
+                    val result = engine.callTool("mxt_calibrate_med17", buildJsonObject {
+                        put("calculator", "dual_injection")
+                        put("sub_action", "reverse_pfi_split")
+                        put("fuel_type", "GASOLINE")
+                        if (explicitSwitch) put("map_switch", 0)
+                        if (overrideValues) {
+                            put("krkte_pfi", 0.060)
+                            put("krkte_gdi", 0.020)
+                        }
+                    })
+                    assertTrue(result["ok"]!!.jsonPrimitive.boolean, "$result")
+                    assertEquals(if (overrideValues) 0.060 else 0.032, result["krkte_pfi"]!!.jsonPrimitive.double, 1e-6)
+                    assertEquals(if (overrideValues) 0.020 else 0.015, result["krkte_gdi"]!!.jsonPrimitive.double, 1e-6)
+                    assertEquals(5.0, result["target_di_ms"]!!.jsonPrimitive.double, 0.01)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `an assigned injector table leaves the affected injector and PFI Share dots quiet`(@TempDir dir: File) {
+        val (xdf, bin, _) = buildSyntheticDs1Fixtures(dir, includeKrkate = false)
+        bin.writeBytes(bin.readBytes().also { it[0x100] = 2 })
+        val slots = listOf(
+            CalibrationMapSlot.KRKTE_PFI to "Port Injector",
+            CalibrationMapSlot.KRKTE_GDI to "Direct Injector",
+        )
+        for ((slot, view) in slots) {
+            TestCarFixture.unconfined(dir.resolve(view.replace(' ', '-'))).use { fixture ->
+                fixture.openCar(family = EcuPlatform.MED17, xdf = xdf, bin = bin, openDraft = true)
+                val table = fixture.awaitTables().single { it.first.tableName == "PFI share normal op HOM warm Gasoline 0" }
+                fixture.selectMap(slot, table.first)
+                val context = CarContext.forCar(checkNotNull(fixture.openCar))
+                val (scope, _) = MxTKoin.openCarScope(fixture.koin, context)
+                try {
+                    val flow = scope.get<CarFlowService>()
+                    flow.start()
+                    val settled = runBlocking { withTimeout(30_000) { flow.state.first { it.settled } } }
+                    assertEquals(StepStatus.NONE, settled.stops[FlowStop(INJECTORS, view)])
+                    assertEquals(StepStatus.NONE, settled.stops[FlowStop(PFI_SHARE)])
+                } finally {
+                    scope.close()
+                }
+            }
         }
     }
 

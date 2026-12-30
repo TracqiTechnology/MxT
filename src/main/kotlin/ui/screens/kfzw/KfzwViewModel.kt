@@ -17,6 +17,9 @@ import domain.model.kfzw.Me7IatKnockSplit
 import domain.model.kfzw.Med17StockIgnition
 import domain.model.kfzw.StockIgnitionMaps
 import domain.model.kfzw.StockKnock
+import domain.model.med17.rows.BlendCurve
+import domain.model.med17.rows.BlendKind
+import domain.model.med17.rows.Ds1BlendCurves
 import domain.model.simulator.plant.PlantLogLoader
 import domain.port.BinWriteOutcome
 import domain.port.CalibrationMapSlot
@@ -151,6 +154,7 @@ data class KfzwUiState(
     val ds1TableSwitches: List<Int> = emptyList(),
     /** The logged or picked switches and fuels the definition has no table for, or null. */
     val knockMissingTables: String? = null,
+    val knockMixedWithoutCurve: Boolean = false,
     /** By table address, the switches a table's knock comes from where the logs did not run on its own. */
     val borrowedKnock: Map<Int, List<Int>> = emptyMap(),
     /** Selected DS1 switch indices for knock targeting (empty = auto from logged switches). */
@@ -372,6 +376,7 @@ class KfzwViewModel(
     private var ds1KnockOverlays: Map<Int, KfzwKnockOverlayResult> = emptyMap()
     private var loggedDs1Switches: List<Int> = emptyList()
     private var knockMissingTables: String? = null
+    private var knockBlendCurve: BlendCurve? = null
     private var borrowedKnock: Map<Int, List<Int>> = emptyMap()
     private var selectedKnockSwitches: Set<Int> = emptySet()
     private var knockAllSwitches: Boolean = false
@@ -420,8 +425,13 @@ class KfzwViewModel(
     init {
         rebuildState()
         viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
-            session.calibration.state.collect {
+            session.calibration.state.collect { calibration ->
                 rebuildState()
+                if (isDs1MapSwitch && _uiState.value.useMultiSwitchMode && lastKnockFiles.isNotEmpty() &&
+                    knockBlendCurve != Ds1BlendCurves.from(calibration.tables)[BlendKind.IGNITION]
+                ) {
+                    refreshKnockOverlay(lastKnockFiles)
+                }
             }
         }
         viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
@@ -936,6 +946,7 @@ class KfzwViewModel(
         val margin = knockMarginFactor
         val useDs1Partition = isDs1MapSwitch && state.useMultiSwitchMode
         val calTables = session.calibration.state.value.tables
+        knockBlendCurve = if (useDs1Partition) Ds1BlendCurves.from(calTables)[BlendKind.IGNITION] else null
         val policy = session.ecuModule.writeTargetPolicy
         val chosenSwitches = selectedKnockSwitches
         val carriedPicks = tunerKnockPicks.takeIf { knockPicksAwaitLogs }
@@ -1477,6 +1488,7 @@ class KfzwViewModel(
                 loggedDs1Switches = loggedDs1Switches,
                 ds1TableSwitches = ds1TableSwitches,
                 knockMissingTables = knockMissingTables,
+                knockMixedWithoutCurve = knockIsRead && ds1KnockOverlays.values.any { it.mixedWithoutCurve },
                 borrowedKnock = borrowedKnock,
                 selectedKnockSwitches = selectedKnockSwitches,
                 knockAllSwitches = knockAllSwitches,
