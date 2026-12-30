@@ -41,10 +41,17 @@ object PortInjection {
     ): Injection {
         if (krkteMsPerPct == null || krkteMsPerPct <= 0.0 || share <= 0.001 || targetLambda <= 0.0) return Injection()
         val effective = loadPct / targetLambda * trimFactor * share * krkteMsPerPct
-        val fkkvs = (if (useFkkvs) calibration.fkkvsAt(rpm, effective) else null) ?: 1.0
+        val fkkvs = (if (useFkkvs) fkkvsAt(calibration, rpm, effective) else null) ?: 1.0
         val time = effective * fkkvs + (calibration.tvubAt(batteryVolts) ?: SimulatorDefaults.TVUB_MS)
         return Injection(effective, time, dutyPct(time, rpm))
     }
+
+    /**
+     * FKKVS at [rpm] and [effectiveMs], the injection time before FKKVS and TVUB, which is the coordinate the ECU reads
+     * it at. Null without the map.
+     */
+    fun fkkvsAt(calibration: EcuCalibrationSnapshot, rpm: Double, effectiveMs: Double): Double? =
+        calibration.fkkvsAt(rpm, effectiveMs)
 
     /** One injection per 720° of crank, which takes 120000 / rpm ms. */
     fun dutyPct(timeMs: Double, rpm: Double): Double = timeMs * rpm / 1200.0

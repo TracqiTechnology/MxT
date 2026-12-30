@@ -156,7 +156,7 @@ class TypedSettingsRestartPersistenceTest {
 
                 vm.loadLogFiles(listOf(baseBoostLog), baseBoostLog.name)
                 assertTrue(
-                    vm.uiState.value.kfvpdksdResult != null,
+                    vm.uiState.value.hasResult,
                     "expected calculated KFVPDKSD result; problem=${vm.uiState.value.problem}",
                 )
                 val output = requireNotNull(vm.uiState.value.outputMap)
@@ -168,6 +168,9 @@ class TypedSettingsRestartPersistenceTest {
                     throttledCell in 87.0..89.0,
                     "expected throttled cell filled near typed PSPVDKUG 0.88 (~88%, not ~95% fallback), got $throttledCell",
                 )
+                // The steady map takes the same value.
+                val steadyCell = requireNotNull(vm.uiState.value.steadyMap).zAxis[sampledRow].first()
+                assertTrue(steadyCell in 87.0..89.0, "KFVPDKSE follows the typed PSPVDKUG too, got $steadyCell")
             } finally {
                 vm.close()
                 scope.close()
@@ -180,11 +183,14 @@ class TypedSettingsRestartPersistenceTest {
         val xdfWithoutPspvdkug = stripPspvdkugFromXdf(xdf551m, File(tempDir, "no_pspvdkug.xdf"))
         TestCarFixture.unconfined(root = File(tempDir, "store")).use { fixture ->
             fixture.openCar(family = EcuPlatform.ME7, bin = bin551m, xdf = xdfWithoutPspvdkug, carName = "S4 Profile")
+            fixture.selectMap(CalibrationMapSlot.KFVPDKSD, fixture.defs.first { it.tableName == "KFVPDKSD" })
             val ctx = CarContext.forPlatform(EcuPlatform.ME7)
             val (scope, _) = MxTKoin.openCarScope(fixture.koin, ctx, "kfvpdksd-profile")
             val vm = scope.get<KfvpdksdViewModel> { parametersOf(ctx) }
             try {
                 vm.updateManualPspvdkug("0.88")
+                val log = writeMe7BaseBoostLog(File(tempDir, "base_boost.csv"))
+                vm.loadLogFiles(listOf(log), log.name)
 
                 val file = File(tempDir, "Stage 1.mxtprofile.json")
                 file.writeText("""{"name":"Stage 1","ecuPlatform":"ME7","kfvpdksd":{"manualPspvdkug":"0.92"}}""")
@@ -192,6 +198,12 @@ class TypedSettingsRestartPersistenceTest {
 
                 assertNull(fixture.workspace.applyProfileToCar(profile))
                 assertEquals("0.92", vm.uiState.value.manualPspvdkugText)
+                // Both maps are calculated again with the loaded value.
+                val state = vm.uiState.value
+                for (map in listOf(requireNotNull(state.outputMap), requireNotNull(state.steadyMap))) {
+                    val cell = map.zAxis[map.yAxis.indexOfFirst { it in 1900.0..2200.0 }].first()
+                    assertTrue(cell in 91.0..93.0, "expected the loaded 0.92, got $cell")
+                }
             } finally {
                 vm.close()
                 scope.close()

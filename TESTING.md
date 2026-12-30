@@ -16,10 +16,18 @@ especially a bug-fix test — must satisfy.
 | `./gradlew contributedFixtureTest` | Hash-pinned public contributor fixtures | Fetch first: `python3 tools/fixtures/fetch_contributed.py`. |
 | `./gradlew pitest -Ppitest.classes=... -Ppitest.tests=...` | PIT mutation testing of the fast suite, scoped to named classes | On demand only; see [Mutation testing](#mutation-testing). |
 
-A push to `develop` runs all of them at full scope: `pull-request.yml` (`test` on three systems, `contributedFixtureTest`,
-the whole `replayTest`), `real-files.yml` (`binSweepTest`, `realTuneTest` with the corpus cars, the long sessions),
-`pre-release.yml` (`internalFixtureTest` and the Windows suites) and `bug-zoo.yml`. Pull requests run one BIN per platform.
-`real-files.yml` also runs `privateA2lTest` on same-repository pull requests, merge groups and pushes to `develop` and `master`.
+A push to `develop` runs all of them at full scope, and each test once on each system it runs on:
+
+| Workflow | Linux | macOS | Windows |
+|---|---|---|---|
+| `pull-request.yml` | the whole `replayTest`, `contributedFixtureTest` | `test` | |
+| `pre-release.yml` | `test`, `internalFixtureTest` | | `test` in two locales, the whole `replayTest`, `binSweepTest` |
+| `real-files.yml` | `binSweepTest`, `realTuneTest` with the corpus cars, `privateA2lTest` | | |
+| `bug-zoo.yml` | each past bug, before and after its fix | | |
+
+So don't add a job that runs some classes of a suite by themselves: the suite has them already. Its report and its
+summary show them. Pull requests run one BIN per platform.
+`real-files.yml` also runs `privateA2lTest` on same-repository pull requests and pushes to `develop` and `master`.
 
 ### A branch at full scope
 
@@ -136,6 +144,11 @@ runs all of them when it can't tell. See the list with `skyhook affected`.
 - The BIN sweep in `real-files.yml` runs only when the change reaches it.
 - A later push to the same pull request leaves out what already passed and
   nothing has changed for.
+- `develop` merges through GitHub's merge queue. An entry runs, on Linux only, the
+  tests that both its change and what landed since its pull request's run reach:
+  none when `develop` has not moved. So don't merge `develop` into a branch just
+  because it moved: that repeats the whole round. Do it for a conflict. The fork
+  view, the bug-fix check and `real-files.yml` don't run in the queue.
 - As a last resort for deadlocks or non-Compose hangs (Compose drawing errors and
   `waitForIdle` spins now fail the test at once inside `support/ReplayCompose.kt`),
   a test process in which no test starts or ends for 15 minutes (30 outside CI)

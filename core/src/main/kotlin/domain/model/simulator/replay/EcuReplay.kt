@@ -74,7 +74,7 @@ object EcuReplay {
                 controlledAt = s.timeSec
                 ClosedLoopEngineSimulator.boostDuty(
                     controller, adapter, module.physics, calibration, s.rpm, setpoints.boostMbar, pressure, s.baroMbar,
-                    s.iatC, dt, externalBoostControl = false
+                    s.iatC, s.coolantC, dt, externalBoostControl = false
                 ).wgdcPct
             }
 
@@ -126,28 +126,49 @@ object EcuReplay {
 
     /** The pull's error per [EcuSignal.key]. */
     fun errors(pull: LoggedWotPull, rows: List<EcuReplayRow>): Map<String, Double> {
-        val samples = pull.samples
-        val driven = samples.any { it.wgdcPct > DRIVEN_DUTY_PCT }
-        fun logged(signal: EcuSignal, s: EngineLogSample): Double = when (signal) {
-            EcuSignal.REQUESTED_LOAD -> s.observed.requestedLoadPct.takeIf { it.isFinite() } ?: s.observed.limitLoadPct
-            EcuSignal.MANIFOLD_REQUEST -> s.observed.manifoldRequestMbar
-            EcuSignal.BOOST_REQUEST -> s.observed.boostRequestMbar
-            EcuSignal.WASTEGATE_DUTY -> if (driven) s.wgdcPct else Double.NaN
-            EcuSignal.SPARK -> if (s.knockLogged) s.timingDeg + s.meanKnockRetardDeg else Double.NaN
-            EcuSignal.LAMBDA_TARGET -> s.targetLambda
-            EcuSignal.PORT_INJECTION -> s.observed.portPulseMs
-        }
-        fun modelled(signal: EcuSignal, row: EcuReplayRow): Double = when (signal) {
-            EcuSignal.REQUESTED_LOAD -> row.requestedLoadPct
-            EcuSignal.MANIFOLD_REQUEST -> row.manifoldRequestMbar
-            EcuSignal.BOOST_REQUEST -> row.boostRequestMbar
-            EcuSignal.WASTEGATE_DUTY -> row.wgdcPct
-            EcuSignal.SPARK -> row.sparkDeg
-            EcuSignal.LAMBDA_TARGET -> row.lambdaTarget
-            EcuSignal.PORT_INJECTION -> row.portInjectionMs
-        }
+        val logged = logged(pull)
         return EcuSignal.entries.mapNotNull { signal ->
-            ReplayErrors.rmse(samples, { modelled(signal, rows[it]) }, { logged(signal, samples[it]) })?.let { signal.key to it }
+            ReplayErrors.rmse(pull.samples, { modelled(signal, rows[it]) }, { logged(signal, pull.samples[it]) })
+                ?.let { signal.key to it }
         }.toMap()
+    }
+
+    /**
+     * The rows each signal's error rests on; a signal without an error has no entry. The duty also rests on the rows the
+     * boost controller ran over before its last scored one, whose I-part it carries.
+     */
+    fun rowsBehind(pull: LoggedWotPull, rows: List<EcuReplayRow>): Map<EcuSignal, List<Int>> {
+        val logged = logged(pull)
+        return EcuSignal.entries.mapNotNull { signal ->
+            val scored = ReplayErrors.scoredRows(pull.samples, { modelled(signal, rows[it]) }, { logged(signal, pull.samples[it]) })
+            if (scored.size < ReplayErrors.MIN_PAIRS) return@mapNotNull null
+            signal to if (signal != EcuSignal.WASTEGATE_DUTY) scored
+            else (0..scored.last()).filter { modelled(signal, rows[it]).isFinite() }
+        }.toMap()
+    }
+
+    private fun logged(pull: LoggedWotPull): (EcuSignal, EngineLogSample) -> Double {
+        val driven = pull.samples.any { it.wgdcPct > DRIVEN_DUTY_PCT }
+        return { signal, s ->
+            when (signal) {
+                EcuSignal.REQUESTED_LOAD -> s.observed.requestedLoadPct.takeIf { it.isFinite() } ?: s.observed.limitLoadPct
+                EcuSignal.MANIFOLD_REQUEST -> s.observed.manifoldRequestMbar
+                EcuSignal.BOOST_REQUEST -> s.observed.boostRequestMbar
+                EcuSignal.WASTEGATE_DUTY -> if (driven) s.wgdcPct else Double.NaN
+                EcuSignal.SPARK -> if (s.knockLogged) s.timingDeg + s.meanKnockRetardDeg else Double.NaN
+                EcuSignal.LAMBDA_TARGET -> s.targetLambda
+                EcuSignal.PORT_INJECTION -> s.observed.portPulseMs
+            }
+        }
+    }
+
+    private fun modelled(signal: EcuSignal, row: EcuReplayRow): Double = when (signal) {
+        EcuSignal.REQUESTED_LOAD -> row.requestedLoadPct
+        EcuSignal.MANIFOLD_REQUEST -> row.manifoldRequestMbar
+        EcuSignal.BOOST_REQUEST -> row.boostRequestMbar
+        EcuSignal.WASTEGATE_DUTY -> row.wgdcPct
+        EcuSignal.SPARK -> row.sparkDeg
+        EcuSignal.LAMBDA_TARGET -> row.lambdaTarget
+        EcuSignal.PORT_INJECTION -> row.portInjectionMs
     }
 }

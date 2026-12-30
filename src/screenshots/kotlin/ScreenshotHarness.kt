@@ -245,6 +245,17 @@ fun main() {
         return
     }
 
+    if (System.getenv("MXT_SCREENSHOTS_THROTTLE") == "1") {
+        initProjectStore(File(ProjectStore.appDataDir(), "throttle-me7"))
+        try {
+            captureMe7Documentation(onlyThrottle = true)
+        } finally {
+            harnessController.closeCar()
+            harnessKoinApp.close()
+        }
+        return
+    }
+
     if (System.getenv("MXT_TORQUE_TIMING_DOCS_ONLY") == "1") {
         initProjectStore(File(ProjectStore.appDataDir(), "torque-timing-me7"))
         try {
@@ -530,6 +541,7 @@ private fun captureMe7Documentation(
     onlyKit: Boolean = false,
     onlyInjectors: Boolean = false,
     onlyAirModel: Boolean = false,
+    onlyThrottle: Boolean = false,
     onlyTorqueTiming: Boolean = false,
 ) {
     println("\n--- ME7 Documentation Screenshots ---")
@@ -545,7 +557,7 @@ private fun captureMe7Documentation(
         partNumber = "8D0907551M",
     )
 
-    if (!onlyKit && !onlyInjectors && !onlyAirModel && !onlyTorqueTiming) {
+    if (!onlyKit && !onlyInjectors && !onlyAirModel && !onlyThrottle && !onlyTorqueTiming) {
         // Start screen: customer list with "You" (1 car · ME7) and "Without a customer"
         captureScreen("workflow/start.png") {
             MxTApp(NavigationState().also { it.navigateToChooseCustomer() })
@@ -605,6 +617,12 @@ private fun captureMe7Documentation(
     check(harnessLogs.defaultRevision(car)?.number == 0)
     useLogs(workflowLogs)
     check(harnessLogs.list(car.id, 0).size == workflowLogs.size)
+
+    if (onlyThrottle) {
+        openDraft()
+        captureThrottleHandoffLayouts()
+        return
+    }
 
     if (onlyInjectors) {
         openDraft()
@@ -1482,6 +1500,32 @@ private fun captureMed17NewCar(filename: String, med17Bin: File, med17Xdf: File,
     writeImage(filename, data.bytes)
     scene.close()
     println(" done")
+}
+
+/** Each Throttle Handoff view in Rev. 1 before its write, and the window field with keyboard focus, per width. */
+private fun captureThrottleHandoffLayouts() {
+    val window = "kfvpdksd-window-input"
+    for ((width, height) in listOf(1100 to 800, 1440 to 900, 2000 to 1100)) {
+        for (view in listOf("chart", "primary", "sibling", "focus")) {
+            val file = "throttle/${view}_${width}x$height.png"
+            captureInteractive(
+                filename = file,
+                width = width,
+                height = height,
+                readyTags = setOf(window, "kfvpdksd-write-band"),
+                interact = { scene, frame ->
+                    check(waitFor(timeoutMs = 15_000) {
+                        scene.render((frame[0]++) * 16_000_000L)
+                        scene.allNodes().any { "Write 2 maps to Rev. 1" in it.nodeTexts() }
+                    }) { "$file has no suggestion for both maps" }
+                    if (view == "primary" || view == "sibling") scene.clickTag("kfvpdksd-pill-$view", frame)
+                    if (view == "focus") scene.requestFocus(window, frame)
+                },
+            ) {
+                AppBehindDialog(CalibrationStepId.THROTTLE_HANDOFF)
+            }
+        }
+    }
 }
 
 /** Each injector view in Rev. 1, before its own write. Light captures include keyboard focus at each supported width. */

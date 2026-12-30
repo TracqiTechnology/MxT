@@ -548,9 +548,9 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
                 waitForIdle()
                 keepOnly(logMe7.name, logWot2.name, logWot3.name)
                 waitUntil(timeoutMillis = 60_000L) { exists("kfvpdksd-calculated-cell-11-11") }
-                safeClickText("Write KFVPDKSD to Rev. 2")
-                assertEquals("• KFVPDKSE", tagText("shared-axis-affected-list"), "R2 KFVPDKSE listed as sharer")
-                confirm("Write anyway")
+                safeClickText("Write 2 maps to Rev. 2")
+                onNodeWithText("write KFVPDKSD and KFVPDKSE", substring = true).assertExists()
+                confirm("Yes")
                 assertEquals("Written successfully", tagText("kfvpdksd-write-status"), "R2 KFVPDKSD status")
                 r2KfvpdksdWritten = findDiskMap(parseFromDisk(r2, defs), CalibrationMapSlot.KFVPDKSD, "KFVPDKSD R2")
                 assertTrue(r2KfvpdksdWritten.xAxis.last() > 2.5, "R2 KFVPDKSD pressure ratio axis scaled for 34+ PSI boost")

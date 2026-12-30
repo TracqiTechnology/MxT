@@ -210,12 +210,20 @@ fun ConfigurationScreen(
                     if (maxWidth >= SIDE_BY_SIDE_MIN_WIDTH * LocalDensity.current.fontScale.coerceAtLeast(1f)) {
                         Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                             carPlate(Modifier.weight(1f))
-                            OnTheCarPlate(car, state, vm::onHardwareChanged, Modifier.weight(1f))
+                            OnTheCarPlate(
+                                car, state, vm::onHardwareChanged, Modifier.weight(1f),
+                                onClearPortInjector = { vm.onClearDualInjector(port = true) },
+                                onClearDirectInjector = { vm.onClearDualInjector(direct = true) },
+                            )
                         }
                     } else {
                         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                             carPlate(Modifier.fillMaxWidth())
-                            OnTheCarPlate(car, state, vm::onHardwareChanged, Modifier.fillMaxWidth())
+                            OnTheCarPlate(
+                                car, state, vm::onHardwareChanged, Modifier.fillMaxWidth(),
+                                onClearPortInjector = { vm.onClearDualInjector(port = true) },
+                                onClearDirectInjector = { vm.onClearDualInjector(direct = true) },
+                            )
                         }
                     }
                 }

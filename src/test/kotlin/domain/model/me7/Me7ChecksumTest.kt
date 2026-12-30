@@ -25,7 +25,7 @@ class Me7ChecksumTest {
     private val brokenRef16Bin = File("example/me7/xdf/8D0907551M-0002 (stock MAP 5120 16Bit KFZW).bin")
 
     @Test
-    fun `OEM stock and known-good ME7 1M binaries verify 68 of 68 checksums with zero drift`() {
+    fun `OEM stock and known-good ME7 1M binaries verify 73 of 73 checksums with zero drift`() {
         for (bin in listOf(stockBin, nyet5120Bin, kfzw16Bin, stock5120Bin)) {
             assertTrue(bin.isFile, "Missing test fixture: ${bin.path}")
             val report = Me7Checksum.verifyFile(bin)
@@ -34,8 +34,11 @@ class Me7ChecksumTest {
             assertEquals(3, report.crcBlocks.size, "${bin.name} should dynamically discover 3 CRC32 blocks")
             assertNotNull(report.mainChecksum, "${bin.name} should discover Main ROM checksum")
             assertEquals(64, report.multipointBlocks.size, "${bin.name} should discover 64 multipoint blocks")
-            assertEquals(68, report.totalBlocks)
+            assertEquals(73, report.totalBlocks)
             assertEquals(0, report.invalidBlocks)
+            val summary = report.formatSummary()
+            assertTrue(summary.contains("ROMSYS blocks    : 3/3 valid"), "${bin.name} summary missing 3/3 ROMSYS:\n$summary")
+            assertTrue(summary.contains("Multipoint #1 UM : 2/2 valid"), "${bin.name} summary missing 2/2 MP#1:\n$summary")
 
             // Re-running fix() on an already-valid BIN must be a 0-byte no-op
             val orig = bin.readBytes()
@@ -47,7 +50,7 @@ class Me7ChecksumTest {
     }
 
     @Test
-    fun `wiping all 68 checksum slots and fixing reproduces OEM and me7sum binaries byte-for-byte`() {
+    fun `wiping all 73 checksum slots and fixing reproduces OEM and me7sum binaries byte-for-byte`() {
         for (bin in listOf(stockBin, nyet5120Bin, kfzw16Bin)) {
             val orig = bin.readBytes()
             val report = Me7Checksum.verify(orig)
@@ -55,24 +58,21 @@ class Me7ChecksumTest {
 
             val wiped = orig.copyOf()
             val deadbeef = byteArrayOf(0xDE.toByte(), 0xAD.toByte(), 0xBE.toByte(), 0xEF.toByte())
-            for (c in report.crcBlocks) {
-                System.arraycopy(deadbeef, 0, wiped, c.storedOffset, 4)
-            }
-            val mainOff = report.mainChecksum!!.storedOffset
-            System.arraycopy(deadbeef, 0, wiped, mainOff, 4)
-            System.arraycopy(deadbeef, 0, wiped, mainOff + 4, 4)
-            for (mp in report.multipointBlocks) {
-                System.arraycopy(deadbeef, 0, wiped, mp.tableOffset + 8, 4)
-                System.arraycopy(deadbeef, 0, wiped, mp.tableOffset + 12, 4)
+            for (slot in Me7Checksum.checksumByteRanges(orig)) {
+                var off = slot.first
+                while (off + 3 <= slot.last) {
+                    System.arraycopy(deadbeef, 0, wiped, off, 4)
+                    off += 4
+                }
             }
 
             val badReport = Me7Checksum.verify(wiped)
             assertFalse(badReport.allValid)
-            assertEquals(68, badReport.invalidBlocks, "All 68 blocks should report invalid after wipe")
+            assertEquals(73, badReport.invalidBlocks, "All 73 blocks should report invalid after wipe")
 
             val rebuilt = Me7Checksum.fix(wiped)
             assertTrue(rebuilt.after.allValid)
-            assertEquals(68, rebuilt.fixedBlocks)
+            assertEquals(73, rebuilt.fixedBlocks)
             assertArrayEquals(orig, rebuilt.bytes, "${bin.name}: rebuilt BIN must match OEM/me7sum byte-for-byte!")
         }
     }
@@ -237,8 +237,11 @@ class Me7ChecksumTest {
         })
         assertEquals(true, fixed["ok"]?.jsonPrimitive?.boolean)
         assertEquals(true, fixed["all_valid"]?.jsonPrimitive?.boolean)
-        assertEquals(68, fixed["total_blocks"]?.jsonPrimitive?.int)
+        assertEquals(73, fixed["total_blocks"]?.jsonPrimitive?.int)
         assertEquals(0, fixed["invalid_blocks"]?.jsonPrimitive?.int)
+        assertEquals("0x14224", fixed["monitoring_multipoint_table_offset"]?.jsonPrimitive?.content)
+        assertEquals(2, fixed["monitoring_multipoint"]?.jsonObject?.get("valid")?.jsonPrimitive?.int)
+        assertEquals(3, fixed["romsys"]?.jsonObject?.get("valid")?.jsonPrimitive?.int)
         assertTrue(Me7Checksum.verifyFile(fixedOut).allValid)
 
         // 4. CLI `checksum verify --json` works cleanly
@@ -252,7 +255,7 @@ class Me7ChecksumTest {
         }
         val cliJson = Json.parseToJsonElement(outBuf.toString().trim()).jsonObject
         assertEquals(true, cliJson["all_valid"]?.jsonPrimitive?.boolean)
-        assertEquals(68, cliJson["total_blocks"]?.jsonPrimitive?.int)
+        assertEquals(73, cliJson["total_blocks"]?.jsonPrimitive?.int)
     }
 
     @Test
@@ -270,13 +273,13 @@ class Me7ChecksumTest {
         BinWriter.write(workBin, krkteDef, Map3d(parsed))
         assertArrayEquals(origBytes, workBin.readBytes(), "Identity write must stay 0-byte change")
 
-        // 2. Real edit via BinWriter.write must automatically leave ALL 68 ME7 checksums valid!
+        // 2. Real edit via BinWriter.write must automatically leave ALL 73 ME7 checksums valid!
         val edited = Map3d(parsed).apply { zAxis[0][0] = parsed.zAxis[0][0] * 0.85 }
         BinWriter.write(workBin, krkteDef, edited)
         val after = workBin.readBytes()
         val report = Me7Checksum.verify(after)
-        assertTrue(report.allValid, "BinWriter.write must leave all 68 ME7 checksums valid:\n${report.formatSummary()}")
-        assertEquals(68, report.totalBlocks)
+        assertTrue(report.allValid, "BinWriter.write must leave all 73 ME7 checksums valid:\n${report.formatSummary()}")
+        assertEquals(73, report.totalBlocks)
         val status = BinWriter.lastChecksumStatus.value
         assertTrue(status is BinWriter.ChecksumWriteStatus.Updated, "Expected Updated checksum status, got $status")
         assertTrue((status as BinWriter.ChecksumWriteStatus.Updated).fixedBlocks > 0)
@@ -288,5 +291,159 @@ class Me7ChecksumTest {
             origBytes[i] != after[i] && i !in krkteRange && csRanges.none { i in it }
         }
         assertTrue(unexpectedDiffs.isEmpty(), "Unexpected byte diffs outside KRKTE & ME7 checksums: $unexpectedDiffs")
+    }
+
+    @Test
+    fun `KFMI_UM and KFZW_UM edits break and recalculate Multipoint 1 monitoring checksum at 0x1423C`(@TempDir tmpDir: File) {
+        val stock = stockBin.readBytes()
+
+        fun u32Le(buf: ByteArray, off: Int): Long =
+            (buf[off].toLong() and 0xFFL) or
+                ((buf[off + 1].toLong() and 0xFFL) shl 8) or
+                ((buf[off + 2].toLong() and 0xFFL) shl 16) or
+                ((buf[off + 3].toLong() and 0xFFL) shl 24)
+
+        fun independentMp1Sum(buf: ByteArray, start: Int, endIncl: Int, selfOff: Int): Long {
+            var sum = 0L
+            var i = start
+            while (i + 1 <= endIncl) {
+                if (i == selfOff + 8) {
+                    sum = (sum + 0x0001_FFFEL) and 0xFFFF_FFFFL
+                    i += 8
+                    continue
+                }
+                val w = (buf[i].toInt() and 0xFF) or ((buf[i + 1].toInt() and 0xFF) shl 8)
+                sum = (sum + w.toLong()) and 0xFFFF_FFFFL
+                i += 2
+            }
+            return sum
+        }
+
+        // 1. Direct edit inside Level-2 monitoring region (KFMI_UM @ 0x14098, KFZW_UM @ 0x140F1):
+        //    Sits between CRC1 (..0x13FFE) and CRC2 (0x14252..), protected by Multipoint #1 <0x14234>
+        //    (0x014000..0x014243) and Multipoint #2 (0x014000..0x017FFF).
+        val mutated = stock.copyOf().also {
+            it[0x14098] = (it[0x14098].toInt() xor 0x10).toByte()
+            it[0x140F1] = (it[0x140F1].toInt() xor 0x04).toByte()
+        }
+        val expectedMp1Sum = independentMp1Sum(mutated, 0x14000, 0x14243, 0x14234)
+        assertNotEquals(0x0054_0FE9L, expectedMp1Sum, "Sanity: mutation must change MP#1 expected checksum")
+
+        val bad = Me7Checksum.verify(mutated)
+        assertFalse(bad.allValid)
+        assertEquals(
+            2,
+            bad.invalidBlocks,
+            "Editing KFMI_UM/KFZW_UM must fail BOTH Multipoint #1 (<0x14234>) and Multipoint #2 (0x14000..0x17FFF), got:\n${bad.formatSummary()}"
+        )
+
+        val fixed = Me7Checksum.fix(mutated)
+        assertTrue(fixed.after.allValid)
+        assertEquals(
+            expectedMp1Sum,
+            u32Le(fixed.bytes, 0x1423C),
+            "Multipoint #1 stored sum at 0x1423C must be recalculated for 0x014000..0x014243"
+        )
+        assertEquals(
+            expectedMp1Sum xor 0xFFFF_FFFFL,
+            u32Le(fixed.bytes, 0x14240),
+            "Multipoint #1 stored complement at 0x14240 must match ~sum"
+        )
+
+        // 2. End-to-end BinWriter.write on KFMI_UM and KFZW_UM must update 0x1423C..0x14243 and keep MP#1 slots in checksumByteRanges
+        val xdf = File("example/me7/xdf/8D0907551M-20190711.xdf")
+        val (_, defs) = XdfParser.parseToList(FileInputStream(xdf))
+        val kfmiUmDef = defs.first { it.tableName.equals("KFMI_UM", ignoreCase = true) }
+        val kfzwUmDef = defs.first { it.tableName.equals("KFZW_UM", ignoreCase = true) }
+
+        val workBin = File(tmpDir, "um-work.bin").also { it.writeBytes(stock) }
+        val parsedKfmi = BinParser.parseToList(ByteArrayInputStream(stock), listOf(kfmiUmDef)).single().second
+        val editedKfmi = Map3d(parsedKfmi).apply { zAxis[0][0] = (parsedKfmi.zAxis[0][0] + 5.0).coerceAtMost(99.0) }
+        BinWriter.write(workBin, kfmiUmDef, editedKfmi)
+
+        val midBytes = workBin.readBytes()
+        val parsedKfzw = BinParser.parseToList(ByteArrayInputStream(midBytes), listOf(kfzwUmDef)).single().second
+        val editedKfzw = Map3d(parsedKfzw).apply { zAxis[0][0] = parsedKfzw.zAxis[0][0] + 1.5 }
+        BinWriter.write(workBin, kfzwUmDef, editedKfzw)
+
+        val afterBytes = workBin.readBytes()
+        val afterExpectedMp1 = independentMp1Sum(afterBytes, 0x14000, 0x14243, 0x14234)
+        assertEquals(afterExpectedMp1, u32Le(afterBytes, 0x1423C), "BinWriter must update MP#1 sum at 0x1423C")
+        assertEquals(afterExpectedMp1 xor 0xFFFF_FFFFL, u32Le(afterBytes, 0x14240), "BinWriter must update MP#1 ~sum at 0x14240")
+        assertTrue(Me7Checksum.verify(afterBytes).allValid)
+
+        val csRanges = Me7Checksum.checksumByteRanges(afterBytes)
+        assertTrue(csRanges.any { 0x1422C in it && 0x14233 in it }, "checksumByteRanges must include MP#1 entry #1 slot 0x1422C..0x14233")
+        assertTrue(csRanges.any { 0x1423C in it && 0x14243 in it }, "checksumByteRanges must include MP#1 entry #2 slot 0x1423C..0x14243")
+    }
+
+    @Test
+    fun `Multipoint 1 code block and ROMSYS word-sums update in strict dependency order and fail closed on header mismatch`() {
+        val stock = stockBin.readBytes()
+
+        // 1. Mutate code space inside MP#1 entry #1 (0x024000..0x02658D):
+        //    must break MP#1 <0x14224>, Main ROM, and MP#2 (0x024000..0x027FFF), and fix cleanly to 73/73.
+        val modCode = stock.copyOf().also { it[0x24100] = (it[0x24100].toInt() xor 0x22).toByte() }
+        val rCode = Me7Checksum.verify(modCode)
+        assertFalse(rCode.allValid)
+        assertEquals(3, rCode.invalidBlocks, "Code edit in 0x24000..0x2658D must fail MP#1, Main ROM, and MP#2:\n${rCode.formatSummary()}")
+        assertTrue(rCode.formatSummary().contains("[BAD MP#1]  @ 0x14224"), "Expected BAD MP#1 @ 0x14224:\n${rCode.formatSummary()}")
+        assertFalse(rCode.mainChecksum!!.valid)
+        val fCode = Me7Checksum.fix(modCode)
+        assertTrue(fCode.after.allValid)
+        assertEquals(73, fCode.after.totalBlocks)
+
+        // 2. Mutate 0x10000 (first word of calibration space):
+        //    breaks ROMSYS All param page (@0x1B9B0), which lives inside CRC3 (0x18192..0x1FBB0) & MP#2!
+        val modParam = stock.copyOf().also { it[0x10000] = (it[0x10000].toInt() xor 0x01).toByte() }
+        val rParam = Me7Checksum.verify(modParam)
+        assertFalse(rParam.allValid)
+        assertTrue(
+            rParam.formatSummary().contains("[BAD ROMSYS] All param page @ 0x1B9B0"),
+            "0x10000 edit must invalidate ROMSYS All param page:\n${rParam.formatSummary()}"
+        )
+        val fParam = Me7Checksum.fix(modParam)
+        assertTrue(fParam.after.allValid)
+        assertEquals(73, fParam.after.totalBlocks)
+        assertNotEquals(
+            Me7Checksum.verify(stock).crcBlocks.last().stored,
+            fParam.after.crcBlocks.last().stored,
+            "Updating ROMSYS All param page at 0x1B9B0 must also update CRC3!"
+        )
+
+        // 3. Mutate 0x08000 (ROMSYS first word):
+        //    breaks ROMSYS Startup (@0x8038), ROMSYS Program pages (@0x803C), Main ROM, and MP#2!
+        val modStartup = stock.copyOf().also { it[0x8000] = (it[0x8000].toInt() xor 0x01).toByte() }
+        val rStartup = Me7Checksum.verify(modStartup)
+        assertFalse(rStartup.allValid)
+        assertTrue(rStartup.formatSummary().contains("[BAD ROMSYS] Startup @ 0x08038"), rStartup.formatSummary())
+        assertTrue(rStartup.formatSummary().contains("[BAD ROMSYS] Program pages @ 0x0803C"), rStartup.formatSummary())
+        val fStartup = Me7Checksum.fix(modStartup)
+        assertTrue(fStartup.after.allValid)
+        assertEquals(73, fStartup.after.totalBlocks)
+
+        // 4. Fail-closed: corrupting ROMSYS header sections_off at 0x8008 must refuse to fix
+        val badRomsys = stock.copyOf().also { it[0x8008] = 0x24.toByte() }
+        val badRomsysReport = Me7Checksum.verify(badRomsys)
+        assertFalse(badRomsysReport.supported)
+        assertTrue(badRomsysReport.unsupportedReason!!.contains("ROMSYS", ignoreCase = true))
+        assertThrows(IllegalArgumentException::class.java) { Me7Checksum.fix(badRomsys) }
+
+        // 5. Fail-closed: duplicate Multipoint #1 descriptor table in 0x10000..0x1FFFF must refuse ambiguous fix
+        val dupMp1 = stock.copyOf()
+        System.arraycopy(stock, 0x14224, dupMp1, 0x1F500, 40) // 2 descriptors + 0xFFFFFFFF 0xFFFFFFFF
+        val dupMp1Report = Me7Checksum.verify(dupMp1)
+        assertFalse(dupMp1Report.supported)
+        assertTrue(dupMp1Report.unsupportedReason!!.contains("Multipoint #1", ignoreCase = true))
+        assertThrows(IllegalArgumentException::class.java) { Me7Checksum.fix(dupMp1) }
+
+        // 6. Fail-closed: Multipoint #1 table moved inside CRC2 range (0x14252..0x17F4E) must fail closed
+        val mp1InCrc = stock.copyOf()
+        for (i in 0x14224 until 0x1424C) mp1InCrc[i] = 0xFF.toByte()
+        System.arraycopy(stock, 0x14224, mp1InCrc, 0x14300, 40)
+        val mp1InCrcReport = Me7Checksum.verify(mp1InCrc)
+        assertFalse(mp1InCrcReport.supported)
+        assertTrue(mp1InCrcReport.unsupportedReason!!.contains("CRC32 range", ignoreCase = true))
+        assertThrows(IllegalArgumentException::class.java) { Me7Checksum.fix(mp1InCrc) }
     }
 }

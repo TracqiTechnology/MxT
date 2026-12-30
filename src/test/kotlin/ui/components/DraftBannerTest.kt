@@ -357,10 +357,10 @@ class DraftBannerTest {
         assertEquals("Checksums OK", collectedText("draft-checksum-status"))
         assertFalse(onAllNodesWithTagExists("draft-checksum-fix"))
 
-        // Finish dialog confirms 68/68 valid
+        // Finish dialog confirms 73/73 valid
         onNodeWithText("Finish Rev. 1").performClick()
         awaitTag("finish-checksum-status")
-        onNodeWithTag("finish-checksum-status").assertTextContains("ME7 checksums valid (68/68", substring = true)
+        onNodeWithTag("finish-checksum-status").assertTextContains("ME7 checksums valid (73/73", substring = true)
         assertFalse(onAllNodesWithTagExists("finish-checksum-fix"))
         onNodeWithText("Cancel").performClick()
         awaitTag("finish-checksum-status", present = false)
@@ -372,15 +372,15 @@ class DraftBannerTest {
         fixture.openCar(family = EcuPlatform.ME7, bin = draftBin, carName = "me7-bad", openDraft = true)
         val badDraftBin = (fixture.drafts.resolveWriteTarget() as WriteTarget.ToDraft).draft.binFile
         waitUntil(timeoutMillis = 5_000) { onAllNodesWithTagExists("draft-checksum-fix") }
-        assertEquals("2 of 68 checksums to fix", collectedText("draft-checksum-status"))
+        assertEquals("2 of 73 checksums to fix", collectedText("draft-checksum-status"))
 
         // Fix via FinishDraftDialog button, then Cancel and verify banner updates to Checksums OK!
         onNodeWithText("Finish Rev. 1").performClick()
         awaitTag("finish-checksum-fix")
-        onNodeWithTag("finish-checksum-status").assertTextContains("ME7 checksums invalid (2/68", substring = true)
+        onNodeWithTag("finish-checksum-status").assertTextContains("ME7 checksums invalid (2/73", substring = true)
         onNodeWithTag("finish-checksum-fix").performClick()
         awaitTag("finish-checksum-fix", present = false)
-        onNodeWithTag("finish-checksum-status").assertTextContains("ME7 checksums valid (68/68", substring = true)
+        onNodeWithTag("finish-checksum-status").assertTextContains("ME7 checksums valid (73/73", substring = true)
         assertTrue(Me7Checksum.verifyFile(badDraftBin).allValid)
         onNodeWithText("Cancel").performClick()
         awaitTag("finish-checksum-status", present = false)

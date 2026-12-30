@@ -84,6 +84,22 @@ class ReplayErrorsTest {
     }
 
     @Test
+    fun `the ECU half's controller takes the logged coolant temperature`() {
+        // KFLDIOPU and KFLDIWL take the limit from 90 % to 10 % on a warm engine only.
+        val calibration = integralOnly.copy(
+            kfldiopu = flat(arrayOf(500.0, 1100.0), 10.0),
+            kfldiwl = Map3d(arrayOf(0.0, 10.0), arrayOf(0.0, 90.0), arrayOf(arrayOf(-90.0, -90.0), arrayOf(-90.0, -90.0)))
+        )
+        fun duty(coolant: Double) = EcuReplay.run(
+            pull(tracePull.samples.map { it.copy(coolantC = coolant) }), calibration, calibration, { Double.NaN }
+        ).map { Math.round(it.wgdcPct * 1000) / 1000.0 }
+
+        val integrated = times.map { 2.0 * floor(it / 0.05 + 1e-6) }
+        assertEquals(integrated, duty(40.0))
+        assertEquals(integrated.map { minOf(it, 10.0) }, duty(90.0))
+    }
+
+    @Test
     fun `a controller cycle that is wrong raises the ECU half's duty error`() {
         val wrong = Me7StyleSimulatorAdapter(boostControllerCycleMs = 20.0)
         val rows = EcuReplay.run(tracePull, integralOnly, integralOnly, { Double.NaN }, wrong)

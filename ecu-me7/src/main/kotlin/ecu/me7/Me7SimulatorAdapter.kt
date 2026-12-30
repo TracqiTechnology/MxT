@@ -9,6 +9,7 @@ import domain.model.simulator.coverage.SimulatorDefaults
 import domain.model.simulator.coverage.SimulatorInput
 import domain.model.simulator.plant.EcuCalibrationSnapshot
 import ecu.shared.Me7StyleSimulatorAdapter
+import kotlin.math.abs
 
 /**
  * Closed-loop simulator adapter for Bosch ME7.x (`LDRXN * KFTARX`, `KFMIOP <-> KFMIRL`,
@@ -24,6 +25,26 @@ object Me7SimulatorAdapter : Me7StyleSimulatorAdapter(
     override val throttleHoldsRequest: Boolean = true
 
     override fun unread(): Set<SimulatorInput> = emptySet()
+
+    /** ME7 adds KFLDIWL to the I-term limit too (LDRPID, me7-raw.txt:143580-143635). */
+    override fun inputs(): List<SimulatorInput> = super.inputs().flatMap {
+        if (it != SimulatorInput.KFLDIOPU) listOf(it)
+        else listOf(it, SimulatorInput.KFLDIWL, SimulatorInput.COOLANT_TEMPERATURE)
+    }
+
+    /** ME7's KFLDIOPU corrects from sea level: near zero there, leaving KFLDIWL out takes next to nothing with it. */
+    override fun kfldiopuStandaloneAllowed(kfldiopu: Map3d): Boolean {
+        val rpmOnX = EcuCalibrationSnapshot.isRpmOnXAxis(kfldiopu)
+        val pressures = if (rpmOnX) kfldiopu.yAxis else kfldiopu.xAxis
+        val top = pressures.indices.maxBy { pressures[it] }
+        val atTop = if (rpmOnX) kfldiopu.zAxis[top].toList() else kfldiopu.zAxis.map { it[top] }
+        return atTop.all { abs(it) <= SimulatorDefaults.SEA_LEVEL_ZERO_TOLERANCE }
+    }
+
+    override val ignitionInputs: Set<SimulatorInput> = setOf(
+        SimulatorInput.KFZW, SimulatorInput.KFZW2, SimulatorInput.KFZWWLNM, SimulatorInput.KFZWWLRL,
+        SimulatorInput.FZWWLRLN, SimulatorInput.CAM_FACTOR
+    )
 
     /**
      * ME7's path: KFZW, moved to KFZW2 by the cam factor on a two-position cam (%ZWGRU, me7-raw.txt:151343-151346), plus

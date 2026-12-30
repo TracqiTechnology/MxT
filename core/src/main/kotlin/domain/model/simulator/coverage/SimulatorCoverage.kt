@@ -16,7 +16,12 @@ sealed interface CoverageSource {
 }
 
 /** One map or constant of the simulated ECU, and the figures that rest on it. */
-data class CoverageEntry(val name: String, val source: CoverageSource, val figures: Set<SimulatedFigure>)
+data class CoverageEntry(
+    val name: String,
+    val source: CoverageSource,
+    val figures: Set<SimulatedFigure>,
+    val input: SimulatorInput? = null
+)
 
 /** Everything one BIN's simulated ECU uses: read from the BIN, defaulted or not modelled. */
 data class SimulatorCoverage(val entries: List<CoverageEntry> = emptyList()) {
@@ -27,6 +32,10 @@ data class SimulatorCoverage(val entries: List<CoverageEntry> = emptyList()) {
     /** The figures that rest on at least one default. */
     fun defaultedFigures(): Set<SimulatedFigure> =
         entries.filter { it.source is CoverageSource.Defaulted }.flatMapTo(mutableSetOf()) { it.figures }
+
+    /** The inputs a default stands in for. */
+    fun defaultedInputs(): Set<SimulatorInput> =
+        entries.filter { it.source is CoverageSource.Defaulted }.mapNotNullTo(mutableSetOf()) { it.input }
 
     /** Says why the car has no map for the entries [reasonByName] names (a map withheld from the car on purpose). */
     fun withReasons(reasonByName: Map<String, String>): SimulatorCoverage {

@@ -377,7 +377,7 @@ object EnginePlantCalibrator {
         if (validVe.size < 10) {
             warnings += "Limited load/MAP samples (${validVe.size}); using nominal Bosch VE model."
         }
-        return tempModel.copy(loadRmsePct = loadRmse)
+        return tempModel.copy(loadRmsePct = loadRmse, coolantLogged = allSamples.any { it.coolantLogged })
     }
 
     /** The mean of [value] over the rows near each grid speed, gaps taking the nearest speed's; null when no row has one. */

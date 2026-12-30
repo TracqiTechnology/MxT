@@ -129,11 +129,37 @@ class Me7PlantFkkvsAndMafDynoTddTest {
         return samples
     }
 
+    /**
+     * ME7's RKTI reads FKKVS over engine speed and the effective injection time te, and adds TVUB after it. Here
+     * te = 160 % x 0.04 ms/% / 0.80 = 8.0 ms, on a flat TVUB of 1.0 ms: the 8 ms cell, not the 9 ms of te + TVUB.
+     */
+    @Test
+    fun `FKKVS is read at the injection time before the dead time is added`() {
+        val axis = doubleArrayOf(2.0, 4.0, 6.0, 8.0, 10.0)
+        val rpm = doubleArrayOf(4000.0, 6000.0)
+        fun bin(at8ms: Double) = EcuCalibrationSnapshot(
+            label = "fkkvs", platform = EcuPlatform.ME7, krkte = 0.04,
+            tvub = Map3d(arrayOf(14.0), arrayOf(0.0), arrayOf(arrayOf(1.0))),
+            fkkvs = map2d(axis, rpm) { ms, _ -> if (ms == 8.0) at8ms else 1.0 }
+        )
+        val fueling = FuelingPlantModel(
+            rpmGrid = rpm, loadGrid = doubleArrayOf(100.0, 200.0),
+            baseTrimFactorGrid = Array(2) { DoubleArray(2) { 1.0 } },
+            targetLambdaGrid = Array(2) { DoubleArray(2) { 0.80 } },
+            globalMedianTrimFactor = 1.0, fuelSampleCount = 100
+        )
+
+        val ratio = fueling.commandedFuelRatio(
+            base = bin(1.0), candidate = bin(0.9), rpm = 5000.0, loadPct = 160.0, trueAirflowKgH = 700.0, targetLambda = 0.80
+        )
+        assertEquals(0.90, ratio, 1e-6)
+    }
+
     @Test
     fun `FuelingPlantModel commandedFuelRatio reflects non-constant ME7 FKKVS, injector-swap ti, and KFKHFM changes`() {
-        // At rpm=5000, load=180%, lambda=0.80, KRKTE=0.03363, TVUB(14V)=0.70ms:
-        //   te = 180 * 0.03363 / 0.80 = 7.56675 ms -> ti = 7.56675 + 0.70 = 8.26675 ms.
-        // Vary FKKVS across (ti, rpm) so wrong coordinates (ti=0..4ms or swapped axes) fail immediately!
+        // At rpm=5000, load=180%, lambda=0.80, KRKTE=0.03363: te = 180 * 0.03363 / 0.80 = 7.56675 ms, which is what FKKVS
+        // is read at. TVUB (0.70 ms at 14 V) is added after it.
+        // Vary FKKVS across (te, rpm) so wrong coordinates (te=0..4ms, te+TVUB=8.27ms or swapped axes) fail.
         val base = baseMe7Snapshot(
             krkteVal = 0.03363,
             fkkvsFn = { _, _ -> 1.0 },
@@ -143,9 +169,10 @@ class Me7PlantFkkvsAndMafDynoTddTest {
             krkteVal = 0.03363,
             fkkvsFn = { ti, rpm ->
                 when {
-                    // Sharp step at ti=8.0ms distinguishes te=7.57ms from ti=te+tvub=8.27ms
-                    rpm in 4500.0..5500.0 && ti >= 8.0 && ti <= 10.0 -> 0.88
-                    ti < 8.0 -> 1.25
+                    // 0.88 over 7..8 ms, falling from 8 ms on: te=7.57ms reads 0.88, te+TVUB=8.27ms would read 0.86
+                    rpm in 4500.0..5500.0 && ti >= 7.0 && ti <= 8.0 -> 0.88
+                    rpm in 4500.0..5500.0 && ti > 8.0 && ti < 10.0 -> 0.80
+                    ti < 7.0 -> 1.25
                     else -> 1.0
                 }
             }
@@ -178,7 +205,7 @@ class Me7PlantFkkvsAndMafDynoTddTest {
             trueAirflowKgH = 900.0,
             targetLambda = 0.80
         )
-        assertEquals(0.88, rFkkvs, 0.01, "FKKVS at (5000 RPM, ti=8.27ms) must reduce commanded fuel ratio to 0.88")
+        assertEquals(0.88, rFkkvs, 0.01, "FKKVS at (5000 RPM, te=7.57ms) must reduce commanded fuel ratio to 0.88")
 
         val rKfkhfm = fueling.commandedFuelRatio(
             base = base,
@@ -215,8 +242,8 @@ class Me7PlantFkkvsAndMafDynoTddTest {
                 "base=${simCmp.baseResult.metrics.meanStftPct}, cand=${simCmp.candidateResult.metrics.meanStftPct}"
         )
 
-        // Verify injector-swap candidate lookup uses candidate's own KRKTE pulsewidth (~8.27ms),
-        // not base's larger KRKTE=0.06726 pulsewidth (~15.83ms)
+        // Verify injector-swap candidate lookup uses candidate's own KRKTE pulsewidth (te ~7.57ms),
+        // not base's larger KRKTE=0.06726 pulsewidth (~15.13ms)
         val baseBigKrkte = baseMe7Snapshot(krkteVal = 0.06726, fkkvsFn = { _, _ -> 1.0 })
         val candSwap = baseMe7Snapshot(
             krkteVal = 0.03363,
@@ -231,7 +258,7 @@ class Me7PlantFkkvsAndMafDynoTddTest {
             targetLambda = 0.80
         )
         // Expected: (0.03363 / 0.06726) * (0.90 / 1.0) = 0.45 (not 0.50 * 1.20 = 0.60!)
-        assertEquals(0.45, rSwap, 0.015, "Injector swap must query candidate FKKVS at candidate ti (~8.27ms), not base ti (~15.83ms)")
+        assertEquals(0.45, rSwap, 0.015, "Injector swap must query candidate FKKVS at candidate te (~7.57ms), not base te (~15.13ms)")
 
         // Verify EcuCalibrationSnapshot.diffAgainst surfaces FKKVS and KFKHFM changes
         assertTrue(base.diffAgainst(candFkkvs).any { it.mapName == "FKKVS" }, "diffAgainst must report FKKVS")

@@ -138,11 +138,8 @@ object Me7MapCatalog : EcuMapCatalog, SourcedMapCatalog {
         note(SimulatorInput.KFPRG, kfprgPair)
         note(SimulatorInput.KFLDIMX, kfldimxPair)
         note(SimulatorInput.KFLDRQ2, kfldrq2Pair)
-        val lamfa = Me7ProtectionMaps.resolve(
-            ctx.mapList,
-            Me7ProtectionMaps.Me7MapSpec.LAMFA,
-            hack5120 = ctx.effectiveHack5120
-        )?.second
+        // The table the Lambda Target page shows: no AFR view, usable axes.
+        val lamfa = Me7LambdaTargetResolver.resolveStrictLamfa(ctx.mapList, ctx.effectiveHack5120, mutableListOf())?.second
 
         val kftarx = ctx.symbol("KFTARX", require2d = true)
         val kffwtbr = ctx.bySlot(CalibrationMapSlot.KFFWTBR)?.second ?: ctx.symbol("KFFWTBR", require2d = true)
@@ -206,7 +203,8 @@ object Me7MapCatalog : EcuMapCatalog, SourcedMapCatalog {
             kfzw = kfzw,
             kfldimxIsRelativePressure = true,
             kfldrlAuthoritative = true,
-            krkteAuthoritative = true
+            krkteAuthoritative = true,
+            lamfaAuthoritative = true
         )
         return extras to sources
     }

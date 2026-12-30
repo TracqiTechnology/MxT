@@ -124,7 +124,7 @@ class StoreBackedDraftProjects(
     }
 
     override fun clearDraftHack5120(carId: String) {
-        store.updateCar(carId) { it.copy(draftHack5120 = null) }
+        store.updateCar(carId) { it.copy(draftHack5120 = null, draftHandoffWindowSeconds = null) }
     }
 
     override fun setWorkingBin(carId: String, bin: File) {

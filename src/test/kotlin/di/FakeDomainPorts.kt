@@ -445,6 +445,12 @@ class FakeCarSettingsRepository(
     private val _profileVersion = MutableStateFlow(0)
     override val profileVersion: StateFlow<Int> = _profileVersion.asStateFlow()
 
+    /** Throttle Handoff's window of the open file, as written; null when none was. */
+    var handoffWindowSeconds: Double? = null
+    override fun loadHandoffWindowSeconds(): Double? = handoffWindowSeconds
+    override fun keepsHandoffWindow(): Boolean = true
+    override fun saveHandoffWindowSeconds(seconds: Double) { handoffWindowSeconds = seconds }
+
     private val _hack5120 = MutableStateFlow(initialHack5120)
     override val hack5120: StateFlow<Boolean> = _hack5120.asStateFlow()
 
@@ -1011,7 +1017,7 @@ class FakeSimulationGateway(
     /** The two replay halves a check finds; none unless a test sets them. */
     var replayErrors: Pair<Map<String, Double>, Map<String, Double>> = emptyMap<String, Double>() to emptyMap()
 
-    override fun replayReport(request: SimulationRunRequest, camAngleColumn: String) =
+    override fun replayReport(request: SimulationRunRequest) =
         ReplayReport(heldOutAccuracy(request), ecu = replayErrors.first, engine = replayErrors.second)
 
     companion object {

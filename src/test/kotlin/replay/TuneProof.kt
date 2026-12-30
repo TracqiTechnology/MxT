@@ -451,9 +451,10 @@ class TuneProof(val pair: BinPair, val tune: Tune, val xdf: RawXdf) {
 
     /** Nothing in the finished BIN differs from the stock one except the maps this session wrote. */
     fun assertOnlyWrittenMapsDiffer(stock: ByteArray, finished: ByteArray) {
-        // ME7's checksums are 68 fields of at most 8 bytes; MxT's own list of them must not hide more of the BIN than that.
+        // ME7's checksums are 73 fields of at most 8 bytes (3 ROMSYS sums, 3 CRC32s, the main ROM sum, 2 monitoring blocks,
+        // 64 multipoint blocks); MxT's own list of them must not hide more of the BIN than that.
         val checksums = Me7Checksum.checksumByteRanges(finished)
-        assertTrue(checksums.size <= 68 && checksums.all { it.count() <= 8 }, "$pair ${tune.word}: ${checksums.size} checksum fields, the longest ${checksums.maxOfOrNull { it.count() }} bytes")
+        assertTrue(checksums.size <= 73 && checksums.all { it.count() <= 8 }, "$pair ${tune.word}: ${checksums.size} checksum fields, the longest ${checksums.maxOfOrNull { it.count() }} bytes")
         val stray = SweepOracles.nonChecksumChangedOffsets(stock, finished).filter { it !in touched }
         assertTrue(stray.isEmpty(), "$pair ${tune.word}: ${stray.size} bytes of the exported BIN changed outside the maps this session wrote, first at 0x${stray.firstOrNull()?.toString(16)}")
     }

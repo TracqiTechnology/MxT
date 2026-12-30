@@ -303,7 +303,7 @@ class LogOracle(private val proof: TuneProof, private val logs: List<File>, priv
     }
 
     /**
-     * KFVPDKSD opens the throttle fully only above the pressure ratio the turbo reaches at that speed: at or below the
+     * KFVPDKSE, the steady map, opens the throttle fully only above the pressure ratio the turbo reaches at that speed: at or below the
      * median ratio of the logs every cell throttles, above the highest one it is open.
      */
     fun throttled(sd: RawXdf.Table, after: ByteArray) {
@@ -312,13 +312,14 @@ class LogOracle(private val proof: TuneProof, private val logs: List<File>, priv
         for ((r, samples) in rows.groupBy { nearest(t.rpm, it.rpm) }) {
             val ratios = samples.map { it.pressure / it.ambient }.sorted()
             for (c in t.x.indices) {
-                if (c > 0 && t.x[c] <= ratios[ratios.size / 2] || c == 0) assertTrue(t.z[r][c] < open * 0.96, "$who: KFVPDKSD at ${t.rpm[r]} rpm throttles below a ratio of ${t.x[c]}, which the logs reach")
-                else if (t.x[c] > ratios.last() + t.xCount) assertEquals(open, t.z[r][c], open * 1e-3, "$who: KFVPDKSD at ${t.rpm[r]} rpm is open above every ratio in the logs")
+                // The lowest rpm row never reaches PSPVDKUG, whatever the logs hold there.
+                if (r == 0 || c == 0 || t.x[c] <= ratios[ratios.size / 2]) assertTrue(t.z[r][c] < open * 0.96, "$who: ${sd.name} at ${t.rpm[r]} rpm throttles below a ratio of ${t.x[c]}, which the logs reach")
+                else if (t.x[c] > ratios.last() + t.xCount) assertEquals(open, t.z[r][c], open * 1e-3, "$who: ${sd.name} at ${t.rpm[r]} rpm is open above every ratio in the logs")
                 else continue
                 checked++
             }
         }
-        assertTrue(checked > 0, "$who: no KFVPDKSD cell could be checked against the logs")
+        assertTrue(checked > 0, "$who: no ${sd.name} cell could be checked against the logs")
     }
 
     /** The rows of [log] in which every one of [signals] is a number; null where the log lacks one of them. [others] are NaN where missing. */
