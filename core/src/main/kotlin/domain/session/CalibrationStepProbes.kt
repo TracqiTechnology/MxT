@@ -31,11 +31,11 @@ internal fun calibrationStepProbes(
 
     if (workflow.capabilities.hasDualInjection) {
         addMapped(injectorProbe("Port Injector", KRKTE_PFI, CalibrationMapFamily.KRKATE_PFI)
-            .copy(missingMapNames = listOf(StepMapName("KRKATE_PFI", KRKTE_PFI))))
+            .copy(missingMapNames = listOf(StepMapName("KRKATEPFI", KRKTE_PFI))))
         addMapped(injectorProbe("Direct Injector", KRKTE_GDI, CalibrationMapFamily.KRKATE_GDI)
             .copy(missingMapNames = listOf(StepMapName("KRKATE", KRKTE_GDI))))
         addMapped(injectorDeadTimeProbe().copy(missingMapNames = listOf(StepMapName(TVUB_PFI.name, TVUB_PFI))))
-        addMapped(pfiShareProbe())
+        addMapped(pfiShareProbe().copy(missingMapNames = listOf(StepMapName("PFI Share"))))
     } else {
         if (workflow.capabilities.usesFgat0InsteadOfKrkte) {
             addMapped(ownership(INJECTORS, workflow.nomenclature.fuelingPrimaryTabLabel, emptyList(), "FGAT0", "KHFM"))
@@ -59,21 +59,29 @@ internal fun calibrationStepProbes(
     addMapped(veModelProbe().copy(missingMapNames = listOf(KFURL, KFPRG, KFPBRK).map { StepMapName(it.name, it) }))
     addMapped(alphaNProbe().copy(missingMapNames = listOf(StepMapName(workflow.nomenclature.wdkugdnLabel, WDKUGDN))))
     addMapped(displacementProbe().copy(missingMapNames = DisplacementCalculation.names.map(::StepMapName)))
-    val torque = torqueTimingProbe(workflow)
+    val torque = if (workflow.platform == EcuPlatform.MED9) {
+        ownership(TORQUE_TIMING, workflow.nomenclature.kfmiopLabel, listOf(KFMIOP))
+    } else torqueTimingProbe(workflow)
     addMapped(torque.copy(missingMapNames = torque.missingMapNames.ifEmpty {
         listOf(StepMapName(workflow.nomenclature.kfmiopLabel, KFMIOP), StepMapName("MDNORM"))
     }))
     addMapped(ownership(TORQUE_TIMING, "KFMIRL", listOf(KFMIRL)))
     if (workflow.platform != EcuPlatform.MED17) {
-        addMapped(ownership(TORQUE_TIMING, "KFZWOP", listOf(KFZWOP), "KFZWOP2", "KFZW_UM"))
+        val camMaps = if (workflow.capabilities.hasCamSwitchedTiming) arrayOf("KFZWOP2") else emptyArray()
+        addMapped(ownership(TORQUE_TIMING, "KFZWOP", listOf(KFZWOP), *camMaps))
     }
-    addMapped(ownership(TORQUE_TIMING, "KFZW", listOf(KFZW), "KFZW2"))
+    val camMaps = if (workflow.capabilities.hasCamSwitchedTiming) arrayOf("KFZW2") else emptyArray()
+    addMapped(ownership(TORQUE_TIMING, "KFZW", listOf(KFZW), *camMaps))
     addMapped(knockProbe())
-    addMapped(ownership(TORQUE_TIMING, "Torque Monitor", emptyList(), "KFMI_UM", "KFMIZUFIL", "KFMIZUOF", "KFZW_UM"))
+    if (workflow.capabilities.hasTorqueMonitor) {
+        addMapped(ownership(TORQUE_TIMING, "Torque Monitor", emptyList(), "KFMI_UM", "KFMIZUFIL", "KFMIZUOF", "KFZW_UM"))
+    }
     addMapped(StepProbe(FlowStop(TORQUE_TIMING, "Pedal"), { inputs ->
-        // MED17 names its driver pedal maps otherwise; ME7 has the monitor's map behind the Pedal tab's tick.
-        Med17TorqueMaps.driverPedals(inputs.tables).map { it.first } +
-            inputs.definitionsNamed("KFPED", "KFPEDR", "KFPEDL", "KFMPED_UM")
+        when (workflow.platform) {
+            EcuPlatform.MED17 -> Med17TorqueMaps.driverPedals(inputs.tables).map { it.first }
+            EcuPlatform.ME7 -> inputs.definitionsNamed("KFPED", "KFMPED_UM")
+            else -> emptyList()
+        }
     }))
     addMapped(StepProbe(
         FlowStop(BOOST_REQUEST),
@@ -90,19 +98,23 @@ internal fun calibrationStepProbes(
     ))
     addMapped(boostLinearizationProbe().copy(missingMapNames = listOf(KFLDRL, KFLDIMX).map { StepMapName(it.name, it) }))
     addMapped(pidGainProbe())
-    val faults = ownership(BOOST_CONTROL, "Faults", emptyList(), "NDLDRAPU", "TDLDRA", "EDLDRP", "SDLDRL")
-    addMapped(if (workflow.platform == EcuPlatform.ME7) faults else faults.copy(missingMapNames = emptyList()))
+    if (workflow.platform == EcuPlatform.ME7) {
+        addMapped(ownership(BOOST_CONTROL, "Faults", emptyList(), "NDLDRAPU", "TDLDRA", "EDLDRP", "SDLDRL"))
+    }
     val me7IntakeMaps = listOf("KFTARX", "KFTARXZK", Med17IntakeTemp.LDIATA, "FWFTBRTA", "KFZWWLNM")
     val intakeNames = if (workflow.platform == EcuPlatform.MED17) {
         listOf(Med17IntakeTemp.LDIATA, Med17IntakeTemp.OUTSIDE_AIR, Ds1LimitFile.LOAD)
     } else me7IntakeMaps
-    val intakeSymbols = (me7IntakeMaps + Med17IntakeTemp.OUTSIDE_AIR.uppercase(Locale.ROOT)).toTypedArray()
     addMapped(StepProbe(
         FlowStop(INTAKE_TEMP),
         maps = { inputs ->
-            inputs.definitionsNamed(*intakeSymbols) +
-                // MED17's page types the load limit too, on each map switch's own table.
-                Ds1LimitFile.resolve(inputs.tables).load.values.map { it.definition }
+            if (workflow.platform == EcuPlatform.MED17) {
+                val tables = Med17IntakeTemp.resolve(inputs.tables)
+                listOfNotNull(tables.ldiata?.first, tables.outsideAir?.first) +
+                    tables.limits.load.values.map { it.definition }
+            } else {
+                inputs.definitionsNamed(*me7IntakeMaps.toTypedArray())
+            }
         },
         missingMapNames = intakeNames.map(::StepMapName),
     ))

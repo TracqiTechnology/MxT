@@ -41,6 +41,7 @@ internal fun mapSensorProbe() = StepProbe(
 // Nothing on the car proposes a sensor's constants: they are typed on the page, so the stop has its maps and no proposal.
 internal fun pressureSensorsProbe() = StepProbe(
     FlowStop(PRESSURE_SENSORS),
+    missingMapNames = listOf(StepMapName("Pressure Sensors")),
     maps = { inputs -> pressureSensorMaps(inputs).maps },
     inspectMaps = ::pressureSensorMaps,
 )

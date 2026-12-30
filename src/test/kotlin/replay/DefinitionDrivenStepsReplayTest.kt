@@ -295,6 +295,9 @@ class DefinitionDrivenStepsReplayTest : ReplayTestBase() {
         }
         TestCarFixture(File(root, "store"), extraModules = listOf(pausedCheck)).use { app ->
             app.openCar(EcuPlatform.ME7, bin.copyTo(File(root, "stock.bin")), bad, profileName = Car.NO_PROFILE)
+            // A refused selected map can retire the step. An unassigned picker stays
+            // available so the tuner can choose the map in Setup.
+            app.selectMap(CalibrationMapSlot.MLHFM, app.tables.first { it.first.tableName == "MLHFM" }.first)
             runReplayUiTest(size = Size(1440f, 960f), testTimeout = 2.minutes) {
                 setContent { app.ProvideKoin { MxTTheme { MxTApp() } } }
                 waitUntil(timeoutMillis = 30_000) {

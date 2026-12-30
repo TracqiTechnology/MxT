@@ -9,12 +9,19 @@ import data.project.MapAssignment
 import data.project.draft.DraftCar
 import data.project.draft.FirstDraftWrite
 import data.project.draft.WriteTarget
+import domain.model.boostrequest.namesSymbol
 import domain.model.calibration.MapSlotResolver
 import domain.model.carcheck.CarCheckResult
 import domain.model.carcheck.MapWriteBack
+import domain.model.carcheck.SetupMapEntry
+import domain.model.carcheck.SetupMapInventory
 import domain.model.carcheck.checkCarSteps
+import domain.model.carcheck.setupMapInventory
+import domain.model.me7settings.Me7Settings
+import domain.model.optimizer.KfurlSolver
 import domain.port.AppProjectRepository
 import domain.port.BinWriteGateway
+import domain.port.CalibrationMapSlot
 import domain.port.CalibrationState
 import domain.port.ProjectWorkspaceState
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
@@ -31,6 +38,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.File
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.logging.Level
 import java.util.logging.Logger
@@ -40,7 +48,7 @@ data class CarCheckState internal constructor(
     val missingSteps: Set<CalibrationStepId> = emptySet(),
     val failedSteps: Set<CalibrationStepId> = emptySet(),
     val mapsByStep: Map<CalibrationStepId, List<TableDefinition>> = emptyMap(),
-    val missingMapsByStep: Map<CalibrationStepId, List<StepMapName>> = emptyMap(),
+    val setupMaps: SetupMapInventory? = null,
     val result: CarCheckResult? = null,
     internal val source: CarCheckSource?,
 ) {
@@ -122,12 +130,15 @@ class CarCheckService(
         }
     }
 
-    fun visibleState(car: Car?, calibration: CalibrationState, state: CarCheckState): CarCheckState =
-        state.takeIf {
-            val current = car?.checkSource(calibration.firstDraftWrite ?: session.binWriter.lastFirstDraftWrite)
-            session.scope.isActive && current != null && it.source?.sameFilePair(current) == true &&
-                (it.mapsByStep.isEmpty() || calibration.tables.isNotEmpty())
-        } ?: CarCheckState()
+    fun visibleState(car: Car?, calibration: CalibrationState, state: CarCheckState): CarCheckState {
+        val current = car?.checkSource(calibration.firstDraftWrite ?: session.binWriter.lastFirstDraftWrite)
+        if (!session.scope.isActive || current == null || state.source?.sameFilePair(current) != true ||
+            (state.mapsByStep.isNotEmpty() && calibration.tables.isEmpty())
+        ) return CarCheckState()
+        // Keep the rail stable while a changed slot is being scanned. Setup's count
+        // must belong to the same assignments as its picker rows.
+        return if (state.source == current) state else state.copy(setupMaps = null)
+    }
 
     private data class Inputs(val car: Car?, val calibration: CalibrationState, val workspace: ProjectWorkspaceState)
 
@@ -218,24 +229,75 @@ class CarCheckService(
             ?.takeIf { it.maps.keys == targets.flatten().toSet() }
         val missingSteps = mapDependent.filterTo(linkedSetOf()) { maps.getValue(it).isEmpty() }
         val beforeCheck = CarCheckState(
-            missingSteps = if (previousChecked?.allMapsFailed == true) emptySet() else missingSteps,
-            failedSteps = failedSteps(mapDependent, maps, previousChecked),
+            missingSteps = missingSteps,
             mapsByStep = maps,
-            missingMapsByStep = missingSteps.filter { it in offered }.associateWith { step ->
-                declared.getValue(step).flatMap { it.missingMapNames }.distinct()
-            },
-            result = previousChecked,
             source = source,
         )
+        fun withResult(result: CarCheckResult): CarCheckState {
+            val checked = result as? CarCheckResult.Checked
+            val inventory = checked?.let { setupInventory(inputs, declared.filterKeys(offered::containsKey), missingSteps, it) }
+            return beforeCheck.copy(
+                missingSteps = if (checked == null || checked.allMapsFailed) emptySet() else missingSteps,
+                failedSteps = failedSteps(mapDependent, maps, checked, inventory?.unchosen.orEmpty()),
+                setupMaps = inventory,
+                result = result,
+            )
+        }
+        if (previousChecked != null) {
+            _state.value = withResult(previousChecked)
+            return
+        }
         _state.value = beforeCheck
-        val result = previousChecked ?: writeBack(bin, targets, session.binWriter)
+        val result = writeBack(bin, targets, session.binWriter)
         currentCoroutineContext().ensureActive()
-        val checked = result as? CarCheckResult.Checked
-        _state.value = beforeCheck.copy(
-            missingSteps = if (checked == null || checked.allMapsFailed) emptySet() else missingSteps,
-            failedSteps = failedSteps(mapDependent, maps, checked),
-            result = result,
-        )
+        _state.value = withResult(result)
+    }
+
+    private fun setupInventory(
+        inputs: StepInputs,
+        offered: Map<CalibrationStepId, List<StepProbe>>,
+        missingSteps: Set<CalibrationStepId>,
+        checked: CarCheckResult.Checked,
+    ): SetupMapInventory {
+        val slots = session.workspace.setupSlots(workflow.platform).mapNotNull { slot ->
+            CalibrationMapSlot.fromStorageKey(slot.slotId)?.let { it to slot.title }
+        }
+        val kfurl = listOf(CalibrationMapSlot.KFURL to "KFURL").takeIf {
+            CalibrationStepId.VE_MODEL in offered && KfurlSolver.kfurlCandidates(inputs.tables).size > 1
+        }.orEmpty()
+        val picks = (slots + kfurl).map { (slot, title) ->
+            val chosen = MapSlotResolver.resolve(inputs.car.setup.maps[slot.storageKey], inputs.tables)?.first
+            SetupMapEntry(title, slot, chosen)
+        }
+        val pageNames = offered.values.flatten().flatMap { it.missingMapNames }.groupBy { it.slot }
+        val selected = picks.mapNotNullTo(HashSet()) { it.definition }
+        // Discovery can keep a step available before the tuner assigns a map. In Setup
+        // that candidate belongs to its unchosen slot and has no write-back status.
+        val unchosen = picks.filter { it.definition == null }.mapNotNullTo(HashSet()) { pick ->
+            val slot = checkNotNull(pick.slot)
+            val names = pageNames[slot].orEmpty().map { it.label } + slot.profileKeys
+            val named = names.firstNotNullOfOrNull { name ->
+                val symbol = name.uppercase(Locale.ROOT)
+                checked.maps.keys.firstOrNull { definition ->
+                    definition !in selected && (namesSymbol(definition.tableName, symbol) ||
+                        definition.tableDescription.substringBefore(' ').equals(symbol, ignoreCase = true))
+                }
+            }
+            (inputs.map(slot)?.first ?: named)?.takeUnless { it in selected }
+        }
+        val calibration = inputs.calibration
+        val namesOutsidePlate = calibration.withheldDefinitions.map { it.name } +
+            workflow.settingsPages.flatMap { page ->
+                val found = Me7Settings.resolve(calibration.definitionsInBin, page).keys
+                page.names.filterNot(found::contains)
+            }
+        val pickedSlots = picks.mapTo(HashSet()) { it.slot }
+        val knownNames = picks.flatMap { listOf(it.title) + it.slot?.profileKeys.orEmpty() } + namesOutsidePlate
+        val missingNames = offered.filterKeys { it in missingSteps }.values.flatten()
+            .flatMap { it.missingMapNames }
+            .filterNot { name -> name.slot in pickedSlots || knownNames.any { it.equals(name.label, ignoreCase = true) } }
+            .map { it.label }
+        return setupMapInventory(picks, unchosen, missingNames, checked)
     }
 
     private val CarCheckResult.Checked.allMapsFailed: Boolean
@@ -245,10 +307,11 @@ class CarCheckService(
         mapDependent: Set<CalibrationStepId>,
         maps: Map<CalibrationStepId, List<TableDefinition>>,
         checked: CarCheckResult.Checked?,
+        unchosen: Set<TableDefinition>,
     ): Set<CalibrationStepId> =
         if (checked == null || checked.allMapsFailed) emptySet() else mapDependent.filterTo(linkedSetOf()) { step ->
             val owned = maps.getValue(step)
-            owned.isNotEmpty() && owned.all { checked.maps[it] is MapWriteBack.Failed }
+            owned.isNotEmpty() && owned.all { it !in unchosen && checked.maps[it] is MapWriteBack.Failed }
         }
 
     private companion object {
