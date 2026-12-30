@@ -229,7 +229,7 @@ private fun ScopeDSL.registerCarViewModels() {
     scoped { (carContext: CarContext) ->
         LoggerDesk(
             session = get { parametersOf(carContext) },
-            sniffer = get(), a2lTools = get(), projects = get(), connections = get(),
+            sniffer = get(), a2lTools = get(), projects = get(), connections = get(), logLibrary = get(),
         )
     } onClose { it?.close() }
 }

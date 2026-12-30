@@ -483,6 +483,8 @@ class FuelTrimGridReplayTest {
                     check(it is data.logs.ImportResult.Imported) { "import: $it" }
                 }
             }
+            // The log on the newer Rev. 2 marked it on the car. Rev. 1 is what is flashed here.
+            origin.store.setOnTheCar(origin.car.id, 1)
             open.fixture.drafts.open(origin.car)
 
             runReplayUiTest(testTimeout = 10.minutes) {

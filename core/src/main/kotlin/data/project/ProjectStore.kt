@@ -335,7 +335,8 @@ class ProjectStore(val root: File) {
                 revisionLogDir(carId, number).mkdirs()
                 persistCar(
                     car.copy(
-                        revisions = car.revisions.map { if (onTheCar) it.copy(onTheCar = false) else it } + revision
+                        revisions = car.revisions.map { if (onTheCar) it.copy(onTheCar = false) else it } + revision,
+                        manualMarkThroughRevision = if (onTheCar) number else car.manualMarkThroughRevision,
                     )
                 )
             } catch (e: Exception) {
@@ -429,11 +430,22 @@ class ProjectStore(val root: File) {
         updateRevision(carId, number) { it.copy(flashedOn = date?.toString()) }
     }
 
-    /** Marks [number] as the revision on the car (null clears it); every other revision's flag is cleared. */
-    fun setOnTheCar(carId: String, number: Int?) = locked {
+    /**
+     * The tuner's own mark: [number] is the revision on the car (null clears it), every other revision's flag is
+     * cleared, and [flashedOn], when given, is the date it was flashed.
+     */
+    fun setOnTheCar(carId: String, number: Int?, flashedOn: LocalDate? = null) = locked {
         val car = requireCar(carId)
         if (number != null) require(car.revisions.any { it.number == number }) { "No revision $number" }
-        persistCar(car.copy(revisions = car.revisions.map { it.copy(onTheCar = it.number == number) }))
+        persistCar(
+            car.copy(
+                revisions = car.revisions.map {
+                    val marked = it.number == number
+                    it.copy(onTheCar = marked, flashedOn = flashedOn?.takeIf { marked }?.toString() ?: it.flashedOn)
+                },
+                manualMarkThroughRevision = number?.let { car.latestRevision?.number },
+            )
+        )
         Unit
     }
 
