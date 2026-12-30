@@ -1474,20 +1474,24 @@ usable.
 
 ### Traction
 
-<img src="/documentation/images/drivetrain/traction.png" alt="Traction: Traction control (ASR), Engine drag control (MSR) and Left-foot braking switches with the write band showing CWMSRCAN" width="800">
+<img src="/documentation/images/drivetrain/traction.png" alt="Traction with On, Ignition only and Off available, Ignition only selected, and CWMSRCAN and KLDMASRL in the write band" width="800">
 
 | Control | Constants | What it does |
 |---|---|---|
-| Traction control (ASR) | `CWMSRCAN` bit 2, `KLDMASRL`, `NASNOTKL` | **Ignition only** sets bit 2 and tops `KLDMASRL` so ASR acts through ignition rather than closing the throttle. **On** clears bit 2 and restores `KLDMASRL` (and `NASNOTKL` if the file was already set to Off) |
-| Engine drag control (MSR) | `CWMSRCAN` bit 0 | Switching **Off** sets bit 0 to disable MSR. Bit 1 and unrelated codeword bits stay as the file has them |
-| Left-foot braking | `NWPMBBR`, `VWPMBBR` | Switching **On** tops the engine-speed and road-speed brake-override thresholds so throttle is not cut while braking (effect depends on the ECU's `SY_PBRPW` configuration) |
+| Traction control (ASR) | `CWMSRCAN` bit 2, `KLDMASRL`, `NASNOTKL` | **Ignition only** sets bit 2 and tops `KLDMASRL` to take out the ASR throttle path. **Off** also raises every `NASNOTKL` cell to the definition maximum. |
+| Engine drag control (MSR) | `CWMSRCAN` bit 0 | Switching **Off** sets bit 0 to disable MSR. Bit 1 and unrelated codeword bits keep their values. |
+| Left-foot braking | `NWPMBBR`, `VWPMBBR` | Switching **On** tops the engine-speed and road-speed brake-override thresholds so throttle stays available while braking (effect depends on the ECU's `SY_PBRPW` configuration). |
 
-**ASR Off is not offered.** Raising `NASNOTKL` to its full-scale count would exceed its documented 2550 rpm ceiling and
-also blocks gearbox shift torque-reduction requests. If an open file already has `NASNOTKL` above 2550 rpm, the page
-detects **Off**, warns about lost gearbox shift torque reduction, and lets you restore back to **On** or **Ignition
-only**. Turning ASR back on or switching left-foot braking off restores topped curves or thresholds from the newest
-compatible earlier revision that still has valid values; if none exists, the band names what is missing and opens fields
-to enter values by hand (with `NASNOTKL` capped at 2550 rpm).
+Below the `NASNOTKL` stall-guard threshold, the ECU suppresses ASR and gearbox torque-reduction requests through both
+ignition and charge, including gearbox protection. Before writing **Off**, the band warns that an automatic gearbox
+loses shift torque reduction. Bosch's function text specifies a ceiling of 2550 rpm for this threshold and gives no
+reason for the limit. **Off** deliberately uses the active definition's maximum, 10200 rpm on the public 551M XDFs.
+A file reads as **Off** when every `NASNOTKL` cell is at that maximum.
+
+Going back to **Ignition only** restores `NASNOTKL` and keeps `KLDMASRL` topped. **On** also clears bit 2 and restores
+`KLDMASRL` if it was topped. The page takes each curve from its newest compatible earlier revision with an untopped
+curve. If it finds none, enter every cell by hand within the definition's range before writing. Switching left-foot
+braking off also restores its topped thresholds from earlier revisions or lets you enter them by hand.
 
 ---
 
