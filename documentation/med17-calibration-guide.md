@@ -343,6 +343,17 @@ Use **KFZW** to review or edit the selected ignition map. On a DS1 definition, t
 
 <img src="/documentation/images/med17/kfzw_med17.png" alt="MED17 KFZW preview with the ignition load-axis family selected" width="800">
 
+#### Knock
+
+**Knock** lowers timing only in the cells the logs show knock in (0.75° or more), at the nearest rpm and load breakpoint, by no more than the largest retard logged there (times 1.25 if picked). Where a map cannot store that exactly, the cell keeps the next value with less retard.
+
+On a stock file the maps are found by name, without assigning them: the base ignition maps for both cam positions, the charge-motion flap open and closed, and both exhaust valve lifts. A row counts in full for every map the ECU was reading, from `fwnwe`, `fwnwa`, `flb_w` and `Ign_bVlvLExNxtIAs`. A set lift flag means the special-lift maps, at full load too. Where a log lacks one of these, it counts for both sides, and the band says which was missing.
+
+* Maps with both cams at reference or both at target exist once for each injection mode, and each copy of an active state takes the same change.
+* With both cams at target and the flap open there are also three market maps. A market copy the definition does not list is written only if the file holds it byte for byte like the listed map; otherwise it is left alone and counted.
+
+On a DS1 file a row counts for the Gasoline and the Ethanol table of its map switch by the ignition blend: the logged blend, else the file's curve at the logged ethanol content, else both. Any share above 0 counts in full.
+
 ---
 
 ## Boost
