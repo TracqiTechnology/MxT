@@ -10,11 +10,13 @@ import androidx.compose.ui.test.onNodeWithTag
 import data.model.EcuPlatform
 import data.project.Car
 import data.project.CarContext
+import data.project.draft.DraftCar
 import di.MxTKoin
 import domain.math.map.Map3d
 import domain.port.BinWriteGateway
 import domain.port.BinWriteOutcome
 import domain.session.CarFlowService
+import domain.session.FlowStop
 import domain.session.StepStatus
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId.TORQUE_TIMING
 import kotlinx.coroutines.flow.first
@@ -194,6 +196,40 @@ class PedalTabTest {
             assertEquals(BinWriteOutcome.Success, pedal.confirmWrite())
             fixture.awaitCalibrationState { it.readCommit > read && !it.isRereadPending }
             assertEquals(StepStatus.DONE, flow.settled(StepStatus.DONE))
+        }
+
+    @Test
+    fun `writing KFMPED_UM alone in a follow-up draft marks Torque and Timing and its Pedal stop done`(@TempDir dir: File) =
+        onCar(EcuPlatform.ME7, xdf, bin, dir) { fixture, _, pedal, flow ->
+            val car = checkNotNull(fixture.openCar)
+            fixture.logLibrary.import(car, 0, listOf(File("example/me7/logs/me7/log_typical_20200825_141742.csv")))
+            val opened = pedal.uiState.value.maps.single()
+            val raised = Map3d(opened.shown).also { map ->
+                for (r in map.zAxis.indices) for (c in map.zAxis[r].indices) map.zAxis[r][c] += 4.0
+            }
+            pedal.editMap(opened.definition.zAxis.address, raised)
+            assertTrue(pedal.uiState.value.tickOffered && !pedal.uiState.value.tickOn)
+
+            var read = fixture.calibration.state.value.readCommit
+            pedal.requestWrite(fixture.koin.get<BinWriteGateway>().writeTargetFlow.value)
+            assertEquals(BinWriteOutcome.Success, pedal.confirmWrite())
+            fixture.awaitCalibrationState { it.readCommit > read && !it.isRereadPending }
+
+            fixture.drafts.finish(DraftCar(car.id, fixture.store.carDir(car.id)), "Rev 1")
+            fixture.openDraft()
+            assertEquals(StepStatus.NONE, flow.settled(StepStatus.NONE))
+            assertTrue(pedal.uiState.value.tickOffered && !pedal.uiState.value.tickOn)
+
+            pedal.setTick(true)
+            assertEquals("KFMPED_UM", pedal.uiState.value.title)
+            read = fixture.calibration.state.value.readCommit
+            pedal.requestWrite(fixture.koin.get<BinWriteGateway>().writeTargetFlow.value)
+            assertEquals(BinWriteOutcome.Success, pedal.confirmWrite())
+            fixture.awaitCalibrationState { it.readCommit > read && !it.isRereadPending }
+
+            val done = runBlocking { withTimeout(5_000) { flow.state.first { it.settled } } }
+            assertEquals(StepStatus.DONE, done.stops[FlowStop(TORQUE_TIMING, "Pedal")])
+            assertEquals(StepStatus.DONE, done.status(TORQUE_TIMING))
         }
 
     @Test
