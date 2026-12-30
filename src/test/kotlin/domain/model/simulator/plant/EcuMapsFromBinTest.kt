@@ -460,11 +460,11 @@ class EcuMapsFromBinTest {
         val tables = listOf(table("KFURL", kfurl))
 
         val gateway = PlantSimulationGateway()
-        val named = gateway.runComparison(request(tables, csv), "cam_kw")
+        val named = gateway.runComparison(request(tables, csv).copy(camAngleColumn = "cam_kw"))
         assertEquals(22.0, assertNotNull(named.plant.airflow.camAngleAt(4000.0), "no cam angle read"), 1e-9)
         assertTrue(named.candidateCoverage.entries.none { it.name == "cam angle (log)" })
         // The same gateway reads the logs again under another name.
-        assertNull(gateway.runComparison(request(tables, csv), "wnwsrm_w").plant.airflow.camAngleAt(4000.0))
+        assertNull(gateway.runComparison(request(tables, csv).copy(camAngleColumn = "wnwsrm_w")).plant.airflow.camAngleAt(4000.0))
     }
 
     private fun table(name: String, map: Map3d, address: Int = 0x1000): Pair<TableDefinition, Map3d> =
