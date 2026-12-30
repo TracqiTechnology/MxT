@@ -220,6 +220,20 @@ class LogOracle(private val proof: TuneProof, private val logs: List<File>, priv
         assertTrue(checked > 0, "$who: no KFLDIMX cell could be checked against the logs")
     }
 
+    /** The rows on which boost was within 50 hPa of the request: what the duty that holds a request is read from. */
+    private val steady by lazy { rows.filter { it.steadyDuty != null && it.request != null && abs(it.request - (it.pressure - it.ambient)) <= 50 * pressureUnit && it.pressure > it.ambient } }
+
+    /**
+     * Whether the logs say what duty [asked] mbar of boost takes at this speed: they held a request that low, or more duty gave more boost from there up.
+     * Where they do not, KFLDIMX keeps the file's duty, and fitting cannot bring boost to its target.
+     */
+    fun reaches(imx: RawXdf.Table, drl: RawXdf.Table, bin: ByteArray, rpm: Double, asked: Double): Boolean {
+        val speeds = Upright(imx, bin).rpm; val r = nearest(speeds, rpm)
+        val cells = measured(speeds, Upright(drl, bin).x)
+        return steady.any { nearest(speeds, it.rpm) == r && it.request!! <= (asked + 50) * pressureUnit } ||
+            rising(cells, r) && cells.filterKeys { it.first == r }.values.min() <= asked * pressureUnit
+    }
+
     /**
      * Signal Chain's KFLDIMX: where the logs held a boost request steadily, the highest duty that held it plus 8 %,
      * its margin on screen. With [throughKfldrl] that is the controller's own duty, which KFLDRL turns into the logged
@@ -228,9 +242,8 @@ class LogOracle(private val proof: TuneProof, private val logs: List<File>, priv
      */
     fun steadyDuty(imx: RawXdf.Table, drl: RawXdf.Table, before: ByteArray, after: ByteArray, stock: ByteArray, throughKfldrl: Boolean): Int {
         val new = Upright(imx, after); val old = Upright(imx, before); val line = Upright(drl, before)
-        val held = rows.filter { it.steadyDuty != null && it.request != null && abs(it.request - (it.pressure - it.ambient)) <= 50 * pressureUnit && it.pressure > it.ambient }
         var checked = 0
-        for ((cell, samples) in held.groupBy { nearest(old.rpm, it.rpm) to nearest(old.x, it.request!!) }) {
+        for ((cell, samples) in steady.groupBy { nearest(old.rpm, it.rpm) to nearest(old.x, it.request!!) }) {
             val (r, c) = cell
             val asked = samples.map { s ->
                 val row = line.z[nearest(line.rpm, s.rpm)]

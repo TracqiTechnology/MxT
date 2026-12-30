@@ -154,6 +154,9 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
         lateinit var draft: File
         private var imported = false
         private var request: List<Pair<Double, Double>> = emptyList()
+
+        /** Boost over the pull (mbar) with the tune as it was before Boost Control was fitted to the logs. */
+        private var unfitted: List<Pair<Double, Double>>? = null
         private val failures = mutableListOf<AssertionError>()
         lateinit var carId: String
         fun bin(): ByteArray = draft.readBytes()
@@ -1845,6 +1848,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
                 ?: fail("$name: $chart draws no '$start' curve, only ${curves.mapValues { it.value.size }}")
             val stock = curve(base); val tuned = curve(candidate)
             if (exists("sim-chart-load")) request = curve("Candidate rlsol") // the dyno page does not draw it again
+            if (!calibrated && chart == "sim-chart-boost") unfitted = tuned
             fun List<Pair<Double, Double>>.at(rpm: Double): Double {
                 val i = indexOfLast { it.first <= rpm }.coerceIn(0, size - 2)
                 val (a, b) = this[i] to this[i + 1]
@@ -1885,8 +1889,16 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             else assertTrue((after / before - 1) * tune.sign > 0.005, "$name: $what must go ${if (tune.sign > 0) "up" else "down"} by more than 0.5 %: $before -> $after")
             if (calibrated && chart == "sim-chart-boost") {
                 val target = curve("Candidate Target")
-                val (was, now) = listOf(stock, tuned).map { boost -> speeds.filter { it !in open }.map { abs(boost.at(it) - target.at(it)) }.average() }
-                assertTrue(now < was + 10.0, "$name: the finished tune misses its boost target by $now mbar on average, the BIN before it by $was")
+                val judged = speeds.filter { it !in open }
+                // All three against the finished tune's target: Signal Chain moves the request a little after the first simulation.
+                val (was, without, now) = listOf(stock, checkNotNull(unfitted) { "$name: the tune was not simulated before Boost Control" }, tuned)
+                    .map { boost -> judged.map { abs(boost.at(it) - target.at(it)) }.average() }
+                assertTrue(now < without + 10.0, "$name: fitted to the logs the tune misses its boost target by $now mbar on average, without that by $without")
+                // Below the boost the logs held, KFLDIMX keeps the BIN's duty: a tune that asks for so little on most of the pull ends where that duty takes it.
+                val (imx, drl) = table(CalibrationMapSlot.KFLDIMX) to table(CalibrationMapSlot.KFLDRL)
+                val beyond = judged.count { !oracle.reaches(imx, drl, this@Drive.stock, it, target.at(it)) }
+                println("    FITTED $name: from the target $was -> $now mbar, $without before the fit; the logs do not reach $beyond of ${judged.size} speeds")
+                if (beyond <= judged.size / 2) assertTrue(now < was + 10.0, "$name: the finished tune misses its boost target by $now mbar on average, the BIN before it by $was")
                 proof.saw("Simulator", "Distance from the boost target (mbar)", was, now)
             }
             proof.saw("Simulator", what, before, after)
