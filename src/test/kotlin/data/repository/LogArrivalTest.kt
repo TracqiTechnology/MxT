@@ -115,10 +115,14 @@ class LogArrivalTest {
     @Test
     fun `an import into an older revision never moves the mark`() {
         finish("Stage 1")
+        finish("Stage 2")
+        // Rev. 2 is where new logs go: Rev. 1 is older than that, and newer than the one on the car.
+        library.import(car(), 1, listOf(log("stage1.csv", "2026-03-01")))
         library.import(car(), 0, listOf(log("stock.csv", "2026-03-02")))
 
         assertEquals(0, onTheCar())
         assertNull(revision(0).flashedOn)
+        assertNull(revision(1).flashedOn)
     }
 
     @Test
