@@ -373,7 +373,7 @@ class LoggerRevisionReplayTest : ReplayTestBase() {
 
             record(withBothBoostChannels, 40)
             awaitSavedRows(car, 1)
-            awaitLoggerSaved()
+            awaitLoggerSaved(1)
             days += java.time.LocalDate.now().toString()
             assertEquals(0, car.fixture.logLibrary.count(car.id, 0))
             waitUntil(timeoutMillis = 30_000) { car.stored(1).onTheCar }
@@ -404,7 +404,7 @@ class LoggerRevisionReplayTest : ReplayTestBase() {
             assertEquals("Rev. 1 · Second tune", textUnderTag("logger-logs-go-to"), "the destination does not move")
             mock.release()
             awaitSavedRows(car, 1)
-            awaitLoggerSaved()
+            awaitLoggerSaved(1)
             assertEquals(0, car.fixture.logLibrary.count(car.id, 2))
             waitUntil(timeoutMillis = 30_000) { car.stored(1).onTheCar }
             // The next recording goes to Rev. 2, which has none.
@@ -421,7 +421,8 @@ class LoggerRevisionReplayTest : ReplayTestBase() {
             // Rev. 0 is flashed back: it is marked already, but Rev. 1 is what the logs would go to.
             onUi { nav.openCarSection(CarSection.Logger) }
             awaitTag("logger-logs-go-to", "Rev. 1 · Second tune")
-            click("logger-change-revision")
+            onNodeWithTag("logger-change-revision").performClick()
+            waitForIdle()
             onNodeWithTag("logger-revision-row-0").performClick()
             waitForIdle()
             awaitTag("logger-logs-go-to", "Rev. 0 · ")
@@ -439,9 +440,9 @@ class LoggerRevisionReplayTest : ReplayTestBase() {
 
             // Mark on the car on Revisions does the same.
             onUi { nav2.openCarSection(CarSection.Revisions) }
-            click("revision-mark-1")
+            onNodeWithTag("revision-mark-1").performClick()
             waitUntil(timeoutMillis = 30_000) { car.stored(1).onTheCar }
-            click("revision-mark-0")
+            onNodeWithTag("revision-mark-0").performClick()
             waitUntil(timeoutMillis = 30_000) { car.stored(0).onTheCar }
             onUi { nav2.openCarSection(CarSection.Logger) }
             awaitTag("logger-logs-go-to", "Rev. 0 · ")

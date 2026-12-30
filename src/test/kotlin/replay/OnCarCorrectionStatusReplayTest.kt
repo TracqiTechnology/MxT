@@ -312,6 +312,7 @@ class OnCarCorrectionStatusReplayTest : ReplayTestBase() {
             })
         }
         fixture.store.importRevision(car.id, changed, "Open revision", null, onTheCar = false)
+        fixture.store.setOnTheCar(car.id, 0) // flashed: Rev. 0, also once Rev. 1 is given logs of its own
         fixture.controller.openRevision(1)
         car.edit { it }
         awaitFlow(fixture.calibration.state, "open revision's calibration") {
