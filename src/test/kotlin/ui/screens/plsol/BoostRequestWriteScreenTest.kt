@@ -822,6 +822,40 @@ class BoostRequestWriteScreenTest {
         onNodeWithText("Skipped 1 incomplete log(s): no-manifold.csv", substring = true).assertExists()
     }
 
+    /** A log that is listed and has a size, and throws when it is opened: nothing is at its path. */
+    private class UnreadableLog(dir: File) : File(dir, "unreadable.csv") {
+        override fun isFile() = true
+        override fun length() = 1L
+    }
+
+    /** [wotLog] without the manifold pressure beside an [UnreadableLog]: the load curve can use neither. */
+    private fun PlsolViewModel.loadPartialAndUnreadable(dir: File) = loadLogFiles(
+        listOf(wotLog(dir, "no-manifold.csv", switched = false, listOf(3000, 100, 2100), manifold = false), UnreadableLog(dir)),
+        "both"
+    )
+
+    @Test
+    @RequiresPrivateTestData
+    fun `a log that cannot be opened does not take another log's full-pedal points off the limit chart`(
+        @TempDir dir: File
+    ) = onDs1({ emptyList() }) { _, vm, _ ->
+        vm.loadPartialAndUnreadable(dir)
+        awaitLogged(listOf(3000.0 to 2100.0))
+    }
+
+    @Test
+    @RequiresPrivateTestData
+    fun `beside a log that cannot be opened the page still names what is wrong with each log`(
+        @TempDir dir: File
+    ) = onDs1({ emptyList() }) { _, vm, _ ->
+        vm.loadPartialAndUnreadable(dir)
+        waitUntil(timeoutMillis = 10_000) { vm.uiState.value.logProblem != null }
+        waitForIdle()
+        val problem = onNodeWithTag("plsol-log-problem", useUnmergedTree = true)
+        problem.assertTextContains("no-manifold.csv", substring = true)
+        problem.assertTextContains("unreadable.csv", substring = true)
+    }
+
     @Test
     @RequiresPrivateTestData
     fun `a logged row on the requested boost lies on the request line in airflow and power too`(@TempDir dir: File) =
