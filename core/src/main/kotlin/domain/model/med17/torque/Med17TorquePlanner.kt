@@ -72,7 +72,7 @@ object Med17TorquePlanner {
         targetMaxLoad: Double,
         gateway: BinWriteGateway,
     ): Double? {
-        val (primary, map) = Med17TorqueMaps.find(copies, "MDNORM") ?: return null
+        val (primary, map) = Med17TorqueMaps.primaryNormalization(copies) ?: return null
         val fileNm = map.zAxis.single().single()
         if (targetMaxLoad == fileMaxLoad) return fileNm
         require(fileMaxLoad.isFinite() && fileMaxLoad > 0 && targetMaxLoad.isFinite() && targetMaxLoad > 0) {
@@ -123,7 +123,7 @@ object Med17TorquePlanner {
 
     /** The monitor's current normalization, inferred from the full-pedal requests at its own engine speeds. */
     fun monitorNormalization(tables: List<Pair<TableDefinition, Map3d>>, gateway: BinWriteGateway): Double? {
-        val (definition, normalization) = Med17TorqueMaps.find(Med17TorqueMaps.normalization(tables), "MDNORM") ?: return null
+        val (definition, normalization) = Med17TorqueMaps.primaryNormalization(Med17TorqueMaps.normalization(tables)) ?: return null
         val current = normalization.zAxis.single().single()
         val driver = Med17TorqueMaps.findGrid(tables, DRIVER_PEDAL_REFERENCE)?.second ?: return current
         val monitor = Med17TorqueMaps.findGrid(tables, EXTENDED_MONITOR_PEDAL)?.second ?: return current
@@ -161,7 +161,7 @@ object Med17TorquePlanner {
         gateway: BinWriteGateway,
     ): Med17TorqueFollowers {
         val copies = Med17TorqueMaps.normalization(tables)
-        val fileMd = Med17TorqueMaps.find(copies, "MDNORM")?.second?.zAxis?.single()?.single()
+        val fileMd = Med17TorqueMaps.primaryNormalization(copies)?.second?.zAxis?.single()?.single()
         val mdChanged = fileMd != null && targetMdnorm != null && fileMd != targetMdnorm
         val normalization = if (mdChanged) copies.mapNotNull { (definition, map) ->
             replaceCells(definition, map, gateway) { targetMdnorm!! }
@@ -192,8 +192,10 @@ object Med17TorquePlanner {
         val missing = mutableListOf<String>()
         if (maxLoadChanged && fileMd == null) missing += "MDNORM"
         if (mdChanged) {
-            for (label in listOf("MoF_trqNorm_C", "MoX_trqNorm_C")) {
-                if (Med17TorqueMaps.find(copies, label) == null) missing += label
+            if (copies.size < 3) {
+                for (label in listOf("MoF_trqNorm_C", "MoX_trqNorm_C")) {
+                    if (Med17TorqueMaps.find(copies, label) == null) missing += label
+                }
             }
             if (pedalTables.isEmpty()) missing += DRIVER_PEDAL_REFERENCE
         }

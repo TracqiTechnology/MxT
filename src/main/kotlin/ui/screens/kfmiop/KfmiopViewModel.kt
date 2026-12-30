@@ -664,7 +664,7 @@ class KfmiopViewModel(
         val allMdnormPairs = if (physics.supportsMdnormScaling) {
             Kfmiop.findAllMdnormMaps(cal.tables)
         } else emptyList()
-        val mdnormPair = Med17TorqueMaps.find(allMdnormPairs, "MDNORM")
+        val mdnormPair = Med17TorqueMaps.primaryNormalization(allMdnormPairs)
         val currentMdnormNm = mdnormPair?.second?.zAxis?.firstOrNull()?.firstOrNull()
         val zEncoding = kfmiopPair?.first?.zAxis?.let { z ->
             session.binWriter.encodableRange(z)?.let { range -> TorqueEncoding(range.endInclusive, z.sizeBits) }
