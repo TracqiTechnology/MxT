@@ -6,9 +6,9 @@ name: Real-file sweep
 # screens run with the rest of replayTest, in pull-request.yml.
 #
 # Pull requests run the quick scope: one pair per platform
-# (MED17 404E stock, ME7 551M, MED9, Motronic). The merge queue does not run this: the
-# push of the merge tests the same code in full. Every push to develop and to master
-# runs the full scope: all 6 MED17 stock BINs, the 16 OTS tunes, every ME7 pair, MED9
+# (MED17 404E stock, ME7 551M, MED9, Motronic). The merge queue does not run this: develop
+# tests the same code in full after the merge. Develop (one run at a time, see concurrency)
+# and every push to master run the full scope: all 6 MED17 stock BINs, the 16 OTS tunes, every ME7 pair, MED9
 # and Motronic. (pre-release.yml also replays the full scope on Windows from develop.)
 # Nothing runs on a schedule, so a day with no merge costs nothing.
 on:
@@ -27,8 +27,10 @@ on:
         options: [quick, full]
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
-  # Every push to develop is tested to the end; only a pull request's older runs are cancelled.
+  # One run at a time on develop. Merges that land during a run are tested together in the next
+  # one, so the run of a merge that a newer one overtook in the queue shows as cancelled.
+  # A run that is started again goes by itself: in the queue it could take the newest merge's place.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref_name == 'develop' && github.run_attempt == 1 && 'develop') || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -39,10 +41,29 @@ env:
   SWEEP_SCOPE: ${{ github.event_name == 'push' && 'full' || inputs.scope || 'quick' }}
 
 jobs:
+  # Every job below but the A2L one needs the same compiled code.
+  compile:
+    name: Compile once for every job
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+      - uses: ./.github/actions/shared-compile
+        with:
+          artifact: compiled-linux
+          save: "true"
+
   sweep:
     name: Every map, write and reopen (${{ github.event_name == 'push' && 'full' || inputs.scope || 'quick' }})
     # The MED17 XDFs and BINs are private (me7-internal); fork PRs can't read them.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    needs: compile
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -61,6 +82,9 @@ jobs:
           distribution: temurin
           java-version: 17
       - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+      - uses: ./.github/actions/shared-compile
+        with:
+          artifact: compiled-linux
       - uses: ./.github/actions/private-test-data
         with:
           ssh-key: ${{ secrets.ME7_INTERNAL_DEPLOY_KEY }}
@@ -97,6 +121,7 @@ jobs:
     # Each BIN with each of its definitions: open, read the screen, tune up and tune down, optimize,
     # simulate, export, and check the exported file byte by byte.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    needs: compile
     runs-on: ubuntu-latest
     timeout-minutes: 90
     strategy:
@@ -110,6 +135,9 @@ jobs:
           distribution: temurin
           java-version: 17
       - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+      - uses: ./.github/actions/shared-compile
+        with:
+          artifact: compiled-linux
       - uses: ./.github/actions/private-test-data
         with:
           ssh-key: ${{ secrets.ME7_INTERNAL_DEPLOY_KEY }}
@@ -160,6 +188,7 @@ jobs:
     # The definitions a tuner gets from us, on their stock BINs. They are private and large (Git LFS), so this job alone
     # checks them out, and nothing it reads or writes is cached or uploaded.
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    needs: compile
     runs-on: ubuntu-latest
     timeout-minutes: 150
     strategy:
@@ -173,6 +202,9 @@ jobs:
           distribution: temurin
           java-version: 17
       - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+      - uses: ./.github/actions/shared-compile
+        with:
+          artifact: compiled-linux
       - name: Check out the private definitions and stock BINs
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
@@ -206,6 +238,7 @@ jobs:
     # a branch before its merge: TESTING.md, "A branch at full scope".
     name: Every replay test (shard ${{ matrix.shard }}, ${{ github.event_name == 'push' && 'full' || inputs.scope }})
     if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/master'
+    needs: compile
     runs-on: ubuntu-latest
     timeout-minutes: 120
     strategy:
@@ -219,6 +252,9 @@ jobs:
           distribution: temurin
           java-version: 17
       - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+      - uses: ./.github/actions/shared-compile
+        with:
+          artifact: compiled-linux
       - uses: ./.github/actions/private-test-data
         with:
           ssh-key: ${{ secrets.ME7_INTERNAL_DEPLOY_KEY }}

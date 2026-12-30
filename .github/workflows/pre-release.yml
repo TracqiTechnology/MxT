@@ -4,10 +4,12 @@ on:
   push:
     branches: [develop]
 
-# Every push runs all its tests to the end: a second push must not cancel the first one's. Only publishing takes turns
-# (the pre-release job below).
+# One run at a time, each to its end. Merges that land during a run are tested and published together in the next one,
+# so the run of a merge that a newer one overtook in the queue shows as cancelled. A run that is started again goes by
+# itself: in the queue it could take the newest merge's place.
 concurrency:
-  group: pre-release-${{ github.sha }}
+  group: pre-release-${{ github.run_attempt == 1 && 'develop' || github.sha }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -51,6 +53,7 @@ jobs:
     with:
       sweep_scope: full
       candidate_artifact: windows-packages
+      compiled_artifact: compiled-windows
     secrets:
       ME7_INTERNAL_DEPLOY_KEY: ${{ secrets.ME7_INTERNAL_DEPLOY_KEY }}
 
@@ -148,6 +151,12 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
 
+      # The jobs of windows-verification take the compiled code from here.
+      - uses: ./.github/actions/shared-compile
+        with:
+          artifact: compiled-windows
+          save: "true"
+
       - name: Package MSI (numeric version) and uber JAR (display version)
         shell: bash
         run: |
@@ -242,7 +251,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         # Pushes can land faster than a run takes, so a run must not wait to be the newest push: nothing would be
-        # published all day. But an older push whose tests finish later must not replace a newer beta.
+        # published all day. But an older run that somebody starts again must not replace a newer beta.
         run: |
           beta=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
             --jq '[.[] | select(.prerelease and (.draft | not) and (.tag_name | contains("-beta.")))][0].tag_name // empty')

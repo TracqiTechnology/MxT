@@ -2,7 +2,8 @@
 
 ## Beta
 
-A push to `develop` builds a beta. The previous beta stays in place until the
+A push to `develop` builds a beta, one at a time: merges that land during a build
+go into the next beta together. The previous beta stays in place until the
 regression suite, private MED17 corpus, three platform builds and Windows
 Verification pass on the pushed commit. Windows replay shard 2 requires
 results for the ME7 and MED17 workflows, customer feedback and fuel trim
