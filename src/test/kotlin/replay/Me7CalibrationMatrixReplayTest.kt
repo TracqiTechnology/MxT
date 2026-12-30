@@ -1,5 +1,6 @@
 package replay
 
+import domain.model.optimizer.OptimizerCalculator
 import replay.ComposeInteractions.setMe7MapRange
 import androidx.compose.ui.test.hasTestTag
 import replay.ClosedOpenLoopW8.hasMafCorrection
@@ -31,9 +32,6 @@ import replay.AxisRescalerKfzwSession.axisTexts
 import replay.AxisRescalerKfzwSession.tagText
 import replay.ComposeInteractions.editCell
 import replay.OptimizerW9Interactions.awaitAnalysis
-import replay.OptimizerW9Interactions.exportSelected
-import replay.OptimizerW9Interactions.offeredExports
-import replay.OptimizerW9Interactions.uncheckExport
 import replay.RevisionLogsInteractions.importOnTool
 import replay.RevisionLogsInteractions.keepOnly
 import replay.RevisionLogsInteractions.toolLogsLabel
@@ -380,7 +378,7 @@ class Me7CalibrationMatrixReplayTest : ProjectReplayTest() {
             app(chooser, window = WINDOW) {
                 addCustomer("ME7 Opt Matrix")
                 val car = createCar(chooser, stockBin, "S4 Opt Matrix")
-                openStep(CalibrationStepId.SIGNAL_CHAIN)
+                openStep(CalibrationStepId.BOOST_CONTROL)
                 awaitMapParsed { projectFixture!!.findMap(CalibrationMapSlot.KFLDIMX) != null }
 
                 click("draft-create")
@@ -390,44 +388,58 @@ class Me7CalibrationMatrixReplayTest : ProjectReplayTest() {
                 importOnTool(chooser, listOf(ME7_WOT_LOG1, ME7_WOT_LOG2))
                 awaitAnalysis(1488)
 
-                // WOT throttle angle sweep: 95% <= 70%
-                setInSetup("setup-min-throttle" to "95")
-                val wot95 = OptimizerW9Interactions.run { settledWotRows() }
+                // Setup's WOT throttle angle picks the rows KFLDIMX is read from when it comes from the steady duty.
+                fun steadyDutyProposal(minThrottle: String): List<String?> {
+                    setInSetup("setup-min-throttle" to minThrottle)
+                    return OptimizerW9Interactions.run {
+                        awaitSteadyDutyAnalysis(1488)
+                        openView("KFLDIMX")
+                        settledProposal("ldrpid-kfldimx-calculated")
+                    }
+                }
+                val at95 = steadyDutyProposal("95")
+                val at70 = steadyDutyProposal("70")
+                assertTrue(at95 != at70, "KFLDIMX from steady duty must follow Setup's WOT throttle angle")
 
-                setInSetup("setup-min-throttle" to "70")
-                val wot70 = OptimizerW9Interactions.run { settledWotRows() }
-                assertTrue(wot70 >= wot95 && wot95 > 0, "ME7 70% TPS ($wot70) must include >= 95% TPS ($wot95)")
-
-                // Restore 80% TPS and sweep MAP Tolerance 20 -> 100 -> 50 mbar
-                setInSetup("setup-min-throttle" to "80", "setup-map-tolerance" to "20")
-                setInSetup("setup-map-tolerance" to "100")
+                // Setup's MAP tolerance picks the rows that are on their request, which Feed-forward corrects KFLDRL from.
+                fun feedForwardProposal(tolerance: String): List<String?> {
+                    setInSetup("setup-min-throttle" to "80", "setup-map-tolerance" to tolerance)
+                    return OptimizerW9Interactions.run {
+                        awaitAnalysis(1488)
+                        openView("KFLDRL")
+                        selectBoostControlMode(OptimizerCalculator.BoostControlMode.FEED_FORWARD_PRECONTROL)
+                        settledProposal("ldrpid-kfldrl-calculated")
+                    }
+                }
+                val at20 = feedForwardProposal("20")
+                val at100 = feedForwardProposal("100")
+                assertTrue(at20 != at100, "Feed-forward must follow Setup's MAP tolerance")
                 setInSetup("setup-map-tolerance" to "50")
-                awaitAnalysis(1488)
+                OptimizerW9Interactions.run {
+                    awaitAnalysis(1488)
+                    openView("KFLDRL")
+                    selectBoostControlMode(OptimizerCalculator.BoostControlMode.BOSCH_LINEARIZED_PID)
+                }
 
                 // KFLDIMX overhead sweep: 0% vs 15% written to disk. Boost Control's proposal shows each change took.
                 // The overhead applies to KFLDIMX from the logged steady duty, a tick on Boost Control.
                 fun proposedDuty(previous: List<String?>?): List<String?> {
                     OptimizerW9Interactions.run { awaitSteadyDutyAnalysis(1488) }
-                    openStep(CalibrationStepId.BOOST_CONTROL)
                     openView("KFLDIMX")
                     fun shown() = OptimizerW9Interactions.run { kfldimxTexts("ldrpid-kfldimx-calculated") }
                     waitUntil(timeoutMillis = WAIT_MS) { shown().let { now -> now.none { it == null } && now != previous } }
-                    val now = shown()
-                    openStep(CalibrationStepId.SIGNAL_CHAIN)
-                    awaitAnalysis(1488)
-                    return now
+                    return shown()
                 }
                 val before0 = proposedDuty(null)
                 setInSetup("setup-kfldimx-overhead" to "0")
                 val at0 = proposedDuty(before0)
-                for (key in offeredExports()) if (key != "kfldimx") uncheckExport(key)
-                assertEquals(OptimizerW9.written(1), exportSelected(1), "ME7 export KFLDIMX at 0% overhead")
+                OptimizerW9Interactions.run { writeKfldimx() }
                 val wordsAt0 = List(16 * 8) { u16(r1.readBytes(), KFLDIMX_Z_551M + it * 2) }
 
                 setInSetup("setup-kfldimx-overhead" to "15")
+                OptimizerW9Interactions.run { reloadLogs() }
                 proposedDuty(at0)
-                for (key in offeredExports()) if (key != "kfldimx") uncheckExport(key)
-                assertEquals(OptimizerW9.written(1), exportSelected(1), "ME7 export KFLDIMX at 15% overhead")
+                OptimizerW9Interactions.run { writeKfldimx() }
                 val wordsAt15 = List(16 * 8) { u16(r1.readBytes(), KFLDIMX_Z_551M + it * 2) }
 
                 var strictlyHigher = 0

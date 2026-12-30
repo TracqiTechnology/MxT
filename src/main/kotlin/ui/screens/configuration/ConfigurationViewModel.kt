@@ -475,7 +475,7 @@ class ConfigurationViewModel(
             } else null
             val kfurlMissingReason = if (kfurlTables.size > 1 && selectedKfurl == null) {
                 "This definition file holds KFURL ${kfurlTables.size} times: select the table this BIN uses. " +
-                    "Until then VE Model and Signal Chain do not offer KFURL, KFPRG or KFPBRK."
+                    "Until then VE Model does not offer KFURL, KFPRG or KFPBRK."
             } else null
 
             val platformName = platform.name

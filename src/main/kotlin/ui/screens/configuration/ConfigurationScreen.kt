@@ -259,7 +259,7 @@ fun ConfigurationScreen(
             // Also for a WinOLS export alone, which the plates above do not count as loaded.
             if (state.settingsNotFound.isNotEmpty()) SettingsNotFoundPlate(state.settingsNotFound)
 
-            // 6. Signal Chain Parameters plate (3 moved settings live here; reactive with Signal Chain)
+            // 6. Boost Control Parameters plate (Boost Control reads these as they change)
             if (EcuModules.forPlatform(state.platform).optimizer.supported) {
                 OptimizerParametersPlate(state = state, vm = vm)
             }
@@ -1098,7 +1098,7 @@ private fun OptimizerParametersPlate(
 
     Plate(modifier = Modifier.fillMaxWidth()) {
         Text(
-            text = "Signal Chain Parameters",
+            text = "Boost Control Parameters",
             style = type.titleMedium,
             color = colors.text,
             modifier = Modifier.padding(bottom = 12.dp),
@@ -1255,14 +1255,14 @@ private fun LogHeaderRow(
         Me7LogFileContract.Header.LAMBDA_CONTROL_ACTIVE_HEADER -> "Lambda (O2) control active flag column header (B_lr). When 0 the ECU is in open-loop; when 1 it is in closed-loop fuel control."
         Me7LogFileContract.Header.REQUESTED_LAMBDA_HEADER -> "Requested lambda target column header (lamsbg_w). Used to identify open-loop enrichment conditions."
         Me7LogFileContract.Header.FUEL_INJECTOR_ON_TIME_HEADER -> "Injector pulse width column header (ti_b1). Used in injector duty-cycle calculations."
-        Me7LogFileContract.Header.ENGINE_LOAD_HEADER -> "Engine load column header (rl_w). The primary load signal — compared against LDRXN on Signal Chain."
+        Me7LogFileContract.Header.ENGINE_LOAD_HEADER -> "Engine load column header (rl_w). The primary load signal — compared against LDRXN."
         Me7LogFileContract.Header.WASTEGATE_DUTY_CYCLE_HEADER -> "Wastegate duty cycle column header (ldtvm). Used to detect turbo limits and boost control diagnostics."
         Me7LogFileContract.Header.BAROMETRIC_PRESSURE_HEADER -> "Barometric (ambient) pressure column header (pus_w). Used as the atmospheric reference in boost and VE calculations."
         Me7LogFileContract.Header.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER -> "Actual absolute manifold pressure column header (pvdks_w). The measured boost used in KFURL/KFPBRK diagnostics."
         Me7LogFileContract.Header.SELECTED_GEAR_HEADER -> "Selected gear column header. Used to filter log samples to specific gears for more consistent pull analysis."
         Me7LogFileContract.Header.WIDE_BAND_O2_HEADER -> "Wideband O2 / AFR sensor column header. The actual measured air-fuel ratio — required for open-loop MLHFM correction."
-        Me7LogFileContract.Header.REQUESTED_PRESSURE_HEADER -> "Requested boost pressure column header (pssol_w). The ECU's boost target — compared against actual pressure on Signal Chain."
-        Me7LogFileContract.Header.REQUESTED_LOAD_HEADER -> "Requested engine load column header (rlsol_w). The ECU's load target — the primary setpoint on Signal Chain."
+        Me7LogFileContract.Header.REQUESTED_PRESSURE_HEADER -> "Requested boost pressure column header (pssol_w). The ECU's boost target — compared against actual pressure."
+        Me7LogFileContract.Header.REQUESTED_LOAD_HEADER -> "Requested engine load column header (rlsol_w). The ECU's load target — the primary setpoint."
         Me7LogFileContract.Header.ACTUAL_LOAD_HEADER -> "Actual measured engine load column header (rl). Compared against LDRXN target to assess calibration accuracy."
         Me7LogFileContract.Header.THROTTLE_MODEL_AIRFLOW_HEADER -> "Throttle model (alpha-n / speed-density) estimated airflow column header (msdk_w). Compared against mshfm_w to assess alpha-n calibration accuracy."
         Me7LogFileContract.Header.INTAKE_TEMPERATURE_HEADER -> "Intake air temperature column header (tans). Used for IAT-aware boost simulation and KFTARX limit detection."

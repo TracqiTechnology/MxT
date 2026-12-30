@@ -39,7 +39,11 @@ data class LoggerStepVariables(
                     !workflow.offersStep(step, calibration.tables)) continue
                 val label = tool.labelFor(car.family, calibration.tables)
                 // The one MAF page reads a drive for both loops, so it is logged with what either of them needs.
-                val consumers = listOfNotNull(tool.consumer, LogConsumer.OPEN_LOOP.takeIf { tool == LogTool.MAF })
+                // Boost Control's drive also logs the requested pressure and load, where the family's logs are analysed.
+                val analysed = tool == LogTool.LDRPID && EcuModules.forPlatform(car.family).optimizer.supported
+                val consumers = listOfNotNull(
+                    tool.consumer, LogConsumer.OPEN_LOOP.takeIf { tool == LogTool.MAF }, LogConsumer.OPTIMIZER.takeIf { analysed }
+                )
                 for (channel in consumers.flatMap { LogChannelCheck.stepChannels(car, it, ds1Reader, stock) }.distinct()) {
                     if (stock && channel.displayName in Med17RowChannels.STOCK_LOGGER) needsStockRows = true
                     val exact = channel.aliases.mapNotNull { byName[it.lowercase(Locale.ROOT)] }

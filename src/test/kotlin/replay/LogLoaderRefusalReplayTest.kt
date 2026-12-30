@@ -40,15 +40,13 @@ import support.runReplayUiTest
  *
  *  - LDRPID reads TIME, nmot_w, wdkba, ldtvm, pus_w, pvdks_w, gangi: boost duty (ldtvm) and the actual boost
  *    pressure (pvdks_w) against the wastegate duty cycle, the barometric pressure (pus_w) and the gear.
- *  - Optimizer reads TIME, nmot_w, wdkba, ldtvm, pus_w, pvdks_w, pssol_w, rlsol_w, rl_w: requested pressure
- *    (pssol_w) and load (rlsol_w) against the actual ones.
  *  - PLSOL reads TIME, rl_w, pvdks_w, pus_w, wdkba: load and boost pressure of the WOT rows.
  *
  *  | log                | has                                           | lacks (of the tool's columns)  |
  *  |--------------------|-----------------------------------------------|--------------------------------|
- *  | ldrpid_log.csv     | all of LDRPID's and PLSOL's, not pssol_w      | Signal Chain: pssol_w             |
+ *  | ldrpid_log.csv     | all of LDRPID's and PLSOL's, not pssol_w      | nothing                           |
  *  | closed_loop_log.csv| TIME nmot_w wdkba pus_w rl_w (no pvdks, ldtvm)| LDRPID: ldtvm, pvdks_w; PLSOL: pvdks_w |
- *  | open_loop_log.csv  | all nine of the Optimizer's                   | nothing                        |
+ *  | open_loop_log.csv  | nmot_w wdkba ldtvm pus_w pvdks_w pssol_w rlsol_w rl_w | nothing                        |
  */
 @Tag("replay")
 @OptIn(ExperimentalTestApi::class)
@@ -60,67 +58,11 @@ class LogLoaderRefusalReplayTest {
         const val LOGS = "example/med9/logs"
         const val LDRPID_LOG = "$LOGS/ldrpid_log.csv"
         const val CLOSED_LOOP_LOG = "$LOGS/closed_loop_log.csv"
-        const val OPEN_LOOP_LOG = "$LOGS/open_loop_log.csv"
         /** The PLSOL chart's legend entry for the WOT points read from the logs: none of these logs draws one. */
         const val LOGGED_LEGEND = "Logged (WOT)"
 
         fun reason(file: String, lacks: String) =
             "No usable log data in 1 log from Rev. 0. $file lacks $lacks. $WHERE_COLUMNS_ARE_SET"
-    }
-
-    // ── Optimizer ─────────────────────────────────────────────────────────
-
-    @Test
-    fun `Signal Chain names the column a MED9 log lacks, shows no result and writes nothing`() {
-        val reason = reason("ldrpid_log.csv", "pssol_w")
-        onMed9 { s, chooser ->
-            val stock = s.bytes()
-            val log = ClosedOpenLoopW8.logCopy(LDRPID_LOG)
-            app(chooser) {
-                openStep(CalibrationStepId.SIGNAL_CHAIN)
-                importOnTool(chooser, listOf(log))
-                assertRefused("Signal Chain", "sc", reason)
-                assertTrue(!exists("sc-headline"), "no analysis of a log that was not read")
-                assertTrue(!exists("sc-write-band"), "nothing to write")
-            }
-            assertContentEquals(stock, s.bytes(), "nothing was written")
-        }
-    }
-
-    @Test
-    fun `Signal Chain drops the result of an earlier good log when the next one lacks a column`() {
-        val reason = reason("ldrpid_log.csv", "pssol_w")
-        onMed9 { s, chooser ->
-            val stock = s.bytes()
-            val good = ClosedOpenLoopW8.logCopy(OPEN_LOOP_LOG)
-            val wrong = ClosedOpenLoopW8.logCopy(LDRPID_LOG)
-            app(chooser) {
-                openStep(CalibrationStepId.SIGNAL_CHAIN)
-                importOnTool(chooser, listOf(good))
-                assertTrue(waitFor(60_000) { exists("sc-headline") }, "the usable log gave no analysis")
-                assertTrue(!exists("sc-log-problem"), "a usable log carries no refusal")
-
-                importOnTool(chooser, listOf(wrong))
-                keepOnly(wrong.name)
-                assertRefused("Signal Chain, the wrong log after a good one", "sc", reason)
-                assertTrue(!exists("sc-headline"), "the earlier analysis is gone")
-            }
-            assertContentEquals(stock, s.bytes(), "nothing was written")
-        }
-    }
-
-    // Verify-Guard: pins that the column lists accept the same logs as before (a log with every column reads)
-    @Test
-    fun `Signal Chain reads a MED9 log that has every column it needs`() {
-        onMed9 { _, chooser ->
-            val good = ClosedOpenLoopW8.logCopy(OPEN_LOOP_LOG)
-            app(chooser) {
-                openStep(CalibrationStepId.SIGNAL_CHAIN)
-                importOnTool(chooser, listOf(good))
-                assertTrue(waitFor(60_000) { exists("sc-headline") }, "the usable log gave no analysis")
-                assertTrue(!exists("sc-log-problem"), "a usable log carries no refusal")
-            }
-        }
     }
 
     // ── LDRPID ────────────────────────────────────────────────────────────

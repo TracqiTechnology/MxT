@@ -117,6 +117,20 @@ class LoggerVariablesTest : ReplayTestBase() {
     }
 
     @Test
+    fun `a MED17 car logs the requested pressure and load for Boost Control`() {
+        val car = data.project.Car("med17", "owner", "MED17", EcuPlatform.MED17, createdAt = "2026-12-01T00:00:00Z")
+        // MED17's requested pressure before the throttle and requested load.
+        val asked = setOf("pvds_w", "rlsol_w")
+
+        val both = LoggerStepVariables.forCar(car, listOf("nmot_w") + asked, domain.port.CalibrationState())
+        assertEquals(emptySet(), asked - both.selected)
+
+        val neither = LoggerStepVariables.forCar(car, listOf("nmot_w"), domain.port.CalibrationState())
+        assertTrue("Boost Control" to "pvds_w" in neither.missing, neither.missing.toString())
+        assertTrue("Boost Control" to "rlsol_w" in neither.missing, neither.missing.toString())
+    }
+
+    @Test
     fun `ME7 step selection takes channel aliases and names the missing ones on their tabs`() {
         val car = data.project.Car("me7", "owner", "S4", EcuPlatform.ME7, createdAt = "2026-12-01T00:00:00Z")
         val available = listOf("nmot", "pvdks_w", "pus_w", "wdkba", "dwkrz_0", "dwkrz_1", "tmot")

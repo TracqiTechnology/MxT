@@ -56,7 +56,6 @@ import ui.screens.me7maps.Me7ProtectionViewModel
 import ui.screens.mlhfm.MlhfmViewModel
 import ui.screens.plotter.LogPlotterViewModel
 import ui.screens.plsol.PlsolViewModel
-import ui.screens.signalchain.SignalChainViewModel
 import ui.screens.simulator.SimulatorViewModel
 import ui.screens.torquetiming.TorqueTimingViewModel
 import ui.screens.vemodel.VeModelViewModel
@@ -292,10 +291,6 @@ fun rememberConfigurationViewModel(): ConfigurationViewModel =
 @Composable
 fun rememberSimulatorViewModel(): SimulatorViewModel =
     rememberCarScopedViewModel("standalone-sim")
-
-@Composable
-fun rememberSignalChainViewModel(): SignalChainViewModel =
-    rememberCarScopedViewModel("standalone-chain")
 
 @Composable
 fun rememberLogPlotterViewModel(): LogPlotterViewModel =

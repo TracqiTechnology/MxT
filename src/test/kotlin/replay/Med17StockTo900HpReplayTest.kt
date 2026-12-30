@@ -39,10 +39,6 @@ import replay.LdrpidW4Interactions.awaitCleared
 import replay.LdrpidW4Interactions.cells
 import replay.LdrpidW4Interactions.write as writeLdrpidMap
 import replay.OptimizerW9Interactions.awaitAnalysis
-import replay.OptimizerW9Interactions.exportSelected
-import replay.OptimizerW9Interactions.offeredExports
-import replay.OptimizerW9Interactions.selectLink
-import replay.OptimizerW9Interactions.uncheckExport
 import replay.RevisionLogsInteractions.importOnTool
 import replay.RevisionLogsInteractions.keepOnly
 import replay.RevisionLogsInteractions.pickFirstDrive
@@ -89,7 +85,7 @@ import kotlin.test.assertTrue
  *  - KFZWOP (SRLOPUW top-load stretch + MBT cell edit + shared-axis sibling batch)
  *  - KFZW (490% load + 8800 RPM stretch + E85 high-load retard slope + all 6 shared-axis ignition siblings)
  *  - LDRPID (multi-log DS1 including aggressive 4200 mbar log + cell edits + `KFLDRL` & `KFLDIMX` writes)
- *  - Optimizer (MED17 signal chain + KFLDIMX overhead sweep + `R2 draft` export)
+ *  - Boost Control (KFLDIMX from steady duty, overhead sweep, `R2 draft` write)
  *  - Tools -> Axis Rescaler (404E 260%->480% load & 7000->8800 RPM linear unbounded extrapolation)
  *  - Simulate (Digital Twin calibrated on DS1 logs comparing Stock `R0` vs 900 HP `R2`, all 4 chart tabs + What-If)
  *  - Finish `R2` + full app restart + independent disk re-parse verifying EVERY written map survived
@@ -193,7 +189,7 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
         Regex("""(\d+) bins with corrections""").find(status)?.groupValues?.get(1)?.toInt() ?: 0
 
     /**
-     * #365 / #359: the Optimizer's "Change logs" click never opened the dialog. The Optimizer analyses its logs in
+     * #365 / #359: a tool's "Change logs" click never opened the dialog. Boost Control analyses its logs in
      * the background and adds the result ("· 8,000 WOT rows · …") to the label in front of the link, so the link moves
      * when the analysis ends. This holds the app's real background work until the press lands on the link, lets it
      * finish before the release, and then runs the exact step of the long test (openSection + keepOnly).
@@ -230,14 +226,10 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                     waitForIdle()
                     openStep(CalibrationStepId.INJECTORS)
                     waitForTag("draft-bar")
-                    openStep(CalibrationStepId.BOOST_CONTROL)
+                    openStep(CalibrationStepId.FUEL_TRIM)
                     importOnTool(chooser, all6Logs)
-                    waitUntil(timeoutMillis = 120_000L) {
-                        toolLogsLabel()?.startsWith("6 logs from Rev. 0 · ") == true &&
-                            onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo), useUnmergedTree = true).fetchSemanticsNodes().isEmpty()
-                    }
                     gate.hold()
-                    openStep(CalibrationStepId.SIGNAL_CHAIN)
+                    openStep(CalibrationStepId.BOOST_CONTROL)
                     waitForTag("tool-logs-change")
                     onNodeWithTag("tool-logs-change").performClick()
                     waitForIdle()
@@ -246,7 +238,7 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                     gate.awaitQuiescent()
                     waitForIdle()
                     println("LATE RESULT: held=${gate.events} dialogOpen=${exists("change-logs-apply")} label=${toolLogsLabel()}")
-                    assertTrue(exists("change-logs-apply"), "the Change logs dialog survives the Optimizer's late result")
+                    assertTrue(exists("change-logs-apply"), "the Change logs dialog survives Boost Control's late result")
                 }
             }
         } finally {
@@ -283,20 +275,20 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                             projectFixture!!.findMap(CalibrationMapSlot.KFLDIMX) != null
                     }
                     waitForIdle()
-                    // LDRPID reads the car's logs first, as in the long test.
+                    // Fuel Trim takes the logs into the car first, so that Boost Control has not analysed them yet.
                     openStep(CalibrationStepId.INJECTORS)
                     waitForTag("draft-bar")
-                    openStep(CalibrationStepId.BOOST_CONTROL)
+                    openStep(CalibrationStepId.FUEL_TRIM)
                     importOnTool(chooser, all6Logs)
                     waitUntil(timeoutMillis = 120_000L) {
-                        toolLogsLabel()?.startsWith("6 logs from Rev. 0 · ") == true && // LDRPID's analysis has put its facts on the bar
+                        toolLogsLabel()?.startsWith("6 logs from Rev. 0") == true &&
                             onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo), useUnmergedTree = true).fetchSemanticsNodes().isEmpty()
                     }
 
-                    // From here the Optimizer's own analysis is held until the click lands on its link.
+                    // From here Boost Control's analysis is held until the click lands on its link.
                     gate.hold()
                     gate.releaseAfter(15_000) // only so that a waiter that needs the result can finish: never what the red run relies on
-                    openStep(CalibrationStepId.SIGNAL_CHAIN)
+                    openStep(CalibrationStepId.BOOST_CONTROL)
                     probe.note("before the click")
                     probe.arm()
                     if (workFinishesBeforeTheClick) {
@@ -315,10 +307,13 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                         assertTrue(!gate.isHolding, "the analysis has finished by now")
                     }
                     waitUntil(timeoutMillis = WAIT_MS) { toolLogsLabel()?.startsWith("4 logs from Rev. 0") == true }
-                    val chosen = projectFixture!!.logLibrary.getChoice(car.id, ui.screens.logs.LogTool.OPTIMIZER.key)
+                    val chosen = projectFixture!!.logLibrary.getChoice(car.id, ui.screens.logs.LogTool.LDRPID.key)
                     val chosenNames = projectFixture!!.logLibrary.list(car.id, 0).filter { it.id in chosen!!.ids }.map { it.name }
-                    assertEquals(picks.sorted(), chosenNames.sorted(), "the Optimizer reads exactly the four picked logs")
-                    waitUntil(timeoutMillis = 60_000L) { exists("sc-headline") && !exists("sc-analysing") }
+                    assertEquals(picks.sorted(), chosenNames.sorted(), "Boost Control reads exactly the four picked logs")
+                    waitUntil(timeoutMillis = 60_000L) {
+                        toolLogsLabel()?.contains("WOT rows") == true &&
+                            onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo), useUnmergedTree = true).fetchSemanticsNodes().isEmpty()
+                    }
                 }
             }
         } finally {
@@ -757,31 +752,20 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                 val imxAfterLdrpid = findDiskMap(parseFromDisk(r2, defs), CalibrationMapSlot.KFLDIMX, "KFLDIMX after LDRPID")
                 assertTrue(imxAfterLdrpid.xAxis.all { it.isFinite() } && imxAfterLdrpid.xAxis.last() <= 2560.0, "KFLDIMX x-axis within 404E encodable limit")
 
-                // ── R2 Step 14: Optimizer Multi-Log DS1 + KFLDIMX Overhead Sweep + R2 Export ─
-                openStep(CalibrationStepId.SIGNAL_CHAIN)
-                keepOnly(logWot1.name, logWot2.name, logAgg1.name, logAgg2.name)
-                waitUntil(timeoutMillis = 60_000L) {
-                    exists("sc-headline") && !exists("sc-analysing")
-                }
-                assertTrue(exists("sc-adapted-1") && exists("sc-adapted-3"), "MED17 adapted chain steps")
-                selectLink("TORQUE")
-                selectLink("BOOST")
-
-                openStep(CalibrationStepId.BOOST_CONTROL)
+                // ── R2 Step 14: KFLDIMX Overhead Sweep on Boost Control + R2 Export ─
+                awaitCleared()
+                reloadTool()
                 with(OptimizerW9Interactions) { steadyDutyOnBoostControl() }
 
-                // Sweep KFLDIMX overhead to 15% and export KFLDIMX to R2 draft!
+                // Sweep KFLDIMX overhead to 15% and write KFLDIMX to R2 draft!
                 setInSetup("setup-kfldimx-overhead" to "15")
-                waitUntil(timeoutMillis = 60_000L) {
-                    exists("sc-headline") && !exists("sc-analysing")
-                }
-                waitUntil(timeoutMillis = WAIT_MS) { "kfldimx" in offeredExports() }
-                for (key in offeredExports()) if (key != "kfldimx") uncheckExport(key)
-                assertEquals(OptimizerW9.written(1), exportSelected(1, draftNumber = 2), "R2 Optimizer KFLDIMX export")
+                reloadTool()
+                openView("KFLDIMX")
+                assertEquals("Written", writeLdrpidMap("KFLDIMX"), "R2 KFLDIMX at 15 % overhead")
                 r2KfldimxAfterOpt = findDiskMap(parseFromDisk(r2, defs), CalibrationMapSlot.KFLDIMX, "KFLDIMX after Opt")
                 assertTrue(
                     r2KfldimxAfterOpt.zAxis.all { row -> row.all { it in 0.0..100.5 } },
-                    "R2 Optimizer KFLDIMX duty cells must stay within [0, 100]%"
+                    "R2 KFLDIMX duty cells must stay within [0, 100]%"
                 )
 
                 // ── R2 Step 15: Tools -> Axis Rescaler 404E 260%->480% Load & 7000->8800 RPM Extrapolation ─

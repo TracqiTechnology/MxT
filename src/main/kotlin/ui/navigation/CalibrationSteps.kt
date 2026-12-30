@@ -44,7 +44,6 @@ val CalibrationStepId.label: String
         CalibrationStepId.ALPHA_N -> "Alpha-N"
         CalibrationStepId.DISPLACEMENT -> "Displacement"
         CalibrationStepId.TORQUE_TIMING -> "Torque & Timing"
-        CalibrationStepId.SIGNAL_CHAIN -> "Signal Chain"
         CalibrationStepId.BOOST_REQUEST -> "Boost Request"
         CalibrationStepId.THROTTLE_HANDOFF -> "Throttle Handoff"
         CalibrationStepId.BOOST_CONTROL -> "Boost Control"

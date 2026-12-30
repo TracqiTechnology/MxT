@@ -56,7 +56,6 @@ that draws "WRITE KFZW". `tqFocusRing` (`FocusRing.kt`) draws the unclipped 2 dp
 | `LineChart` | `src/main/kotlin/ui/components/LineChart.kt` | Lines and point series. Optional `bands` (shaded error bounds with gaps) widen the Y axis. Optional `regions` shade X ranges across the plot. Both draw behind the traces, add legend entries and publish their geometry through semantics. Supply theme tokens for the fills. |
 | `ScatterPlot`, `HeatmapChart`, `ContourChart`, `TimingCharts` | `src/main/kotlin/ui/components/` | Axis and grid colours come from the composition's tokens (`ChartThemeScopeTest`). |
 | `WriteStatusLine`, `BoundedWriteStatusLine` | `src/main/kotlin/ui/components/` | Status line next to a Write button; shows the writer's refusal reason on error. |
-| Signal Chain screen | `src/main/kotlin/ui/screens/signalchain/SignalChainScreen.kt` | The reference for a screen built only from the design system: it holds no token, font or component of its own. |
 
 ### Map keyboard and test tags
 

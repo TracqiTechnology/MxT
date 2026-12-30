@@ -309,21 +309,6 @@ class TuneProof(val pair: BinPair, val tune: Tune, val xdf: RawXdf) {
         }
     }
 
-    /** Signal Chain raises a whole engine speed of the torque map by one factor, so its shape over load stays. */
-    fun assertRowsScaled(step: String, table: RawXdf.Table, before: ByteArray, after: ByteArray) {
-        val sideways = table.speedAxis(before) === table.x
-        fun rows(b: ByteArray) = table.z.values(b).let { v -> if (sideways) List(v[0].size) { c -> List(v.size) { r -> v[r][c] } } else v }
-        val count = table.z.oneCount(before)
-        for ((r, pair) in rows(before).zip(rows(after)).withIndex()) {
-            val (old, new) = pair
-            if (old == new) continue
-            val top = old.indices.maxBy { old[it] }
-            val factor = new[top] / old[top]
-            assertTrue(factor > 1, "${this.pair} ${tune.word}: $step: ${table.name} row $r goes down, x $factor")
-            for (c in old.indices) assertEquals(old[c] * factor, new[c], count * 2.01 + old[c] * count / old[top], "${this.pair} ${tune.word}: $step: ${table.name}[$r][$c] with its row x $factor")
-        }
-    }
-
     /** The [fuel] map-switch slots of the injector constant [native], by their descriptions. */
     fun slots(native: String, fuel: String): List<RawXdf.Table> =
         xdf.tables.filter { Regex("$native $fuel \\d+ .*").matches(it.description.trim()) }.distinctBy { it.z.address }
@@ -382,8 +367,7 @@ class TuneProof(val pair: BinPair, val tune: Tune, val xdf: RawXdf) {
     }
 
     /**
-     * No value of [table] that changed went below [low] or above [high] times what it was. Signal Chain starts a
-     * D gain of 0 at a quarter of its neighbours' mean.
+     * No value of [table] that changed went below [low] or above [high] times what it was.
      */
     fun assertBounded(step: String, table: RawXdf.Table, before: ByteArray, after: ByteArray, low: Double, high: Double) {
         val old = table.z.values(before); val new = table.z.values(after); val count = table.z.oneCount(before) * 1.01

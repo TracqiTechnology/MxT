@@ -56,31 +56,6 @@ data class TorqueEncoding(val max: Double, val bits: Int)
 
 private const val MAX_LOAD_CEILING = "Max Load Ceiling"
 
-/** A KFMIOP Signal Chain calculated from its logs, for this page to show and write. Load is on x, rpm on y. */
-data class KfmiopHandoff(
-    val map: Map3d,
-    /** The file's KFMIOP it was calculated from: it stands only while the file holds this. */
-    val source: Map3d,
-    /** The engine speeds left as the file has them, because the load asked cannot be stored. */
-    val keptRpm: List<Double>,
-    /** The largest torque the map stores, where known. */
-    val maximum: Double?,
-    /** Signal Chain's log selection it was calculated from. */
-    val logs: String,
-)
-
-/** The rows of [handoff] that keep the file's torque, and why; null where none does. */
-fun keptRowsText(handoff: KfmiopHandoff, mapLabel: String): String? {
-    if (handoff.keptRpm.isEmpty()) return null
-    val rows = handoff.keptRpm.joinToString(", ") {
-        if (it % 1.0 == 0.0) it.toLong().toString() else "%.2f".format(Locale.ROOT, it)
-    }
-    val above = handoff.maximum?.let { "above $mapLabel's maximum of ${"%.3f".format(Locale.ROOT, it)} %" }
-        ?: "above what $mapLabel stores"
-    val verb = if (handoff.keptRpm.size == 1) "keeps" else "keep"
-    return "$rows rpm $verb the file's torque: the load asked is $above"
-}
-
 /**
  * Immutable UI state rendered by [KfmiopScreen].
  *
@@ -138,8 +113,6 @@ data class KfmiopUiState(
     val userEditedTarget: Boolean = false,
     /** True once the user acted on KFMIOP in this open car (target, max load, or axis). */
     val userActedOnKfmiop: Boolean = false,
-    /** Signal Chain's staged map, used by its own write band. */
-    val handoff: KfmiopHandoff? = null,
     val hasKfmirl: Boolean = true,
     val kfmirl: KfmirlUiState = KfmirlUiState(),
     /** KFMIOP as it would be written now, in the file's axis order; null when it stays as it is. */
@@ -263,10 +236,6 @@ class KfmiopViewModel(
     private var lastWrittenPinKey: List<Any?>? = null
     private var writtenCalculatedMap: Map3d? = null
     private var writtenKfmirl: Map3d? = null
-    /** What KFMIRL was last worked out from, for [kfmirlBeside]. Declared above the init block that first sets it. */
-    @Volatile
-    private var kfmirlInputs: KfmirlInputs? = null
-
     private var lastPublishedXAxis: Array<Double>? = null
     private var lastPublishedYAxis: Array<Double>? = null
     private var didPublishYAxis: Boolean = false
@@ -541,38 +510,6 @@ class KfmiopViewModel(
         }
     }
 
-    /** KFMIRL as this page would have it beside [handoff]'s KFMIOP, without taking the map over. */
-    fun kfmirlBeside(handoff: KfmiopHandoff): KfmirlUiState {
-        val state = _uiState.value
-        val inputs = kfmirlInputs ?: return state.kfmirl
-        val definition = state.kfmiopPair?.first ?: return state.kfmirl
-        val writable = handoff.maximum?.let { KfmiopUiMapper.atEncodableMaximum(handoff.map, it) } ?: handoff.map
-        val stored = asStored(KfmiopAxisConvention.denormalize(writable, state.storedRpmOnX), definition, state.storedRpmOnX)
-        return KfmirlUiMapper.next(state.kfmirl, inputs.copy(kfmiop = stored, written = null, refineInverse = null))
-    }
-
-    /** Stage [handoff] for Signal Chain's own write. */
-    fun takeHandoff(handoff: KfmiopHandoff) = rebuildState { it.copy(handoff = handoff, writeOutcome = null) }
-
-    /** Take back a staged Signal Chain write. */
-    fun dropHandoff() = rebuildState { it.copy(handoff = null, writeOutcome = null) }
-
-    internal fun forSignalChain(state: KfmiopUiState): KfmiopUiState {
-        val handoff = state.handoff?.takeUnless { state.actedOnKfmiop } ?: return state
-        val definition = state.kfmiopPair?.first ?: return state
-        val refusal = state.zEncoding?.let { KfmiopUiMapper.torqueAboveMaximumRefusal(handoff.map, it, state.mapLabel) }
-            ?: state.platformWriteBlockedReason
-        val writable = state.zEncoding?.let { KfmiopUiMapper.atEncodableMaximum(handoff.map, it.max) } ?: handoff.map
-        return state.copy(
-            userActedOnKfmiop = true,
-            kfmiopWrite = (definition to KfmiopAxisConvention.denormalize(writable, state.storedRpmOnX)).takeIf { refusal == null },
-            writableKfmiop = writable,
-            kfmiopResult = null,
-            kfmirl = kfmirlBeside(handoff),
-            writeRefusal = refusal,
-        )
-    }
-
     internal fun recordWriteOutcome(
         outcome: BinWriteOutcome?,
         writtenMapSnapshot: Map3d? = null,
@@ -602,7 +539,6 @@ class KfmiopViewModel(
                         (!mapSensorFromAirModel || writtenMapSnapshot == null),
                     med17MaxLoadInput = null,
                     typedLoadAxis = prev.typedLoadAxis.takeIf { writtenMapSnapshot == null },
-                    handoff = null,
                 )
             } else {
                 prev.copy(writeOutcome = outcome)
@@ -884,7 +820,6 @@ class KfmiopViewModel(
             val resampled = base?.takeIf { movedAxis }?.let {
                 runCatching { AxisRescaler.rescaleMap(it, newXAxis = targetX, newYAxis = targetY) }.getOrNull()
             }
-            val handoff = state.handoff?.takeUnless { pinChanged || isScalar || it.source != normalizedKfmiop }
             val writtenLayout = writtenCalculatedMap?.let { written ->
                 normalizedKfmiop?.takeIf { it == asStored(written) } ?: written
             }
@@ -916,7 +851,6 @@ class KfmiopViewModel(
                         Med17TorquePlanner.limitGeneratedInverse(definition, file, generated, torque, target, session.binWriter)
                     } },
             )
-            kfmirlInputs = inverseInputs
             val inverse = KfmirlUiMapper.next(
                 // What the user set on KFMIRL belongs to the file and the definitions it was set on.
                 (if (dropEdits) KfmirlUiState() else state.kfmirl).copy(label = workflow.nomenclature.kfmirlLabel),
@@ -969,7 +903,6 @@ class KfmiopViewModel(
 
             state.copy(
                 platformWriteBlockedReason = platformWriteBlockedReason,
-                handoff = handoff,
                 binLoaded = cal.binLoaded,
                 binFileName = if (cal.binLoaded) cal.binFile?.name else null,
                 tableDefinitions = cal.tableDefinitions,

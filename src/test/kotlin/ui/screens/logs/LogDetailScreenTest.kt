@@ -123,7 +123,6 @@ class LogDetailScreenTest {
                     onAllNodes(hasTestTag("log-used-by-ldrpid") and hasText("778 WOT rows", substring = true))
                         .fetchSemanticsNodes().isNotEmpty()
                 }
-                onNodeWithTag("log-used-by-optimizer").assertTextContains("778 WOT rows →", substring = true)
                 // These tools have no WOT count on their page: only what was read is claimed. Closed loop's parser
                 // takes no file without the MAF voltage, which this log does not have.
                 onNodeWithTag("log-used-by-closed-loop").assertTextContains("No uhfm_w →", substring = true)

@@ -59,7 +59,6 @@ import di.rememberProjectWorkspace
 import di.rememberCarLogLibrary
 import domain.math.map.Map3d
 import domain.model.ldrpid.LdrpidCalculator
-import domain.model.optimizer.OptimizerCalculator
 import domain.port.CarLogLibraryRepository
 import domain.port.DispatcherProvider
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
@@ -244,17 +243,9 @@ internal fun wotRows(car: Car, tool: LogTool, log: StoredLog): Int? = runCatchin
             // One rpm row takes every sample, so the sum is the page's "WOT rows".
             LdrpidCalculator.analyzeLogDiagnostics(values, arrayOf(0.0)).takeIf { it.isNotEmpty() }?.sumOf { it.sampleCount }
         }
-        LogTool.OPTIMIZER -> {
-            val parsed = adapter.parseOptimizerLogs(listOf(log.file), log.name, OPTIMIZER_MIN_THROTTLE, headers = headers)
-            parsed.takeIf { it.fatalError == null }
-                ?.let { OptimizerCalculator.filterWotEntries(it.me7FormatValues, OPTIMIZER_MIN_THROTTLE).size }
-        }
         else -> null
     }
 }.getOrNull()
-
-/** The throttle angle the Optimizer's page starts with. */
-private const val OPTIMIZER_MIN_THROTTLE = 80.0
 
 /** What [log] gave [tool]: the channel it lacks, else the tool's WOT rows, else only how many rows were read. */
 internal fun formatContribution(

@@ -48,9 +48,6 @@ import replay.FuelingBandTestHelpers.krkteBinNumber
 import replay.FuelingBandTestHelpers.krkteHasWritten
 import replay.FuelingBandTestHelpers.krkteResultString
 import replay.LdrpidW4Interactions.awaitCleared
-import replay.OptimizerW9Interactions.exportSelected
-import replay.OptimizerW9Interactions.offeredExports
-import replay.OptimizerW9Interactions.uncheckExport
 import replay.RevisionLogsInteractions.importOnTool
 import replay.RevisionLogsInteractions.toolLogsLabel
 import replay.TunerSession404e.allTexts
@@ -72,7 +69,7 @@ import kotlin.test.fail
 
 /**
  * One complete tune of one real car, through the screens a tuner uses: choose the BIN and its definition, read
- * the stock values off the screen, change injectors, fuel, boost, load and ignition, run Signal Chain on real
+ * the stock values off the screen, change injectors, fuel, boost, load and ignition, write VE Model and boost control from real
  * logs, write each result, simulate the tune against stock, finish and export it, and open it again after a restart.
  *
  * Runs for every car of [RealCars] in both directions, more and less. What the screen showed is compared with
@@ -221,7 +218,8 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
                     step("Simulate the tune") { simulate() }
                     step("boost control") { boostControl() }
                     step("boost control gains") { boostGains() }
-                    step("Signal Chain") { optimize() }
+                    step("volumetric efficiency") { veModel() }
+                    step("boost duty from the logs") { boostDuty() }
                     val fitted = "KFLDRL" in proof.maps // MED9's logs hold too little boost data for LDRPID
                     step("Simulate the result") { simulate(calibrated = fitted) }
                     step("open loop") { if (openLoop()) simulate(calibrated = fitted, mixtureMoved = true) }
@@ -1394,17 +1392,36 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
         private fun SkikoComposeUiTest.speedsWithoutBoost(): List<Int> =
             boostNotes().split(" | ").flatMap { note -> Regex("\\d+").findAll(note.substringAfterLast(":")).map { it.value.toInt() } }
 
-        /** Signal Chain reads the same logs, and what its steps offer for the draft is written and checked in the file. */
-        private fun SkikoComposeUiTest.optimize() {
-            if (!offersSignalChain()) return
-            openStep(CalibrationStepId.SIGNAL_CHAIN)
-            if (!imported) useLogs()
-            if (projectFixture!!.findMap(CalibrationMapSlot.KFLDRL) == null) {
-                waitUntil("$name: Signal Chain names the missing map", timeoutMillis = LOGS_MS) { exists("sc-missing-KFLDRL") }
-                return
+        /** VE Model reads the same logs, and what its one write offers for the draft is written and checked in the file. */
+        private fun SkikoComposeUiTest.veModel() {
+            if (med17 || pair.platform == "Motronic" || logs.isEmpty()) return // neither family offers the page
+            openStep(CalibrationStepId.VE_MODEL)
+            useLogs()
+            val write = bandWriteButton("vemodel-write-band") and isEnabled()
+            waitUntil("$name: VE Model judges the logs", timeoutMillis = LOGS_MS) { idle() && exists("vemodel-write-band") }
+            if (onAllNodes(write).fetchSemanticsNodes().isEmpty()) return // RealCars.required decides whether this car may do without
+            val before = bin()
+            clickBandWrite("vemodel-write-band")
+            val question = Regex("Write (.+) to the draft BIN\\?")
+            waitUntil("$name: VE Model asks to write", timeoutMillis = DIALOG_MS) { allTexts().any { question.matches(it) } }
+            val asked = allTexts().firstNotNullOf { question.matchEntire(it) }.groupValues[1].split(", ")
+            confirmWrite()
+            awaitWritten("vemodel-write-band")
+            val after = bin()
+            val maps = asked.associateWith { offeredTable(it.lowercase()) }
+            val changed = maps.filter { (_, t) -> t.z.values(before) != t.z.values(after) }
+            assertEquals(asked, changed.keys.toList(), "$name: VE Model asked to write $asked, but not every one of those maps changed in the BIN")
+            for ((map, t) in changed) {
+                proof.wrote("VE Model", "$map (Optimizer)", t, before, after, direction = 0, shares = maps.values.toList())
+                if (projectFixture!!.findMap(CalibrationMapSlot.valueOf(map)) != null) awaitApp(CalibrationMapSlot.valueOf(map))
             }
-            chainJudged()
-            // The steady-duty KFLDIMX is the tuner's option on Boost Control; Bosch PID alone linearizes.
+            changed["KFPBRK"]?.let { oracle.filling(it, offeredTable("kfurl"), if (proof.defines("KFPRG")) offeredTable("kfprg") else null, before, after) }
+        }
+
+        /** Boost Control's KFLDIMX from the steady duty the same logs held, the tuner's option there. */
+        private fun SkikoComposeUiTest.boostDuty() {
+            if (pair.platform == "Motronic" || logs.isEmpty()) return
+            if (projectFixture!!.findMap(CalibrationMapSlot.KFLDRL) == null || projectFixture!!.findMap(CalibrationMapSlot.KFLDIMX) == null) return
             openStep(CalibrationStepId.BOOST_CONTROL)
             openView("KFLDIMX") // the gains, left open by an earlier step, have no such option
             useLogs()
@@ -1414,111 +1431,26 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
                 press("ldrpid-invert-kfldrl")
                 press("ldrpid-options-toggle")
             }
-            openStep(CalibrationStepId.SIGNAL_CHAIN)
-            chainJudged()
-            val offered = offeredExports()
-            assertTrue(offered.isNotEmpty(), "$name: Signal Chain has nothing to write from ${logs.size} real logs: ${allTexts()}")
-            val throughKfldrl = tune == Tune.MORE
-            val overlap = offered.map { offeredTable(it) }.let { t -> t.indices.any { i -> t.indices.any { j -> i < j && t[i].z.bytes!!.intersect(t[j].z.bytes!!).isNotEmpty() } } }
-            if (overlap) { // a definition that lists two maps in one place: writing both would leave one of them wrong
-                val before = bin()
-                onNode(bandWriteButton("sc-write-band")).performClick()
-                waitForIdle()
-                val starts = offered.map { offeredTable(it).z.bytes!!.first() }
-                // Two maps at one address are named by the band; a partial overlap is the writer's refusal.
-                val expected = if (starts.distinct().size < starts.size) "would write different values at" else "conflicting bytes"
-                val status = textUnder("sc-write-band")
-                assertTrue(expected in status, "$name: two of $offered share bytes in the definition, and Signal Chain said '$status'")
-                assertContentEquals(before, bin(), "$name: a refused Signal Chain write must leave the BIN alone")
-                return
-            }
-            // One of the two tunes writes KFLDIMX with Boost Control's own button, the other with everything else.
-            val alone = if (tune == Tune.MORE) offered.filter { it == "kfldimx" } else emptyList()
-            if (alone.isNotEmpty()) {
-                openStep(CalibrationStepId.BOOST_CONTROL)
-                openView("KFLDIMX")
-                waitUntil("$name: Boost Control proposes KFLDIMX", timeoutMillis = LOGS_MS) { exists("ldrpid-write-kfldimx-tick") && idle() }
-                val before = bin()
-                val shown = cells("ldrpid-kfldimx-calculated")
-                val copy = lowLift("KFLDIMX")
-                assertEquals("Written", with(LdrpidW4Interactions) { write("KFLDIMX", copy?.symbol) }, "$name: Boost Control's write")
-                val after = bin()
-                val map = table(CalibrationMapSlot.KFLDIMX)
-                proof.wrote("Signal Chain's Boost Control", "KFLDIMX (Optimizer)", map, before, after, shown, direction = 0, shares = listOfNotNull(copy))
-                copy?.let { proof.copied("Signal Chain's Boost Control", it, map, before, after) }
-                fromLogs(mapOf("KFLDIMX" to map), before, after, throughKfldrl)
-                awaitApp(CalibrationMapSlot.KFLDIMX)
-                openStep(CalibrationStepId.SIGNAL_CHAIN)
-                chainJudged()
-                for (key in offeredExports()) if (key in alone) uncheckExport(key)
-            }
+            waitUntil("$name: Boost Control judges the logs", timeoutMillis = LOGS_MS) { idle() }
+            if (!exists("ldrpid-write-kfldimx-tick")) return // RealCars.required decides whether this car may do without
             val before = bin()
-            val together = offeredExports() - alone.toSet()
-            assertEquals(offered - alone.toSet(), together, "$name: writing $alone alone changed what else Signal Chain offers")
-            if (together.isEmpty()) {
-                torqueJudged(emptyMap(), before, before)
-                return torqueAtItsCeiling(before)
-            }
-            var question = ""
-            val status = exportSelected(together.size, draftNumber = 1) { question = it }
-            assertTrue(status.startsWith("Written") || status.startsWith("✓") || "written" in status.lowercase(), "$name: Signal Chain's write: $status")
+            val shown = cells("ldrpid-kfldimx-calculated")
+            val copy = lowLift("KFLDIMX")
+            assertEquals("Written", with(LdrpidW4Interactions) { write("KFLDIMX", copy?.symbol) }, "$name: Boost Control's write")
             val after = bin()
-            val tables = together.map { offeredTable(it) }
-            val changed = together.zip(tables).filter { (_, t) -> t.z.values(before) != t.z.values(after) }
-            assertEquals(together, changed.map { it.first }, "$name: Signal Chain said '$status', but not every map it offered changed in the BIN")
-            // The torque monitor's copy goes with KFMIOP, as on Torque & Timing, and the question names it.
-            val monitor = if ("kfmiop" in together) monitorCopies("KFMI_UM") else emptyList()
-            for (copy in monitor) {
-                copy.assertFollows(table(CalibrationMapSlot.KFMIOP), before, after, "$name: Signal Chain", mustMove = false)
-                if (copy.z.values(before) != copy.z.values(after)) assertTrue(copy.name in question, "$name: Signal Chain wrote ${copy.name} and asked '$question'")
-            }
-            // The low-valve-lift copies go with their maps, as on Boost Control, and the question names them.
-            val copies = changed.mapNotNull { (key, t) -> lowLift(key.uppercase())?.let { it to t } }
-            for ((copy, t) in copies) {
-                proof.copied("Signal Chain", copy, t, before, after)
-                assertTrue(copy.symbol in question, "$name: Signal Chain wrote ${copy.symbol} and asked '$question'")
-            }
-            for ((key, t) in changed) {
-                proof.wrote("Signal Chain", "${key.uppercase()} (Optimizer)", t, before, after, direction = 0, shares = tables + monitor + copies.map { it.first })
-                if (projectFixture!!.findMap(CalibrationMapSlot.valueOf(key.uppercase())) != null) awaitApp(CalibrationMapSlot.valueOf(key.uppercase()))
-            }
-            val maps = changed.associate { (key, t) -> key.uppercase() to t }
-            torqueJudged(maps, before, after)
-            fromLogs(maps, before, after, throughKfldrl)
-            maps["KFMIOP"]?.let { proof.assertRowsScaled("Signal Chain", it, before, after) } ?: torqueAtItsCeiling(before)
-            maps["KFMIRL"]?.let { proof.inverse("Signal Chain", it, table(CalibrationMapSlot.KFMIOP), after, before) }
+            val map = table(CalibrationMapSlot.KFLDIMX)
+            proof.wrote("Boost Control's steady duty", "KFLDIMX (Optimizer)", map, before, after, shown, direction = 0, shares = listOfNotNull(copy))
+            copy?.let { proof.copied("Boost Control's steady duty", it, map, before, after) }
+            proof.saw("Boost Control's steady duty", "KFLDIMX cells the logs reach", 0.0, oracle.steadyDuty(map, table(CalibrationMapSlot.KFLDRL), before, after, stock, tune == Tune.MORE).toDouble())
+            awaitApp(CalibrationMapSlot.KFLDIMX)
         }
-
-        /** Signal Chain raised the rows of KFMIOP that torque holds back in the logs, and no other: none where it offers no KFMIOP. */
-        private fun SkikoComposeUiTest.torqueJudged(maps: Map<String, RawXdf.Table>, before: ByteArray, after: ByteArray) {
-            val target = Regex("of the (\\d+(?:\\.\\d+)?) % target").let { r -> allTexts().firstNotNullOfOrNull { r.find(it) } }?.groupValues?.get(1) ?: fail("$name: Signal Chain names no target load")
-            if (pair.platform == "MED9") maps["KFMIOP"]?.let { proof.assertRowsScaled("Signal Chain", it, before, after) } // its logs name the requested load differently
-            else if (projectFixture!!.findMap(CalibrationMapSlot.KFMIOP) != null) {
-                val irl = projectFixture!!.findMap(CalibrationMapSlot.KFMIRL)?.let { table(CalibrationMapSlot.KFMIRL) }
-                val (held, judged) = oracle.raisedTorque(table(CalibrationMapSlot.KFMIOP), irl, before, after, target)
-                println("    TORQUE $name: $held of $judged rows from 3500 rpm held back by torque")
-                if (irl != null && "KFMIOP" in maps && "KFMIRL" !in maps)
-                    proof.saw("Signal Chain", "KFMIOP rows no KFMIRL speed reads", 0.0, oracle.leavesRequests(maps.getValue("KFMIOP"), irl, before, after).toDouble())
-                if (held == 0) proof.saw("Signal Chain", "no row held back by torque", 0.0, judged.toDouble())
-            }
-        }
-
-        /** What Signal Chain wrote into the boost and filling [maps] is what the logs say. */
-        private fun fromLogs(maps: Map<String, RawXdf.Table>, before: ByteArray, after: ByteArray, throughKfldrl: Boolean) {
-            maps["KFPBRK"]?.let { oracle.filling(it, offeredTable("kfurl"), if (proof.defines("KFPRG")) offeredTable("kfprg") else null, before, after) }
-            maps["KFLDIMX"]?.let { proof.saw("Signal Chain", "KFLDIMX cells the logs reach", 0.0, oracle.steadyDuty(it, table(CalibrationMapSlot.KFLDRL), before, after, stock, throughKfldrl).toDouble()) }
-        }
-
-        /** The chain has judged the logs on the open tool and nothing is being read. */
-        private fun SkikoComposeUiTest.chainJudged() =
-            waitUntil("$name: Signal Chain judges the logs", timeoutMillis = LOGS_MS) { exists("sc-headline") && !exists("sc-analysing") && idle() }
 
         /**
          * Boost Control's other strategy, for a tune that uses KFLDIMX as a fixed boost-to-duty map: it corrects
          * KFLDRL. Last, because the two strategies exclude each other: the simulator has judged LDRPID's by now.
          */
         private fun SkikoComposeUiTest.feedForward() {
-            if (pair.platform != "ME7" && !med17 || !offersSignalChain() || projectFixture!!.findMap(CalibrationMapSlot.KFLDRL) == null) return
+            if (pair.platform != "ME7" && !med17 || projectFixture!!.findMap(CalibrationMapSlot.KFLDRL) == null) return
             openStep(CalibrationStepId.BOOST_CONTROL)
             openView("KFLDRL") // the gains, left open by an earlier step, have no strategy to choose
             useLogs()
@@ -1550,30 +1482,6 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             copy?.let { proof.copied("Boost Control, feed-forward", it, table, before, after) }
             oracle.feedForward(table, table(CalibrationMapSlot.KFLDIMX), before, after, named, at20C)
             awaitApp(CalibrationMapSlot.KFLDRL)
-        }
-
-        /**
-         * Signal Chain offers no KFMIOP when every torque row it would raise already is so high that the map cannot hold
-         * the result. Signal Chain names those rows and KFMIOP's maximum.
-         */
-        private fun SkikoComposeUiTest.torqueAtItsCeiling(bin: ByteArray) {
-            openStep(CalibrationStepId.SIGNAL_CHAIN)
-            chainJudged()
-            val named = listOf("sc-note-TORQUE", "sc-reason-TORQUE").firstOrNull { exists(it) }?.let { textUnder(it) }
-            press("sc-link-TORQUE")
-            waitUntil("$name: Torque & Timing opens from the chain", timeoutMillis = WAIT_MS) { exists("torque-timing-page") && idle() }
-            assertTrue(!exists("torque-timing-kept-rows"), "$name: Torque & Timing shows its own proposal")
-            val said = named ?: return // RealCars.required decides whether this car may do without
-            val torque = table(CalibrationMapSlot.KFMIOP)
-            val speeds = torque.speedAxis(bin)!!.values(bin).flatten()
-            val rows = said.substringBefore(" rpm keep").split(", ").map { it.toDouble() }
-            for (rpm in rows) {
-                val nearest = speeds.minBy { abs(it - rpm) }
-                assertEquals(rpm, nearest, 0.51, "$name: Signal Chain names a KFMIOP row the BIN does not have")
-            }
-            val most = Regex("maximum of ([\\d.]+) %").find(said)?.groupValues?.get(1)?.toDouble() ?: fail("$name: no KFMIOP maximum in '$said'")
-            assertEquals(torque.z.largest(), most, 0.001, "$name: KFMIOP's maximum")
-            proof.saw("Signal Chain", "KFMIOP rows at their ceiling", 0.0, rows.size.toDouble())
         }
 
         /**
@@ -1650,14 +1558,14 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
         // ── reading and pressing ──────────────────────────────────────────
 
         /**
-         * The table of a map Signal Chain names. KFURL and KFPRG can be offered without a pick in Setup: then the
+         * The table of a filling map VE Model writes. KFURL and KFPRG can be offered without a pick in Setup: then the
          * listing in the ECU's own scale, not the one for a doubled sensor, whose counts are smaller for KFURL and larger for KFPRG.
          */
         private fun offeredTable(key: String): RawXdf.Table {
             val slot = CalibrationMapSlot.valueOf(key.uppercase())
             if (projectFixture!!.findMap(slot) != null || slot.name !in setOf("KFURL", "KFPRG")) return table(slot)
             val listed = proof.xdf.tables.filter { it.name == slot.name }
-            return (if (slot.name == "KFURL") listed.maxByOrNull { it.z.oneCount(stock) } else listed.minByOrNull { it.z.oneCount(stock) }) ?: fail("$name: Signal Chain names a ${slot.name} the definition does not have")
+            return (if (slot.name == "KFURL") listed.maxByOrNull { it.z.oneCount(stock) } else listed.minByOrNull { it.z.oneCount(stock) }) ?: fail("$name: VE Model writes a ${slot.name} the definition does not have")
         }
 
         /** KFLDRL's or KFLDIMX's copy for low valve lift, where this car's definition has one. */
@@ -1724,17 +1632,10 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             waitForIdle()
         }
 
-        /** MxT has no Signal Chain and no simulator for Motronic: there the UI must say so. Every other family has both. */
+        /** MxT has no simulator for Motronic: there the UI must say so. Every other family has both. */
         private fun SkikoComposeUiTest.offers(section: String): Boolean {
             val on = onAllNodes(hasTestTag("rail-sub-$section") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
             assertEquals(pair.platform != "Motronic", on, "$name: whether the menu offers $section")
-            return on
-        }
-
-        private fun SkikoComposeUiTest.offersSignalChain(): Boolean {
-            openSection("Boost")
-            val on = onAllNodes(hasTestTag("step-SIGNAL_CHAIN")).fetchSemanticsNodes().isNotEmpty()
-            assertEquals(pair.platform != "Motronic", on, "$name: whether Boost offers Signal Chain")
             return on
         }
 
@@ -1921,7 +1822,22 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
                     "MED17 detune must lower the decoded full-pedal request over the logged pull")
             }
             if (!proof.changesBoost) { // the definition holds none of the maps the simulator takes boost and load from
-                assertEquals(before, after, 1e-9, "$name: $what with the same boost maps")
+                if (listOf("KFPBRK", "KFURL", "KFPRG").none { "$it (Optimizer)" in proof.maps }) {
+                    assertEquals(before, after, 1e-9, "$name: $what with the same boost maps")
+                    return
+                }
+                // VE Model wrote the ECU's filling maps. A file that counts less filling per hPa needs more pressure for the
+                // same load request, and the engine, which has not changed, makes more load and power from it.
+                val (url, prg) = offeredTable("kfurl") to offeredTable("kfprg")
+                val brk = proof.xdf.tables.firstOrNull { it.name == "KFPBRK" }
+                val finished = bin()
+                val more = speeds.map { rpm ->
+                    fun needs(file: ByteArray) = oracle.pressureFor(url, prg, brk, file, rpm, request.at(rpm))
+                    needs(finished) - needs(this@Drive.stock)
+                }.average()
+                assertTrue(more != 0.0, "$name: VE Model wrote filling maps that need the same pressure over the pull")
+                assertTrue((after / before - 1) * (if (more > 0) 1 else -1) > 0.005,
+                    "$name: $what must go ${if (more > 0) "up" else "down"} with the written filling maps by more than 0.5 %: $before -> $after")
                 return
             }
             // Where an ME7 car's turbo makes more than the tune asks for with the wastegate open (0 % duty), no BIN brings boost to its
@@ -1961,7 +1877,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             if (calibrated && chart == "sim-chart-boost") {
                 val target = curve("Candidate Target")
                 val judged = speeds.filter { it !in open }
-                // All three against the finished tune's target: Signal Chain moves the request a little after the first simulation.
+                // All three against the finished tune's target: later writes move the request a little after the first simulation.
                 val (was, without, now) = listOf(stock, checkNotNull(unfitted) { "$name: the tune was not simulated before Boost Control" }, tuned)
                     .map { boost -> judged.map { abs(boost.at(it) - target.at(it)) }.average() }
                 val (imx, drl) = table(CalibrationMapSlot.KFLDIMX) to table(CalibrationMapSlot.KFLDRL)

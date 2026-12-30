@@ -85,7 +85,7 @@ object Med17WorkflowDescriptor : EcuWorkflowDescriptor {
         ),
         CalibrationGroup(
             CalibrationGroupId.BOOST,
-            listOf(CalibrationStepId.SIGNAL_CHAIN, CalibrationStepId.BOOST_REQUEST, CalibrationStepId.BOOST_CONTROL)
+            listOf(CalibrationStepId.BOOST_REQUEST, CalibrationStepId.BOOST_CONTROL)
         )
     )
 
@@ -140,7 +140,6 @@ object Med17WorkflowDescriptor : EcuWorkflowDescriptor {
         CalibrationStepId.PRESSURE_SENSORS -> "#pressure-sensors"
         CalibrationStepId.TORQUE_TIMING ->
             if (isTimingView(view)) "#kfzw-ignition" else "#torque--timing"
-        CalibrationStepId.SIGNAL_CHAIN -> "#optimizer-med17"
         CalibrationStepId.BOOST_REQUEST -> "#plsol-pressure-to-load-conversion"
         CalibrationStepId.BOOST_CONTROL -> "#ldrpid-feed-forward-pid"
         else -> ""

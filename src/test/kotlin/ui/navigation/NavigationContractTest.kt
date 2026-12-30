@@ -36,6 +36,17 @@ class NavigationContractTest {
         }
 
     @Test
+    fun noFamilyOffersASignalChainStepAndBoostOpensOnBoostRequest() {
+        for (module in EcuModules.all) {
+            val labels = module.workflow.calibrationGroups.flatMap { it.steps }.map { it.label }
+            assertFalse("Signal Chain" in labels, "${module.platform}: $labels")
+        }
+        for (family in listOf(EcuPlatform.ME7, EcuPlatform.MED9, EcuPlatform.MED17)) {
+            assertEquals("Boost Request", open(family).stepOf(CalibrationGroupId.BOOST).label, "$family")
+        }
+    }
+
+    @Test
     fun openShowsTheScreenAndBackReturnsToTheOneBefore() {
         val nav = open()
         assertEquals(AppScreen.Car(CarSection.Revisions), nav.screen, "an open car opens on its Revisions")
@@ -77,7 +88,7 @@ class NavigationContractTest {
 
         // Another car has its own memory.
         nav.syncCar("car-b")
-        assertEquals(CalibrationStepId.SIGNAL_CHAIN, nav.stepOf(CalibrationGroupId.BOOST))
+        assertEquals(CalibrationStepId.BOOST_REQUEST, nav.stepOf(CalibrationGroupId.BOOST))
         nav.syncCar("car-a")
         assertEquals(CalibrationStepId.THROTTLE_HANDOFF, nav.stepOf(CalibrationGroupId.BOOST))
 
@@ -224,7 +235,7 @@ class NavigationContractTest {
 
     @Test
     fun nothingReachableAtBaselineIsUnreachableNow() {
-        // Baseline per-family old tabs + Optimizer where supported, mapped via section 3.5.
+        // Baseline per-family old tabs, mapped via section 3.5.
         val tabToStep = mapOf(
             "FUELING" to CalibrationStepId.INJECTORS,
             "DUAL_INJECTION" to CalibrationStepId.INJECTORS,
@@ -239,20 +250,19 @@ class NavigationContractTest {
             "LDRPID" to CalibrationStepId.BOOST_CONTROL,
             "INTAKE_TEMP" to CalibrationStepId.INTAKE_TEMP,
             "ME7_MAPS" to CalibrationStepId.MAP_SENSOR,
-            "OPTIMIZER" to CalibrationStepId.SIGNAL_CHAIN,
         )
         val baselineByFamily = mapOf(
             EcuPlatform.ME7 to listOf(
                 "FUELING", "CLOSED_LOOP", "OPEN_LOOP", "PLSOL", "TORQUE", "TIMING",
-                "KFVPDKSD", "WDKUGDN", "LDRPID", "INTAKE_TEMP", "ME7_MAPS", "OPTIMIZER",
+                "KFVPDKSD", "WDKUGDN", "LDRPID", "INTAKE_TEMP", "ME7_MAPS",
             ),
             EcuPlatform.MED17 to listOf(
-                "FUELING", "DUAL_INJECTION", "FUEL_TRIM", "PLSOL", "TORQUE", "TIMING", "LDRPID", "OPTIMIZER",
+                "FUELING", "DUAL_INJECTION", "FUEL_TRIM", "PLSOL", "TORQUE", "TIMING", "LDRPID",
             ),
             // MED9's two MAF loop pages were removed: it has no MLHFM to correct.
             EcuPlatform.MED9 to listOf(
                 "FUELING", "PLSOL", "TORQUE", "TIMING",
-                "KFVPDKSD", "WDKUGDN", "LDRPID", "OPTIMIZER",
+                "KFVPDKSD", "WDKUGDN", "LDRPID",
             ),
             EcuPlatform.MOTRONIC to listOf(
                 "FUELING", "CLOSED_LOOP", "OPEN_LOOP", "TORQUE", "TIMING", "WDKUGDN", "LDRPID",
@@ -274,7 +284,6 @@ class NavigationContractTest {
     fun logToolStepMappingCoversEveryToolAndGroupsRelatedReaders() {
         val expected = mapOf(
             LogTool.LDRPID to CalibrationStepId.BOOST_CONTROL,
-            LogTool.OPTIMIZER to CalibrationStepId.SIGNAL_CHAIN,
             LogTool.VE_MODEL to CalibrationStepId.VE_MODEL,
             LogTool.FUEL_TRIM to CalibrationStepId.FUEL_TRIM,
             LogTool.PLSOL to CalibrationStepId.BOOST_REQUEST,
@@ -292,11 +301,11 @@ class NavigationContractTest {
             LogTool.PID_GAINS to CalibrationStepId.BOOST_CONTROL,
         )
         assertEquals(
-            listOf("ldrpid", "optimizer", "ve-model", "fuel-trim", "plsol", "closed-loop",
+            listOf("ldrpid", "ve-model", "fuel-trim", "plsol", "closed-loop",
                 "open-loop-afr", "lambda-target", "kfvpdksd", "wdkugdn", "dual-injection", "fkkvs", "kfzw", "intake-temp", "gears", "simulator", "pid-gains"),
             LogTool.entries.map { it.key },
         )
-        assertEquals(17, LogTool.entries.size)
+        assertEquals(16, LogTool.entries.size)
         // The ticks stored under Open Loop's name are read and written with the MAF page's own.
         assertEquals(listOf("open-loop"), LogTool.MAF.mirrorKeys)
         for (tool in LogTool.entries) {

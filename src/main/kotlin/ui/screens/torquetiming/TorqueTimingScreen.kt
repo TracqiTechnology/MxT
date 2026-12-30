@@ -339,8 +339,6 @@ private fun pillFromViewLabel(view: String?, state: TorqueTimingUiState): Torque
     return all.firstOrNull { state.pillLabel(it).equals(trimmed, ignoreCase = true) }
 }
 
-/** Says that the calculated KFMIOP is Signal Chain's, and which rows it could not raise. */
-@OptIn(ExperimentalLayoutApi::class)
 /** Names the monitoring maps that do not fit the file: KFMI_UM left behind cuts fuel at part throttle. */
 @Composable
 private fun MonitorMismatchNotice(page: String, off: List<MonitorTable>, onShow: () -> Unit) {

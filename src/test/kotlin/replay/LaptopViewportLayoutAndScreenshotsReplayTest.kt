@@ -301,15 +301,6 @@ class LaptopViewportLayoutAndScreenshotsReplayTest : ProjectReplayTest() {
             waitForTag("me7-fuelmap-write-band", timeoutMs = WAIT_MS)
             captureAndAudit("me7_21_me7_maps_fueling")
 
-            openStep(CalibrationStepId.SIGNAL_CHAIN)
-            waitUntil(timeoutMillis = WAIT_MS) {
-                projectFixture!!.tables.isNotEmpty() &&
-                    projectFixture!!.findMap(CalibrationMapSlot.KFLDRL) != null &&
-                    projectFixture!!.findMap(CalibrationMapSlot.KFLDIMX) != null &&
-                    exists("sc-headline")
-            }
-            captureAndAudit("me7_17_signal_chain")
-
             openSection("Simulate")
             waitForTag("sim-plant-status", timeoutMs = WAIT_MS)
             captureAndAudit("me7_22_simulate")
@@ -388,10 +379,6 @@ class LaptopViewportLayoutAndScreenshotsReplayTest : ProjectReplayTest() {
             waitForTag("ldrpid-nonlinear-root", timeoutMs = WAIT_MS)
             captureAndAudit("med17_12_ldrpid")
 
-            openStep(CalibrationStepId.SIGNAL_CHAIN)
-            waitUntil(timeoutMillis = WAIT_MS) { exists("sc-headline") }
-            captureAndAudit("med17_13_signal_chain")
-
             openSection("Simulate")
             waitForTag("sim-plant-status", timeoutMs = WAIT_MS)
             captureAndAudit("med17_14_simulate")
@@ -452,15 +439,11 @@ class LaptopViewportLayoutAndScreenshotsReplayTest : ProjectReplayTest() {
                 exists("fuel-trim-status") && text("fuel-trim-status").contains("Loaded", ignoreCase = true)
             }
             captureAndAudit("light_1440_med17_fuel_trim")
-
-            openStep(CalibrationStepId.SIGNAL_CHAIN)
-            waitUntil(timeoutMillis = WAIT_MS) { exists("sc-headline") }
-            captureAndAudit("light_1440_med17_signal_chain")
         }
     }
 
     @Test
-    fun `ME7 Boost five step tabs scroll and rail footer stays unclipped at 1100px in light and dark themes`() {
+    fun `ME7 Boost four step tabs scroll and rail footer stays unclipped at 1100px in light and dark themes`() {
         val me7Bin = prepareMe7CarFiles("mxt-r3-1100-rail")
         for (dark in listOf(true, false)) {
             val storeRoot = tempDir("mxt-r3-1100-store-${if (dark) "dark" else "light"}")
@@ -469,9 +452,8 @@ class LaptopViewportLayoutAndScreenshotsReplayTest : ProjectReplayTest() {
             themedApp(chooser, window = Size(1100f, 800f), darkTheme = dark) {
                 addCustomer("NarrowCustomer")
                 createCar(chooser, me7Bin, "2000 Audi S4")
-                openStep(CalibrationStepId.SIGNAL_CHAIN)
+                openStep(CalibrationStepId.BOOST_REQUEST)
                 for (step in listOf(
-                    CalibrationStepId.SIGNAL_CHAIN,
                     CalibrationStepId.BOOST_REQUEST,
                     CalibrationStepId.THROTTLE_HANDOFF,
                     CalibrationStepId.BOOST_CONTROL,
