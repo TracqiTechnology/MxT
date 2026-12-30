@@ -1139,7 +1139,7 @@ class ToolLogsScopeAndDialogTest {
 
     @Test
     fun `logs filed into a newer revision do not join a pick on the older one a page has open`(@TempDir dir: File) {
-        TestCarFixture(File(dir, "project")).use { fixture ->
+        TestCarFixture.unconfined(File(dir, "project")).use { fixture ->
             val bin = File("example/me7/bin/8D0907551M-0002.bin")
             val id = fixture.openCar(bin = bin, xdf = File("example/me7/xdf/8D0907551M-20190711.xdf")).car.id
             fixture.store.setOnTheCar(id, 0)

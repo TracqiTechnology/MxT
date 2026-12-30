@@ -14,7 +14,7 @@ class ThisRevisionImportChoiceTest {
     @Test
     fun `same-revision import on THIS_REVISION pages appends to the open revision custom pick`(@TempDir dir: File) {
         for (tool in listOf(LogTool.SIMULATOR, LogTool.WDKUGDN)) {
-            TestCarFixture(File(dir, "same-${tool.key}")).use { fixture ->
+            TestCarFixture.unconfined(File(dir, "same-${tool.key}")).use { fixture ->
                 val bin = File("example/me7/bin/8D0907551M-0002.bin")
                 val xdf = File("example/me7/xdf/8D0907551M-20190711.xdf")
                 val id = fixture.openCar(bin = bin, xdf = xdf).car.id
@@ -42,7 +42,7 @@ class ThisRevisionImportChoiceTest {
     @Test
     fun `newer-revision import on THIS_REVISION pages promotes target while leaving older open revision pick untouched`(@TempDir dir: File) {
         for (tool in listOf(LogTool.SIMULATOR, LogTool.WDKUGDN)) {
-            TestCarFixture(File(dir, "cross-${tool.key}")).use { fixture ->
+            TestCarFixture.unconfined(File(dir, "cross-${tool.key}")).use { fixture ->
                 val bin = File("example/me7/bin/8D0907551M-0002.bin")
                 val xdf = File("example/me7/xdf/8D0907551M-20190711.xdf")
                 val id = fixture.openCar(bin = bin, xdf = xdf).car.id
