@@ -50,7 +50,7 @@ import domain.port.CalibrationState
 import domain.session.analyzeFuelTrimData
 import domain.session.carryFuelTrimOntoDraftAxes
 import domain.session.formatInjectorInput
-import domain.session.krkateValue
+import domain.model.krkte.krkateValue
 import domain.session.normalizeReferenceGdiPressureBar
 import domain.session.planFuelTrim
 import domain.session.planPfiShareWriteBatch

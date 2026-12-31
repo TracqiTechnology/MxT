@@ -87,7 +87,7 @@ object LambdaTargetLogs {
         val dots = mutableListOf<LambdaTargetLogDot>()
         for (file in files) {
             val parsed = runCatching {
-                parser.parseLogFile(Me7LogParser.LogType.OPEN_LOOP, file)
+                parser.parseLogFile(Me7LogParser.LogType.OPEN_LOOP, file, requireLambdaControl = false)
             }.getOrNull() ?: continue
             val rpms = parsed[Me7LogFileContract.Header.RPM_COLUMN_HEADER].orEmpty()
             val tps = parsed[Me7LogFileContract.Header.THROTTLE_PLATE_ANGLE_HEADER].orEmpty()

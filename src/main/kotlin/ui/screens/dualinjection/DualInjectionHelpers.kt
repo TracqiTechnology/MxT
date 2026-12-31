@@ -7,6 +7,7 @@ import data.project.CarHardware
 import domain.math.map.Map3d
 import domain.math.with
 import domain.model.krkte.KrkteCalculator
+import domain.model.krkte.krkateValue
 import domain.model.med17.rows.BlendKind
 import domain.model.med17.rows.Ds1BlendCurves
 import domain.model.med17.switches.Med17FuelBank
@@ -26,7 +27,6 @@ import domain.port.DualInjectionSettings
 import domain.port.PrimaryFuelingSettings
 import domain.session.buildPfiShareWriteBatch
 import domain.session.calculatePfiReversal
-import domain.session.krkateValue
 import domain.session.normalizeReferenceGdiPressureBar
 import domain.session.planPfiShareWriteBatch
 import ecu.api.MapWriteTargetPolicy

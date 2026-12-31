@@ -51,3 +51,7 @@ object KrkteCalculator {
         )
     }
 }
+
+/** The value of an injector constant's map, or null where it holds none that can be used, or is a table. */
+fun krkateValue(table: Pair<TableDefinition, Map3d>?): Double? =
+    table?.second?.zAxis?.singleOrNull()?.singleOrNull()?.takeIf { it.isFinite() && it > 0.0 }
