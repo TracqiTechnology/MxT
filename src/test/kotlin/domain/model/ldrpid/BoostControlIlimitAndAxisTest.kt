@@ -645,4 +645,70 @@ class BoostControlIlimitAndAxisTest {
         )
         assertTrue(proposal.kfldimx.zAxis.all { row -> row.all { it.isFinite() } })
     }
+
+    @Test
+    fun `steady duty preserves a repeated dip across two pulls separated only by a throttle lift`() {
+        val fullIdentity = Map3d(arrayOf(0.0, 100.0), rpm, Array(rpm.size) { arrayOf(0.0, 100.0) })
+        val rpms = listOf(
+            2000.0, 2000.0, 2000.0, 2000.0,
+            3000.0, 3000.0,
+            2900.0,
+            3000.0, 3000.0,
+            4000.0, 4000.0, 4000.0, 4000.0,
+        )
+        val throttles = listOf(
+            95.0, 95.0, 95.0, 95.0,
+            95.0, 95.0,
+            15.0,
+            95.0, 95.0,
+            95.0, 95.0, 95.0, 95.0,
+        )
+        val duties = listOf(
+            80.0, 80.0, 80.0, 80.0,
+            25.0, 25.0,
+            0.0,
+            25.0, 25.0,
+            78.0, 78.0, 78.0, 78.0,
+        )
+        val actualAbs = listOf(
+            1800.0, 1800.0, 1800.0, 1800.0,
+            1800.0, 1800.0,
+            1000.0,
+            1800.0, 1800.0,
+            1800.0, 1800.0, 1800.0, 1800.0,
+        )
+        val reqAbs = listOf(
+            1800.0, 1800.0, 1800.0, 1800.0,
+            1800.0, 1800.0,
+            0.0,
+            1800.0, 1800.0,
+            1800.0, 1800.0, 1800.0, 1800.0,
+        )
+        val values = mapOf(
+            Header.TIME_STAMP_COLUMN_HEADER to List(rpms.size) { it * 0.1 },
+            Header.RPM_COLUMN_HEADER to rpms,
+            Header.THROTTLE_PLATE_ANGLE_HEADER to throttles,
+            Header.WASTEGATE_DUTY_CYCLE_HEADER to duties,
+            Header.BAROMETRIC_PRESSURE_HEADER to List(rpms.size) { 1000.0 },
+            Header.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER to actualAbs,
+            Header.REQUESTED_PRESSURE_HEADER to reqAbs,
+            Header.SELECTED_GEAR_HEADER to List(rpms.size) { 3.0 },
+        )
+
+        val proposal = BoostControlProposal.propose(
+            BoostControlProposal.Inputs(
+                values = values,
+                kfldrl = fullIdentity,
+                kfldimx = pidKfldimx,
+                options = BoostControlProposal.Options(
+                    mode = BoostControlMode.BOSCH_LINEARIZED_PID,
+                    kfldimxFromSteadyDuty = true,
+                    overheadPercent = 0.0,
+                ),
+            )
+        )
+
+        assertEquals(25.0, proposal.kfldimx.zAxis[1][3], 1e-6)
+        assertEquals(4, proposal.kfldimxSampleCounts[1][3])
+    }
 }
