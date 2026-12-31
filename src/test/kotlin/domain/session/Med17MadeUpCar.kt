@@ -112,7 +112,7 @@ internal class Med17MadeUpCar(directory: File) {
     }
 }
 
-private class Med17MadeUpDefinition {
+internal class Med17MadeUpDefinition {
     data class Axis(val address: Int, val size: Int, val unit: String)
 
     private val bytes = ByteBuffer.allocate(0x8000).order(ByteOrder.LITTLE_ENDIAN).apply { position(0x100) }
@@ -133,6 +133,7 @@ private class Med17MadeUpDefinition {
         y: Axis? = null,
         unit: String,
         step: Double = 1.0,
+        description: String = name,
         value: (col: Int, row: Int) -> Double,
     ) {
         val rows = y?.size ?: 1
@@ -148,7 +149,7 @@ private class Med17MadeUpDefinition {
         tables += """
             <XDFTABLE>
                 <title>$name</title>
-                <description>$name</description>
+                <description>$description</description>
                 ${x?.let { axisXml("x", it, 1, cols, 1.0) }.orEmpty()}
                 ${y?.let { axisXml("y", it, rows, 1, 1.0) }.orEmpty()}
                 ${axisXml("z", Axis(address, rows * cols, unit), rows, cols, step)}

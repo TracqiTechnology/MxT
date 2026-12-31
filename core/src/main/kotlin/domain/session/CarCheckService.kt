@@ -218,9 +218,12 @@ class CarCheckService(
         val mapDependent = mapDependent(declared, availability)
         val offered = maps.filterKeys { workflow.offersStep(it, inputs.tables) }
         val owned = offered.values.flatten().distinct()
-        // Setup lists the same rows whatever is chosen, so they are read with the bundled profile's maps alone.
-        val bundledSlots = bundled
-            ?.let { ProfileCatalog.resolveProfileMaps(it, calibration.definitionsInBin).resolvedMaps }.orEmpty()
+        // Setup lists the same rows whatever is chosen, so they are read with the bundled profiles' maps alone. A
+        // platform's variants name their maps differently; where two find a slot's map, the first profile's is it.
+        val bundledSlots = workspace.defaultProfiles.filter { it.ecuPlatform == workflow.platform.name }.asReversed()
+            .fold(emptyMap<String, MapAssignment>()) { maps, next ->
+                maps + ProfileCatalog.resolveProfileMaps(next, calibration.definitionsInBin).resolvedMaps
+            }
         val rows = setupRows(stepInputs(request, calibration, bundledSlots), declared)
         // A map that only a Setup row holds is checked too. It belongs to no step, so it never moves the rail.
         val setupOnly = rows.maps - owned.toSet()
@@ -284,7 +287,7 @@ class CarCheckService(
         CalibrationMapSlot.fromStorageKey(descriptor.slotId)?.let { it to descriptor }
     }
 
-    /** [bundled] reads the slots from the bundled profile alone; the picks hold what the car has chosen. */
+    /** [bundled] reads the slots from the bundled profiles alone; the picks hold what the car has chosen. */
     private fun setupRows(bundled: StepInputs, declared: Map<CalibrationStepId, List<StepProbe>>): SetupRows {
         val offered = declared.filterKeys { workflow.offersStep(it, bundled.tables) }
         val availability = availability(offered, bundled)
