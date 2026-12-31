@@ -1,5 +1,6 @@
 package domain.model.intaketemp
 
+import data.contract.LogHeaderConfig
 import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
 import domain.model.boostrequest.axis
@@ -186,7 +187,7 @@ class Med17IntakeTempTest {
             ).joinToString("\n") + "\n"
         )
 
-        val samples = IntakeTempLogs.load(listOf(log)) { false }.map { it.sample }
+        val samples = IntakeTempLogs.load(listOf(log), { false }, LogHeaderConfig.DEFAULT).map { it.sample }
 
         assertEquals(listOf(62.0, 63.0), samples.map { it.wgdcPct })
         assertEquals(listOf(2290.0, 2295.0), samples.map { it.actualMapMbar })

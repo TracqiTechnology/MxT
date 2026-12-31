@@ -1,5 +1,6 @@
 package data.project
 
+import data.contract.LogHeaderConfig
 import data.adapter.ParserLogSessionRepository
 import data.adapter.PlantSimulationGateway
 import data.model.EcuPlatform
@@ -306,6 +307,7 @@ class Hack5120PerRevisionTest {
         val log = ColdLogs.csv(File(dir, "pull.csv"), ColdLogs.pull(5000.0, 20.0, n = 40, map = 900.0, request = 900.0), "pus")
         fun run(base: Boolean, candidate: Boolean, logged: Boolean = false) = PlantSimulationGateway().runComparison(
             SimulationRunRequest(
+                logHeaders = LogHeaderConfig.DEFAULT,
                 platform = EcuPlatform.ME7, hack5120 = false, hasOpenCar = true, openCarProfileName = null, allProfiles = emptyList(),
                 primaryDisplacementLiters = 2.7, primaryNumCylinders = 6, activeBinFile = null, activeTables = emptyList(), activeDefinitions = definitions,
                 baseChoice = SimulationBinChoice("rev-0", "R0", r0, base), candidateChoice = SimulationBinChoice("rev-1", "R1", r1, candidate),

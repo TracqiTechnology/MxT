@@ -9,7 +9,7 @@ import agent.AgentJson.okObj
 import agent.AgentJson.reqDbl
 import agent.AgentJson.reqStr
 import agent.AgentJson.str
-import data.contract.Me7LogFileContract
+import data.logs.LogChannelCheck
 import data.logs.LogKind
 import data.logs.LogVerdicts
 import data.logs.RevisionLogStore
@@ -278,7 +278,6 @@ internal object AgentSimulationAndExportService {
     private fun carRequest(engine: MxTAgentEngine): SimulationRunRequest {
         val car = engine.activeCar()
         val profile = car?.profileFrom(MxTAgentEngine.bundledProfiles, engine.store.loadUserProfiles())
-        val camHeader = Me7LogFileContract.Header.INTAKE_CAM_ANGLE_HEADER
         return SimulationRunRequest(
             platform = engine.platform,
             hack5120 = engine.hack5120,
@@ -308,7 +307,7 @@ internal object AgentSimulationAndExportService {
             feedForward = car?.setup?.feedForward == true,
             dynoProfile = engine.dynoProfile,
             // As the page reads it: from the car's own log headers.
-            camAngleColumn = engine.effectiveSettings(car)?.logHeaders?.get(camHeader.name) ?: camHeader.defaultHeader
+            logHeaders = LogChannelCheck.headerConfigFor(engine.effectiveSettings(car))
         )
     }
 

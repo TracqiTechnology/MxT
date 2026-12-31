@@ -584,7 +584,7 @@ internal object AgentMe7Calibrators {
         val tables = IntakeTempTables.resolve(
             engine.mapList, timing, requireNotNull(engine.activeBinFile) { "Load a BIN first." }.readBytes(),
         )
-        val rows = IntakeTempLogs.load(engine.loadedLogFiles, engine::hack5120Of)
+        val rows = IntakeTempLogs.load(engine.loadedLogFiles, engine::hack5120Of, engine.currentLogHeaderConfig())
         val res = IntakeTempCalibrator.analyze(
             calibration = snapshot,
             tables = tables,

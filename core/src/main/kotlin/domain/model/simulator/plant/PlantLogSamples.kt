@@ -1,5 +1,8 @@
 package domain.model.simulator.plant
 
+import data.contract.LogHeaderConfig
+import data.contract.Me7LogFileContract
+import data.contract.Med17LogFileContract
 import data.logger.LoggedFlagColumn
 import data.logger.detectCsvDelimiter
 import data.logger.parseLogDouble
@@ -120,6 +123,64 @@ data class LoggedWotPull(
     val sourceFile: String
 )
 
+/** A reading tries explicitly renamed columns, then its existing aliases in their original order. */
+internal class PlantLogColumns private constructor(private val overrides: Map<String, Name>) {
+    private data class Name(val spelling: String, val key: String)
+
+    private val hasOverrides = overrides.isNotEmpty()
+
+    fun configuredKey(default: String): String? = overrides[default]?.key
+
+    fun orderedNames(vararg defaults: String): List<String> =
+        defaults.mapNotNull { overrides[it]?.spelling }.distinct() + defaults
+
+    fun firstColumnIndex(columns: Map<String, Int>, vararg defaults: String): Int? {
+        if (hasOverrides) {
+            for (key in defaults) {
+                val renamed = configuredKey(key) ?: continue
+                columns[renamed]?.let { return it }
+            }
+        }
+        for (key in defaults) columns[key]?.let { return it }
+        return null
+    }
+
+    inline fun firstFiniteValue(defaults: Array<out String>, valueAt: (String) -> Double): Double {
+        if (hasOverrides) {
+            for (key in defaults) {
+                val renamed = configuredKey(key) ?: continue
+                val value = valueAt(renamed)
+                if (value.isFinite()) return value
+            }
+        }
+        for (key in defaults) {
+            val value = valueAt(key)
+            if (value.isFinite()) return value
+        }
+        return Double.NaN
+    }
+
+    companion object {
+        fun forMe7(headers: Map<Me7LogFileContract.Header, String>) =
+            fromConfiguredNames(headers.mapKeys { it.key.defaultHeader })
+
+        fun forMed17(headers: Map<Med17LogFileContract.Header, String>) =
+            fromConfiguredNames(headers.mapKeys { it.key.defaultHeader })
+
+        private fun fromConfiguredNames(headers: Map<String, String>): PlantLogColumns {
+            val overrides = buildMap {
+                for ((default, configured) in headers) {
+                    val name = configured.trim()
+                    if (name.isNotEmpty() && !name.equals(default, ignoreCase = true)) {
+                        put(default.lowercase(Locale.ROOT), Name(name, name.lowercase(Locale.ROOT)))
+                    }
+                }
+            }
+            return PlantLogColumns(overrides)
+        }
+    }
+}
+
 /**
  * Platform-neutral log loader for system identification and backtesting.
  *
@@ -130,7 +191,7 @@ data class LoggedWotPull(
  */
 object PlantLogLoader {
     /** The map switch, fuel and mix columns, under each name the DS1 reader takes them by. */
-    private val DS1_ROW_CHANNEL_KEYS = listOf(
+    private val DS1_ROW_CHANNEL_KEYS = arrayOf(
         "mapswitch", "ethanolpercent", "eth", "ethanol", "injsys_rateth", "blendfuel", "blendignition",
         "blendload", "fwnwe", "fwnwa", "flb_w", "flb", "ign_bvlvlexnxtias"
     )
@@ -140,16 +201,18 @@ object PlantLogLoader {
      * Unreadable or unrelated files are skipped cleanly.
      *
      * An ME7 log has no lambda of its own at full throttle: it takes the one of [widebands] recorded with it.
-     * [camAngleColumn] is the intake cam angle column Setup → Log Headers names; wnwsrm_w and wnwi_w are read too.
+     * [headers] are the car's column names from Setup → Log Headers.
      */
     fun loadFiles(
         files: List<File>,
         platform: EcuPlatform,
         hack5120Fallback: Boolean = false,
         widebands: List<WidebandLog> = emptyList(),
-        camAngleColumn: String? = null
+        headers: LogHeaderConfig
     ): List<EngineLogSample> {
         val all = mutableListOf<EngineLogSample>()
+        val me7Columns = PlantLogColumns.forMe7(headers.me7)
+        val ds1Columns = PlantLogColumns.forMed17(headers.med17)
         for (file in files) {
             if (!file.isFile) continue
             val kind = LogDetector.inspect(file).kind
@@ -157,9 +220,9 @@ object PlantLogLoader {
             if (kind == LogKind.WIDEBAND_CSV) {
                 continue
             } else if (kind == LogKind.DS1_CSV || useDs1StyleParser) {
-                all += parseDs1Csv(file)
+                all += parseDs1Csv(file, ds1Columns)
             } else {
-                all += WidebandPairing.withLambda(parseMe7Csv(file, hack5120Fallback, camAngleColumn), Me7LogParser.startClock(file), widebands)
+                all += WidebandPairing.withLambda(parseMe7Csv(file, hack5120Fallback, me7Columns), Me7LogParser.startClock(file), widebands)
             }
         }
         return all
@@ -233,8 +296,7 @@ object PlantLogLoader {
 
     // ── ME7Logger CSV ────────────────────────────────────────────────────
 
-    private fun parseMe7Csv(file: File, hack5120Fallback: Boolean, camAngleColumn: String?): List<EngineLogSample> {
-        val camColumns = listOfNotNull(camAngleColumn?.trim()?.lowercase(Locale.ROOT), "wnwsrm_w", "wnwi_w").toTypedArray()
+    private fun parseMe7Csv(file: File, hack5120Fallback: Boolean, columns: PlantLogColumns): List<EngineLogSample> {
         val result = mutableListOf<EngineLogSample>()
         val closedLoopFlag = LoggedFlagColumn()
         val knockFallbackFlag = LoggedFlagColumn()
@@ -273,16 +335,16 @@ object PlantLogLoader {
 
                     if (rec.size() == 0 || (0 until rec.size()).all { rec.get(it).isBlank() }) continue
                     val cm = colMap
-                    val timeIdx = cm["timestamp"] ?: cm["time"] ?: 0
+                    val timeIdx = columns.firstColumnIndex(cm, "timestamp", "time") ?: 0
                     val time = rec.doubleAt(timeIdx, delimiter)
                     if (!time.isFinite()) {
                         val timeToken = rec.getOrNull(timeIdx)?.trim()?.removeSurrounding("\"")?.trim().orEmpty()
-                        val hasCoreNumeric = rec.firstDouble(cm, delimiter, "nmot", "nmot_w").isFinite() ||
-                            rec.firstDouble(cm, delimiter, "wdkba", "wped_w").isFinite()
+                        val hasCoreNumeric = rec.firstDouble(cm, delimiter, columns, "nmot", "nmot_w").isFinite() ||
+                            rec.firstDouble(cm, delimiter, columns, "wdkba", "wped_w").isFinite()
                         if (!dataStarted && timeToken.isNotEmpty() && !hasCoreNumeric) {
                             // ME7Logger units row sits right below headers (e.g. "sec.ms", "kg/h", "g/s")
                             if (!unitsParsed) {
-                                val mshfmIdx = cm["mshfm_w"]
+                                val mshfmIdx = columns.firstColumnIndex(cm, "mshfm_w")
                                 if (mshfmIdx != null) {
                                     val unit = rec.getOrNull(mshfmIdx)?.trim()?.lowercase(Locale.ROOT).orEmpty()
                                     if (unit.contains("kg/h") || unit.contains("kg/hr")) {
@@ -294,26 +356,26 @@ object PlantLogLoader {
                             continue
                         }
                         dataStarted = true
-                        closedLoopFlag.sample(rec.firstDouble(cm, delimiter, "b_lr"))
-                        knockFallbackFlag.sample(rec.firstDouble(cm, delimiter, "b_kfzk"))
+                        closedLoopFlag.sample(rec.firstDouble(cm, delimiter, columns, "b_lr"))
+                        knockFallbackFlag.sample(rec.firstDouble(cm, delimiter, columns, "b_kfzk"))
                         continue
                     }
                     dataStarted = true
                     // Skip units and aliases above, but still take flags from ticks that lack RPM or timestamp.
-                    val blr = rec.firstDouble(cm, delimiter, "b_lr")
-                    val kfzk = rec.firstDouble(cm, delimiter, "b_kfzk")
+                    val blr = rec.firstDouble(cm, delimiter, columns, "b_lr")
+                    val kfzk = rec.firstDouble(cm, delimiter, columns, "b_kfzk")
                     closedLoopFlag.sample(blr)
                     knockFallbackFlag.sample(kfzk)
-                    val rpmIdx = cm["nmot"] ?: cm["nmot_w"] ?: continue
+                    val rpmIdx = columns.firstColumnIndex(cm, "nmot", "nmot_w") ?: continue
                     val rpm = rec.doubleAt(rpmIdx, delimiter)
                     if (!rpm.isFinite()) continue
 
-                    val tps = rec.firstDouble(cm, delimiter, "wdkba", "wped_w")
-                    val rawBaro = rec.firstDouble(cm, delimiter, "pus_w", "pu_w")
+                    val tps = rec.firstDouble(cm, delimiter, columns, "wdkba", "wped_w")
+                    val rawBaro = rec.firstDouble(cm, delimiter, columns, "pus_w", "pu_w")
                     // 5120-hack logs recorded with a non-5120 .ecu report halved pressures (pus_w ≈ 400..550 hPa).
                     // If pus_w is absent on a 5120 car, fall back to hack5120Fallback when pvdks/pssol look halved.
-                    val rawPssol = rec.firstDouble(cm, delimiter, "pssol_w", "plsol_w", "plsol")
-                    val rawPvdks = rec.firstDouble(cm, delimiter, "pvdks_w", "pvdk_w", "ps_w")
+                    val rawPssol = rec.firstDouble(cm, delimiter, columns, "pssol_w", "plsol_w", "plsol")
+                    val rawPvdks = rec.firstDouble(cm, delimiter, columns, "pvdks_w", "pvdk_w", "ps_w")
                     val isHalved5120 = when {
                         rawBaro.isFinite() -> rawBaro in 350.0..560.0
                         hack5120Fallback -> {
@@ -328,26 +390,26 @@ object PlantLogLoader {
                         rawBaro.isFinite() && rawBaro > 560.0 -> rawBaro
                         else -> 1013.0
                     }
-                    val tans = rec.firstDouble(cm, delimiter, "tans", "tanslin")
+                    val tans = rec.firstDouble(cm, delimiter, columns, "tans", "tanslin")
                     val iat = if (tans.isFinite()) tans else 25.0
-                    val clt = rec.firstDouble(cm, delimiter, "tmot", "tmotlin").let { if (it.isFinite()) it else 90.0 }
-                    val rlsol = rec.firstDouble(cm, delimiter, "rlsol_w", "rlmx_w")
-                    val rl = rec.firstDouble(cm, delimiter, "rl_w", "rl")
+                    val clt = rec.firstDouble(cm, delimiter, columns, "tmot", "tmotlin").let { if (it.isFinite()) it else 90.0 }
+                    val rlsol = rec.firstDouble(cm, delimiter, columns, "rlsol_w", "rlmx_w")
+                    val rl = rec.firstDouble(cm, delimiter, columns, "rl_w", "rl")
                     val pssol = if (rawPssol.isFinite()) rawPssol * pScale else rawPssol
                     val pvdks = if (rawPvdks.isFinite()) rawPvdks * pScale else rawPvdks
-                    val wgdc = rec.firstDouble(cm, delimiter, "ldtvm", "ldtvm_w")
-                    val stft = rec.firstDouble(cm, delimiter, "fr_w", "frm_w")
-                    val ltft = rec.firstDouble(cm, delimiter, "fra_w")
-                    val targetLam = rec.firstDouble(cm, delimiter, "lamsbg_w")
-                    val actualLam = rec.firstDouble(cm, delimiter, "lamsoni_w")
-                    val mafV = rec.firstDouble(cm, delimiter, "uhfm_w")
-                    val mafRaw = rec.firstDouble(cm, delimiter, "mshfm_w")
+                    val wgdc = rec.firstDouble(cm, delimiter, columns, "ldtvm", "ldtvm_w")
+                    val stft = rec.firstDouble(cm, delimiter, columns, "fr_w", "frm_w")
+                    val ltft = rec.firstDouble(cm, delimiter, columns, "fra_w")
+                    val targetLam = rec.firstDouble(cm, delimiter, columns, "lamsbg_w")
+                    val actualLam = rec.firstDouble(cm, delimiter, columns, "lamsoni_w")
+                    val mafV = rec.firstDouble(cm, delimiter, columns, "uhfm_w")
+                    val mafRaw = rec.firstDouble(cm, delimiter, columns, "mshfm_w")
                     val mafGs = if (mafRaw.isFinite() && mshfmIsKgH) mafRaw / 3.6 else mafRaw
-                    val timing = rec.firstDouble(cm, delimiter, "zwout", "zwist")
-                    val gear = rec.firstDouble(cm, delimiter, "gangi").let { if (it.isFinite()) it.toInt() else 0 }
-                    val speed = rec.firstDouble(cm, delimiter, "vfil_w", "vfzg_w")
-                    val vBat = rec.firstDouble(cm, delimiter, "wub", "ub", "ubsq", "ubatt")
-                    val egt = rec.firstDouble(cm, delimiter, "tabgm_w", "tabg_w")
+                    val timing = rec.firstDouble(cm, delimiter, columns, "zwout", "zwist")
+                    val gear = rec.firstDouble(cm, delimiter, columns, "gangi").let { if (it.isFinite()) it.toInt() else 0 }
+                    val speed = rec.firstDouble(cm, delimiter, columns, "vfil_w", "vfzg_w")
+                    val vBat = rec.firstDouble(cm, delimiter, columns, "wub", "ub", "ubsq", "ubatt")
+                    val egt = rec.firstDouble(cm, delimiter, columns, "tabgm_w", "tabg_w")
                     val retards = knockCols.map { abs(rec.doubleAt(it, delimiter)) }.filter { it.isFinite() }
                     val maxKr = retards.maxOrNull()
 
@@ -356,13 +418,13 @@ object PlantLogLoader {
                         rpm = rpm,
                         knockLogged = maxKr != null,
                         iatLogged = tans.isFinite(),
-                        pedalPct = rec.firstDouble(cm, delimiter, "wped_w", "wped"),
-                        injectionTimeMs = rec.firstDouble(cm, delimiter, "ti_b1", "ti_b1_w"),
+                        pedalPct = rec.firstDouble(cm, delimiter, columns, "wped_w", "wped"),
+                        injectionTimeMs = rec.firstDouble(cm, delimiter, columns, "ti_b1", "ti_b1_w"),
                         throttlePct = tps,
                         baroMbar = baro,
                         iatC = iat,
                         coolantC = clt,
-                        coolantLogged = rec.firstDouble(cm, delimiter, "tmot", "tmotlin").isFinite(),
+                        coolantLogged = rec.firstDouble(cm, delimiter, columns, "tmot", "tmotlin").isFinite(),
                         requestedLoadPct = rlsol,
                         actualLoadPct = rl,
                         requestedMapMbar = pssol,
@@ -383,19 +445,19 @@ object PlantLogLoader {
                         sourceFile = file.name,
                         batteryVolts = vBat,
                         egtC = egt,
-                        camFactor = rec.firstDouble(cm, delimiter, "fnwue", "fnwue_w"),
-                        camAngleDeg = rec.firstDouble(cm, delimiter, *camColumns),
+                        camFactor = rec.firstDouble(cm, delimiter, columns, "fnwue", "fnwue_w"),
+                        camAngleDeg = rec.firstDouble(cm, delimiter, columns, "wnwsrm_w", "wnwi_w"),
                         knockFallback = kfzk.takeIf { it.isFinite() }?.let { it != 0.0 },
-                        manifoldMbar = if (cm.containsKey("pvdks_w")) rec.firstDouble(cm, delimiter, "ps_w") * pScale else Double.NaN,
+                        manifoldMbar = if (columns.firstColumnIndex(cm, "pvdks_w") != null) rec.firstDouble(cm, delimiter, columns, "ps_w") * pScale else Double.NaN,
                         observed = RawObservations(
-                            prePressureMbar = rec.firstDouble(cm, delimiter, "pvdks_w", "pvdk_w") * pScale,
-                            manifoldMbar = rec.firstDouble(cm, delimiter, "ps_w") * pScale,
-                            boostRequestMbar = rec.firstDouble(cm, delimiter, "plsol_w", "plsol") * pScale,
-                            manifoldRequestMbar = rec.firstDouble(cm, delimiter, "pssol_w") * pScale,
-                            requestedLoadPct = rec.firstDouble(cm, delimiter, "rlsol_w"),
-                            limitLoadPct = rec.firstDouble(cm, delimiter, "rlmx_w"),
-                            platePct = rec.firstDouble(cm, delimiter, "wdkba"),
-                            portPulseMs = rec.firstDouble(cm, delimiter, "ti_b1", "ti_b1_w"),
+                            prePressureMbar = rec.firstDouble(cm, delimiter, columns, "pvdks_w", "pvdk_w") * pScale,
+                            manifoldMbar = rec.firstDouble(cm, delimiter, columns, "ps_w") * pScale,
+                            boostRequestMbar = rec.firstDouble(cm, delimiter, columns, "plsol_w", "plsol") * pScale,
+                            manifoldRequestMbar = rec.firstDouble(cm, delimiter, columns, "pssol_w") * pScale,
+                            requestedLoadPct = rec.firstDouble(cm, delimiter, columns, "rlsol_w"),
+                            limitLoadPct = rec.firstDouble(cm, delimiter, columns, "rlmx_w"),
+                            platePct = rec.firstDouble(cm, delimiter, columns, "wdkba"),
+                            portPulseMs = rec.firstDouble(cm, delimiter, columns, "ti_b1", "ti_b1_w"),
                             airflowGs = mafGs
                         )
                     )
@@ -417,7 +479,7 @@ object PlantLogLoader {
 
     // ── MED17 DS1 CSV ────────────────────────────────────────────────────
 
-    private fun parseDs1Csv(file: File): List<EngineLogSample> {
+    private fun parseDs1Csv(file: File, columns: PlantLogColumns): List<EngineLogSample> {
         val result = mutableListOf<EngineLogSample>()
         val liftFlag = LoggedFlagColumn()
         val closedLoopFlag = LoggedFlagColumn()
@@ -426,7 +488,7 @@ object PlantLogLoader {
         val blrsHeld = mutableListOf<Boolean?>()
         try {
             val delimiter = detectCsvDelimiter(file)
-            val timeScale = detectDs1TimeScale(file, delimiter)
+            val timeScale = detectDs1TimeScale(file, delimiter, columns)
             file.bufferedReader(Charsets.ISO_8859_1).use { reader ->
                 val parser = CSVFormat.RFC4180.withDelimiter(delimiter).parse(reader)
                 var colMap: Map<String, Int>? = null
@@ -475,8 +537,8 @@ object PlantLogLoader {
                                 map.putIfAbsent("time", i)
                             }
                         }
-                        if (map.containsKey("nmot_w") || map.containsKey("nmot")) {
-                            val airflowHeader = map["mshfm_w"]?.let { rec.get(it).lowercase(Locale.ROOT) }.orEmpty()
+                        if (columns.firstColumnIndex(map, "nmot_w", "nmot") != null) {
+                            val airflowHeader = columns.firstColumnIndex(map, "mshfm_w")?.let { rec.get(it).lowercase(Locale.ROOT) }.orEmpty()
                             airflowToGs = when {
                                 "kg/h" in airflowHeader -> 1.0 / 3.6
                                 "g/s" in airflowHeader -> 1.0
@@ -487,33 +549,33 @@ object PlantLogLoader {
                             knockCols = kr
                             lastVal = DoubleArray(colCount) { Double.NaN }
                             lastTime = DoubleArray(colCount) { Double.NEGATIVE_INFINITY }
-                            rowChannelCols = DS1_ROW_CHANNEL_KEYS.mapNotNull { map[it] }.toSet()
+                            rowChannelCols = columns.orderedNames(*DS1_ROW_CHANNEL_KEYS).mapNotNull { map[it.lowercase(Locale.ROOT)] }.toSet()
                         }
                         continue
                     }
 
                     if (rec.size() == 0 || (0 until rec.size()).all { rec.get(it).isBlank() }) continue
                     val cm = colMap
-                    val rawTime = rec.firstDouble(cm, delimiter, "time", "time(s)", "timestamp")
+                    val rawTime = rec.firstDouble(cm, delimiter, columns, "time", "time(s)", "timestamp")
                     if (!rawTime.isFinite()) {
-                        val timeIdx = cm["time"] ?: cm["time(s)"] ?: cm["timestamp"]
+                        val timeIdx = columns.firstColumnIndex(cm, "time", "time(s)", "timestamp")
                         val timeToken = timeIdx?.let { rec.getOrNull(it) }?.trim()?.removeSurrounding("\"")?.trim().orEmpty()
-                        val hasCoreNumeric = rec.firstDouble(cm, delimiter, "nmot_w", "nmot").isFinite() ||
-                            rec.firstDouble(cm, delimiter, "wdkba", "wped_w").isFinite() ||
-                            rec.firstDouble(cm, delimiter, "rl_w", "rl").isFinite()
+                        val hasCoreNumeric = rec.firstDouble(cm, delimiter, columns, "nmot_w", "nmot").isFinite() ||
+                            rec.firstDouble(cm, delimiter, columns, "wdkba", "wped_w").isFinite() ||
+                            rec.firstDouble(cm, delimiter, columns, "rl_w", "rl").isFinite()
                         if (!dataStarted && timeToken.isNotEmpty() && !hasCoreNumeric) {
                             continue
                         }
                         dataStarted = true
-                        liftFlag.sample(rec.firstDouble(cm, delimiter, "ign_bvlvlexnxtias"))
-                        closedLoopFlag.sample(rec.firstDouble(cm, delimiter, "b_lr"))
-                        continuousLoopFlag.sample(rec.firstDouble(cm, delimiter, "b_lrs"))
+                        liftFlag.sample(rec.firstDouble(cm, delimiter, columns, "ign_bvlvlexnxtias"))
+                        closedLoopFlag.sample(rec.firstDouble(cm, delimiter, columns, "b_lr"))
+                        continuousLoopFlag.sample(rec.firstDouble(cm, delimiter, columns, "b_lrs"))
                         continue
                     }
                     dataStarted = true
-                    liftFlag.sample(rec.firstDouble(cm, delimiter, "ign_bvlvlexnxtias"))
-                    closedLoopFlag.sample(rec.firstDouble(cm, delimiter, "b_lr"))
-                    continuousLoopFlag.sample(rec.firstDouble(cm, delimiter, "b_lrs"))
+                    liftFlag.sample(rec.firstDouble(cm, delimiter, columns, "ign_bvlvlexnxtias"))
+                    closedLoopFlag.sample(rec.firstDouble(cm, delimiter, columns, "b_lr"))
+                    continuousLoopFlag.sample(rec.firstDouble(cm, delimiter, columns, "b_lrs"))
                     val time = rawTime * timeScale
 
                     // Update sample-and-hold buffer for every populated cell in this tick
@@ -528,14 +590,9 @@ object PlantLogLoader {
                         }
                     }
 
-                    fun held(maxAgeSec: Double, vararg keys: String): Double {
-                        for (k in keys) {
-                            val idx = cm[k] ?: continue
-                            if (idx < colCount && lastVal[idx].isFinite() && (time - lastTime[idx]) in -0.05..maxAgeSec) {
-                                return lastVal[idx]
-                            }
-                        }
-                        return Double.NaN
+                    fun held(maxAgeSec: Double, vararg keys: String): Double = columns.firstFiniteValue(keys) { key ->
+                        val idx = cm[key]
+                        if (idx != null && (time - lastTime[idx]) in -0.05..maxAgeSec) lastVal[idx] else Double.NaN
                     }
 
                     val rpm = held(0.35, "nmot_w", "nmot")
@@ -656,7 +713,7 @@ object PlantLogLoader {
      * when consecutive positive deltas have a median in `5.0..500.0` and timestamps are integer-valued,
      * otherwise `1.0`.
      */
-    private fun detectDs1TimeScale(file: File, delimiter: Char): Double {
+    private fun detectDs1TimeScale(file: File, delimiter: Char, columns: PlantLogColumns): Double {
         return try {
             file.bufferedReader(Charsets.ISO_8859_1).use { reader ->
                 val parser = CSVFormat.RFC4180.withDelimiter(delimiter).parse(reader)
@@ -665,19 +722,26 @@ object PlantLogLoader {
                 val deltas = mutableListOf<Double>()
                 var prevTime = Double.NaN
                 var rowsScanned = 0
+                val renamedRpm = columns.configuredKey("nmot_w")
+                val renamedTime = columns.configuredKey("time")
                 for (rec in parser) {
                     if (timeIdx < 0) {
                         val first = rec.getOrNull(0)?.trim()?.removePrefix("\uFEFF")?.removePrefix("\u00EF\u00BB\u00BF")?.removeSurrounding("\"")?.trim() ?: ""
                         if (first.startsWith("DS1 firmware", ignoreCase = true) || first.startsWith(";") || first.isBlank()) continue
                         var hasRpm = false
                         var candidateTimeIdx = -1
+                        var configuredTimeIdx = -1
                         for (i in 0 until rec.size()) {
                             val raw = rec.get(i).trim().removePrefix("\uFEFF").removePrefix("\u00EF\u00BB\u00BF").removeSurrounding("\"").trim()
-                            val paren = extractDs1SignalName(raw)
-                            if (raw.equals("nmot_w", true) || raw.equals("nmot", true) ||
-                                paren?.equals("nmot_w", true) == true || paren?.equals("nmot", true) == true
+                            val key = raw.lowercase(Locale.ROOT)
+                            val signal = extractDs1SignalName(raw)?.lowercase(Locale.ROOT)
+                            if (key == "nmot_w" || key == "nmot" || signal == "nmot_w" || signal == "nmot" ||
+                                (renamedRpm != null && (key == renamedRpm || signal == renamedRpm))
                             ) {
                                 hasRpm = true
+                            }
+                            if (configuredTimeIdx < 0 && renamedTime != null && (key == renamedTime || signal == renamedTime)) {
+                                configuredTimeIdx = i
                             }
                             if (candidateTimeIdx < 0 && (raw.startsWith("Time(", true) ||
                                     raw.equals("Time", true) || raw.equals("TimeStamp", true))
@@ -685,7 +749,7 @@ object PlantLogLoader {
                                 candidateTimeIdx = i
                             }
                         }
-                        if (hasRpm && candidateTimeIdx >= 0) timeIdx = candidateTimeIdx
+                        if (hasRpm) timeIdx = if (configuredTimeIdx >= 0) configuredTimeIdx else candidateTimeIdx
                         continue
                     }
                     rowsScanned++
@@ -738,13 +802,9 @@ object PlantLogLoader {
     private fun org.apache.commons.csv.CSVRecord.firstDouble(
         colMap: Map<String, Int>,
         delimiter: Char,
+        columns: PlantLogColumns,
         vararg keys: String
-    ): Double {
-        for (k in keys) {
-            val idx = colMap[k] ?: continue
-            val v = doubleAt(idx, delimiter)
-            if (v.isFinite()) return v
-        }
-        return Double.NaN
+    ): Double = columns.firstFiniteValue(keys) { key ->
+        colMap[key]?.let { doubleAt(it, delimiter) } ?: Double.NaN
     }
 }

@@ -1,5 +1,6 @@
 package domain.model.simulator.plant
 
+import data.contract.LogHeaderConfig
 import data.model.EcuPlatform
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -38,7 +39,7 @@ class FullPedalPullTest {
     @Test
     fun `the pressure an open throttle costs comes from the log`(@TempDir dir: File) {
         val rows = cut.samples.map { it.copy(manifoldMbar = it.actualMapMbar * if (it.throttleOpen) 0.94 else 0.7) }
-        val read = PlantLogLoader.loadFiles(listOf(TestTurbo.me7Csv(File(dir, "cut.csv"), rows)), EcuPlatform.ME7)
+        val read = PlantLogLoader.loadFiles(listOf(TestTurbo.me7Csv(File(dir, "cut.csv"), rows)), EcuPlatform.ME7, headers = LogHeaderConfig.DEFAULT)
         val airflow = EnginePlantCalibrator.calibrate(read, EcuCalibrationSnapshot(label = "b", platform = EcuPlatform.ME7)).airflow
         assertEquals(0.94, airflow.openThrottlePressureRatio, 1e-3)
         assertEquals(2127.7, airflow.breathedPressure(2600.0, 2000.0), 2.0)
@@ -50,7 +51,7 @@ class FullPedalPullTest {
     @Test
     fun `the mean retard is what the logged timing is short of the maps`(@TempDir dir: File) {
         val rows = cut.samples.map { it.copy(maxKnockRetardDeg = 3.0) }
-        val read = PlantLogLoader.loadFiles(listOf(TestTurbo.me7Csv(File(dir, "k.csv"), rows)), EcuPlatform.ME7)
+        val read = PlantLogLoader.loadFiles(listOf(TestTurbo.me7Csv(File(dir, "k.csv"), rows)), EcuPlatform.ME7, headers = LogHeaderConfig.DEFAULT)
         assertEquals(3.0, read.first().maxKnockRetardDeg)
         assertEquals(1.5, read.first().meanKnockRetardDeg, "3 and 0° over two cylinders")
         assertTrue(read.all { it.manifoldMbar.isNaN() })

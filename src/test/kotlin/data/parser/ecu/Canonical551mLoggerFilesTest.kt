@@ -1,5 +1,6 @@
 package data.parser.ecu
 
+import data.contract.LogHeaderConfig
 import data.contract.Me7LogFileContract
 import data.contract.Me7LogFileContract.Header
 import data.model.EcuPlatform
@@ -195,7 +196,7 @@ class Canonical551mLoggerFilesTest {
         assertEquals(20, AlphaNLogParser.parseLogFile(log)[Header.THROTTLE_MODEL_AIRFLOW_HEADER]?.size, "Alpha-N rows")
 
         assertNull(Hack5120Mode.detectHintFromBaro(listOf(980.0)), "not taken for a log at half pressure")
-        val sample = PlantLogLoader.loadFiles(listOf(log), EcuPlatform.ME7, hack5120Fallback = true).first()
+        val sample = PlantLogLoader.loadFiles(listOf(log), EcuPlatform.ME7, hack5120Fallback = true, headers = LogHeaderConfig.DEFAULT).first()
         assertEquals(listOf(980.0, 2150.0, 2180.0), listOf(sample.baroMbar, sample.actualMapMbar, sample.requestedMapMbar))
         assertEquals(1.5, sample.maxKnockRetardDeg)
         assertNotNull(sample.camFactor)

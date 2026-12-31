@@ -1,5 +1,6 @@
 package domain.model.simulator.checks
 
+import data.contract.LogHeaderConfig
 import data.adapter.PlantSimulationGateway
 import data.logs.LogKind
 import data.model.EcuPlatform
@@ -193,7 +194,7 @@ class ConditionSweepTest {
     @Test
     fun `expected knock check carries heldAsLogged only when lambda or ethanol differs from the logs`() {
         val allLogs = File("example/me7/logs/me7").listFiles { f -> f.isFile && f.extension == "csv" }.orEmpty().sortedBy { it.name }
-        val plant = EnginePlantCalibrator.calibrate(PlantLogLoader.loadFiles(allLogs, Stock551m.snapshot.platform), Stock551m.snapshot)
+        val plant = EnginePlantCalibrator.calibrate(PlantLogLoader.loadFiles(allLogs, Stock551m.snapshot.platform, headers = LogHeaderConfig.DEFAULT), Stock551m.snapshot)
         val defaults = ClosedLoopEngineSimulator.defaultConditionsFor(plant)
 
         val same = assertNotNull(ConditionSweep.run(plant, Stock551m.snapshot, listOf(3), conditions = defaults))
@@ -234,6 +235,7 @@ class ConditionSweepTest {
 
             fun request(logs: List<SimulationLogRef>, historyLogs: Map<Int, List<SimulationLogRef>> = emptyMap()) =
                 SimulationRunRequest(
+                    logHeaders = LogHeaderConfig.DEFAULT,
                     platform = EcuPlatform.ME7, hack5120 = false, hasOpenCar = true, openCarProfileName = null,
                     allProfiles = emptyList(), primaryDisplacementLiters = 2.7, primaryNumCylinders = 6,
                     activeBinFile = laggingBin, activeTables = laggingTables, activeDefinitions = Stock551m.definitions,

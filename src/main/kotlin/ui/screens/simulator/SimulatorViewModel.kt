@@ -1,6 +1,6 @@
 package ui.screens.simulator
 
-import data.contract.Me7LogFileContract
+import data.contract.LogHeaderConfig
 import data.logs.LogKind
 import data.model.EcuPlatform
 import data.profile.ConfigurationProfile
@@ -144,7 +144,7 @@ private data class SimulationRunKey(
     val selectedGear: Int,
     val ds1MapSwitchLabel: String,
     val feedForward: Boolean,
-    val camAngleColumn: String,
+    val logHeaders: LogHeaderConfig,
     val dynoProfile: VehicleDynoProfile?
 )
 
@@ -343,9 +343,7 @@ class SimulatorViewModel(
         val dynoProfile = session.settings.dynoProfile.value
         val platform = ws.openCarFamily ?: session.context.family
         val hack5120 = if (ws.hasOpenCar) ws.openCarHack5120 else session.settings.hack5120.value
-        // Setup → Log Headers' intake cam angle column, as the WDKUGDN calculation reads it.
-        val camAngleColumn = ws.logHeaders[Me7LogFileContract.Header.INTAKE_CAM_ANGLE_HEADER]
-            ?: Me7LogFileContract.Header.INTAKE_CAM_ANGLE_HEADER.defaultHeader
+        val logHeaders = LogHeaderConfig(ws.logHeaders, ws.med17LogHeaders)
 
         var pendingRequest: Triple<Long, SimulationRunRequest, Boolean>? = null
         var checksKey: ChecksKey? = null
@@ -458,7 +456,7 @@ class SimulatorViewModel(
                 selectedGear = requestGear,
                 ds1MapSwitchLabel = requestDs1Key,
                 feedForward = feedForward,
-                camAngleColumn = camAngleColumn,
+                logHeaders = logHeaders,
                 dynoProfile = dynoProfile
             )
 
@@ -495,7 +493,7 @@ class SimulatorViewModel(
                     revisionBins = ws.revisions.filter { it.hasOpenDefinition }
                         .mapNotNull { rev -> binChoices.firstOrNull { it.id == "rev-${rev.number}" }?.let { rev.number to it } }.toMap(),
                     feedForward = feedForward,
-                    camAngleColumn = camAngleColumn,
+                    logHeaders = logHeaders,
                     dynoProfile = dynoProfile
                 )
                 val nextChecksKey = ChecksKey(

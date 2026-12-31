@@ -1,5 +1,6 @@
 package domain.model.simulator.plant
 
+import data.contract.LogHeaderConfig
 import data.model.EcuPlatform
 import domain.model.simulator.coverage.CoverageSource
 import org.junit.jupiter.api.Test
@@ -93,7 +94,7 @@ class IntakeTemperatureRiseTest {
         return File(dir, name).apply { writeText(rows.joinToString("\n")) }
     }
 
-    private fun med17Pulls(files: List<File>) = PlantLogLoader.segmentWotPulls(PlantLogLoader.loadFiles(files, EcuPlatform.MED17))
+    private fun med17Pulls(files: List<File>) = PlantLogLoader.segmentWotPulls(PlantLogLoader.loadFiles(files, EcuPlatform.MED17, headers = LogHeaderConfig.DEFAULT))
 
     @Test
     fun `DS1 pulls without an intake temperature, or with a stale one, take no part in the fit`(@TempDir dir: File) {

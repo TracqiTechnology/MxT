@@ -1,5 +1,6 @@
 package domain.model.med17.rows
 
+import data.contract.LogHeaderConfig
 import data.model.EcuPlatform
 import data.parser.med17log.Med17LogParser
 import data.parser.med17log.Med17LogParser.LogType
@@ -130,7 +131,7 @@ class Med17SparseRowTest {
 
     @Test
     fun `Simulate's reader ends a row channel's hold at an unreadable cell too`() {
-        val samples = PlantLogLoader.loadFiles(listOf(ds1("log.csv", everyChannel())), EcuPlatform.MED17)
+        val samples = PlantLogLoader.loadFiles(listOf(ds1("log.csv", everyChannel())), EcuPlatform.MED17, headers = LogHeaderConfig.DEFAULT)
 
         assertEveryChannel(samples.map(Med17LogRow::of), "Simulate")
     }

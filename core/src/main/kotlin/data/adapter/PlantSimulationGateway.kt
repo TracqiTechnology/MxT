@@ -1,5 +1,6 @@
 package data.adapter
 
+import data.contract.LogHeaderConfig
 import data.logs.LogDetector
 import data.logs.LogKind
 import data.model.EcuPlatform
@@ -101,7 +102,7 @@ class PlantSimulationGateway : SimulationGateway, ConditionChecksGateway {
         val (widebandLogs, ecuLogs) = request.effectiveLogs.partition { it.isWideband() }
         // A wideband log is filed under any revision: the drive it was recorded on is found by its engine speed.
         val widebands = (widebandLogs + historyWidebandLogs(request)).distinctBy { it.file.absolutePath }.mapNotNull(::widebandIn)
-        val samplesByLog = samplesOf(ecuLogs, request.platform, widebands, request.camAngleColumn)
+        val samplesByLog = samplesOf(ecuLogs, request.platform, widebands, request.logHeaders)
         val samples = samplesByLog.flatten()
 
         fun loadMapsFor(
@@ -280,8 +281,8 @@ class PlantSimulationGateway : SimulationGateway, ConditionChecksGateway {
         )
         val bins = runs.take(HELD_OUT_REVISIONS + 1).mapNotNull { request.revisionBins[it.revision] }.filter { it.file.isFile }
         val key = AccuracyKey(
-            runs.map { run -> run.revision to logs.getValue(run.revision).map { keyOf(it, request.platform, request.camAngleColumn) } },
-            widebandLogs.map { keyOf(it, request.platform, request.camAngleColumn) },
+            runs.map { run -> run.revision to logs.getValue(run.revision).map { keyOf(it, request.platform, request.logHeaders) } },
+            widebandLogs.map { keyOf(it, request.platform, request.logHeaders) },
             bins.map { Triple(it.file.absolutePath, it.file.lastModified(), it.hack5120) },
             request.activeDefinitions, request.selectedMaps,
             listOf(
@@ -336,7 +337,7 @@ class PlantSimulationGateway : SimulationGateway, ConditionChecksGateway {
             found += some.parallelStream()
                 .map { revision ->
                     val pulls = request.sameEcuLogsByRevision[revision].orEmpty().filter { it.kind != LogKind.WIDEBAND_CSV }
-                        .flatMap { pullsIn(it, request.platform, request.camAngleColumn, widebands) }
+                        .flatMap { pullsIn(it, request.platform, request.logHeaders, widebands) }
                     RevisionPulls(revision, pulls)
                 }
                 .toList().filter { it.pulls.isNotEmpty() }
@@ -345,8 +346,8 @@ class PlantSimulationGateway : SimulationGateway, ConditionChecksGateway {
         return found.take(count)
     }
 
-    private fun keyOf(log: SimulationLogRef, platform: EcuPlatform, camAngleColumn: String) =
-        LogKey(log.file.absolutePath, log.file.lastModified(), log.file.length(), platform, log.hack5120, camAngleColumn, log.sha256)
+    private fun keyOf(log: SimulationLogRef, platform: EcuPlatform, logHeaders: LogHeaderConfig) =
+        LogKey(log.file.absolutePath, log.file.lastModified(), log.file.length(), platform, log.hack5120, logHeaders, log.sha256)
 
     private val widebandByLog = ConcurrentHashMap<Triple<String, Long, Long>, Optional<WidebandLog>>()
 
@@ -370,7 +371,7 @@ class PlantSimulationGateway : SimulationGateway, ConditionChecksGateway {
     }
 
     private data class LogKey(
-        val path: String, val modified: Long, val length: Long, val platform: EcuPlatform, val hack5120: Boolean, val camAngleColumn: String,
+        val path: String, val modified: Long, val length: Long, val platform: EcuPlatform, val hack5120: Boolean, val logHeaders: LogHeaderConfig,
         val sha256: String
     )
 
@@ -391,28 +392,28 @@ class PlantSimulationGateway : SimulationGateway, ConditionChecksGateway {
 
     /** The samples of each of [logs]. A change of the conditions or of a BIN runs on the ones read last. */
     private fun samplesOf(
-        logs: List<SimulationLogRef>, platform: EcuPlatform, widebands: List<WidebandLog>, camAngleColumn: String
+        logs: List<SimulationLogRef>, platform: EcuPlatform, widebands: List<WidebandLog>, logHeaders: LogHeaderConfig
     ): List<List<EngineLogSample>> {
-        val key = SamplesKey(logs.map { keyOf(it, platform, camAngleColumn) }, widebands)
+        val key = SamplesKey(logs.map { keyOf(it, platform, logHeaders) }, widebands)
         lastSamples?.let { (of, samples) -> if (of == key) return samples }
         return logs.map {
             PlantLogLoader.loadFiles(
-                listOf(it.file), platform, hack5120Fallback = it.hack5120, widebands = widebands, camAngleColumn = camAngleColumn
+                listOf(it.file), platform, hack5120Fallback = it.hack5120, widebands = widebands, headers = logHeaders
             )
         }
             .also { lastSamples = key to it }
     }
 
     private fun pullsIn(
-        log: SimulationLogRef, platform: EcuPlatform, camAngleColumn: String, widebands: List<WidebandLog>
+        log: SimulationLogRef, platform: EcuPlatform, logHeaders: LogHeaderConfig, widebands: List<WidebandLog>
     ): List<LoggedWotPull> {
-        val logKey = keyOf(log, platform, camAngleColumn)
+        val logKey = keyOf(log, platform, logHeaders)
         if (logKey in logsWithoutPulls) return emptyList()
         val key = PullKey(logKey, widebands)
         synchronized(pullsByLog) { pullsByLog[key] }?.let { return it }
         val pulls = PlantLogLoader.segmentWotPulls(
             PlantLogLoader.loadFiles(
-                listOf(log.file), platform, hack5120Fallback = log.hack5120, widebands = widebands, camAngleColumn = camAngleColumn
+                listOf(log.file), platform, hack5120Fallback = log.hack5120, widebands = widebands, headers = logHeaders
             )
         )
         if (pulls.isEmpty()) logsWithoutPulls += logKey else synchronized(pullsByLog) { pullsByLog[key] = pulls }

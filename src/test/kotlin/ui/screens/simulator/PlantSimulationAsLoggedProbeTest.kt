@@ -1,5 +1,6 @@
 package ui.screens.simulator
 
+import data.contract.LogHeaderConfig
 import data.adapter.PlantSimulationGateway
 import data.model.EcuPlatform
 import di.fakeTableDef
@@ -20,6 +21,7 @@ class PlantSimulationAsLoggedProbeTest {
         ds1MapSwitchLabel: String = "Gasoline 0",
         ds1SwitchAutoDetect: Boolean = true,
     ) = SimulationRunRequest(
+        logHeaders = LogHeaderConfig.DEFAULT,
         platform = platform,
         hack5120 = false,
         hasOpenCar = true,

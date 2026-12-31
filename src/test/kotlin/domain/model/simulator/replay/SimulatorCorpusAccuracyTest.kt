@@ -1,5 +1,6 @@
 package domain.model.simulator.replay
 
+import data.contract.LogHeaderConfig
 import data.adapter.PlantSimulationGateway
 import data.logs.LogKind
 import data.model.EcuPlatform
@@ -49,6 +50,7 @@ class SimulatorCorpusAccuracyTest {
         val choice = SimulationBinChoice("reference", "reference", bin, hack5120 = false)
         val report = PlantSimulationGateway().replayReport(
             SimulationRunRequest(
+                logHeaders = LogHeaderConfig.DEFAULT,
                 platform = platform, hack5120 = false, hasOpenCar = true, openCarProfileName = null, allProfiles = emptyList(),
                 primaryDisplacementLiters = 0.0, primaryNumCylinders = 0, activeBinFile = null, activeTables = emptyList(),
                 activeDefinitions = xdf.inputStream().use { XdfParser.parseToList(it) }.second,

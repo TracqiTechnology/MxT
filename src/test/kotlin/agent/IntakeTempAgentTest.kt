@@ -2,6 +2,7 @@ package agent
 
 import data.model.EcuPlatform
 import data.parser.xdf.XdfParser
+import data.profile.ConfigurationProfile
 import data.project.Car
 import data.project.CarDefinitions
 import data.project.MapAssignment
@@ -12,6 +13,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.double
+import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -54,6 +56,35 @@ class IntakeTempAgentTest {
      * 0x10085 (count 08, then 19 26 32 3f 4b 64 7d 96 x 40 rpm), where the 2019 XDF has them. KFLDHBN's 5000 and 6000 rpm
      * rows start with 71 and 6d, so 5200 rpm is 113 - 4 / 5 = 112.2 counts.
      */
+    @Test
+    fun `intake_temp reads the profile's renamed columns on a car without saved settings`(@TempDir dir: File) {
+        val store = ProjectStore(File(dir, "store"))
+        val names = mapOf(
+            "RPM_COLUMN_HEADER" to "CustomRpm",
+            "THROTTLE_PLATE_ANGLE_HEADER" to "PlateAngle",
+            "INTAKE_TEMPERATURE_HEADER" to "ChargeTemp",
+        )
+        store.saveUserProfile(ConfigurationProfile(name = "Custom logging", ecuPlatform = "ME7", logHeaders = names))
+        val definition = xdf.copyTo(File(dir, "definition.xdf"))
+        val car = store.createCar(
+            store.addCustomer("Shop").id, "S4", EcuPlatform.ME7, stock.copyTo(File(dir, "stock.bin")),
+            CarDefinitions(xdf = definition.absolutePath), "Custom logging", null, profileSource = Car.USER_PROFILE,
+        )
+        store.updateCar(car.id) { it.copy(setup = it.setup.copy(settings = null)) }
+        val log = File(dir, "cold.csv").apply {
+            writeText("TIME,CustomRpm,PlateAngle,ChargeTemp,rl_w,pus_w,pvdks_w,dwkrz_1\n")
+            appendText((0 until 16).joinToString("") { "${it / 10.0},4000,100,10,130,1000,1600,3\n" })
+        }
+        MxTAgentEngine(store.root).use { engine ->
+            val opened = engine.callTool("mxt_project", buildJsonObject { put("action", "open_car"); put("car_id", car.id) })
+            assertTrue(opened.ok, "$opened")
+            assertTrue(engine.callTool("mxt_logs", buildJsonObject { put("action", "load"); put("path", log.absolutePath) }).ok)
+            val answer = engine.intakeTemp()
+            assertTrue(answer.ok, "$answer")
+            assertEquals(16, answer.getValue("cold_full_pedal_samples").jsonPrimitive.int)
+        }
+    }
+
     @Test
     fun `an engine speed moved through the 2017 XDF takes every map along that the ECU reads there`(@TempDir tmp: File) =
         onStock(tmp, File("example/me7/xdf/8D0907551M-20170411-16bit-kfzw.xdf")) { engine, draft ->

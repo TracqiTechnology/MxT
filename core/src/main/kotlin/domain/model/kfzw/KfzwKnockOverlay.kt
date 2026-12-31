@@ -1,5 +1,6 @@
 package domain.model.kfzw
 
+import data.contract.LogHeaderConfig
 import data.model.EcuPlatform
 import data.parser.xdf.AxisDefinition
 import data.parser.xdf.TableDefinition
@@ -112,9 +113,10 @@ object KfzwKnockOverlay {
         knockThresholdDeg: Double = DEFAULT_KNOCK_THRESHOLD_DEG,
         safetyMarginFactor: Double = 1.0,
         minLoadPct: Double = DEFAULT_MIN_LOAD_PCT,
-        camSwitched: Boolean? = null
+        camSwitched: Boolean? = null,
+        headers: LogHeaderConfig,
     ): KfzwKnockOverlayResult {
-        val samples = PlantLogLoader.loadFiles(files, platform)
+        val samples = PlantLogLoader.loadFiles(files, platform, headers = headers)
         return analyzeSamples(
             samples = samples,
             targetMap = targetMap,
@@ -127,9 +129,10 @@ object KfzwKnockOverlay {
 
     /** Both maps of a cam-switched engine from one reading of the logs; [switchedMap] is null where KFZW is alone. */
     fun analyzeFiles(
-        files: List<File>, platform: EcuPlatform, targetMap: Map3d, switchedMap: Map3d?, safetyMarginFactor: Double
+        files: List<File>, platform: EcuPlatform, targetMap: Map3d, switchedMap: Map3d?, safetyMarginFactor: Double,
+        headers: LogHeaderConfig,
     ): KfzwKnockOverlays {
-        return analyzeBoth(PlantLogLoader.loadFiles(files, platform), targetMap, switchedMap, safetyMarginFactor)
+        return analyzeBoth(PlantLogLoader.loadFiles(files, platform, headers = headers), targetMap, switchedMap, safetyMarginFactor)
     }
 
     /** [analyzeSamples] for KFZW and, where [switchedMap] is given, for KFZW2. */

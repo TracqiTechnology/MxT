@@ -1,5 +1,6 @@
 package domain.model.med17.rows
 
+import data.contract.LogHeaderConfig
 import data.parser.bin.BinParser
 import data.parser.xdf.XdfParser
 import domain.model.simulator.plant.PlantLogLoader
@@ -105,7 +106,7 @@ class Med17RowSourcesTest {
             )
         }
 
-        val sample = PlantLogLoader.loadFiles(listOf(file), EcuPlatform.MED17).last()
+        val sample = PlantLogLoader.loadFiles(listOf(file), EcuPlatform.MED17, headers = LogHeaderConfig.DEFAULT).last()
 
         assertEquals(1.03, sample.stftFactor, 1e-9)
         assertEquals(0.96, sample.ltftFactor, 1e-9)

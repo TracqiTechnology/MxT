@@ -1,5 +1,6 @@
 package domain.model.simulator.replay
 
+import data.contract.LogHeaderConfig
 import data.model.EcuPlatform
 import domain.math.map.Map3d
 import domain.model.simulator.plant.EcuCalibrationSnapshot
@@ -49,7 +50,7 @@ class ReplayObservationTest {
             row(2.0 + 0.1 * it, 3000.0 + 200 * it, 100.0, throttle(it), if (logsKnockAt(it)) "-3" else "")
         }
         val file = File(dir, "${platform.name}.csv").apply { writeText((listOf(header, idle) + pullRows).joinToString("\n")) }
-        return PlantLogLoader.segmentWotPulls(PlantLogLoader.loadFiles(listOf(file), platform)).single()
+        return PlantLogLoader.segmentWotPulls(PlantLogLoader.loadFiles(listOf(file), platform, headers = LogHeaderConfig.DEFAULT)).single()
     }
 
     private fun ecuErrors(pull: LoggedWotPull, platform: EcuPlatform) =

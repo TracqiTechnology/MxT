@@ -373,7 +373,7 @@ internal object AgentSharedCalibrators {
         val applyKnock = args.bool("apply_knock_retard", default = false) && engine.loadedLogFiles.isNotEmpty()
         val knockThreshold = args.dbl("knock_threshold_deg") ?: KfzwKnockOverlay.DEFAULT_KNOCK_THRESHOLD_DEG
         val knockSafety = args.dbl("knock_safety_factor") ?: 1.0
-        val knockSamples by lazy { PlantLogLoader.loadFiles(engine.loadedLogFiles, engine.platform) }
+        val knockSamples by lazy { PlantLogLoader.loadFiles(engine.loadedLogFiles, engine.platform, headers = engine.currentLogHeaderConfig()) }
 
         // A stock file's knock goes where the Knock page puts it: the base maps of the state each row ran in.
         if (applyKnock && useFamilyTargets) {

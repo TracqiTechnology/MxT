@@ -1,5 +1,6 @@
 package domain.model.simulator.plant
 
+import data.contract.LogHeaderConfig
 import agent.MxTAgentEngine
 import data.contract.AfrLogFileContract
 import data.contract.Me7LogFileContract
@@ -4838,7 +4839,7 @@ class RealWorkflowBugHuntFixesTest {
             "example/me7/logs/me7/log_typical_20200922_105012.csv"
         ).map { File(it) }
         me7Logs.forEach { assertTrue(it.exists(), "Required public ME7 log not found: ${it.path}") }
-        val samples = PlantLogLoader.loadFiles(me7Logs, EcuPlatform.ME7)
+        val samples = PlantLogLoader.loadFiles(me7Logs, EcuPlatform.ME7, headers = LogHeaderConfig.DEFAULT)
 
         val stage3Bin = File(dir, "s4_stage3_base.bin").also { stockBin.copyTo(it, overwrite = true) }
         val kfmiopPair = stockMaps.first { it.first.tableName == "KFMIOP" }
@@ -4958,7 +4959,7 @@ class RealWorkflowBugHuntFixesTest {
             PrivateTestData.file("example/med17/logs/stock-moderate/2023-05-19_21.31.12_log.csv"),
             PrivateTestData.file("example/med17/logs/stock-moderate/2024-10-25_17.50.39_log.csv")
         )
-        val modSamples = PlantLogLoader.loadFiles(modLogs, EcuPlatform.MED17)
+        val modSamples = PlantLogLoader.loadFiles(modLogs, EcuPlatform.MED17, headers = LogHeaderConfig.DEFAULT)
 
         // 1. DAZA (404E): KFZW -5 deg must reduce peak HP & torque
         val defs404E = parseXdf(PrivateTestData.file("example/med17/404E/404E_normal.xdf"))

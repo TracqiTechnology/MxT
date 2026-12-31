@@ -1,5 +1,6 @@
 package domain.model.simulator.plant
 
+import data.contract.LogHeaderConfig
 import data.adapter.PlantSimulationGateway
 import data.model.EcuPlatform
 import data.parser.xdf.AxisDefinition
@@ -216,7 +217,7 @@ class EcuMapsFromBinTest {
                         (0 until 100).joinToString("\n") { "${it * 0.05},${2000 + it * 40},100,1013,1800,150,150$values" } + "\n"
                 )
             }
-            val fitted = EnginePlantCalibrator.calibrate(PlantLogLoader.loadFiles(listOf(csv), EcuPlatform.ME7), stock)
+            val fitted = EnginePlantCalibrator.calibrate(PlantLogLoader.loadFiles(listOf(csv), EcuPlatform.ME7, headers = LogHeaderConfig.DEFAULT), stock)
             return ClosedLoopEngineSimulator.compareBins(fitted, calibration, calibration).baseCoverage.entries
                 .any { it.name == "coolant temperature (log)" }
         }
@@ -400,7 +401,7 @@ class EcuMapsFromBinTest {
 
     private fun requestAfter(files: List<File>): (Double) -> Double {
         val calibration = stock.copy(ldrxn = curve(150.0), ldrxnzk = curve(120.0), kftarx = null, kftarxzk = null)
-        val fitted = EnginePlantCalibrator.calibrate(PlantLogLoader.loadFiles(files, EcuPlatform.ME7), calibration)
+        val fitted = EnginePlantCalibrator.calibrate(PlantLogLoader.loadFiles(files, EcuPlatform.ME7, headers = LogHeaderConfig.DEFAULT), calibration)
         return { rpm -> me7.simulator.computeTargetLoadCeiling(rpm, 25.0, calibration, calibration, fitted, pull).uncappedTarget }
     }
 
@@ -422,7 +423,7 @@ class EcuMapsFromBinTest {
         fun notes(name: String, bitRowsOfFiveBySpeed: List<Pair<Double, Int>>): List<String?> {
             val rows = bitRowsOfFiveBySpeed.flatMap { (rpm, on) -> List(5) { rpm to if (it < on) 1 else 0 } }
             val fitted = EnginePlantCalibrator.calibrate(
-                PlantLogLoader.loadFiles(listOf(log(dir, name, rows)), EcuPlatform.ME7), calibration
+                PlantLogLoader.loadFiles(listOf(log(dir, name, rows)), EcuPlatform.ME7, headers = LogHeaderConfig.DEFAULT), calibration
             )
             val entries = ClosedLoopEngineSimulator.compareBins(fitted, calibration, calibration).baseCoverage.entries
             return listOf("LDRXNZK", "KFTARXZK").map { map ->
@@ -460,11 +461,11 @@ class EcuMapsFromBinTest {
         val tables = listOf(table("KFURL", kfurl))
 
         val gateway = PlantSimulationGateway()
-        val named = gateway.runComparison(request(tables, csv).copy(camAngleColumn = "cam_kw"))
+        val named = gateway.runComparison(request(tables, csv).copy(logHeaders = LogHeaderConfig.fromMaps(mapOf("INTAKE_CAM_ANGLE_HEADER" to "cam_kw"))))
         assertEquals(22.0, assertNotNull(named.plant.airflow.camAngleAt(4000.0), "no cam angle read"), 1e-9)
         assertTrue(named.candidateCoverage.entries.none { it.name == "cam angle (log)" })
         // The same gateway reads the logs again under another name.
-        assertNull(gateway.runComparison(request(tables, csv).copy(camAngleColumn = "wnwsrm_w")).plant.airflow.camAngleAt(4000.0))
+        assertNull(gateway.runComparison(request(tables, csv).copy(logHeaders = LogHeaderConfig.fromMaps(mapOf("INTAKE_CAM_ANGLE_HEADER" to "wnwsrm_w")))).plant.airflow.camAngleAt(4000.0))
     }
 
     private fun table(name: String, map: Map3d, address: Int = 0x1000): Pair<TableDefinition, Map3d> =
@@ -476,6 +477,7 @@ class EcuMapsFromBinTest {
         ) to map
 
     private fun request(tables: List<Pair<TableDefinition, Map3d>>, log: File) = SimulationRunRequest(
+        logHeaders = LogHeaderConfig.DEFAULT,
         platform = EcuPlatform.ME7, hack5120 = false, hasOpenCar = false, openCarProfileName = null, allProfiles = emptyList(),
         primaryDisplacementLiters = 2.7, primaryNumCylinders = 6, activeBinFile = null, activeTables = tables,
         activeDefinitions = emptyList(), baseChoice = null, candidateChoice = null, baseRevisionNumber = null,
