@@ -274,9 +274,12 @@ object OptimizerCalculator {
         trackingToleranceMbar: Double = 50.0,
         @Suppress("UNUSED_PARAMETER") kfldimxXUnit: String = "hPa", // ignored (#174): the axis is plsolr_w in hPa
         currentKfldrl: Map3d? = null,
-        invertThroughKfldrl: Boolean = false
-    ): MapDelta =
-        OptimizerMapSuggesters.suggestKfldimxDelta(wotEntries, suggestedKfldrlDelta, kfldimxMap, overheadPercent, trackingToleranceMbar, kfldimxXUnit, currentKfldrl, invertThroughKfldrl)
+        invertThroughKfldrl: Boolean = false,
+        pressureUnit: Double = 1.0,
+    ): MapDelta = OptimizerMapSuggesters.suggestKfldimxDelta(
+        wotEntries, suggestedKfldrlDelta, kfldimxMap, overheadPercent, trackingToleranceMbar,
+        kfldimxXUnit, currentKfldrl, invertThroughKfldrl, pressureUnit,
+    )
 
     fun invertKfldrlDuty(kfldrl: Map3d, rpm: Double, measuredActuatorDuty: Double): Double =
         OptimizerMapSuggesters.invertKfldrlDuty(kfldrl, rpm, measuredActuatorDuty)

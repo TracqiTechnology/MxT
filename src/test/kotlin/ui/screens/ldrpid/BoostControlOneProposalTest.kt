@@ -46,6 +46,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.PrintStream
 import java.util.Locale
+import kotlin.math.round
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -102,31 +103,109 @@ class BoostControlOneProposalTest {
     @Test
     fun `steady duty keeps the file limit at 4000 rpm on the twelve public ME7 logs`(@TempDir tmp: File) {
         val car = Car(s4.family, s4.partNumber, s4.xdf, s4.bin, publicSteadyDutyMe7Logs)
-        assertOneProposal(car, tmp, steady = true) { proposal, valuesByRoute ->
-            // Raw CSV: throttle >= 80, pvdks_w above pus_w and within 30 of plsol_w (else plsol),
-            // then nearest rpm and plsolr_w (else request minus pus_w). The ten rows in [3750,4250)
-            // at 1000 hPa are 1658-59, 1661-62 and 6582-87 of log_typical_20190120_150427.csv.
-            // 10.1563 actuator duty inverts to 3.23449 controller duty on KFLDRL's 0-31.40 span.
-            // BIN tables at 0x19709 and 0x1978E give 6.08-6.40 points of KFLDIOPU + signed LDIATA.
-            // Every remainder is negative. The file word at 0x1D70A is LE 18 31: 12568 * 0.005 = 62.84.
-            // The 3500/5500 maxima come from me7logger.csv:850 and log_typical_20200922_105012.csv:8235
-            // after subtracting the terms in controller space, mapping forward and adding 8%.
-            val imx = proposal.kfldimx
-            val pressure = imx.xAxis.indexOfFirst { kotlin.math.abs(it - 1000.0) < 0.1 }
-            assertTrue(pressure >= 0, "stock KFLDIMX has a 1000 hPa column")
-            data class Expected(val rpm: Double, val duty: String, val samples: Int)
-            val expected = listOf(Expected(3500.0, "96.68", 2), Expected(4000.0, "62.84", 0), Expected(5500.0, "81.47", 7))
-            assertAll(expected.flatMap { (rpm, duty, count) ->
-                val row = imx.yAxis.indexOf(rpm)
-                assertTrue(row >= 0, "stock KFLDIMX has a $rpm rpm row")
-                val samples = proposal.kfldimxSampleCounts[row][pressure]
-                (valuesByRoute + ("Boost Control" to imx.zAxis.rows())).map { (route, values) ->
-                    {
-                        assertEquals(duty, String.format(Locale.ROOT, "%.2f", values[row][pressure]),
-                            "$route, $rpm rpm at 1000 hPa (page samples: $samples)")
-                    }
-                } + listOf({ assertEquals(count, samples, "$rpm rpm at 1000 hPa samples") })
-            })
+        val checks: List<() -> Unit> = listOf(null, 900, 1000).map { ambient ->
+            {
+                val label = ambient?.let { "$it hPa ambient" } ?: "logged ambient"
+                assertOneProposal(car, tmp.resolve(ambient?.toString() ?: "logged"), steady = true,
+                    prepareLogs = { editPublicLogs(it, ambient) }) { proposal, valuesByRoute ->
+                    // The two crossings supply all ten 4000 rpm samples. At 3500 rpm,
+                    // me7logger.csv:847,848,850 crosses 162.34 hPa in 0.15 s.
+                    // LE 18 31 at 0x1D6FA and 0x1D70A gives 12568 * 0.005 = 62.84.
+                    // The 5500 rpm maximum is still 20200922:8235, at 81.47% after ECU terms and 8%.
+                    val imx = proposal.kfldimx
+                    val pressure = imx.xAxis.indexOfFirst { kotlin.math.abs(it - 1000.0) < 0.1 }
+                    assertTrue(pressure >= 0, "stock KFLDIMX has a 1000 hPa column")
+                    data class Expected(val rpm: Double, val duty: String, val samples: Int)
+                    val expected = listOf(Expected(4000.0, "62.84", 0)) + if (ambient == null) {
+                        listOf(Expected(3500.0, "62.84", 0), Expected(5500.0, "81.47", 7))
+                    } else emptyList()
+                    assertAll(expected.flatMap { (rpm, duty, count) ->
+                        val row = imx.yAxis.indexOf(rpm)
+                        assertTrue(row >= 0, "stock KFLDIMX has a $rpm rpm row")
+                        val samples = proposal.kfldimxSampleCounts[row][pressure]
+                        (valuesByRoute + ("Boost Control" to imx.zAxis.rows())).map { (route, values) ->
+                            {
+                                assertEquals(duty, String.format(Locale.ROOT, "%.2f", values[row][pressure]),
+                                    "$label, $route, $rpm rpm at 1000 hPa (page samples: $samples)")
+                            }
+                        } + listOf({ assertEquals(count, samples, "$label, $rpm rpm at 1000 hPa samples") })
+                    })
+                }
+            }
+        }
+        assertAll(checks)
+    }
+
+    @Test
+    fun `deleting the ten crossing rows leaves the whole steady duty proposal identical`(@TempDir tmp: File) {
+        val car = Car(s4.family, s4.partNumber, s4.xdf, s4.bin, publicSteadyDutyMe7Logs)
+        var uncutValues = emptyList<List<Double>>()
+        var uncutCounts = emptyList<List<Int>>()
+        assertOneProposal(car, tmp.resolve("uncut"), steady = true,
+            prepareLogs = { editPublicLogs(it, 900) }) { proposal, _ ->
+            uncutValues = proposal.kfldimx.zAxis.rows()
+            uncutCounts = proposal.kfldimxSampleCounts.map { it.toList() }
+        }
+        assertOneProposal(car, tmp.resolve("cut"), steady = true,
+            prepareLogs = { editPublicLogs(it, 900, removeCrossings = true) }) { proposal, _ ->
+            assertAll(
+                { assertEquals(uncutValues, proposal.kfldimx.zAxis.rows(), "KFLDIMX values across all bins") },
+                { assertEquals(uncutCounts, proposal.kfldimxSampleCounts.map { it.toList() }, "KFLDIMX support across all bins") },
+            )
+        }
+    }
+
+    @Test
+    fun `5120 steady duty judges half-scale requests on the page and headless`(@TempDir tmp: File) {
+        val car = Car(s4.family, s4.partNumber, s4.xdf,
+            "example/me7/bin/8D0907551M-0002 (stock MAP 5120).bin", s4.logs)
+        for ((end, samples) in listOf(1.15 to 0, 1.30 to 2)) {
+            assertOneProposal(car, tmp.resolve(end.toString()), steady = true, carIs5120 = true,
+                prepareLogs = { logs ->
+                    logs.single().writeText(buildString {
+                        appendLine("TIME,nmot,wdkba,pus_w,ldtvm,pvdks_w,gangi,plsol_w,plsolr_w,pssol_w,rlsol_w,rl_w,tans")
+                        repeat(10) { appendLine("${it / 20.0},5500,95,500,80,975,3,975,475,975,180,180,20") }
+                        appendLine("0.75,5000,10,500,0,500,3,500,0,500,30,30,20")
+                        // 15 stored hPa is 30 physical hPa: 200 hPa/s at 0.15 s, 100 hPa/s at 0.30 s.
+                        appendLine("1.0,4000,95,500,80,985,3,985,485,985,180,180,20")
+                        appendLine("$end,4000,95,500,80,1000,3,1000,500,1000,180,180,20")
+                    })
+                }) { proposal, valuesByRoute ->
+                assertEquals(0.5, proposal.pressureUnit)
+                val imx = proposal.kfldimx
+                val row = imx.yAxis.indexOf(4000.0)
+                val column = imx.xAxis.indexOfFirst { kotlin.math.abs(it - 500.0) < 0.1 }
+                assertTrue(row >= 0 && column >= 0, "half-scale KFLDIMX has the 4000 rpm / 500 hPa cell")
+                assertEquals(samples, proposal.kfldimxSampleCounts[row][column], "4000 rpm, last sample at $end s")
+                if (samples == 0) for ((route, values) in valuesByRoute + ("Boost Control" to imx.zAxis.rows())) {
+                    assertEquals(62.84, values[row][column], 0.005, "$route keeps the 4000 rpm word")
+                }
+            }
+        }
+    }
+
+    private fun editPublicLogs(logs: List<File>, ambient: Int?, removeCrossings: Boolean = false) {
+        if (ambient == null && !removeCrossings) return
+        val crossingLines = (1658..1659) + (1661..1662) + (6582..6587)
+        for (file in logs) {
+            val lines = file.readLines()
+            val header = lines.indexOfFirst { it.startsWith("TimeStamp,") }
+            assertTrue(header >= 0, "CSV channel header in ${file.name}")
+            val column = lines[header].split(',').indexOfFirst { it.trim() == "pus_w" }
+            assertTrue(column >= 0, "pus_w in ${file.name}")
+            var removed = 0
+            val edited = lines.mapIndexedNotNull { index, line ->
+                if (removeCrossings && file.name == "log_typical_20190120_150427.csv" && index + 1 in crossingLines) {
+                    removed++
+                    null
+                } else if (ambient != null && index > header && line.substringBefore(',').trim().toDoubleOrNull() != null) {
+                    val fields = line.split(',').toMutableList()
+                    fields[column] = ambient.toString()
+                    fields.joinToString(",")
+                } else line
+            }
+            if (removeCrossings && file.name == "log_typical_20190120_150427.csv") assertEquals(10, removed)
+            file.writeText(edited.joinToString("\n", postfix = "\n"))
         }
     }
 
@@ -269,12 +348,15 @@ class BoostControlOneProposalTest {
         tmp: File,
         steady: Boolean = false,
         invert: Boolean = false,
+        carIs5120: Boolean = false,
+        prepareLogs: (List<File>) -> Unit = {},
         checkKfldimx: ((domain.model.ldrpid.BoostControlProposal.Proposal, Map<String, List<List<Double>>>) -> Unit)? = null,
     ) {
         // Either tick keeps the file's KFLDRL and works out KFLDIMX alone.
         val kfldimxAlone = steady || invert
         val files = copies(car, tmp)
         val (xdf, bin, logFiles) = files
+        prepareLogs(logFiles)
 
         // ── mxt_optimize and the CLI's optimize, over their real routes ──
         val store = File(tmp, "store")
@@ -318,7 +400,7 @@ class BoostControlOneProposalTest {
         val logs = FakeLogSessionRepository().apply {
             nextLdrpidLogs = module.logs.parseLdrpidLogs(
                 files = logFiles, label = label, emptyMessage = null,
-                kfldimxXSlope = domain.model.ldrpid.BoostControlProposal.loadAxisSlope(imx), carIs5120 = false,
+                kfldimxXSlope = domain.model.ldrpid.BoostControlProposal.loadAxisSlope(imx), carIs5120 = carIs5120,
             )
             nextOptimizerLogs = module.logs.parseOptimizerLogs(files = logFiles, label = label, minThrottleAngle = 80.0)
         }
@@ -373,9 +455,9 @@ class BoostControlOneProposalTest {
                     else -> emptyList()
                 }
                 assertTrue(maps.keys.containsAll(offered), "$route offers ${maps.keys}")
-                assertSame("$route KFLDRL", pageDrl, maps["KFLDRL"] ?: drl.second.zAxis.rows())
+                assertSame("$route KFLDRL", pageDrl, drl.second, reported = maps["KFLDRL"])
+                assertSame("$route KFLDIMX", pageImx, imx.second, reported = maps["KFLDIMX"])
                 val headlessImx = maps["KFLDIMX"] ?: imx.second.zAxis.rows()
-                assertSame("$route KFLDIMX", pageImx, headlessImx)
                 kfldimxByRoute[route] = headlessImx
             }
             checkKfldimx?.invoke(assertNotNull(shown.proposal), kfldimxByRoute)
@@ -439,13 +521,15 @@ class BoostControlOneProposalTest {
         return buffer.toString(Charsets.UTF_8).trim()
     }
 
-    private fun assertSame(what: String, page: Map3d, other: List<List<Double>>) {
+    private fun assertSame(what: String, page: Map3d, file: Map3d, reported: List<List<Double>>?) {
+        val other = reported ?: file.zAxis.rows()
         assertEquals(page.zAxis.size, other.size, "$what rows")
         page.zAxis.forEachIndexed { r, row ->
             assertEquals(row.size, other[r].size, "$what columns")
             row.forEachIndexed { c, value ->
-                // mxt_optimize reports four decimals.
-                assertEquals(value, other[r][c], 5e-5, String.format(Locale.ROOT, "%s [%d][%d]", what, r, c))
+                // Compare reported cells at JSON's four-decimal precision, including half-step ties.
+                val expected = if (reported == null) value else round(value * 10_000) / 10_000
+                assertEquals(expected, other[r][c], "$what [$r][$c]")
             }
         }
     }

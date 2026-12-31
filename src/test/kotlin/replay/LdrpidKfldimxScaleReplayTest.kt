@@ -377,8 +377,9 @@ class LdrpidKfldimxScaleReplayTest {
 
     /**
      * KFLDIMX from the steady duty by hand, from the CSV text and the BIN: a full-throttle row (wdkba >= 80) with
-     * boost over ambient and within 30 hPa (Setup's MAP tolerance on a new car) of its boost request (plsol_w, else plsol) goes to the nearest rpm row
-     * and to the load column nearest its relative request (plsolr_w, else the request less ambient); the cell takes
+     * boost over ambient and within 30 hPa of its boost request (plsol_w, else plsol) can qualify. Once the run
+     * holds its request, its rows go to the nearest rpm row and to the load column nearest their relative
+     * request (plsolr_w, else the request less ambient). The cell takes
      * the highest of their duties (ldtvm) plus 8 %. With [throughKfldrl] the duty is first taken back
      * through the straight lines of the BIN's KFLDRL row. The ECU adds its I-limit terms in front of KFLDRL: without
      * [throughKfldrl] they come off there too, and what is left goes forward through the row again. Past the ends of the
@@ -414,31 +415,55 @@ class LdrpidKfldimxScaleReplayTest {
         }
 
         val highest = HashMap<kotlin.Pair<Int, Int>, Double>()
-        var held = 0
-        for (log in pair.platform.logs.map(ReplayFixtures::file)) {
-            val lines = log.readLines(Charsets.ISO_8859_1).map { line -> line.split(',').map(String::trim) }
+        data class DutyRow(val sample: SteadyRequestOracle.Sample, val rpm: Double, val duty: Double,
+            val ambient: Double, val tans: Double)
+        var pull = 0
+        val wot = pair.platform.logs.flatMap { path ->
+            val lines = ReplayFixtures.file(path).readLines(Charsets.ISO_8859_1)
+                .map { line -> line.split(',').map(String::trim) }
             val header = lines.indexOfFirst { "wdkba" in it && "nmot" in it }
             fun column(name: String) = lines[header].indexOf(name)
             val setpoint = column("plsol_w").takeIf { it >= 0 } ?: column("plsol")
             val columns = listOf("wdkba", "nmot", "ldtvm", "pvdks_w", "pus_w").map(::column) + setpoint
             val relative = column("plsolr_w")
             val tansCol = column("tans")
-            for (cells in lines.drop(header + 1)) {
+            val gearCol = column("gangi")
+            val timeCol = column("TimeStamp")
+            var last: DutyRow? = null
+            var previousGear: Double? = null
+            lines.drop(header + 1).mapNotNull { cells ->
                 val values = columns.map { cells.getOrNull(it)?.toDoubleOrNull() }
-                if (values.any { it == null }) continue
+                if (values.any { it == null }) return@mapNotNull null
                 val (throttle, rpm, duty, pressure, ambient) = values.map { it!! }
+                if (throttle < 80) last = null
                 val request = values[5]!!
-                if (throttle < 80 || request <= 0 || pressure <= ambient || abs(request - pressure) > 30) continue
+                if (throttle < 80 || request <= 0) return@mapNotNull null
                 val load = cells.getOrNull(relative)?.toDoubleOrNull() ?: (request - ambient)
                 val tans = cells.getOrNull(tansCol)?.toDoubleOrNull() ?: Double.NaN
-                val cell = nearest(speeds, rpm) to nearest(loads, load)
-                val offset = me7IlimitOffset(xdf, bin, rpm, ambient, tans)
-                val mapDuty = (if (throughKfldrl) controllerDuty(rpm, duty) - offset else dutyLess(rpm, duty, offset)).coerceIn(0.0, 100.0)
-                highest[cell] = maxOf(highest[cell] ?: 0.0, mapDuty)
-                held++
+                val gear = cells.getOrNull(gearCol)?.toDoubleOrNull()?.takeIf { it > 0 }
+                val time = cells.getOrNull(timeCol)?.toDoubleOrNull()
+                val previous = last
+                val oldTime = previous?.sample?.time
+                if (previous == null || previous.rpm - rpm > 400 ||
+                    (gear != null && previousGear != null && gear != previousGear) ||
+                    (time != null && oldTime != null && time < oldTime)
+                ) pull++
+                val sample = SteadyRequestOracle.Sample(pull, time, load, pressure > ambient && abs(request - pressure) <= 30)
+                DutyRow(sample, rpm, duty, ambient, tans).also {
+                    last = it
+                    previousGear = gear
+                }
             }
         }
-        assertTrue(held >= 10, "the logs hold $held rows on their request, too few to tune from")
+        val held = SteadyRequestOracle.heldIndices(wot.map { it.sample })
+        for (index in held) {
+            val (sample, rpm, duty, ambient, tans) = wot[index]
+            val cell = nearest(speeds, rpm) to nearest(loads, sample.request)
+            val offset = me7IlimitOffset(xdf, bin, rpm, ambient, tans)
+            val mapDuty = (if (throughKfldrl) controllerDuty(rpm, duty) - offset else dutyLess(rpm, duty, offset)).coerceIn(0.0, 100.0)
+            highest[cell] = maxOf(highest[cell] ?: 0.0, mapDuty)
+        }
+        assertTrue(held.size >= 10, "the logs hold ${held.size} rows on their request, too few to tune from")
         val stockRows = imx.z.values(bin)
         return List(ROWS) { row ->
             List(IMX_COLS) { col -> highest[row to col]?.let { minOf(it * 1.08, 100.0) } ?: stockRows[row][col] }

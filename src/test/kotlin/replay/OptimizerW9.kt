@@ -49,15 +49,15 @@ import java.io.File
  * Funktionsrahmen ME7, LDR block diagram: plsolr_w -> KFLDIMX (SNM16LDUW,
  * SPL08LDUW); APP LDRPID: "KFLDIMX: mit den stationären Tastverhältniswerten
  * beschreiben." (me7-raw.txt :144472). plsolr_w is the relative boost setpoint:
- * pssol_w - pus_w on ME7 (the logged plsolr_w where the log has it), pvds_w - pu_w
- * on MED17.
+ * the logged plsolr_w on ME7, or plsol_w (else plsol) minus pus_w. On MED17 it is pvds_w - pu_w.
  *
  * ── The oracle (raw CSV rows) ───────────────────────────────────────────────
  * WOT: wdkba >= 80 and every channel the analysis needs present. Tracking:
  * |requested - actual| <= 50 hPa and actual > barometric: the sessions set Setup's
  * MAP tolerance to that ([STEADY_TOLERANCE_HPA]). Row = nearest rpm
- * breakpoint, column = nearest x breakpoint of plsolr_w. The steady-state duty of
- * a cell is its largest tracking-row duty (ldtvm / ldtvm_w) less what the ECU adds
+ * breakpoint, column = nearest x breakpoint of plsolr_w. Tracking rows count when their pull holds
+ * the request within one coarse step or the public hold rate. The steady-state duty of
+ * a cell is its largest eligible duty (ldtvm / ldtvm_w) less what the ECU adds
  * in front of KFLDRL (#525, #651): back through the BIN's KFLDRL row, the terms off,
  * and forward again; past the ends of the row a percent stays a percent.
  * raw word = duty * (1 + overhead) / 0.005 rounded to the nearest count (#452);
@@ -189,8 +189,8 @@ object OptimizerW9 {
     /**
      * 551M, 250..1000 hPa columns. T is KFLDIOPU + LDIATA at the row's logged pus_w and tans (#525); KFLDRL's row turns
      * the logged duty into the controller's and what is left back into duty; words to the nearest count (#452):
-     * (9,6) 3500 rpm / 850 hPa: 20180722 line 3073, duty 94.9219, T 6.676 + 0.237 = 6.913. KFLDRL runs 1:1 from 80 to
-     *   95 %, so 94.9219 - 6.913 = 88.0085.
+     * (9,6) 3500 rpm / 850 hPa: the only hit, 20180722 line 3073, is between 1417 and 297 hPa
+     *   requests 0.10 s apart. The file keeps its word 9300 (46.50%).
      * (12,7) 5000 / 1000: 20190105 line 6216, duty 71.4844, T 7.036 - 0.517 = 6.519. KFLDRL has 66.82, 71.02 and 80 % at
      *   60, 70 and 80 %: 70 + 10 x 0.4644 / 8.98 = 70.517, less T 63.999, forward 66.82 + 0.3999 x 4.2 = 68.499.
      * (15,7) 6500 / 1000: 20200922 line 14982, duty 85.9375, T 6.516 - 0.295 = 6.221. KFLDRL has 70.48 and 79.92 % at 70
@@ -198,7 +198,7 @@ object OptimizerW9 {
      * At 2750 to 3000 rpm the logs held 250 to 350 hPa at under 7 % controller duty, less than T: 0, as the file has.
      */
     private val ME7_STOCK_CELLS = listOf(
-        Cell(9, 6, 88.0085, 9300, 17602, 19010),
+        unlogged(9, 6, 9300),
         Cell(12, 7, 68.4993, 14600, 13700, 14796),
         Cell(15, 7, 79.6981, 18600, 15940, 17215),
         unlogged(12, 6, 11200)                    // 5000 rpm / 850 hPa
