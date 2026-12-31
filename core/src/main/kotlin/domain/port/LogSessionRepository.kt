@@ -1,5 +1,6 @@
 package domain.port
 
+import data.contract.LogHeaderConfig
 import data.contract.Me7LogFileContract
 import data.contract.Med17LogFileContract
 import data.model.EcuPlatform
@@ -147,7 +148,8 @@ interface LogSessionRepository {
         baseFkkvs: Map3d,
         minSamplesPerCell: Int,
         trimThresholdPercent: Double,
-        dampingFactor: Double
+        dampingFactor: Double,
+        headers: LogHeaderConfig,
     ): FkkvsAnalysisResult
 
     /** The samples of ME7 [files] the intake temperature calibration reads; see [domain.model.intaketemp.IntakeTempLogs]. */

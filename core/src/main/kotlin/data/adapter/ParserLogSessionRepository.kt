@@ -350,9 +350,10 @@ class ParserLogSessionRepository(
         baseFkkvs: Map3d,
         minSamplesPerCell: Int,
         trimThresholdPercent: Double,
-        dampingFactor: Double
+        dampingFactor: Double,
+        headers: LogHeaderConfig,
     ): FkkvsAnalysisResult = withContext(dispatchers.io) {
-        val samples = FkkvsAnalyzer.loadMe7Files(files)
+        val samples = FkkvsAnalyzer.loadMe7Files(files, headers)
         FkkvsAnalyzer.analyze(
             samples = samples,
             baseFkkvs = baseFkkvs,

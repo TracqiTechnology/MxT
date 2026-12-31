@@ -1,11 +1,13 @@
 package domain.model.fkkvs
 
+import data.contract.LogHeaderConfig
 import data.logger.LoggedFlagColumn
 import data.logger.detectCsvDelimiter
 import data.logger.parseLogDouble
 import data.parser.xdf.AxisDefinition
 import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
+import domain.model.simulator.plant.PlantLogColumns
 import org.apache.commons.csv.CSVFormat
 import java.io.File
 import java.util.Locale
@@ -75,8 +77,17 @@ object FkkvsAnalyzer {
         return Map3d(times(def.xAxis, map.xAxis), times(def.yAxis, map.yAxis), map.zAxis)
     }
 
-    /** Parse ME7Logger CSV files directly for FKKVS analysis (requires `nmot`, `ti_b1`, `fr_w`). */
-    fun loadMe7Files(files: List<File>): List<FkkvsSample> {
+    private val RPM = arrayOf("nmot", "nmot_w")
+    private val PULSE = arrayOf("ti_b1", "te_w", "ti_b2")
+    private val SHORT_TRIM = arrayOf("fr_w", "frm_w")
+    private val TIME = arrayOf("timestamp", "time")
+
+    internal fun requiredColumnNames(columns: PlantLogColumns): List<List<String>> =
+        listOf(RPM, PULSE, SHORT_TRIM).map { columns.orderedNames(*it) }
+
+    /** Parse ME7Logger CSV files directly for FKKVS analysis. */
+    fun loadMe7Files(files: List<File>, headers: LogHeaderConfig): List<FkkvsSample> {
+        val columns = PlantLogColumns.forMe7(headers.me7)
         val out = mutableListOf<FkkvsSample>()
         for (file in files) {
             if (!file.isFile) continue
@@ -105,23 +116,18 @@ object FkkvsAnalyzer {
                         }
                         if (rec.size() == 0 || (0 until rec.size()).all { rec.get(it).isBlank() }) continue
                         val cm = colMap
-                        fun col(vararg keys: String): Double {
-                            for (k in keys) {
-                                val idx = cm[k] ?: continue
-                                if (idx < rec.size()) {
-                                    val v = parseLogDouble(rec.get(idx), delimiter)
-                                    if (v != null && v.isFinite()) return v
-                                }
-                            }
-                            return Double.NaN
+                        fun col(vararg keys: String): Double = columns.firstFiniteValue(keys) { key ->
+                            val idx = cm[key]
+                            if (idx != null && idx < rec.size()) parseLogDouble(rec.get(idx), delimiter) ?: Double.NaN
+                            else Double.NaN
                         }
 
-                        val time = col("timestamp", "time")
-                        val rpm = col("nmot", "nmot_w")
-                        val ti = col("ti_b1", "te_w", "ti_b2")
-                        val stft = col("fr_w", "frm_w")
+                        val time = col(*TIME)
+                        val rpm = col(*RPM)
+                        val ti = col(*PULSE)
+                        val stft = col(*SHORT_TRIM)
                         if (!dataStarted && !time.isFinite() && !rpm.isFinite() && !ti.isFinite() && !stft.isFinite()) {
-                            val timeIdx = cm["timestamp"] ?: cm["time"]
+                            val timeIdx = columns.firstColumnIndex(cm, *TIME)
                             val timeToken = timeIdx?.takeIf { it < rec.size() }
                                 ?.let { rec.get(it).trim().removeSurrounding("\"").trim() }
                                 .orEmpty()
@@ -160,14 +166,13 @@ object FkkvsAnalyzer {
      * `"Skipped <file>: lacks <cols>."` for each ME7 log [loadMe7Files] takes nothing from because a column it
      * requires is missing from the header (#307).
      */
-    fun findSkippedFileWarnings(files: List<File>): List<String> = files.filter { it.isFile }.mapNotNull { file ->
-        val header = readMe7Header(file) ?: return@mapNotNull null
-        val missing = buildList {
-            if ("nmot" !in header && "nmot_w" !in header) add("nmot")
-            if ("ti_b1" !in header && "te_w" !in header && "ti_b2" !in header) add("ti_b1")
-            if ("fr_w" !in header && "frm_w" !in header) add("fr_w")
+    fun findSkippedFileWarnings(files: List<File>, headers: LogHeaderConfig): List<String> {
+        val required = requiredColumnNames(PlantLogColumns.forMe7(headers.me7))
+        return files.filter { it.isFile }.mapNotNull { file ->
+            val header = readMe7Header(file) ?: return@mapNotNull null
+            val missing = required.filter { names -> names.none { it.lowercase(Locale.ROOT) in header } }.map { it.first() }
+            if (missing.isEmpty()) null else "Skipped ${file.name}: lacks ${missing.joinToString(", ")}."
         }
-        if (missing.isEmpty()) null else "Skipped ${file.name}: lacks ${missing.joinToString(", ")}."
     }
 
     /** The lower-cased column names of [file]'s `TimeStamp` row, or null when it has none. */

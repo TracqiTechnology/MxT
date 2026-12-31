@@ -6,6 +6,7 @@ import data.contract.Med17LogFileContract
 import data.parser.med17log.Med17LogParser
 import data.profile.ConfigurationProfile
 import data.project.Car
+import domain.model.fkkvs.FkkvsAnalyzer
 import domain.model.med17.rows.Med17RowChannels
 import domain.model.platform.CalibrationPlatform
 import domain.model.simulator.plant.PlantLogColumns
@@ -246,7 +247,7 @@ object LogChannelCheck {
             LogConsumer.INTAKE_TEMP -> listOf(
                 plantChannel("nmot", "nmot_w"), plantChannel("wdkba", "wped_w"), plantChannel("tans", "tanslin"),
             )
-            LogConsumer.FKKVS -> listOf(channel("nmot", "nmot_w"), channel("ti_b1", "te_w", "ti_b2"), channel("fr_w", "frm_w"))
+            LogConsumer.FKKVS -> FkkvsAnalyzer.requiredColumnNames(plant).map { StepChannel(it.first(), it) }
             LogConsumer.KFZW_KNOCK -> listOf(
                 plantChannel("nmot", "nmot_w"), plantChannel("rl_w", "rl"),
                 StepChannel("dwkrz", emptyList(), prefixAliases = listOf("dwkrz", "wkrdya")),

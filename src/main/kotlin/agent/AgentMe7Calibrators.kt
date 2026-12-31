@@ -540,7 +540,7 @@ internal object AgentMe7Calibrators {
         val fkkvsPair = engine.findMap(mapName)
             ?: throw engine.mapNotFound(mapName)
         require(engine.loadedLogFiles.isNotEmpty()) { "Load ME7 logs before running FKKVS analysis." }
-        val samples = FkkvsAnalyzer.loadMe7Files(engine.loadedLogFiles)
+        val samples = FkkvsAnalyzer.loadMe7Files(engine.loadedLogFiles, engine.currentLogHeaderConfig())
         val res = FkkvsAnalyzer.analyze(
             samples = samples,
             baseFkkvs = FkkvsAnalyzer.onEcuTimes(fkkvsPair.first, fkkvsPair.second),

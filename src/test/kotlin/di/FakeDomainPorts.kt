@@ -1,5 +1,6 @@
 package di
 
+import data.contract.LogHeaderConfig
 import data.logs.LogDateRange
 import data.contract.Me7LogFileContract
 import data.contract.Med17LogFileContract
@@ -782,7 +783,8 @@ class FakeLogSessionRepository : LogSessionRepository {
         baseFkkvs: Map3d,
         minSamplesPerCell: Int,
         trimThresholdPercent: Double,
-        dampingFactor: Double
+        dampingFactor: Double,
+        headers: LogHeaderConfig,
     ): FkkvsAnalysisResult {
         fkkvsAnalyzeCalls++
         suspendGate?.await()
