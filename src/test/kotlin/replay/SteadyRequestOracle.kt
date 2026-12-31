@@ -23,14 +23,10 @@ internal object SteadyRequestOracle {
                     val at = clocked.indexOf(hit)
                     clocked.subList(maxOf(at - 1, 0), minOf(at + 2, clocked.size))
                 } else timed
-                val cuts = crossingEdges(timed)
-                if (cuts.isEmpty()) {
-                    if (holds(context)) addAll(timed.map { it.index })
-                } else {
-                    for ((start, end) in (listOf(0) + cuts.sorted() + timed.size).zipWithNext()) {
-                        val piece = timed.subList(start, end)
-                        if (piece.size >= 2 && holds(piece)) addAll(piece.map { it.index })
-                    }
+                if (hasFastStretch(timed)) {
+                    addAll(heldPieces(timed).flatten().map { it.index })
+                } else if (holds(context)) {
+                    addAll(timed.map { it.index })
                 }
             }
         }
@@ -42,65 +38,125 @@ internal object SteadyRequestOracle {
         return seconds <= 0.0 || span <= 21.250000001 || span / seconds <= 139.85000001
     }
 
-    private fun crossingEdges(rows: List<Clocked>): Set<Int> {
-        // Even the shortest local window allows nearly 42 hPa. Most holds need no window search.
-        val pressures = rows.map { it.value.request }
-        if (pressures.max() - pressures.min() < 41.95) return emptySet()
-        val clocks = rows.map { it.value.time!! }
-        val firstEnds = buildList {
-            for (start in clocks.indices) {
-                var bounds = pressures[start]..pressures[start]
-                for (end in start + 1 until clocks.size) {
-                    val value = pressures[end]
-                    bounds = minOf(bounds.start, value)..maxOf(bounds.endInclusive, value)
-                    val elapsed = clocks[end] - clocks[start]
-                    if (elapsed >= 0.299999999 && (bounds.endInclusive - bounds.start) / elapsed > 139.85000001) {
-                        add(start..end)
-                        break
-                    }
+    private const val BAROMETER_STEP = 1.25
+    private const val STEP = 20.0 + BAROMETER_STEP
+    private const val RATE = 139.85
+    private const val WINDOW = 0.30
+    private const val EPSILON = 1e-9
+
+    private fun elapsed(start: Clocked, end: Clocked) = end.value.time!! - start.value.time!!
+
+    private fun hasFastStretch(rows: List<Clocked>): Boolean {
+        if (rows.size < 2 || elapsed(rows.first(), rows.last()) < WINDOW - EPSILON) return false
+        val totalRange = rows.maxOf { it.value.request } - rows.minOf { it.value.request }
+        if (totalRange <= RATE * (WINDOW - EPSILON) + EPSILON) return false
+        val monotonic = rows.zipWithNext().all { (a, b) -> elapsed(a, b) >= 0.0 }
+        return rows.indices.any { start ->
+            var min = rows[start].value.request
+            var max = min
+            (start + 1 until rows.size).asSequence()
+                .takeWhile { !monotonic || elapsed(rows[start], rows[it]) * RATE + EPSILON < totalRange }
+                .any { end ->
+                    val request = rows[end].value.request
+                    min = minOf(min, request)
+                    max = maxOf(max, request)
+                    val seconds = elapsed(rows[start], rows[end])
+                    seconds >= WINDOW - EPSILON && max - min > RATE * seconds + EPSILON
+                }
+        }
+    }
+
+    private fun heldPieces(rows: List<Clocked>): List<List<Clocked>> {
+        val narrow = supportedBoundaries(rows, 0..rows.lastIndex)
+        val unsupported = (1 until rows.size).filterNot { narrow[it] }
+        val cutStretches = unsupported.withIndex().groupBy({ it.value - it.index }, { it.value }).values
+        val wide = cutStretches.flatMap { cuts ->
+            val section = cuts.first() - 1..cuts.last()
+            val eligible = supportedBoundaries(rows, section, latestFastStarts(rows, section))
+            cuts.filter { eligible[it - section.first] }
+        }.toSet()
+        val boundaries = listOf(0) + unsupported.filterNot { it in wide } + rows.size
+        return boundaries.zipWithNext().mapNotNull { (start, end) ->
+            if (end - start < 2) return@mapNotNull null
+            val piece = rows.subList(start, end)
+            val left = if (start > 0) withoutTail(piece) else piece
+            val both = if (end < rows.size) withoutTail(left.asReversed()).asReversed() else left
+            both.takeIf { it.size >= 2 && holds(it) }
+        }
+    }
+
+    private fun latestFastStarts(rows: List<Clocked>, section: IntRange): List<Int> {
+        var latest = section.first - 1
+        return section.map { end ->
+            var low = rows[end].value.request
+            var high = low
+            for (start in end - 1 downTo latest + 1) {
+                val request = rows[start].value.request
+                low = minOf(low, request)
+                high = maxOf(high, request)
+                val seconds = elapsed(rows[start], rows[end])
+                if (seconds >= WINDOW - EPSILON && high - low > RATE * seconds + EPSILON) {
+                    latest = start
+                    break
                 }
             }
+            latest
         }
-        // Remove windows containing another witness. Allow one count of noise at either side.
-        var earliestEnd = rows.size
-        val minimal = firstEnds.asReversed().filter {
-            (it.last < earliestEnd).also { selected -> if (selected) earliestEnd = it.last }
-        }
-        val cores = minimal.flatMap { window ->
-            fun span(from: Int, to: Int): Double {
-                val values = pressures.subList(from, to + 1)
-                return values.max() - values.min()
-            }
-            var left = window.last { span(window.first, it) <= 21.250000001 }
-            var right = window.first { span(it, window.last) <= 21.250000001 }
-            if (right <= left) {
-                right = (window.first + 1..window.last).maxBy { span(it - 1, it) }
-                left = right - 1
-            }
+    }
 
-            (left + 1)..right
-        }.toSet()
+    private fun supportedBoundaries(
+        rows: List<Clocked>,
+        section: IntRange,
+        latestFastStarts: List<Int>? = null,
+    ): BooleanArray {
+        // Count qualifying intervals across each boundary with a sweep over their endpoints.
+        val length = section.last - section.first + 1
+        val intervalEnds = IntArray(length + 1)
+        for (start in section) {
+            val origin = rows[start]
+            var low = origin.value.request
+            var high = low
+            var furthestEnd = start
+            for (end in start + 1..section.last) {
+                val request = rows[end].value.request
+                low = minOf(low, request)
+                high = maxOf(high, request)
+                if (latestFastStarts != null) {
+                    if (latestFastStarts[end - section.first] >= start) break
+                } else if (high - low > STEP + EPSILON) break
+                val availableTravel = RATE * (elapsed(origin, rows[end]) + EPSILON) - STEP
+                if (kotlin.math.abs(request - origin.value.request) <= availableTravel) {
+                    furthestEnd = end
+                }
+            }
+            intervalEnds[start + 1 - section.first]++
+            intervalEnds[furthestEnd + 1 - section.first]--
+        }
+        var covering = 0
+        return BooleanArray(length) { boundary ->
+            covering += intervalEnds[boundary]
+            covering > 0
+        }
+    }
 
-        val cuts = cores.toMutableSet()
-        fun extension(from: Int, step: Int): List<Int> {
-            val sign = kotlin.math.sign(pressures[from] - pressures[from - step])
-            fun speed(a: Int, b: Int) = sign * (pressures[b] - pressures[a]) / (step * (clocks[b] - clocks[a]))
-            fun outward(start: Int) = generateSequence(start) { (it + step).takeIf(pressures.indices::contains) }
-            return outward(from).zipWithNext().takeWhile { (a, b) ->
-                val next = b + step
-                val retraced = next in pressures.indices && sign * (pressures[next] - pressures[a]) <= 0.0
-                val edgeSpeed = speed(a, b)
-                if (maxOf(a, b) in cuts || retraced || edgeSpeed <= 0.0 || !edgeSpeed.isFinite()) return@takeWhile false
-                // A coherent trend can have short slow stretches. A full slow window
-                // of the same sign is steady drift in the pressure at this end.
-                outward(a).zipWithNext().takeWhile { (x, y) -> speed(x, y) in Double.MIN_VALUE..139.85000001 }
-                    .none { (_, y) -> step * (clocks[y] - clocks[a]) >= 0.299999999 }
-            }.map { (a, b) -> maxOf(a, b) }.toList()
-        }
-        for (core in cores.sorted()) {
-            cuts.addAll(extension(core - 1, -1))
-            cuts.addAll(extension(core, 1))
-        }
-        return cuts
+    private tailrec fun withoutTail(rows: List<Clocked>): List<Clocked> {
+        val crossingTime = STEP / RATE
+        val timeFromEdge = rows.map { kotlin.math.abs(elapsed(rows.first(), it)) }
+        val pressures = rows.zip(timeFromEdge)
+            .takeWhile { (_, seconds) -> seconds <= WINDOW + crossingTime + EPSILON }
+            .map { (row, _) -> row.value.request }
+        val count = (1 until pressures.size).lastOrNull { split ->
+            val boundary = timeFromEdge[split]
+            if (boundary > crossingTime + EPSILON) return@lastOrNull false
+            val remainingTime = kotlin.math.abs(elapsed(rows[split], rows[pressures.lastIndex]))
+            if (remainingTime < crossingTime - EPSILON) return@lastOrNull false
+
+            val inside = pressures.drop(split)
+            val outside = pressures.take(split)
+            val spread = maxOf(inside.max() - inside.min(), BAROMETER_STEP)
+            outside.all { it > inside.max() + spread + EPSILON } ||
+                outside.all { it < inside.min() - spread - EPSILON }
+        } ?: return rows
+        return withoutTail(rows.drop(count))
     }
 }

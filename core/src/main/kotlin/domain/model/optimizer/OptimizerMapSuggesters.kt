@@ -159,8 +159,9 @@ internal object OptimizerMapSuggesters {
 
     private const val THIN_STEADY_DUTY_ROWS = 4
     private const val STEADY_DUTY_GAP_POINTS = 6.0
-    // One coarse plsol step plus barometer variation, and the fastest short hold in the public logs.
-    private const val STEADY_REQUEST_STEP_HPA = 21.25
+    private const val BAROMETER_STEP_HPA = 1.25
+    // One 20 hPa plsol step plus a barometer step, and the fastest short hold in the public logs.
+    private const val STEADY_REQUEST_STEP_HPA = 20.0 + BAROMETER_STEP_HPA
     private const val STEADY_REQUEST_RATE_HPA_PER_SEC = 139.85
     private const val REQUEST_ROUNDOFF_HPA = 1e-9
     // The first public log interval beyond the accepted 0.25 s stretch that moves 40 hPa.
@@ -314,17 +315,43 @@ internal object OptimizerMapSuggesters {
         pullEnd: Int,
         pressureUnit: Double,
     ): List<Int> {
-        val moving = movingRequestEdges(entries, timed, pressureUnit)
-        if (moving == null) {
+        val times = DoubleArray(timed.size) { entries[timed[it]].loggedTime()!! }
+        val requests = DoubleArray(timed.size) { entries[timed[it]].relativeRequestedMbar }
+        val orderedTimes = (1 until times.size).all { times[it] >= times[it - 1] }
+        if (!hasFastRequestStretch(requests, times, pressureUnit, orderedTimes)) {
             return if (holdsSteadyRequest(entries, timed, pullStart, pullEnd, pressureUnit)) timed else emptyList()
         }
+        val step = STEADY_REQUEST_STEP_HPA * pressureUnit
+        val rate = STEADY_REQUEST_RATE_HPA_PER_SEC * pressureUnit
+        val steady = BooleanArray(times.lastIndex)
+        markSteadyRequestEdges(steady, requests, times, times.indices, step, rate)
+        var cutStart = 0
+        while (cutStart < steady.size) {
+            if (steady[cutStart]) {
+                cutStart++
+                continue
+            }
+            var cutEnd = cutStart + 1
+            while (cutEnd < steady.size && !steady[cutEnd]) cutEnd++
+            val cutRows = cutStart..cutEnd
+            val fastEnds = firstFastEndsInCut(requests, times, cutRows, pressureUnit, orderedTimes)
+            markSteadyRequestEdges(steady, requests, times, cutRows, step, rate, fastEnds)
+            cutStart = cutEnd
+        }
+        val stepSeconds = step / rate
+        val barometerStep = BAROMETER_STEP_HPA * pressureUnit
         return buildList {
             var first = 0
             for (last in timed.indices) {
-                if (last < moving.size && !moving[last]) continue
-                // A piece needs an uncut edge. A lone endpoint of a moving edge has no hold of its own.
-                if (last > first) {
-                    val piece = timed.subList(first, last + 1)
+                if (last < steady.size && steady[last]) continue
+                val left = if (first > 0) {
+                    trimRequestTail(requests, times, first, last, stepSeconds, barometerStep)
+                } else first
+                val right = if (last < timed.lastIndex) {
+                    trimRequestTail(requests, times, last, left, stepSeconds, barometerStep)
+                } else last
+                if (right > left) {
+                    val piece = timed.subList(left, right + 1)
                     if (holdsSteadyRequest(entries, piece, pullStart, pullEnd, pressureUnit)) addAll(piece)
                 }
                 first = last + 1
@@ -332,129 +359,128 @@ internal object OptimizerMapSuggesters {
         }
     }
 
-    /** Mark edges of the shortest stretches that demonstrate fast movement, trimmed to the changing request. */
-    private fun movingRequestEdges(
-        entries: List<WotLogEntry>,
-        timed: List<Int>,
-        pressureUnit: Double,
-    ): BooleanArray? {
-        if (timed.size < 2) return null
-        val times = DoubleArray(timed.size) { entries[timed[it]].loggedTime()!! }
-        if (times.last() - times.first() < LOCAL_REQUEST_WINDOW_SEC - TIME_ROUNDOFF_SEC) return null
-        val requests = DoubleArray(timed.size) { entries[timed[it]].relativeRequestedMbar }
-        val span = requests.max() - requests.min()
-        if (span <= requestAllowance(LOCAL_REQUEST_WINDOW_SEC - TIME_ROUNDOFF_SEC, pressureUnit)) return null
-
-        val orderedTimes = (1 until times.size).all { times[it] >= times[it - 1] }
-        val moving = BooleanArray(timed.lastIndex)
-        var shortestEnd = timed.size
-        for (first in timed.lastIndex - 1 downTo 0) {
-            var low = requests[first]
-            var high = low
-            // A wider window enclosing a known crossing adds no evidence about its flat tails.
-            for (last in first + 1 until shortestEnd) {
-                val elapsed = times[last] - times[first]
-                val allowance = requestAllowance(elapsed, pressureUnit)
-                // Once there is room for the entire range, later windows cannot exceed the allowance.
-                if (orderedTimes && span <= allowance) break
-                val request = requests[last]
-                low = minOf(low, request)
-                high = maxOf(high, request)
-                if (elapsed >= LOCAL_REQUEST_WINDOW_SEC - TIME_ROUNDOFF_SEC && high - low > allowance) {
-                    val edges = crossingEdges(requests, first, last, pressureUnit)
-                    moving.fill(true, edges.first, edges.last + 1)
-                    shortestEnd = last
-                    break
-                }
-            }
-        }
-        if (shortestEnd == timed.size) return null
-        extendCrossingEdges(moving, requests, times, pressureUnit)
-        return moving
-    }
-
-    private fun crossingEdges(
-        requests: DoubleArray,
-        first: Int,
-        last: Int,
-        pressureUnit: Double,
-    ): IntRange {
-        val noise = STEADY_REQUEST_STEP_HPA * pressureUnit + REQUEST_ROUNDOFF_HPA
-        fun endOfNoiseBand(from: Int, to: Int, step: Int): Int {
-            var low = requests[from]
-            var high = low
-            var at = from
-            while (at != to) {
-                val next = at + step
-                low = minOf(low, requests[next])
-                high = maxOf(high, requests[next])
-                if (high - low > noise) break
-                at = next
-            }
-            return at
-        }
-
-        // A fast window can overlap a hold with a one-count jitter or slow drift.
-        val left = endOfNoiseBand(first, last, 1)
-        val right = endOfNoiseBand(last, first, -1)
-        if (left >= right) {
-            // The two noise bands can overlap when the witness barely exceeds the rate allowance.
-            val strongest = (first until last).maxBy { kotlin.math.abs(requests[it + 1] - requests[it]) }
-            return strongest..strongest
-        }
-        return left until right
-    }
-
-    private fun extendCrossingEdges(
-        moving: BooleanArray,
+    private fun hasFastRequestStretch(
         requests: DoubleArray,
         times: DoubleArray,
         pressureUnit: Double,
+        orderedTimes: Boolean,
+    ): Boolean {
+        val minimumWindow = LOCAL_REQUEST_WINDOW_SEC - TIME_ROUNDOFF_SEC
+        if (times.size < 2 || times.last() - times.first() < minimumWindow) return false
+        val span = requests.max() - requests.min()
+        if (span <= requestAllowance(minimumWindow, pressureUnit)) return false
+
+        for (first in times.lastIndex - 1 downTo 0) {
+            if (firstFastRequestEnd(requests, times, first, times.size, span, pressureUnit, orderedTimes) < times.size) return true
+        }
+        return false
+    }
+
+    private fun firstFastEndsInCut(
+        requests: DoubleArray,
+        times: DoubleArray,
+        rows: IntRange,
+        pressureUnit: Double,
+        orderedTimes: Boolean,
+    ): IntArray {
+        val span = rows.maxOf { requests[it] } - rows.minOf { requests[it] }
+        var earliestEnd = rows.last + 1
+        val ends = IntArray(rows.last - rows.first + 1) { earliestEnd }
+        for (first in rows.last - 1 downTo rows.first) {
+            earliestEnd = firstFastRequestEnd(requests, times, first, earliestEnd, span, pressureUnit, orderedTimes)
+            ends[first - rows.first] = earliestEnd
+        }
+        return ends
+    }
+
+    private fun firstFastRequestEnd(
+        requests: DoubleArray,
+        times: DoubleArray,
+        first: Int,
+        before: Int,
+        span: Double,
+        pressureUnit: Double,
+        orderedTimes: Boolean,
+    ): Int {
+        var low = requests[first]
+        var high = low
+        for (last in first + 1 until before) {
+            val elapsed = times[last] - times[first]
+            val allowance = requestAllowance(elapsed, pressureUnit)
+            if (orderedTimes && span <= allowance) break
+            low = minOf(low, requests[last])
+            high = maxOf(high, requests[last])
+            if (elapsed >= LOCAL_REQUEST_WINDOW_SEC - TIME_ROUNDOFF_SEC && high - low > allowance) return last
+        }
+        return before
+    }
+
+    // An edge is steady when the request stays within one coarse step around it for longer than a ramp at the limit would need.
+    private fun markSteadyRequestEdges(
+        steady: BooleanArray,
+        requests: DoubleArray,
+        times: DoubleArray,
+        rows: IntRange,
+        step: Double,
+        rate: Double,
+        firstFastEnds: IntArray? = null,
     ) {
-        val rate = STEADY_REQUEST_RATE_HPA_PER_SEC * pressureUnit
-        fun continuesRamp(at: Int, step: Int): Boolean {
-            val inside = at - step
-            val next = at + step
-            val change = requests[next] - requests[at]
-            val seconds = (times[next] - times[at]) * step
-            if (seconds <= 0.0 || change * (requests[at] - requests[inside]) <= 0.0) return false
+        var coveredThrough = rows.first
+        for (first in rows.first until rows.last) {
+            var low = requests[first]
+            var high = low
+            val before = firstFastEnds?.get(first - rows.first) ?: (rows.last + 1)
+            for (last in first + 1 until before) {
+                if (firstFastEnds == null) {
+                    low = minOf(low, requests[last])
+                    high = maxOf(high, requests[last])
+                    if (high - low > step + REQUEST_ROUNDOFF_HPA) break
+                }
+                if (last <= coveredThrough) continue
+                val travel = kotlin.math.abs(requests[last] - requests[first])
+                if (times[last] - times[first] + TIME_ROUNDOFF_SEC >= (travel + step) / rate) {
+                    steady.fill(true, maxOf(first, coveredThrough), last)
+                    coveredThrough = last
+                }
+            }
+            if (coveredThrough == rows.last) break
+        }
+    }
 
-            val after = next + step
-            // A step that returns to its starting pressure is jitter. A small reversal
-            // beyond that step can still be the first fluctuation in the hold.
-            if (after in requests.indices && change * (requests[after] - requests[at]) <= 0.0) return false
-
-            // A brief slowdown next to the witnessed movement can still belong to the ramp.
-            // Sustained movement at a hold's rate marks the start of a drifting hold.
-            var outer = at
-            while (outer + step in requests.indices) {
-                val tail = outer + step
-                val movement = requests[tail] - requests[outer]
-                val elapsed = (times[tail] - times[outer]) * step
-                if (elapsed <= 0.0 || change * movement <= 0.0 ||
-                    kotlin.math.abs(movement) > rate * elapsed + REQUEST_ROUNDOFF_HPA
+    private fun trimRequestTail(
+        requests: DoubleArray,
+        times: DoubleArray,
+        from: Int,
+        to: Int,
+        stepSeconds: Double,
+        barometerStep: Double,
+    ): Int {
+        val direction = if (from < to) 1 else -1
+        var edge = from
+        while (edge != to) {
+            val window = generateSequence(edge) { if (it == to) null else it + direction }
+                .takeWhile { kotlin.math.abs(times[it] - times[edge]) <= LOCAL_REQUEST_WINDOW_SEC + stepSeconds + TIME_ROUNDOFF_SEC }
+                .toList()
+            var trimTo = edge
+            var low = requests[edge]
+            var high = low
+            for (split in 1 until window.size) {
+                val next = window[split]
+                if (kotlin.math.abs(times[next] - times[edge]) > stepSeconds + TIME_ROUNDOFF_SEC ||
+                    kotlin.math.abs(times[window.last()] - times[next]) < stepSeconds - TIME_ROUNDOFF_SEC
                 ) break
-                if ((times[tail] - times[at]) * step >= LOCAL_REQUEST_WINDOW_SEC - TIME_ROUNDOFF_SEC) return false
-                outer = tail
+                val rest = window.subList(split, window.size)
+                val restLow = rest.minOf { requests[it] }
+                val restHigh = rest.maxOf { requests[it] }
+                val gap = maxOf(restLow - high, low - restHigh)
+                if (gap > maxOf(restHigh - restLow, barometerStep) + REQUEST_ROUNDOFF_HPA) trimTo = next
+                low = minOf(low, requests[next])
+                high = maxOf(high, requests[next])
             }
-            return true
+            if (trimTo == edge) break
+            edge = trimTo
         }
-
-        // The shortest witness can end before the ramp does. Join its moving edges across
-        // short slowdowns and extend to where the request begins to hold.
-        for (edge in moving.indices) {
-            if (!moving[edge]) continue
-            var left = edge
-            while (left > 0 && !moving[left - 1] && continuesRamp(left, -1)) {
-                left--
-                moving[left] = true
-            }
-            var right = edge + 1
-            while (right < moving.size && !moving[right] && continuesRamp(right, 1)) {
-                moving[right] = true
-                right++
-            }
-        }
+        return edge
     }
 
     private fun holdsSteadyRequest(
