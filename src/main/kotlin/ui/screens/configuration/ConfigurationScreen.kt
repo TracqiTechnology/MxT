@@ -1017,7 +1017,9 @@ private fun MapsInDefinitionPlate(
             )
         }
 
-        (inventory?.entries ?: pendingEntries()).forEachIndexed { index, entry ->
+        val entries = inventory?.entries ?: pendingEntries()
+        val pickerTitles = entries.filter { it.slot != null }.mapTo(HashSet()) { it.title }
+        entries.forEachIndexed { index, entry ->
             if (index > 0) TqTableRowDivider()
             val row = entry.slot?.let { pickerRows[it.storageKey] }
             val kfurl = entry.slot == CalibrationMapSlot.KFURL && showKfurl
@@ -1030,12 +1032,14 @@ private fun MapsInDefinitionPlate(
             val definition = entry.definition
             MapDefinitionRow(
                 title = entry.title,
-                isConfigured = definition != null,
-                selectedName = when {
-                    definition == null -> "Not found"
-                    onSelect != null -> definition.tableName
-                    else -> null
+                // A row without a picker is told apart by its map's own title, which no other map has.
+                tag = when {
+                    entry.slot != null || definition == null -> entry.title
+                    definition.tableName in pickerTitles -> "${definition.tableName}@${definition.zAxis.address}"
+                    else -> definition.tableName
                 },
+                isConfigured = definition != null,
+                selectedName = definition?.tableName ?: "Not found",
                 selectedUnit = definition?.zAxis?.unit ?: "-",
                 reason = failure?.reason ?: row?.missingReason ?: state.kfurlMissingReason.takeIf { kfurl },
                 writeBackFailed = failure != null,
@@ -1080,8 +1084,9 @@ private fun MapsInDefinitionPlate(
 @Composable
 private fun MapDefinitionRow(
     title: String,
+    tag: String,
     isConfigured: Boolean,
-    selectedName: String?,
+    selectedName: String,
     selectedUnit: String,
     reason: String?,
     writeBackFailed: Boolean = false,
@@ -1096,7 +1101,7 @@ private fun MapDefinitionRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(vertical = 8.dp)
-                .testTag("config-map-row-$title"),
+                .testTag("config-map-row-$tag"),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -1104,30 +1109,26 @@ private fun MapDefinitionRow(
                 text = title,
                 style = type.labelMedium,
                 color = colors.text,
-                maxLines = if (onSelect == null) Int.MAX_VALUE else 1,
-                overflow = if (onSelect == null) TextOverflow.Clip else TextOverflow.Ellipsis,
-                modifier = if (selectedName == null) {
-                    Modifier.weight(1f).testTag("config-map-row-name-$title")
-                } else Modifier.width(136.dp),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.width(136.dp),
             )
-            if (selectedName != null) {
-                Row(
-                    modifier = Modifier.weight(1f),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    if (!isConfigured) {
-                        StatusDot(StatusKind.Warn, size = 7.dp)
-                    }
-                    Text(
-                        text = selectedName,
-                        style = type.monoNumbers,
-                        color = if (isConfigured) colors.text2 else colors.warn,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.testTag("config-map-row-name-$title"),
-                    )
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (!isConfigured) {
+                    StatusDot(StatusKind.Warn, size = 7.dp)
                 }
+                Text(
+                    text = selectedName,
+                    style = type.monoNumbers,
+                    color = if (isConfigured) colors.text2 else colors.warn,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag("config-map-row-name-$tag"),
+                )
             }
             if (onSelect != null) Text(
                 text = selectedUnit,
@@ -1135,25 +1136,25 @@ private fun MapDefinitionRow(
                 color = colors.text3,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.width(68.dp).testTag("config-map-row-unit-$title"),
+                modifier = Modifier.width(68.dp).testTag("config-map-row-unit-$tag"),
             )
             if (onSelect != null && isConfigured) {
                 TqQuietLink(
                     text = "Change",
                     onClick = onSelect,
-                    modifier = Modifier.testTag("config-map-select-$title"),
+                    modifier = Modifier.testTag("config-map-select-$tag"),
                 )
             } else if (onSelect != null) {
                 TqLink(
                     text = "Choose",
                     onClick = onSelect,
-                    modifier = Modifier.testTag("config-map-select-$title"),
+                    modifier = Modifier.testTag("config-map-select-$tag"),
                 )
             }
         }
         if (reason != null) {
             Box(if (writeBackFailed) Modifier.testTag("config-map-check-reason") else Modifier) {
-                ReasonText(reason, Modifier.testTag("config-map-row-reason-$title"))
+                ReasonText(reason, Modifier.testTag("config-map-row-reason-$tag"))
             }
         }
     }

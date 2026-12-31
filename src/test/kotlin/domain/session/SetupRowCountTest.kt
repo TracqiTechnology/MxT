@@ -1,0 +1,168 @@
+package domain.session
+
+import data.model.EcuPlatform
+import data.parser.xdf.TableDefinition
+import data.project.Car
+import data.project.CarContext
+import di.MxTKoin
+import domain.model.carcheck.CarCheckResult
+import domain.model.carcheck.MapWriteBack
+import domain.port.CalibrationMapSlot
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.jupiter.api.io.TempDir
+import support.TestCarFixture
+import java.io.File
+import java.nio.file.Files
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+/**
+ * #684: Setup's rows and their total are the same whatever is chosen; only the number written back differs. Each
+ * total is the number of rows counted by hand from the definition: the platform's picker slots, the maps its steps
+ * name that the definition lacks, and the step maps no slot holds.
+ */
+class SetupRowCountTest {
+    @TempDir
+    lateinit var root: File
+
+    private class Read(val state: CarCheckState) {
+        private val inventory = requireNotNull(state.setupMaps)
+        val entries = inventory.entries
+        val rows = entries.map { it.title }
+        val written = inventory.writtenBack
+        val total = inventory.total
+        val unwritten = entries.filter { it.outcome != MapWriteBack.WrittenBack }
+            .map { "${it.title}=${it.definition?.tableName} ${(it.outcome as? MapWriteBack.Failed)?.reason.orEmpty()}" }
+    }
+
+    private enum class Mode { PROFILE, NONE, PICK }
+
+    private fun read(
+        family: EcuPlatform,
+        bin: File,
+        xdf: File,
+        mode: Mode,
+        picks: List<Pair<CalibrationMapSlot, String>> = emptyList(),
+        outcome: ((TableDefinition) -> MapWriteBack)? = null,
+    ): Read {
+        val dir = Files.createTempDirectory(root.toPath(), "setup-rows").toFile()
+        return TestCarFixture(File(dir, "store")).use { app ->
+            val profileName = app.workspace.state.value.defaultProfiles.first { it.ecuPlatform == family.name }.name
+            val opened = app.openCar(
+                family, bin.copyTo(File(dir, "car.bin")), xdf.copyTo(File(dir, "car.xdf")),
+                profileName = if (mode == Mode.PROFILE) profileName else Car.NO_PROFILE,
+            )
+            if (mode == Mode.PROFILE) {
+                app.applyProfile(app.workspace.state.value.defaultProfiles.first { it.name == profileName })
+            }
+            for ((slot, title) in picks) {
+                app.selectMap(slot, app.tables.first { it.first.tableName == title }.first)
+            }
+            val (scope, session) = MxTKoin.openCarScope(app.koin, CarContext.forCar(requireNotNull(app.openCar ?: opened.car)))
+            try {
+                val service = if (outcome == null) CarCheckService(session, app.controller)
+                else CarCheckService(session, app.controller, writeBack = { _, steps, _ ->
+                    CarCheckResult.Checked(steps.flatten().associateWith(outcome))
+                })
+                service.start()
+                Read(runBlocking { withTimeout(120_000) { service.state.first { it.setupMaps != null } } })
+            } finally {
+                scope.close()
+            }
+        }
+    }
+
+    private fun assertSameRows(
+        total: Int,
+        written: List<Int>,
+        family: EcuPlatform,
+        bin: File,
+        xdf: File,
+        pick: List<Pair<CalibrationMapSlot, String>>,
+        names: List<String>? = null,
+    ) {
+        val reads = listOf(
+            read(family, bin, xdf, Mode.PROFILE),
+            read(family, bin, xdf, Mode.NONE),
+            read(family, bin, xdf, Mode.PICK, pick),
+        )
+        assertEquals(listOf(total, total, total), reads.map { it.total }, "rows: ${reads.map { it.rows }}")
+        assertEquals(listOf(total, total, total), reads.map { it.rows.size })
+        assertEquals(reads[0].rows, reads[1].rows, "No profile lists other rows than the profile")
+        assertEquals(reads[0].rows, reads[2].rows, "A hand-picked map changes the rows")
+        assertEquals(written, reads.map { it.written }, "not written with the profile: ${reads[0].unwritten}")
+        if (names != null) assertEquals(names, reads[0].rows)
+    }
+
+    private val me7Bin = File("binaries/me7/8D0907551M-0002.bin")
+    private val me7Xdf = File("binaries/me7/8D0907551M-0002.xdf")
+
+    @Test
+    fun `ME7 lists the same 81 rows with a profile, No profile and a hand pick no step writes`() {
+        assertSameRows(
+            81, listOf(75, 62, 63), EcuPlatform.ME7, me7Bin, me7Xdf,
+            listOf(CalibrationMapSlot.KFWDKMSN to "KFWDKMSN"),
+        )
+    }
+
+    @Test
+    fun `ME7 two slots holding one map both show its result`() {
+        val one = read(
+            EcuPlatform.ME7, me7Bin, me7Xdf, Mode.PICK,
+            listOf(CalibrationMapSlot.KFWDKMSN to "KFWDKMSN", CalibrationMapSlot.KFPBRKNW to "KFWDKMSN"),
+        )
+        assertEquals(81, one.total)
+        assertEquals(64, one.written)
+    }
+
+    @Test
+    fun `a map no step writes takes no step off the rail and puts none back`() {
+        val pick = listOf(CalibrationMapSlot.KFWDKMSN to "KFWDKMSN")
+        val refused = MapWriteBack.Failed("refused")
+        for ((steps, setupOnly) in listOf(refused to MapWriteBack.WrittenBack, MapWriteBack.WrittenBack to refused)) {
+            val checked = read(EcuPlatform.ME7, me7Bin, me7Xdf, Mode.PICK, pick) {
+                if (it.tableName == "KFWDKMSN") setupOnly else steps
+            }
+            assertEquals(setupOnly, checked.entries.single { it.title == "KFWDKMSN" }.outcome)
+            // Every step map refused keeps every step, and every step map written back fails none.
+            assertEquals(emptySet(), checked.state.failedSteps)
+        }
+    }
+
+    @Test
+    fun `MED9 lists the same 20 rows in every mode`() {
+        assertSameRows(
+            20, listOf(11, 1, 2), EcuPlatform.MED9,
+            File("example/med9/MED9_STOCK.bin"), File("example/med9/1K090711S.xdf"),
+            listOf(CalibrationMapSlot.KFMIRL to "Specified Load (KFMIRL)"),
+            // MED9's sixteen slots, the three VE maps the definition lacks, and the one map no slot holds.
+            listOf(
+                "KRKTE", "KFMIOP", "KFMIRL", "KFZWOP", "KFZW", "KFVPDKSD", "WDKUGDN", "KFWDKMSN", "KFLDRL", "KFLDIMX",
+                "KFLDHBN", "KFLDIOPU", "KFWTBR", "KFLDRQ0", "KFLDRQ1", "KFLDRQ2", "KFURL", "KFPRG", "KFPBRK", "LDXRN",
+            ),
+        )
+    }
+
+    @Test
+    fun `Motronic lists the same 6 rows in every mode`() {
+        assertSameRows(
+            6, listOf(1, 0, 1), EcuPlatform.MOTRONIC,
+            File("example/motronic/06A906018CG.bin"), File("example/motronic/06A906018CG.xdf"),
+            listOf(CalibrationMapSlot.MLHFM to "MLHFM"),
+            listOf("MLHFM", "FGAT0", "KHFM", "TVUB", "TEMIN", "KFTLWS"),
+        )
+    }
+
+    @Test
+    fun `the made-up MED17 car lists the same 88 rows in every mode`() {
+        val car = Med17MadeUpCar(Files.createTempDirectory(root.toPath(), "med17").toFile())
+        // 74 maps no slot holds, all written back. The bundled profile adds the nine slots whose maps the car names
+        // as it does (KFMIOP, KFMIRL, KFZW, KFLDRL, KFLDIMX, KFLDIOPU, KFLDRQ0 to Q2).
+        assertSameRows(
+            88, listOf(83, 74, 75), EcuPlatform.MED17, car.bin, car.xdf,
+            listOf(CalibrationMapSlot.KFMIOP to "KFMIOP"),
+        )
+    }
+}

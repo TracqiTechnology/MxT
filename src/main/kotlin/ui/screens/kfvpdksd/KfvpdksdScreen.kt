@@ -364,7 +364,7 @@ fun KfvpdksdScreen(viewModel: KfvpdksdViewModel? = null) {
                             modifier = Modifier.testTag("kfvpdksd-filter-wgdc"),
                         )
                     }
-                    LabelledCheckbox(
+                    if (!state.isDiagnosticRatioTable) LabelledCheckbox(
                         label = "Smooth 2-cell transition ramp (PSPVDKUG → 1.0)",
                         checked = state.smoothRamp,
                         onChange = vm::setSmoothRamp,

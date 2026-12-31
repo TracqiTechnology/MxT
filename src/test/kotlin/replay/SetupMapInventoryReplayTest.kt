@@ -197,6 +197,18 @@ class SetupMapInventoryReplayTest : ReplayTestBase() {
         }
     }
 
+    @Test
+    fun `a row without a picker shows the map's symbol, its title and no link`() {
+        val title = "Max Load (LDXRN)"
+        openSetup(EcuPlatform.MED9, File("example/med9/MED9_STOCK.bin"), File("example/med9/1K090711S.xdf")) {
+            onNodeWithTag("config-map-row-$title").performScrollTo().assertIsDisplayed()
+            val inRow = hasAnyAncestor(hasTestTag("config-map-row-$title"))
+            onNode(inRow and hasText("LDXRN")).assertIsDisplayed()
+            assertEquals(title, tagText("config-map-row-name-$title"))
+            onNodeWithTag("config-map-select-$title").assertDoesNotExist()
+        }
+    }
+
     private enum class PickMode { NONE, MANUAL, PROFILE }
 
     private fun thinDefinition(source: File, vararg titles: String): File {
