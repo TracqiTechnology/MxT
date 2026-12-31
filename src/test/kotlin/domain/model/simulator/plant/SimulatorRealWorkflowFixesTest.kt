@@ -1,5 +1,6 @@
 package domain.model.simulator.plant
 
+import data.contract.LogHeaderConfig
 import data.model.EcuPlatform
 import data.parser.xdf.AxisDefinition
 import data.parser.xdf.TableDefinition
@@ -396,7 +397,8 @@ class SimulatorRealWorkflowFixesTest {
         // Simulating Stock -> 980cc OTS without physical injector swap must predict large lean shift (STFT/lambda)!
         val modSamples = PlantLogLoader.loadFiles(
             listOf(PrivateTestData.file("example/med17/logs/stock-moderate/2023-05-19_21.31.12_log.csv")),
-            EcuPlatform.MED17
+            EcuPlatform.MED17,
+            headers = LogHeaderConfig.DEFAULT,
         )
         val plant = EnginePlantCalibrator.calibrate(modSamples, stock404E)
         val cmp = ClosedLoopEngineSimulator.compareBins(plant, stock404E, st2x980G0)
@@ -445,7 +447,7 @@ class SimulatorRealWorkflowFixesTest {
             }
             ds1MsFile.writeText(sb.toString())
 
-            val samples = PlantLogLoader.loadFiles(listOf(ds1MsFile), EcuPlatform.MED17)
+            val samples = PlantLogLoader.loadFiles(listOf(ds1MsFile), EcuPlatform.MED17, headers = LogHeaderConfig.DEFAULT)
             assertEquals(80, samples.size, "Expected all 80 DS1 rows parsed")
             assertTrue(
                 samples.last().timeSec - samples.first().timeSec in 1.4..1.7,
@@ -473,7 +475,7 @@ class SimulatorRealWorkflowFixesTest {
                     }
                 }
             )
-            val mxtSamples = PlantLogLoader.loadFiles(listOf(mxtMed17File), EcuPlatform.MED17)
+            val mxtSamples = PlantLogLoader.loadFiles(listOf(mxtMed17File), EcuPlatform.MED17, headers = LogHeaderConfig.DEFAULT)
             assertEquals(20, mxtSamples.size, "Expected 20 MED17 MXT_LOGGER_CSV samples")
             assertEquals(2550.0, mxtSamples.first().actualMapMbar, 1.0, "MED17 MXT_LOGGER_CSV must read pvdg1_w into actualMapMbar")
             assertEquals(0.112, mxtSamples.first().fupsrls, 1e-4, "MED17 MXT_LOGGER_CSV must read fupsrls_w")
@@ -499,7 +501,7 @@ class SimulatorRealWorkflowFixesTest {
                         }
                     }
                 )
-                val kSamples = PlantLogLoader.loadFiles(listOf(knockFile), EcuPlatform.MED17)
+                val kSamples = PlantLogLoader.loadFiles(listOf(knockFile), EcuPlatform.MED17, headers = LogHeaderConfig.DEFAULT)
                 assertEquals(expectedDeg, kSamples.first().maxKnockRetardDeg, 0.1, "Bare MED17 knock header '$colName' must populate maxKnockRetardDeg")
             }
 
@@ -514,7 +516,7 @@ class SimulatorRealWorkflowFixesTest {
                     }
                 }
             )
-            val slowSamples = PlantLogLoader.loadFiles(listOf(slowSecFile), EcuPlatform.MED17)
+            val slowSamples = PlantLogLoader.loadFiles(listOf(slowSecFile), EcuPlatform.MED17, headers = LogHeaderConfig.DEFAULT)
             assertEquals(18.0, slowSamples.last().timeSec - slowSamples.first().timeSec, 0.1, "2-second steps must remain in seconds, not ms")
 
             // 3b) Fractional slow timestamps (medianDt=10.5 in 5..500, non-integer) and >500s integer steps must NOT be scaled as ms
@@ -528,7 +530,7 @@ class SimulatorRealWorkflowFixesTest {
                     }
                 }
             )
-            val fracSamples = PlantLogLoader.loadFiles(listOf(fracSlowFile), EcuPlatform.MED17)
+            val fracSamples = PlantLogLoader.loadFiles(listOf(fracSlowFile), EcuPlatform.MED17, headers = LogHeaderConfig.DEFAULT)
             assertEquals(94.5, fracSamples.last().timeSec - fracSamples.first().timeSec, 0.2, "Fractional timestamps (dt=10.5s) must remain in seconds")
 
             val hugeIntFile = File(dir, "ds1_huge_int.csv")
@@ -541,7 +543,7 @@ class SimulatorRealWorkflowFixesTest {
                     }
                 }
             )
-            val hugeIntSamples = PlantLogLoader.loadFiles(listOf(hugeIntFile), EcuPlatform.MED17)
+            val hugeIntSamples = PlantLogLoader.loadFiles(listOf(hugeIntFile), EcuPlatform.MED17, headers = LogHeaderConfig.DEFAULT)
             assertEquals(5400.0, hugeIntSamples.last().timeSec - hugeIntSamples.first().timeSec, 1.0, "600-second steps (>500) must remain in seconds")
 
             // 4) UTF-8 BOM on line-1 header MED17 CSV must still parse Time(s) and all rows
@@ -553,7 +555,7 @@ class SimulatorRealWorkflowFixesTest {
                 }
             }
             bomFile.writeBytes(byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()) + bomBody.toByteArray(Charsets.UTF_8))
-            val bomSamples = PlantLogLoader.loadFiles(listOf(bomFile), EcuPlatform.MED17)
+            val bomSamples = PlantLogLoader.loadFiles(listOf(bomFile), EcuPlatform.MED17, headers = LogHeaderConfig.DEFAULT)
             assertEquals(10, bomSamples.size, "UTF-8 BOM line-1 header MED17 CSV must load all 10 samples")
             assertEquals(0.18, bomSamples.last().timeSec - bomSamples.first().timeSec, 0.02, "UTF-8 BOM ms timestamps must scale cleanly")
 
@@ -570,7 +572,7 @@ class SimulatorRealWorkflowFixesTest {
                     }
                 }
             )
-            val me7Samples = PlantLogLoader.loadFiles(listOf(mxtMe7File), EcuPlatform.ME7)
+            val me7Samples = PlantLogLoader.loadFiles(listOf(mxtMe7File), EcuPlatform.ME7, headers = LogHeaderConfig.DEFAULT)
             assertEquals(8, me7Samples.size, "ME7 MXT_LOGGER_CSV must load all 8 samples via ME7 parser")
             assertEquals(2150.0, me7Samples.first().actualMapMbar, 1.0)
             assertEquals(4.5, me7Samples.first().maxKnockRetardDeg, 0.1)
@@ -588,7 +590,7 @@ class SimulatorRealWorkflowFixesTest {
                     }
                 }
             )
-            val basicCfgSamples = PlantLogLoader.loadFiles(listOf(mxtMed17BasicCfg), EcuPlatform.MED17)
+            val basicCfgSamples = PlantLogLoader.loadFiles(listOf(mxtMed17BasicCfg), EcuPlatform.MED17, headers = LogHeaderConfig.DEFAULT)
             assertEquals(8, basicCfgSamples.size)
             assertEquals(2300.0, basicCfgSamples.first().requestedMapMbar, 1.0, "MED17 parseDs1Csv must read plsol_w fallback")
             assertEquals(13.4, basicCfgSamples.first().batteryVolts, 0.05, "MED17 parseDs1Csv must read wub battery voltage fallback")
@@ -601,7 +603,7 @@ class SimulatorRealWorkflowFixesTest {
     @RequiresPrivateTestData
     fun `real MED17 ms-timestamped E83 DS1 log segments WOT pulls, reads ethanolpercent, and calibrates turbo RMSE`() {
         val msLog = PrivateTestData.file("example/med17/logs/2025-01-21_16.24.32_log(1).csv")
-        val samples = PlantLogLoader.loadFiles(listOf(msLog), EcuPlatform.MED17)
+        val samples = PlantLogLoader.loadFiles(listOf(msLog), EcuPlatform.MED17, headers = LogHeaderConfig.DEFAULT)
         val pulls = PlantLogLoader.segmentWotPulls(samples)
 
         assertTrue(pulls.isNotEmpty(), "Real ms-timestamped DS1 log must segment >= 1 WOT pull (was 0 before fix)")

@@ -1,5 +1,6 @@
 package ui.screens.intaketemp
 
+import data.contract.LogHeaderConfig
 import data.parser.xdf.TableDefinition
 import data.project.draft.FirstDraftWrite
 import data.project.draft.WriteTarget
@@ -87,7 +88,7 @@ class Med17IntakeTempViewModel(private val session: CarSession) : Closeable {
     private var generation = 0L
     private var job: Job? = null
     private var files: List<File> = emptyList()
-    private var readRows: Pair<List<Any>, List<IntakeTempRow>>? = null
+    private var readRows: Pair<IntakeTempRowsKey, List<IntakeTempRow>>? = null
 
     private val storage = ValueStorage(
         range = session.binWriter::encodableRange,
@@ -202,15 +203,24 @@ class Med17IntakeTempViewModel(private val session: CarSession) : Closeable {
             return@synchronized
         }
         val logs = files
+        val workspace = session.workspace.state.value
+        val headers = LogHeaderConfig(workspace.logHeaders, workspace.med17LogHeaders)
         _uiState.update { it.copy(isAnalyzing = true) }
         job = viewModelScope.launch {
             var next: (Med17IntakeUiState) -> Med17IntakeUiState
             var file: Opened? = null
             try {
                 val halved = logs.associateWith(session.workspace::hack5120Of)
-                val key = logs.map { Triple(it, it.lastModified(), halved[it]) }
+                val key = IntakeTempRowsKey(logs.map { Triple(it, it.lastModified(), halved.getValue(it)) }, headers)
                 val rows = synchronized(lock) { readRows }?.takeIf { it.first == key }?.second
-                    ?: session.logs.loadIntakeTempRows(logs, halved::getValue).also { synchronized(lock) { readRows = key to it } }
+                    ?: session.logs.loadIntakeTempRows(logs, halved::getValue).also { loaded ->
+                        synchronized(lock) {
+                            val now = session.workspace.state.value
+                            if (generation == mine && now.logHeaders == headers.me7 && now.med17LogHeaders == headers.med17) {
+                                readRows = key to loaded
+                            }
+                        }
+                    }
                 val bytes = withContext(session.dispatchers.io) { source.readBytes() }
                 val tables = Med17IntakeTemp.resolve(calibration.tables)
                 file = Opened(

@@ -1,5 +1,6 @@
 package domain.model.simulator.replay
 
+import data.contract.LogHeaderConfig
 import data.adapter.PlantSimulationGateway
 import data.logs.LogKind
 import data.model.EcuPlatform
@@ -29,6 +30,7 @@ class RepeatedDriveTest {
     }
 
     private fun request(logs: Map<Int, List<SimulationLogRef>>) = SimulationRunRequest(
+        logHeaders = LogHeaderConfig.DEFAULT,
         platform = EcuPlatform.ME7, hack5120 = false, hasOpenCar = true, openCarProfileName = null, allProfiles = emptyList(),
         primaryDisplacementLiters = 2.7, primaryNumCylinders = 6, activeBinFile = null, activeTables = emptyList(), activeDefinitions = definitions,
         baseChoice = null, candidateChoice = null, baseRevisionNumber = 2, effectiveLogs = logs.getValue(2), useCarHistory = true,

@@ -1,5 +1,6 @@
 package domain.model
 
+import data.contract.LogHeaderConfig
 import data.contract.Me7LogFileContract
 import data.model.EcuPlatform
 import data.parser.bin.BinParser
@@ -273,7 +274,7 @@ class GroundTruthRegressionTest {
             val maps = FileInputStream(bin).use { BinParser.parseToList(it, defs) }
             val kfzw = maps.first { (d, m) -> d.tableDescription.contains("IgCtl_agGDIout_GM", true) && m.zAxis.size >= 8 }.second
 
-            val knock = KfzwKnockOverlay.analyzeFiles(logs, EcuPlatform.MED17, kfzw)
+            val knock = KfzwKnockOverlay.analyzeFiles(logs, EcuPlatform.MED17, kfzw, headers = LogHeaderConfig.DEFAULT)
             assertTrue(knock.totalSamples > 100, "Expected DS1 knock overlay to parse log samples, got ${knock.totalSamples}")
             assertTrue(knock.knockEventSamples > 0, "Expected DS1 corpus logs to register real knock-retard events")
             assertTrue(knock.maxKrObservedDeg > 1.0, "Expected realistic max knock retard > 1 deg, got ${knock.maxKrObservedDeg}")

@@ -1,6 +1,6 @@
 package domain.port
 
-import data.contract.Me7LogFileContract
+import data.contract.LogHeaderConfig
 import data.logs.LogKind
 import data.model.EcuPlatform
 import data.parser.xdf.TableDefinition
@@ -68,8 +68,8 @@ data class SimulationRunRequest(
     val feedForward: Boolean = false,
     /** The car's own dyno setup; null is the platform's preset. */
     val dynoProfile: VehicleDynoProfile? = null,
-    /** The intake cam angle column Setup → Log Headers names. */
-    val camAngleColumn: String = Me7LogFileContract.Header.INTAKE_CAM_ANGLE_HEADER.defaultHeader,
+    /** The car's column names from Setup → Log Headers. */
+    val logHeaders: LogHeaderConfig,
     /** Engine speed the pull starts and ends at (rpm); null takes them from the logs. */
     val startRpmOverride: Double? = null,
     val endRpmOverride: Double? = null,

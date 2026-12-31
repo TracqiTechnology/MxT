@@ -1,5 +1,6 @@
 package data.adapter
 
+import data.contract.LogHeaderConfig
 import data.logs.LogKind
 import data.model.EcuPlatform
 import data.parser.xdf.XdfParser
@@ -28,6 +29,7 @@ class SimulatorDynoProfileTest {
         val bin = File(dir, "stock.bin").let { if (it.isFile) it else File("example/me7/bin/8D0907551M-0002.bin").copyTo(it) }
         val choice = SimulationBinChoice("rev-1", "R1", bin, hack5120 = false)
         return SimulationRunRequest(
+            logHeaders = LogHeaderConfig.DEFAULT,
             platform = EcuPlatform.ME7, hack5120 = false, hasOpenCar = true, openCarProfileName = null, allProfiles = emptyList(),
             primaryDisplacementLiters = 2.7, primaryNumCylinders = 6, activeBinFile = null, activeTables = emptyList(), activeDefinitions = definitions,
             baseChoice = choice, candidateChoice = choice, baseRevisionNumber = 1, effectiveLogs = logs, useCarHistory = false,

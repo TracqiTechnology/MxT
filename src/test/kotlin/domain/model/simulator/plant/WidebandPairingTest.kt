@@ -1,5 +1,6 @@
 package domain.model.simulator.plant
 
+import data.contract.LogHeaderConfig
 import data.model.EcuPlatform
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -33,7 +34,7 @@ class WidebandPairingTest {
     }
 
     private fun load(log: File, vararg widebands: File) =
-        PlantLogLoader.loadFiles(listOf(log), EcuPlatform.ME7, widebands = widebands.map { assertNotNull(WidebandLog.read(it)) })
+        PlantLogLoader.loadFiles(listOf(log), EcuPlatform.ME7, widebands = widebands.map { assertNotNull(WidebandLog.read(it)) }, headers = LogHeaderConfig.DEFAULT)
 
     @Test
     fun `a full-throttle pull takes the lambda of the wideband log recorded with it`(@TempDir dir: File) {
@@ -57,7 +58,7 @@ class WidebandPairingTest {
 
     @Test
     fun `a wideband log is no ECU log`(@TempDir dir: File) {
-        assertEquals(emptyList(), PlantLogLoader.loadFiles(listOf(zeitronix(File(dir, "z.csv"), drive(), 40000.0)), EcuPlatform.ME7))
+        assertEquals(emptyList(), PlantLogLoader.loadFiles(listOf(zeitronix(File(dir, "z.csv"), drive(), 40000.0)), EcuPlatform.ME7, headers = LogHeaderConfig.DEFAULT))
     }
 
     /**

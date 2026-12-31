@@ -1,5 +1,6 @@
 package ui.screens.intaketemp
 
+import data.contract.LogHeaderConfig
 import data.parser.xdf.TableDefinition
 import data.project.draft.FirstDraftWrite
 import data.project.draft.WriteTarget
@@ -66,6 +67,11 @@ enum class IntakeTempMap(val title: String) {
         KFZWWLNM -> tables?.kfzwwlnm
     }?.first
 }
+
+internal data class IntakeTempRowsKey(
+    val files: List<Triple<File, Long, Boolean>>,
+    val headers: LogHeaderConfig,
+)
 
 /** Immutable UI state rendered by [IntakeTempScreen]. */
 data class IntakeTempUiState(
@@ -135,7 +141,7 @@ class IntakeTempViewModel(
     private var job: Job? = null
     private var files: List<File> = emptyList()
     private var revisions: Map<File, Int> = emptyMap()
-    private var readRows: Pair<List<Any>, List<IntakeTempRow>>? = null
+    private var readRows: Pair<IntakeTempRowsKey, List<IntakeTempRow>>? = null
 
     /** The file and the KFTARX the typed values were made for. */
     private class Opened(val file: File, val bytes: ByteArray, val kftarx: TableDefinition?) {
@@ -261,7 +267,7 @@ class IntakeTempViewModel(
         }
     }
 
-    /** Works everything out again from the open file, its logs and the edits; the logs are only read again when they change. */
+    /** Works everything out again from the open file, its logs and the edits. */
     private fun recalculate() = synchronized(lock) {
         val mine = ++generation
         job?.cancel()
@@ -277,6 +283,8 @@ class IntakeTempViewModel(
             return@synchronized
         }
         val logs = files
+        val workspace = session.workspace.state.value
+        val headers = LogHeaderConfig(workspace.logHeaders, workspace.med17LogHeaders)
         val ofRevision = revisions
         val hack5120 = session.settings.hack5120.value
         val fueling = session.settings.primaryFuelingSettings.value
@@ -286,9 +294,16 @@ class IntakeTempViewModel(
             var file: Opened? = null
             try {
                 val halved = logs.associateWith(session.workspace::hack5120Of)
-                val key = logs.map { Triple(it, it.lastModified(), halved[it]) }
+                val key = IntakeTempRowsKey(logs.map { Triple(it, it.lastModified(), halved.getValue(it)) }, headers)
                 val rows = synchronized(lock) { readRows }?.takeIf { it.first == key }?.second
-                    ?: session.logs.loadIntakeTempRows(logs, halved::getValue).also { synchronized(lock) { readRows = key to it } }
+                    ?: session.logs.loadIntakeTempRows(logs, halved::getValue).also { loaded ->
+                        synchronized(lock) {
+                            val now = session.workspace.state.value
+                            if (generation == mine && now.logHeaders == headers.me7 && now.med17LogHeaders == headers.med17) {
+                                readRows = key to loaded
+                            }
+                        }
+                    }
                 val bin = withContext(session.dispatchers.io) { source.readBytes() }
                 val tables = IntakeTempTables.resolve(calibration.tables, session.calibration.findMap(CalibrationMapSlot.KFZW), bin)
                 file = Opened(source.canonicalFile, bin, tables.kftarx?.first)

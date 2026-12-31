@@ -1,5 +1,6 @@
 package ui.screens.kfzw
 
+import data.contract.LogHeaderConfig
 import data.writer.SharedAxisBatch
 import data.parser.xdf.TableDefinition
 import domain.model.med17.torque.Med17TorqueAxisPlan
@@ -963,13 +964,15 @@ class KfzwViewModel(
         val chosenSwitches = selectedKnockSwitches
         val carriedPicks = tunerKnockPicks.takeIf { knockPicksAwaitLogs }
         val allSwitches = knockAllSwitches
+        val workspace = session.workspace.state.value
+        val headers = LogHeaderConfig(workspace.logHeaders, workspace.med17LogHeaders)
         val splitKfzw = (state.originalKfzw ?: target).takeIf {
             Me7IatKnockSplit.applies(session.ecuModule.workflow.capabilities.intakeTempWritesKfzwwlnm, calTables)
         }
         knockJob = viewModelScope.launch {
             try {
                 val stockResult = stock?.let { maps ->
-                    runCatching { Med17StockIgnition.knock(maps, PlantLogLoader.loadFiles(files, platform), margin) }.getOrNull()
+                    runCatching { Med17StockIgnition.knock(maps, PlantLogLoader.loadFiles(files, platform, headers = headers), margin) }.getOrNull()
                 }
                 val result = if (stock != null || target == null) null else runCatching {
                     if (splitKfzw == null) {
@@ -981,13 +984,13 @@ class KfzwViewModel(
                             safetyMarginFactor = margin
                         )
                     } else {
-                        val samples = Me7IatKnockSplit.split(PlantLogLoader.loadFiles(files, platform), splitKfzw, calTables).baseSamples
+                        val samples = Me7IatKnockSplit.split(PlantLogLoader.loadFiles(files, platform, headers = headers), splitKfzw, calTables).baseSamples
                         KfzwKnockOverlay.analyzeBoth(samples, target, switchedTarget, margin)
                     }
                 }.getOrNull()
                 val ds1Result = if (useDs1Partition) {
                     runCatching {
-                        val samples = PlantLogLoader.loadFiles(files, platform)
+                        val samples = PlantLogLoader.loadFiles(files, platform, headers = headers)
                         val loggedSw = KfzwKnockOverlay.loggedDs1Switches(samples)
                         val chosen = carriedPicks?.intersect(loggedSw.toSet()) ?: chosenSwitches
                         val shownTables = calTables.map { table ->

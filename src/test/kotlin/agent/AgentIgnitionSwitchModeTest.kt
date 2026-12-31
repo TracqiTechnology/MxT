@@ -1,6 +1,7 @@
 package agent
 
 import data.model.EcuPlatform
+import data.profile.ConfigurationProfile
 import data.profile.MapDefinitionRef
 import data.project.Car
 import data.project.CarDefinitions
@@ -12,6 +13,8 @@ import ecu.api.CalibrationStrategy
 import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.double
+import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -70,6 +73,39 @@ class AgentIgnitionSwitchModeTest {
         verifySingleIgnition(dir, EcuPlatform.MED9, "Configured switch table", 0x104, 0x204)
     }
 
+    @Test
+    fun `ME7 agent finds knock in the RPM column Setup names`(@TempDir dir: File) =
+        verifyNamedKnock(dir, EcuPlatform.ME7)
+
+    @Test
+    fun `MED17 agent finds knock in the RPM column Setup names`(@TempDir dir: File) =
+        verifyNamedKnock(dir, EcuPlatform.MED17)
+
+    private fun verifyNamedKnock(dir: File, family: EcuPlatform) {
+        val names = mapOf(
+            "RPM_COLUMN_HEADER" to "CustomRpm",
+            "THROTTLE_PLATE_ANGLE_HEADER" to "PlateAngle",
+            "INTAKE_TEMPERATURE_HEADER" to "ChargeTemp",
+        )
+        val settings = ConfigurationProfile(name = "Custom logging", ecuPlatform = family.name, logHeaders = names, med17LogHeaders = names)
+        val med17 = family == EcuPlatform.MED17
+        val log = File(dir, "knock.csv").apply {
+            writeText(if (med17) "DS1 firmware:test,TESTCAR,MED17\nTime(s),CustomRpm,PlateAngle,ChargeTemp,rl_w,wkrv_1\n"
+                else "TIME,CustomRpm,PlateAngle,ChargeTemp,rl_w,dwkrz_1\n")
+            appendText((0 until 8).joinToString("") { "${it / 10.0},4000,100,13,135,3\n" })
+        }
+        withDraft(dir, family, settings = settings) { engine, _ ->
+            engine.call("mxt_logs") { put("action", "load"); put("path", log.absolutePath) }
+            val answer = engine.call(if (med17) "mxt_calibrate_med17" else "mxt_calibrate_me7") {
+                put("calculator", "kfzw")
+                put("map_name", "Selected ignition table")
+                put("apply_knock_retard", true)
+            }
+            assertEquals(1, answer.getValue("knock_cells_pulled").jsonPrimitive.int)
+            assertEquals(-3.0, answer.getValue("min_delta_deg").jsonPrimitive.double)
+        }
+    }
+
     private fun verifySingleIgnition(dir: File, family: EcuPlatform, title: String, changed: Int, unchanged: Int) {
         withDraft(dir, family) { engine, draft ->
             val before = draft.readBytes()
@@ -91,6 +127,7 @@ class AgentIgnitionSwitchModeTest {
         dir: File,
         family: EcuPlatform,
         ds1: Boolean = false,
+        settings: ConfigurationProfile? = null,
         run: (MxTAgentEngine, File) -> Unit,
     ) {
         fun table(title: String, address: Int, unit: String, cellStep: String) = """
@@ -137,6 +174,7 @@ class AgentIgnitionSwitchModeTest {
                 maps = mapOf(CalibrationMapSlot.KFZW.storageKey to MapAssignment("Selected ignition table", "", "Grad KW")),
                 kfzwSwitchMaps = listOf(MapDefinitionRef(switchTitle, "", "Grad KW")),
                 calibrationStrategy = CalibrationStrategy.DS1.takeIf { ds1 },
+                settings = settings,
             ),
         )
         MxTAgentEngine(storeRoot = store.root).use { engine ->

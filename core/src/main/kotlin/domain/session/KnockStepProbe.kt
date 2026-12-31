@@ -1,5 +1,6 @@
 package domain.session
 
+import data.contract.LogHeaderConfig
 import data.parser.xdf.TableDefinition
 import data.project.draft.WriteTarget
 import domain.math.map.Map3d
@@ -64,9 +65,10 @@ private fun prepareKnock(inputs: StepInputs): StepProposal? {
     val module = session.ecuModule
     val useDs1 = module.workflow.capabilities.hasDs1FlexMapSwitch && maps.size > 1
     val splits = Me7IatKnockSplit.applies(module.workflow.capabilities.intakeTempWritesKfzwwlnm, inputs.tables)
+    val headers = LogHeaderConfig(inputs.workspace.logHeaders, inputs.workspace.med17LogHeaders)
     return StepProposal(listOf(
         logs.logs.map(FlowLog::cacheKey), original, original.lastModified(), original.length(),
-        inputs.workspace.logHeaders, inputs.workspace.med17LogHeaders,
+        headers,
         inputs.calibration.definitionsInBin,
         Me7IatKnockSplit.inputsOf(inputs.tables).takeIf { splits },
     )) {
@@ -78,14 +80,14 @@ private fun prepareKnock(inputs: StepInputs): StepProposal? {
         fun pulled(definition: TableDefinition, map: Map3d, overlay: KfzwKnockOverlayResult) =
             KfzwKnockOverlay.applySafeKnockRetard(map, overlay, KfzwKnockOverlay.storable(definition.zAxis, session.binWriter::storedValue))
         val writes = if (stock != null) {
-            val samples = withContext(session.dispatchers.io) { PlantLogLoader.loadFiles(files, inputs.car.family) }
+            val samples = withContext(session.dispatchers.io) { PlantLogLoader.loadFiles(files, inputs.car.family, headers = headers) }
             val before = StockIgnitionMaps(
                 stock.maps.map { it.copy(map = onRevision[it.definition.zAxis.address] ?: it.map) }, stock.missingCopies
             )
             val knock = Med17StockIgnition.knock(before, samples)
             knock.targets.map { it.definition to pulled(it.definition, it.map, knock.overlays.getValue(it.definition.zAxis.address)) }
         } else if (useDs1) {
-            val samples = withContext(session.dispatchers.io) { PlantLogLoader.loadFiles(files, inputs.car.family) }
+            val samples = withContext(session.dispatchers.io) { PlantLogLoader.loadFiles(files, inputs.car.family, headers = headers) }
             val direction = KfzwKnockOverlay.analyzeDs1KnockSamples(
                 policy = module.writeTargetPolicy,
                 tables = inputs.tables.map { (def, map) -> def to (onRevision[def.zAxis.address] ?: map) },
@@ -101,7 +103,7 @@ private fun prepareKnock(inputs: StepInputs): StepProposal? {
             val before = originals.firstOrNull()?.second ?: return@StepProposal null
             val switched = originals.getOrNull(1)?.second
             val overlays = if (splits) {
-                val samples = withContext(session.dispatchers.io) { PlantLogLoader.loadFiles(files, inputs.car.family) }
+                val samples = withContext(session.dispatchers.io) { PlantLogLoader.loadFiles(files, inputs.car.family, headers = headers) }
                 KfzwKnockOverlay.analyzeBoth(Me7IatKnockSplit.split(samples, before, inputs.tables).baseSamples, before, switched, 1.0)
             } else {
                 inputs.logReader.analyzeKfzwKnockFiles(files, inputs.car.family, before, switched, 1.0)

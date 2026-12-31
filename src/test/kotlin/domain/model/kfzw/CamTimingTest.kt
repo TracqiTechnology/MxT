@@ -1,5 +1,6 @@
 package domain.model.kfzw
 
+import data.contract.LogHeaderConfig
 import data.parser.xdf.TableDefinition
 import di.fakeTableDef
 import domain.math.map.Map3d
@@ -56,9 +57,9 @@ class CamTimingTest {
         try {
             val log = File(dir, "log.csv")
             log.writeText("TimeStamp,nmot,rl_w,wdkba,dwkrz_0,fnwue\ns,rpm,%,%,deg,-\n0.0,4000,150,100,-3.0,1.0\n0.1,6000,150,100,-3.0,0.25\n")
-            assertEquals(listOf(1.0, 0.25), PlantLogLoader.loadFiles(listOf(log), EcuPlatform.ME7).map { it.camFactor })
+            assertEquals(listOf(1.0, 0.25), PlantLogLoader.loadFiles(listOf(log), EcuPlatform.ME7, headers = LogHeaderConfig.DEFAULT).map { it.camFactor })
             log.writeText("TimeStamp,nmot,rl_w,wdkba,dwkrz_0\ns,rpm,%,%,deg\n0.0,4000,150,100,-3.0\n")
-            assertEquals(listOf(Double.NaN), PlantLogLoader.loadFiles(listOf(log), EcuPlatform.ME7).map { it.camFactor })
+            assertEquals(listOf(Double.NaN), PlantLogLoader.loadFiles(listOf(log), EcuPlatform.ME7, headers = LogHeaderConfig.DEFAULT).map { it.camFactor })
         } finally {
             dir.deleteRecursively()
         }

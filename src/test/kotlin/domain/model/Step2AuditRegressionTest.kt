@@ -1,5 +1,6 @@
 package domain.model
 
+import data.contract.LogHeaderConfig
 import data.contract.AfrLogFileContract
 import data.contract.Me7LogFileContract
 import data.contract.Med17LogFileContract
@@ -418,7 +419,7 @@ class Step2AuditRegressionTest {
         assertEquals(2, fkkvsSamples.size)
         assertEquals(6.25, fkkvsSamples[0].injectionTimeMs, 1e-6)
 
-        val plantMe7 = PlantLogLoader.loadFiles(listOf(me7Csv), EcuPlatform.ME7)
+        val plantMe7 = PlantLogLoader.loadFiles(listOf(me7Csv), EcuPlatform.ME7, headers = LogHeaderConfig.DEFAULT)
         assertEquals(2, plantMe7.size)
         assertEquals(3000.5, plantMe7[0].rpm, 1e-6)
 
@@ -435,7 +436,7 @@ class Step2AuditRegressionTest {
         val ds1Parsed = Med17LogParser().parseLogFile(Med17LogParser.LogType.LDRPID, ds1Csv)
         assertEquals(2, ds1Parsed[Med17LogFileContract.Header.RPM_COLUMN_HEADER]!!.size)
         assertEquals(3200.5, ds1Parsed[Med17LogFileContract.Header.RPM_COLUMN_HEADER]!![0], 1e-6)
-        val plantDs1 = PlantLogLoader.loadFiles(listOf(ds1Csv), EcuPlatform.MED17)
+        val plantDs1 = PlantLogLoader.loadFiles(listOf(ds1Csv), EcuPlatform.MED17, headers = LogHeaderConfig.DEFAULT)
         assertEquals(2, plantDs1.size)
         assertEquals(3200.5, plantDs1[0].rpm, 1e-6)
 

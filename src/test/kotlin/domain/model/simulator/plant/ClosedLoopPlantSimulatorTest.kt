@@ -1,5 +1,6 @@
 package domain.model.simulator.plant
 
+import data.contract.LogHeaderConfig
 import data.model.EcuPlatform
 import data.parser.xdf.XdfParser
 import domain.math.map.Map3d
@@ -263,7 +264,7 @@ class ClosedLoopPlantSimulatorTest {
             kfmiop = Map3d(arrayOf(100.0, 280.0), rpmAxis, Array(rpmAxis.size) { arrayOf(50.0, 100.0) })
         )
 
-        val allSamples = PlantLogLoader.loadFiles(logFiles, EcuPlatform.ME7)
+        val allSamples = PlantLogLoader.loadFiles(logFiles, EcuPlatform.ME7, headers = LogHeaderConfig.DEFAULT)
         // Exclude the 0%-WGDC wastegate-spring test log (20190120, tested separately below) so
         // the N75-controlled held-out backtest trains on active-N75 pulls of the same configuration.
         // The 20181230 log is no N75 log either: ldtvm is 0 in every row of a drive that reached 2662 mbar.
@@ -410,7 +411,7 @@ class ClosedLoopPlantSimulatorTest {
 
         assertTrue(stockCal.klmdmxnmot != null && stockCal.kfrlxtsrn != null && stockCal.kfvntuxs != null && stockCal.pvdsrxabs != null)
 
-        val carSamples = PlantLogLoader.loadFiles(listOf(sameCarLog), EcuPlatform.MED17)
+        val carSamples = PlantLogLoader.loadFiles(listOf(sameCarLog), EcuPlatform.MED17, headers = LogHeaderConfig.DEFAULT)
         val carPulls = PlantLogLoader.segmentWotPulls(carSamples)
         assertTrue(carPulls.size >= 2, "Expected >= 2 same-car MED17 WOT pulls in ${sameCarLog.name}, got ${carPulls.size}")
 

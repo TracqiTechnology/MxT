@@ -1,5 +1,6 @@
 package adversarial
 
+import data.contract.LogHeaderConfig
 import data.contract.AfrLogFileContract
 import data.contract.Me7LogFileContract
 import data.contract.Med17LogFileContract
@@ -93,7 +94,7 @@ class HostileFixtureAndLogFuzzTest {
         assertEquals(3, fkkvs.size)
         assertEquals(8.25, fkkvs[0].injectionTimeMs, 1e-6)
 
-        val plantMe7 = PlantLogLoader.loadFiles(listOf(me7Csv), EcuPlatform.ME7)
+        val plantMe7 = PlantLogLoader.loadFiles(listOf(me7Csv), EcuPlatform.ME7, headers = LogHeaderConfig.DEFAULT)
         assertEquals(3, plantMe7.size)
         assertEquals(3.0, plantMe7[1].maxKnockRetardDeg, 1e-6)
 
@@ -115,7 +116,7 @@ class HostileFixtureAndLogFuzzTest {
             assertEquals(2, times.size, "Med17LogParser($type) must parse all 2 European rows")
             assertEquals(0.10, times[0], 1e-6)
         }
-        val plantDs1 = PlantLogLoader.loadFiles(listOf(ds1Csv), EcuPlatform.MED17)
+        val plantDs1 = PlantLogLoader.loadFiles(listOf(ds1Csv), EcuPlatform.MED17, headers = LogHeaderConfig.DEFAULT)
         assertEquals(2, plantDs1.size)
         assertEquals(2.25, plantDs1[1].maxKnockRetardDeg, 1e-6)
 
@@ -198,7 +199,7 @@ class HostileFixtureAndLogFuzzTest {
             val fkkvs = FkkvsAnalyzer.loadMe7Files(listOf(f))
             assertTrue(fkkvs.all { it.rpm.isFinite() && it.injectionTimeMs.isFinite() && it.stftFactor.isFinite() })
 
-            val plant = PlantLogLoader.loadFiles(listOf(f), EcuPlatform.ME7)
+            val plant = PlantLogLoader.loadFiles(listOf(f), EcuPlatform.ME7, headers = LogHeaderConfig.DEFAULT)
             assertTrue(plant.all { it.timeSec.isFinite() && it.rpm.isFinite() })
         }
     }
@@ -349,7 +350,7 @@ class HostileFixtureAndLogFuzzTest {
                 assertTrue(times.all { it.isFinite() }, "Non-finite timestamp in ${logFile.name} ($type)")
             }
         }
-        val plantSamples = PlantLogLoader.loadFiles(logFiles, EcuPlatform.MED17)
+        val plantSamples = PlantLogLoader.loadFiles(logFiles, EcuPlatform.MED17, headers = LogHeaderConfig.DEFAULT)
         assertTrue(plantSamples.isNotEmpty(), "PlantLogLoader must load private MED17 logs")
         val dummyKfzw = Map3d(
             arrayOf(20.0, 60.0, 120.0, 200.0, 260.0),

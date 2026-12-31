@@ -1,5 +1,6 @@
 package domain.model.simulator.plant
 
+import data.contract.LogHeaderConfig
 import data.model.EcuPlatform
 import data.parser.xdf.XdfParser
 import java.io.File
@@ -18,7 +19,7 @@ object Stock551m {
     val samples by lazy {
         val logs = listOf("20180722_131032", "20190105_094614", "20190623_172212", "20200922_105012")
             .map { File("example/me7/logs/me7/log_typical_$it.csv") }
-        PlantLogLoader.loadFiles(logs, EcuPlatform.ME7)
+        PlantLogLoader.loadFiles(logs, EcuPlatform.ME7, headers = LogHeaderConfig.DEFAULT)
     }
 
     val plant by lazy { EnginePlantCalibrator.calibrate(samples, snapshot) }

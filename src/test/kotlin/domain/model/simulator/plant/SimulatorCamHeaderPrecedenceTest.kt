@@ -1,5 +1,6 @@
 package domain.model.simulator.plant
 
+import data.contract.LogHeaderConfig
 import data.adapter.PlantSimulationGateway
 import data.model.EcuPlatform
 import data.parser.xdf.AxisDefinition
@@ -33,6 +34,7 @@ class SimulatorCamHeaderPrecedenceTest {
             AxisDefinition("z", 0, 0x1000, 4, 16, 2, 2, "", "X", "X", emptyList())
         )
         val request = SimulationRunRequest(
+            logHeaders = LogHeaderConfig.DEFAULT,
             platform = EcuPlatform.ME7, hack5120 = false, hasOpenCar = false, openCarProfileName = null, allProfiles = emptyList(),
             primaryDisplacementLiters = 2.7, primaryNumCylinders = 6, activeBinFile = null, activeTables = listOf(def to kfurl),
             activeDefinitions = emptyList(), baseChoice = null, candidateChoice = null, baseRevisionNumber = null,
@@ -42,10 +44,10 @@ class SimulatorCamHeaderPrecedenceTest {
         )
 
         val gateway = PlantSimulationGateway()
-        val withDefault = gateway.runComparison(request.copy(camAngleColumn = "wnwsrm_w"))
+        val withDefault = gateway.runComparison(request.copy(logHeaders = LogHeaderConfig.fromMaps(mapOf("INTAKE_CAM_ANGLE_HEADER" to "wnwsrm_w"))))
         assertEquals(0.0, assertNotNull(withDefault.plant.airflow.camAngleAt(4000.0)), 1e-9)
 
-        val withOverride = gateway.runComparison(request.copy(camAngleColumn = "wnwi_w"))
+        val withOverride = gateway.runComparison(request.copy(logHeaders = LogHeaderConfig.fromMaps(mapOf("INTAKE_CAM_ANGLE_HEADER" to "wnwi_w"))))
         assertEquals(22.0, assertNotNull(withOverride.plant.airflow.camAngleAt(4000.0)), 1e-9)
         // At 22 deg cam row KFURL is 0.120 (+20% VE), lowering required pssol vs 0.100 row on the same load target.
         val pssolDefault = withDefault.candidateResult.steps.first { it.rpm >= 4000.0 }.pssolMbar

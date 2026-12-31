@@ -8,6 +8,7 @@ import data.profile.ConfigurationProfile
 import data.project.Car
 import domain.model.med17.rows.Med17RowChannels
 import domain.model.platform.CalibrationPlatform
+import domain.model.simulator.plant.PlantLogColumns
 import ecu.api.EcuLogAdapter.LogConsumer
 import ecu.registry.EcuModules
 import java.util.Locale
@@ -212,8 +213,8 @@ object LogChannelCheck {
         val baro = col(Me7LogFileContract.Header.BAROMETRIC_PRESSURE_HEADER)
         val tans = col(Me7LogFileContract.Header.INTAKE_TEMPERATURE_HEADER)
         val load = col(Me7LogFileContract.Header.ENGINE_LOAD_HEADER)
-        // PlantLogLoader and FkkvsAnalyzer read these names whatever the profile says.
-        val anyRpm = channel("nmot", "nmot_w")
+        val plant = PlantLogColumns.forMe7(h)
+        fun plantChannel(vararg names: String) = channel(*plant.orderedNames(*names).toTypedArray())
 
         fun trimmed() = listOf(
             rpm,
@@ -242,10 +243,12 @@ object LogChannelCheck {
                 col(Me7LogFileContract.Header.FUEL_INJECTOR_ON_TIME_HEADER),
             )
             LogConsumer.WDKUGDN -> listOf(rpm, tps, col(Me7LogFileContract.Header.INTAKE_CAM_ANGLE_HEADER))
-            LogConsumer.INTAKE_TEMP -> listOf(anyRpm, channel("wdkba", "wped_w"), channel("tans", "tanslin"))
-            LogConsumer.FKKVS -> listOf(anyRpm, channel("ti_b1", "te_w", "ti_b2"), channel("fr_w", "frm_w"))
+            LogConsumer.INTAKE_TEMP -> listOf(
+                plantChannel("nmot", "nmot_w"), plantChannel("wdkba", "wped_w"), plantChannel("tans", "tanslin"),
+            )
+            LogConsumer.FKKVS -> listOf(channel("nmot", "nmot_w"), channel("ti_b1", "te_w", "ti_b2"), channel("fr_w", "frm_w"))
             LogConsumer.KFZW_KNOCK -> listOf(
-                anyRpm, channel("rl_w", "rl"),
+                plantChannel("nmot", "nmot_w"), plantChannel("rl_w", "rl"),
                 StepChannel("dwkrz", emptyList(), prefixAliases = listOf("dwkrz", "wkrdya")),
             )
             LogConsumer.GEARS -> listOf(
@@ -277,6 +280,8 @@ object LogChannelCheck {
         val baro = channel(name(Med17LogFileContract.Header.BAROMETRIC_PRESSURE_HEADER), "pus_w")
         val tans = channel(name(Med17LogFileContract.Header.INTAKE_TEMPERATURE_HEADER), "tanslin")
         val load = col(Med17LogFileContract.Header.ENGINE_LOAD_HEADER)
+        val plant = PlantLogColumns.forMed17(h)
+        fun plantChannel(vararg names: String) = channel(*plant.orderedNames(*names).toTypedArray())
 
         return when (consumer) {
             LogConsumer.LDRPID -> listOf(rpm, tps, duty, boost, baro, tans)
@@ -289,7 +294,9 @@ object LogChannelCheck {
             // The PLSOL reader takes its boost from the absolute pressure channel only.
             LogConsumer.PLSOL -> listOf(load, col(Med17LogFileContract.Header.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER), baro, tps)
             LogConsumer.KFVPDKSD -> listOf(rpm, tps, boost, baro)
-            LogConsumer.INTAKE_TEMP -> listOf(rpm, tps, tans)
+            LogConsumer.INTAKE_TEMP -> listOf(
+                plantChannel("nmot_w", "nmot"), plantChannel("wdkba", "wped_w"), plantChannel("tans", "tanslin"),
+            )
             LogConsumer.FUEL_TRIM -> listOf(
                 rpm, load,
                 channel(*trimChannels(h).flatMap { it.aliases }.toTypedArray()),
@@ -302,7 +309,7 @@ object LogChannelCheck {
                 ),
             )
             LogConsumer.KFZW_KNOCK -> listOf(
-                channel("nmot_w", "nmot"), channel("rl_w", "rl"),
+                plantChannel("nmot_w", "nmot"), plantChannel("rl_w", "rl"),
                 StepChannel(
                     "dwkrz", emptyList(),
                     prefixAliases = listOf("dwkrz", "wkrv", "wkrmav", "wkrdya", "igctl_agknkcor"),

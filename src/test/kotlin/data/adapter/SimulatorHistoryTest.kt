@@ -1,5 +1,6 @@
 package data.adapter
 
+import data.contract.LogHeaderConfig
 import data.logs.LogKind
 import data.model.EcuPlatform
 import data.parser.xdf.XdfParser
@@ -33,6 +34,7 @@ class SimulatorHistoryTest {
         dir: File, base: Int, logs: Map<Int, List<SimulationLogRef>>, effective: List<SimulationLogRef> = logs.getValue(base),
         history: Boolean = true, bins: Set<Int> = logs.keys
     ) = SimulationRunRequest(
+        logHeaders = LogHeaderConfig.DEFAULT,
         platform = EcuPlatform.ME7, hack5120 = false, hasOpenCar = true, openCarProfileName = null, allProfiles = emptyList(),
         primaryDisplacementLiters = 2.7, primaryNumCylinders = 6, activeBinFile = null, activeTables = emptyList(), activeDefinitions = definitions,
         baseChoice = bin(dir, base), candidateChoice = bin(dir, base), baseRevisionNumber = base, effectiveLogs = effective, useCarHistory = history,

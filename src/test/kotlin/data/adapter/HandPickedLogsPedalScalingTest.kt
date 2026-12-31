@@ -1,5 +1,6 @@
 package data.adapter
 
+import data.contract.LogHeaderConfig
 import data.logs.LogKind
 import data.model.EcuPlatform
 import data.parser.bin.BinParser
@@ -95,6 +96,7 @@ class HandPickedLogsPedalScalingTest {
         )
 
         fun request(sameEcuLogs: Map<Int, List<SimulationLogRef>>) = SimulationRunRequest(
+            logHeaders = LogHeaderConfig.DEFAULT,
             platform = EcuPlatform.ME7,
             hack5120 = false,
             hasOpenCar = true,

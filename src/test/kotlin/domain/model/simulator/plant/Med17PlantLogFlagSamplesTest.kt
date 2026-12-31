@@ -1,5 +1,6 @@
 package domain.model.simulator.plant
 
+import data.contract.LogHeaderConfig
 import data.model.EcuPlatform
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
@@ -35,7 +36,7 @@ class Med17PlantLogFlagSamplesTest {
             """
         )
 
-        val samples = PlantLogLoader.loadFiles(listOf(log), EcuPlatform.MED17)
+        val samples = PlantLogLoader.loadFiles(listOf(log), EcuPlatform.MED17, headers = LogHeaderConfig.DEFAULT)
 
         assertEquals(listOf(2500.0, 2600.0), samples.map { it.rpm })
         assertEquals(listOf(null, null), samples.map { it.closedLoopActive })
@@ -55,7 +56,7 @@ class Med17PlantLogFlagSamplesTest {
             """
         )
 
-        val samples = PlantLogLoader.loadFiles(listOf(log), EcuPlatform.MED17)
+        val samples = PlantLogLoader.loadFiles(listOf(log), EcuPlatform.MED17, headers = LogHeaderConfig.DEFAULT)
 
         assertEquals(listOf(2500.0, 2700.0), samples.map { it.rpm })
         assertEquals(listOf(null, null), samples.map { it.closedLoopActive })
@@ -74,7 +75,7 @@ class Med17PlantLogFlagSamplesTest {
             """
         )
 
-        val samples = PlantLogLoader.loadFiles(listOf(log), EcuPlatform.MED17)
+        val samples = PlantLogLoader.loadFiles(listOf(log), EcuPlatform.MED17, headers = LogHeaderConfig.DEFAULT)
 
         assertEquals(listOf(2500.0, 2600.0), samples.map { it.rpm })
         assertEquals(listOf(false, true), samples.map { it.closedLoopActive })
@@ -91,7 +92,7 @@ class Med17PlantLogFlagSamplesTest {
             """
         )
 
-        val samples = PlantLogLoader.loadFiles(listOf(log), EcuPlatform.MED17)
+        val samples = PlantLogLoader.loadFiles(listOf(log), EcuPlatform.MED17, headers = LogHeaderConfig.DEFAULT)
 
         assertEquals(listOf(null, null), samples.map { it.closedLoopActive })
     }
@@ -117,7 +118,7 @@ class Med17PlantLogFlagSamplesTest {
             """
         )
 
-        val samples = PlantLogLoader.loadFiles(listOf(mask16, quarter), EcuPlatform.MED17)
+        val samples = PlantLogLoader.loadFiles(listOf(mask16, quarter), EcuPlatform.MED17, headers = LogHeaderConfig.DEFAULT)
 
         assertEquals(listOf(2500.0, 2600.0, 2700.0, 2800.0), samples.map { it.rpm })
         assertEquals(listOf(false, true, false, true), samples.map { it.closedLoopActive })
@@ -143,7 +144,7 @@ class Med17PlantLogFlagSamplesTest {
             """
         )
 
-        val samples = PlantLogLoader.loadFiles(listOf(whole, good), EcuPlatform.MED17)
+        val samples = PlantLogLoader.loadFiles(listOf(whole, good), EcuPlatform.MED17, headers = LogHeaderConfig.DEFAULT)
 
         assertEquals(listOf(2500.0, 2600.0, 2700.0, 2800.0), samples.map { it.rpm })
         assertEquals(listOf(null, null, false, true), samples.map { it.closedLoopActive })
@@ -161,7 +162,7 @@ class Med17PlantLogFlagSamplesTest {
             """
         )
 
-        val samples = PlantLogLoader.loadFiles(listOf(log), EcuPlatform.MED17)
+        val samples = PlantLogLoader.loadFiles(listOf(log), EcuPlatform.MED17, headers = LogHeaderConfig.DEFAULT)
 
         assertEquals(listOf(false, true), samples.map { it.closedLoopActive })
     }
