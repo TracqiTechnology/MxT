@@ -1136,7 +1136,7 @@ Untick any map in the write band to leave it as it is; only changed maps are wri
 
 **Faults** groups the ME7 charge-pressure underboost fault maps (`NDLDRAPU` minimum RPM for checking the fault, `TDLDRA` fault delay timer, `EDLDRP` deviation threshold, and `SDLDRL` duty threshold) alongside a **Time to boost** chart against `TDLDRA`. Raising `NDLDRAPU` gives the turbo more time to spool before underboost detection starts. A real leak or other boost shortfall below the new RPM threshold can also escape detection. The threshold also applies to overboost-fault healing. Note that `TDLDRA2` is the pre-throttle pressure-ratio fault delay (`B_mxldra`), not the boost-deviation fault timer.
 
-<img src="/documentation/images/ldrpid_faults.png" alt="Boost Control, Faults: KFDLULS, LDORXN and ME7 charge-pressure fault maps" width="800">
+<img src="/documentation/images/ldrpid_faults.png" alt="Boost Control, Faults: time to boost against TDLDRA, NDLDRAPU, and the underboost fault with TDLDRA, EDLDRP and SDLDRL" width="800">
 
 ---
 
