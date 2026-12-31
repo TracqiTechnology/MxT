@@ -18,7 +18,6 @@ import data.parser.xdf.TableDefinition
 import data.project.draft.DraftCar
 import domain.math.RescaleAxis
 import domain.math.map.Map3d
-import domain.model.calibration.MapSlotResolver
 import domain.model.closedloopfueling.ClosedLoopFuelingCorrectionManager
 import domain.model.fkkvs.FkkvsAnalyzer
 import data.parser.bin.BinParser
@@ -73,6 +72,11 @@ internal object AgentMe7Calibrators {
 
     fun calibrateMe7(engine: MxTAgentEngine, args: JsonObject): JsonObject {
         val calc = args.reqStr("calculator").lowercase(Locale.ROOT)
+        if (!args.str("address_hex").isNullOrBlank()) {
+            require(calc in setOf("krkte", "mlhfm", "kfmiop", "kfmirl", "kfzw", "kfzwop", "kfvpdksd", "wdkugdn")) {
+                "address_hex is not used by this calculator."
+            }
+        }
         val apply = args.bool("apply_to_draft", default = false)
         val dryRun = args.bool("dry_run", default = false)
 
@@ -99,6 +103,7 @@ internal object AgentMe7Calibrators {
 
     private fun me7Krkte(engine: MxTAgentEngine, args: JsonObject, apply: Boolean, dryRun: Boolean): JsonObject {
         val ecuModule = ecu.registry.EcuModules.forPlatform(engine.platform)
+        require(!ecuModule.workflow.capabilities.usesFgat0InsteadOfKrkte) { "FGAT0 requires a Motronic calculation." }
         val airDensity = args.dbl("air_density_g_dm3") ?: 1.2929
         val displacement = args.dbl("displacement_cc")
             ?: args.dbl("displacement_l")?.let { it * 1000.0 }
@@ -110,24 +115,27 @@ internal object AgentMe7Calibrators {
         val cylDm3 = (displacement / cylinders.toDouble()) / 1000.0
         val krkte = KrkteCalculator.calculateKrkte(airDensity, cylDm3, injectorCc, fuelDensity, stoich)
 
-        val explicitMapName = args.str("map_name")
-        val krktePair = if (explicitMapName != null) {
-            engine.findMap(explicitMapName)
-        } else {
-            engine.findMap("KRKTE") ?: engine.findMap("KRKATE")
+        val slot = CalibrationMapSlot.KRKTE
+        val explicitName = args.str("map_name")?.takeUnless { it.isBlank() }
+        val address = args.str("address_hex")?.takeUnless { it.isBlank() }
+        val krktePair = engine.resolveMap(slot, explicitName, address, "KRKTE", "KRKATE")
+        if (krktePair == null && (explicitName != null || address != null || engine.hasMapAssignment(slot) || apply)) {
+            throw engine.missingMap(slot, explicitName ?: address)
         }
         val currentVal = krktePair?.second?.zAxis?.firstOrNull()?.firstOrNull()
 
-        var writeRes: JsonObject? = null
-        if ((apply || dryRun) && krktePair != null) {
-            val out = Map3d(krktePair.second).apply {
-                if (zAxis.isNotEmpty() && zAxis[0].isNotEmpty()) zAxis[0][0] = krkte
+        val writeRes = krktePair?.let { (def, base) ->
+            val proposal = def to Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(krkte)))
+            val result = if (apply || dryRun) engine.commitOrPreviewBatch(proposal, base, dryRun = dryRun) else null
+            if (result == null || result["ok"]?.jsonPrimitive?.booleanOrNull == true) {
+                engine.pendingProposals["KRKTE"] = proposal
             }
-            writeRes = engine.commitOrPreviewBatch(krktePair.first to out, krktePair.second, dryRun = dryRun)
+            result
         }
 
         return okObj {
             put("calculator", "me7.krkte")
+            krktePair?.let { put("map", it.first.tableName) }
             put("displacement_cc", num(displacement, 1))
             put("cylinders", cylinders)
             put("injector_cc_min", num(injectorCc, 1))
@@ -140,9 +148,12 @@ internal object AgentMe7Calibrators {
 
     private fun me7Mlhfm(engine: MxTAgentEngine, args: JsonObject, apply: Boolean, dryRun: Boolean): JsonObject {
         val mode = args.str("mode")?.lowercase(Locale.ROOT) ?: "closed"
-        val mapName = args.str("map_name") ?: "MLHFM"
-        val mlhfmPair = engine.findMap(mapName)
-            ?: throw engine.mapNotFound(mapName)
+        val slot = CalibrationMapSlot.MLHFM
+        val mapName = args.str("map_name")
+        val address = args.str("address_hex")
+        val mlhfmPair = engine.resolveMap(slot, mapName, address, "MLHFM")
+            ?: throw engine.missingMap(slot, mapName ?: address)
+        val colBefore = MlhfmCurve.toColumn(mlhfmPair.second)
         val xdfAlreadyNetAirflow = mlhfmPair.first.zAxis.isSigned ||
             engine.binWriteGateway.decodeRaw(mlhfmPair.first.zAxis, 0L).let { it.isFinite() && it < -1.0 }
         val mlofsVal = args.dbl("mlofs_kgh")
@@ -208,10 +219,10 @@ internal object AgentMe7Calibrators {
             engine.pendingProposals["MLHFM"] = mlhfmPair.first to writeMap
         }
 
-        val colBefore = MlhfmCurve.toColumn(mlhfmPair.second)
         val colAfter = MlhfmCurve.toColumn(writeMap)
         return okObj {
             put("calculator", "me7.mlhfm")
+            put("map", mlhfmPair.first.tableName)
             put("mode", mode)
             put("mlofs_kgh", num(mlofsVal, 1))
             put("poly_degree", polyDegree)
@@ -226,11 +237,20 @@ internal object AgentMe7Calibrators {
     }
 
     private fun me7Kfvpdksd(engine: MxTAgentEngine, args: JsonObject, apply: Boolean, dryRun: Boolean): JsonObject {
-        val mapName = args.str("map_name") ?: "KFVPDKSD"
-        val pair = engine.findMap(mapName)
-            ?: throw engine.mapNotFound(mapName)
+        val slot = CalibrationMapSlot.KFVPDKSD
+        val mapName = args.str("map_name")
+        val address = args.str("address_hex")
+        val pair = engine.resolveMap(slot, mapName, address, "KFVPDKSD")
+            ?: throw engine.missingMap(slot, mapName ?: address)
         val (def, baseMap) = pair
         Kfvpdksd.layoutProblem(def)?.let { return errorObj(it, code = "invalid_layout") }
+        if (engine.ecuModule.workflow.nomenclature.kfvpdksdLabel == "KFVPDKLD") {
+            return errorObj(
+                "MED9 KFVPDKLD is a boost-pressure diagnostic ratio table, not ME7's PSPVDKUG throttle-body delta switch. " +
+                    "ME7 0.95/1.00 fill calibration is disabled on MED9 to protect boost diagnostics.",
+                code = "invalid_layout",
+            )
+        }
         // As on the page: where the definitions do not name PSPVDKUG, the value typed for the car (#293).
         val definitionPspvdkug = Kfvpdksd.readPspvdkug(engine.mapList)
         val pspvdkug = if (definitionPspvdkug is Kfvpdksd.Companion.Pspvdkug.Missing) {
@@ -241,7 +261,10 @@ internal object AgentMe7Calibrators {
         }
 
         val steady = if (ThrottleHandoff.isSteady(def)) null else ThrottleHandoff.steadyBeside(def, engine.mapList)
-        steady?.let { pairOf -> Kfvpdksd.layoutProblem(pairOf.first)?.let { return errorObj(it, code = "invalid_layout") } }
+        steady?.let { table -> Kfvpdksd.layoutProblem(table.first)?.let { return errorObj(it, code = "invalid_layout") } }
+        if (listOfNotNull(pair, steady).any { (_, map) -> map.xAxis.isEmpty() || map.yAxis.isEmpty() }) {
+            return errorObj("Nothing can be calculated: this KFVPDKSD map's rpm or pressure ratio axis has no values.", code = "invalid_layout")
+        }
         // The open file's own window, as the page opens it.
         val car = engine.activeCar()
         val draftCar = car?.let { DraftCar(it.id, engine.store.carDir(it.id)) }
@@ -266,7 +289,9 @@ internal object AgentMe7Calibrators {
         val held = ThrottleHandoff.held(log, (steady ?: pair).second.yAxis, maxWgdc)
         val throttleCol = engine.currentLogHeaderConfig().me7[Me7LogFileContract.Header.THROTTLE_PLATE_ANGLE_HEADER]
             ?: Me7LogFileContract.Header.THROTTLE_PLATE_ANGLE_HEADER.defaultHeader
-        Kfvpdksd.ratioAxisProblem(held.ratios, baseMap.xAxis, throttleCol)?.let { return errorObj(it, code = "no_wot_ratio") }
+        val maxStorableRatio = def.xAxis?.let(engine.binWriteGateway::encodableRange)?.endInclusive
+        Kfvpdksd.ratioAxisProblem(held.ratios, baseMap.xAxis, throttleCol, maxStorableRatio, def.tableName)
+            ?.let { return errorObj(it, code = "no_wot_ratio") }
         val maps = ThrottleHandoff.calculate(
             pair, steady, log, maxWgdc, window, pspvdkug, smooth, engine.binWriteGateway,
         ) { axis, values -> AgentSharedCalibrators.snapAxisToStored(engine, axis, values) }
@@ -314,18 +339,23 @@ internal object AgentMe7Calibrators {
     }
 
     private fun me7Wdkugdn(engine: MxTAgentEngine, args: JsonObject, apply: Boolean, dryRun: Boolean): JsonObject {
-        val mapName = args.str("map_name") ?: "WDKUGDN"
-        val wdkPair = engine.findMap(mapName)
-            ?: throw engine.mapNotFound(mapName)
-        val kfwdkmsnPair = engine.findMap("KFWDKMSN")
-            ?: throw engine.mapNotFound("KFWDKMSN")
-        val kfurlPair = engine.findMap("KFURL")
-        val kfprgPair = engine.findMap("KFPRG")
+        val mapName = args.str("map_name")
+        val address = args.str("address_hex")
+        val wdkPair = engine.resolveMap(CalibrationMapSlot.WDKUGDN, mapName, address, "WDKUGDN")
+            ?: throw engine.missingMap(CalibrationMapSlot.WDKUGDN, mapName ?: address)
+        val kfwdkmsnPair = engine.resolveMap(CalibrationMapSlot.KFWDKMSN, fallbackSymbols = arrayOf("KFWDKMSN"))
+            ?: throw engine.missingMap(CalibrationMapSlot.KFWDKMSN)
+        val kfurlPair = engine.resolveMap(CalibrationMapSlot.KFURL)
+        val kfprgPair = engine.resolveMap(CalibrationMapSlot.KFPRG)
+        if (kfurlPair == null && engine.hasMapAssignment(CalibrationMapSlot.KFURL)) throw engine.missingMap(CalibrationMapSlot.KFURL)
+        if (kfprgPair == null && engine.hasMapAssignment(CalibrationMapSlot.KFPRG)) throw engine.missingMap(CalibrationMapSlot.KFPRG)
         val setup = WdkugdnSetup.resolve(engine.mapList, kfurlPair, kfprgPair)
-        val baseInputs = setup.inputs(wdkPair.second, kfwdkmsnPair.second, hack5120 = engine.hack5120)
-            ?: throw IllegalArgumentException(
-                "Could not resolve WDKUGDN inputs (KFURL, KFPRG, KUMSRL, KLAF, or compatible KFURL/KFPRG scale) from loaded BIN/definition."
-            )
+        val refusals = setup.refusals + listOfNotNull(
+            "KFURL is defined twice — select one in Setup".takeIf { setup.kfurlNeedsChoice },
+            "KFPRG is defined twice — select one in Setup".takeIf { setup.kfprgNeedsChoice },
+        )
+        require(refusals.isEmpty()) { refusals.joinToString(" ") }
+        val baseInputs = checkNotNull(setup.inputs(wdkPair.second, kfwdkmsnPair.second, hack5120 = engine.hack5120))
         val refPvdk = args.dbl("reference_pvdk_hpa") ?: baseInputs.referencePvdkHpa
         val inputs = Wdkugdn.Inputs(
             wdkugdn = baseInputs.wdkugdn,
@@ -377,11 +407,10 @@ internal object AgentMe7Calibrators {
         dryRun: Boolean,
         calculatorName: String = "me7.ldrpid",
     ): JsonObject {
-        val assignments = engine.mapAssignments()
-        val kfldrlPair = MapSlotResolver.resolve(assignments[CalibrationMapSlot.KFLDRL.storageKey], engine.mapList)
-            ?: engine.findMap("KFLDRL") ?: throw engine.mapNotFound("KFLDRL")
-        val kfldimxPair = MapSlotResolver.resolve(assignments[CalibrationMapSlot.KFLDIMX.storageKey], engine.mapList)
-            ?: engine.findMap("KFLDIMX") ?: throw engine.mapNotFound("KFLDIMX")
+        val kfldrlPair = engine.resolveMap(CalibrationMapSlot.KFLDRL, fallbackSymbols = arrayOf("KFLDRL"))
+            ?: throw engine.missingMap(CalibrationMapSlot.KFLDRL)
+        val kfldimxPair = engine.resolveMap(CalibrationMapSlot.KFLDIMX, fallbackSymbols = arrayOf("KFLDIMX"))
+            ?: throw engine.missingMap(CalibrationMapSlot.KFLDIMX)
         val ecuModule = ecu.registry.EcuModules.forPlatform(engine.platform)
         (ecuModule.workflow.ldrpidWriteBlockedReason(kfldrlPair.first, kfldimxPair.first)
             ?: domain.model.ldrpid.BaseBoostRatio.refusal(engine.mapList))?.let {
@@ -546,7 +575,10 @@ internal object AgentMe7Calibrators {
             hack5120 = engine.hack5120,
             selectedMaps = engine.mapAssignments()
         )
-        val tables = IntakeTempTables.resolve(engine.mapList, engine.findMap("KFZW"), requireNotNull(engine.activeBinFile) { "Load a BIN first." }.readBytes())
+        val timing = engine.resolveMap(CalibrationMapSlot.KFZW, fallbackSymbols = arrayOf("KFZW"))
+        val tables = IntakeTempTables.resolve(
+            engine.mapList, timing, requireNotNull(engine.activeBinFile) { "Load a BIN first." }.readBytes(),
+        )
         val rows = IntakeTempLogs.load(engine.loadedLogFiles, engine::hack5120Of)
         val res = IntakeTempCalibrator.analyze(
             calibration = snapshot,
@@ -622,10 +654,17 @@ internal object AgentMe7Calibrators {
     private fun me7TorqueMonitor(engine: MxTAgentEngine, apply: Boolean, dryRun: Boolean): JsonObject {
         val module = ecu.registry.EcuModules.forPlatform(engine.platform)
         require(module.workflow.capabilities.hasTorqueMonitor) { "torque_monitor is for ME7 only; this is ${engine.platform}." }
-        val (definition, stored) = engine.findMap("KFMIOP") ?: throw engine.mapNotFound("KFMIOP")
-        val optimal = engine.findMap("KFZWOP")
-        val tables = TorqueMonitor.check(module.physics.normalizeKfmiop(stored, definition), engine.mapList) { engine.binWriteGateway.encodableRange(it.zAxis)?.endInclusive } +
-            listOfNotNull(TorqueMonitor.timing(listOfNotNull(optimal?.second, CamTiming.switched(optimal, engine.mapList)?.second), engine.mapList))
+        val (definition, stored) = engine.resolveMap(CalibrationMapSlot.KFMIOP, fallbackSymbols = arrayOf("KFMIOP"))
+            ?: throw engine.missingMap(CalibrationMapSlot.KFMIOP)
+        module.workflow.kfmiopWriteBlockedReason(definition)?.let { throw IllegalStateException(it) }
+        require(!definition.kpAddressNote) { AgentSharedCalibrators.KFMIOP_KP_REFUSAL }
+        val optimal = engine.resolveMap(CalibrationMapSlot.KFZWOP, fallbackSymbols = arrayOf("KFZWOP"))
+        if (optimal != null) AgentSharedCalibrators.requireTimingAxes(optimal.second, isKfzwop = true)
+        val iop = module.physics.normalizeKfmiop(stored, definition)
+        val torque = if (iop.xAxis.isEmpty() && iop.yAxis.isEmpty()) listOfNotNull(TorqueMonitor.checkOffset(engine.mapList))
+            else TorqueMonitor.check(iop, engine.mapList) { engine.binWriteGateway.encodableRange(it.zAxis)?.endInclusive }
+        val timing = TorqueMonitor.timing(listOfNotNull(optimal?.second, CamTiming.switched(optimal, engine.mapList)?.second), engine.mapList)
+        val tables = torque + listOfNotNull(timing)
         require(tables.isNotEmpty()) { "This definition has none of ${MonitorMap.entries.joinToString()}." }
         val off = tables.filter { it.changedCells > 0 }
         (tables - off.toSet()).forEach { engine.pendingProposals.remove(it.definition.tableName) }
@@ -649,7 +688,9 @@ internal object AgentMe7Calibrators {
     }
 
     private fun me7ProtectionAudit(engine: MxTAgentEngine): JsonObject {
-        val iop = engine.pendingProposals["KFMIOP"]?.second ?: engine.findMap("KFMIOP")?.second
+        val iop = engine.pendingProposals["KFMIOP"]?.second
+            ?: engine.resolveMap(CalibrationMapSlot.KFMIOP, fallbackSymbols = arrayOf("KFMIOP"))
+                ?.also { require(!it.first.kpAddressNote) { AgentSharedCalibrators.KFMIOP_KP_REFUSAL } }?.second
         val kfmizufil = engine.findMap("KFMIZUFIL")?.second
         val audit = if (iop != null && kfmizufil != null) Me7ProtectionMaps.checkKfmizufil(iop, kfmizufil) else null
         return okObj {

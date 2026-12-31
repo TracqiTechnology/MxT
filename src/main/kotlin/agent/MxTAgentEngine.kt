@@ -31,6 +31,8 @@ import domain.model.sharedaxis.AxisFamilies
 import domain.model.sharedaxis.CarAxisFamilies
 import domain.model.platform.CalibrationPlatform
 import domain.math.map.Map3d
+import domain.model.calibration.MapSlotResolver
+import domain.port.CalibrationMapSlot
 import domain.model.openloopfueling.align.OpenLoopMe7Log
 import domain.model.logplotter.EtRangeSpec
 import domain.model.logplotter.LogTable
@@ -396,6 +398,49 @@ class MxTAgentEngine(
             })
             ?: pickPreferred(mapList.filter { it.first.tableName == name })
             ?: pickPreferred(mapList.filter { it.first.tableName.equals(name, ignoreCase = true) })
+    }
+
+    internal fun hasMapAssignment(slot: CalibrationMapSlot): Boolean =
+        mapAssignments()[slot.storageKey]?.assigned == true
+
+    internal fun resolveMap(
+        slot: CalibrationMapSlot?,
+        explicitName: String? = null,
+        addressHex: String? = null,
+        vararg fallbackSymbols: String,
+    ): Pair<TableDefinition, Map3d>? {
+        if (!explicitName.isNullOrBlank() || !addressHex.isNullOrBlank()) {
+            return findMap(explicitName.orEmpty(), addressHex)
+        }
+        val assignment = slot?.let { mapAssignments()[it.storageKey] }
+        if (assignment?.assigned != true) return fallbackSymbols.firstNotNullOfOrNull { findMap(it) }
+
+        MapSlotResolver.resolve(assignment, mapList)?.let { return it }
+        val excluded = excludedDefinitions.firstOrNull { table ->
+            assignment.title.equals(table.tableName, ignoreCase = true)
+        }
+        if (excluded != null) {
+            val binary = resolvedPlatform?.effectiveMed17Binary ?: binaryPlatform
+            ecuModule.calibrationStrategies?.platformWriteRefusal(binary, definitionTables, listOf(excluded))
+                ?.let { throw IllegalStateException(it) }
+        }
+        assignment.title?.takeIf { withheldMap(it) != null }?.let { throw mapNotFound(it) }
+        return null
+    }
+
+    internal fun kfzwSwitchMaps(): List<Pair<TableDefinition, Map3d>> {
+        if (!ecuModule.workflow.capabilities.hasMultiSwitchKfzw) return emptyList()
+        val car = activeCar() ?: return emptyList()
+        val refs = otherRevisionDefinition(car)?.kfzwSwitchMaps ?: car.setup.kfzwSwitchMaps
+        return refs.mapNotNull { ref ->
+            MapSlotResolver.resolve(MapAssignment(ref.tableName, ref.tableDescription, ref.unit), mapList)
+        }
+    }
+
+    internal fun missingMap(slot: CalibrationMapSlot, explicitTarget: String? = null): IllegalArgumentException {
+        val assignment = mapAssignments()[slot.storageKey]
+        return mapNotFound(explicitTarget ?: assignment?.title?.takeUnless { it.isBlank() }
+            ?: assignment?.description?.takeUnless { it.isBlank() } ?: slot.name)
     }
 
     /** Maps were read, or all of them were left out and a lookup can still say why. */

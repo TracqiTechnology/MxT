@@ -10,6 +10,8 @@ import agent.AgentJson.matrixJson
 import agent.AgentJson.num
 import agent.AgentJson.okObj
 import agent.AgentJson.str
+import data.parser.xdf.TableDefinition
+import domain.port.CalibrationMapSlot
 import domain.math.AxisRescaler
 import domain.math.RescaleAxis
 import domain.math.map.Map3d
@@ -40,6 +42,26 @@ import java.util.Locale
  * delegating all physics conversions and axis orientation strictly to [ecu.registry.EcuModules].
  */
 internal object AgentSharedCalibrators {
+
+    internal const val KFMIOP_KP_REFUSAL =
+        "Not applied: MxT reads this KP's KFMIOP only by guessing its layout " +
+            "(the KP stores no counted record for it), so its axes can't be trusted"
+
+    private fun rises(axis: Array<Double>): Boolean =
+        axis.all { it.isFinite() } && (1 until axis.size).all { axis[it] > axis[it - 1] }
+
+    internal fun requireTimingAxes(map: Map3d, isKfzwop: Boolean, targetMaxLoad: Double? = null) {
+        if (isKfzwop) {
+            require(map.yAxis.isEmpty() || rises(map.xAxis) && rises(map.yAxis)) {
+                "Nothing can be calculated: this KFZWOP map's axes are not strictly increasing."
+            }
+        } else {
+            require(
+                map.xAxis.size >= 2 && map.yAxis.isNotEmpty() && rises(map.xAxis) && rises(map.yAxis) &&
+                    (targetMaxLoad == null || targetMaxLoad.isFinite() && targetMaxLoad > map.xAxis.first())
+            ) { "The target max load or an axis is not valid." }
+        }
+    }
 
     fun calcPlsol(engine: MxTAgentEngine, args: JsonObject): JsonObject {
         val ecuModule = engine.ecuModule
@@ -94,9 +116,11 @@ internal object AgentSharedCalibrators {
         val ecuModule = engine.ecuModule
         val med17 = ecuModule.physics.supportsMdnormScaling
         if (med17) AgentMed17Torque.requireMaxLoadArguments(args)
-        val mapName = args.str("map_name") ?: "KFMIOP"
-        val pair = engine.findMap(mapName)
-            ?: throw engine.mapNotFound(mapName)
+        val slot = CalibrationMapSlot.KFMIOP
+        val mapName = args.str("map_name")
+        val address = args.str("address_hex")
+        val pair = engine.resolveMap(slot, mapName, address, "KFMIOP")
+            ?: throw engine.missingMap(slot, mapName ?: address)
         val (def, baseMap) = pair
         ecuModule.workflow.kfmiopWriteBlockedReason(def)?.let { throw IllegalStateException(it) }
         if (med17) return AgentMed17Torque.calculate(engine, args, pair, apply, dryRun)
@@ -229,23 +253,45 @@ internal object AgentSharedCalibrators {
     }
 
     fun calcKfmirl(engine: MxTAgentEngine, args: JsonObject, apply: Boolean, dryRun: Boolean): JsonObject {
-        val mapName = args.str("map_name") ?: "KFMIRL"
-        val irlPair = engine.findMap(mapName)
-            ?: throw engine.mapNotFound(mapName)
+        val slot = CalibrationMapSlot.KFMIRL
+        val mapName = args.str("map_name")
+        val address = args.str("address_hex")
+        val irlPair = engine.resolveMap(slot, mapName, address, "KFMIRL")
+            ?: throw engine.missingMap(slot, mapName ?: address)
         val ecuModule = engine.ecuModule
-        val rawKfmiopPair = engine.findMap("KFMIOP")
-        val iopMap = if (args.bool("use_pending_kfmiop", default = true)) {
-            engine.pendingProposals["KFMIOP"]?.second
-                ?: rawKfmiopPair?.let { (def, map) -> ecuModule.physics.normalizeKfmiop(map, def) }
-        } else {
-            rawKfmiopPair?.let { (def, map) -> ecuModule.physics.normalizeKfmiop(map, def) }
+        val rawKfmiopPair = engine.resolveMap(CalibrationMapSlot.KFMIOP, fallbackSymbols = arrayOf("KFMIOP"))
+        val staged = engine.pendingProposals["KFMIOP"]?.takeIf {
+            args.bool("use_pending_kfmiop", default = true) &&
+                (!engine.hasMapAssignment(CalibrationMapSlot.KFMIOP) || it.first == rawKfmiopPair?.first)
+        }
+        val (iopDef, iopMap) = staged ?: rawKfmiopPair?.let { (def, map) ->
+            def to ecuModule.physics.normalizeKfmiop(map, def)
         } ?: throw IllegalArgumentException(
-            "${engine.mapNotFound("KFMIOP").message} (run kfmiop first or ensure KFMIOP is in definitions)"
+            "${engine.missingMap(CalibrationMapSlot.KFMIOP).message} (run kfmiop first or ensure KFMIOP is in definitions)"
         )
+        ecuModule.workflow.kfmiopWriteBlockedReason(iopDef)?.let { throw IllegalStateException(it) }
 
         val baseWorking = ecuModule.physics.normalizeKfmirl(irlPair.second, irlPair.first)
         val iopIsScalar = iopMap.xAxis.isEmpty() && iopMap.yAxis.isEmpty() &&
             iopMap.zAxis.size == 1 && iopMap.zAxis[0].size == 1
+        val nomenclature = ecuModule.workflow.nomenclature
+        val guessed = listOfNotNull(
+            nomenclature.kfmiopLabel.takeIf { !iopIsScalar && iopDef.kpAddressNote },
+            nomenclature.kfmirlLabel.takeIf { irlPair.first.kpAddressNote },
+        )
+        require(guessed.isEmpty()) {
+            val map = nomenclature.kfmirlLabel
+            if (guessed.size == 1) {
+                "MxT reads this KP's ${guessed.single()} only by guessing its layout (the KP stores no counted record for it), " +
+                    "so its axes can't be trusted, and the $map it would write is calculated from them"
+            } else {
+                "MxT reads this KP's ${guessed.joinToString(" and ")} only by guessing their layout (the KP stores no counted record for them), " +
+                    "so their axes can't be trusted, and the $map it would write is calculated from them"
+            }
+        }
+        require(baseWorking.xAxis.size >= 2 && baseWorking.yAxis.isNotEmpty() && rises(baseWorking.xAxis) && rises(baseWorking.yAxis)) {
+            "The target max load or an axis is not valid."
+        }
         val scalarTopLoad = if (iopIsScalar) (args.dbl("target_max_load") ?: iopMap.zAxis[0][0]) else null
         val computedWorking = if (iopIsScalar) {
             val targetMax = scalarTopLoad ?: throw IllegalStateException("Missing target_max_load for scalar KFMIOP")
@@ -314,17 +360,20 @@ internal object AgentSharedCalibrators {
     ): JsonObject {
         val defaultName = if (isKfzwop) "KFZWOP" else "KFZW"
         val ecuModule = engine.ecuModule
-        val explicitMapName = args.str("map_name")
-        val isCanonicalKfzwAlias = explicitMapName == null ||
-            explicitMapName.equals("KFZW", ignoreCase = true) ||
-            explicitMapName.equals("KFZW_MAIN", ignoreCase = true)
+        val slot = if (isKfzwop) CalibrationMapSlot.KFZWOP else CalibrationMapSlot.KFZW
+        val explicitMapName = args.str("map_name")?.takeUnless { it.isBlank() }
+        val address = args.str("address_hex")
+        val useFamilyTargets = !isKfzwop && address.isNullOrBlank() &&
+            (explicitMapName == null || explicitMapName.equals("KFZW_MAIN", ignoreCase = true))
+        val hasDs1Switches = useFamilyTargets &&
+            ecuModule.writeTargetPolicy.discoverTargets(MapWriteTargetPolicy.CalibrationMapFamily.KFZW_MAIN, engine.mapList).hasSwitchSlots
         val applyKnock = args.bool("apply_knock_retard", default = false) && engine.loadedLogFiles.isNotEmpty()
         val knockThreshold = args.dbl("knock_threshold_deg") ?: KfzwKnockOverlay.DEFAULT_KNOCK_THRESHOLD_DEG
         val knockSafety = args.dbl("knock_safety_factor") ?: 1.0
         val knockSamples by lazy { PlantLogLoader.loadFiles(engine.loadedLogFiles, engine.platform) }
 
         // A stock file's knock goes where the Knock page puts it: the base maps of the state each row ran in.
-        if (applyKnock && !isKfzwop && isCanonicalKfzwAlias) {
+        if (applyKnock && useFamilyTargets) {
             Med17StockIgnition.discover(ecuModule.writeTargetPolicy, engine.mapList, engine.axisFamilies)?.let { stock ->
                 require(listOf("new_x_axis", "new_load_axis", "new_y_axis", "target_max_load", "target_max_rpm").all { args[it] == null } &&
                     !args.bool("sync_x_from_kfmiop", default = false) && !args.bool("sync_y_from_kfmiop", default = false)) {
@@ -335,16 +384,18 @@ internal object AgentSharedCalibrators {
         }
         // A DS1 file's knock goes by map switch and ignition blend, as on the Knock page.
         val ds1Knock: List<Pair<Pair<data.parser.xdf.TableDefinition, Map3d>, List<EngineLogSample>>> =
-            if (applyKnock && !isKfzwop && isCanonicalKfzwAlias &&
-                ecuModule.writeTargetPolicy.discoverTargets(MapWriteTargetPolicy.CalibrationMapFamily.KFZW_MAIN, engine.mapList).hasSwitchSlots
-            ) {
+            if (applyKnock && hasDs1Switches) {
                 KfzwKnockOverlay.partitionDs1KnockTargets(
                     ecuModule.writeTargetPolicy, engine.mapList, knockSamples,
                     selectedSwitches = setOfNotNull(args.int("map_switch")),
                 )
             } else emptyList()
 
-        val targets: List<Pair<data.parser.xdf.TableDefinition, Map3d>> =
+        val configured = if (useFamilyTargets && !applyKnock &&
+            args.int("map_switch") == null && args.str("fuel_type") == null && args.dbl("ethanol_pct") == null
+        ) engine.kfzwSwitchMaps() else emptyList()
+        fun selectedMap() = engine.resolveMap(slot, explicitMapName.takeUnless { useFamilyTargets }, address, defaultName)
+        val targets: List<Pair<TableDefinition, Map3d>> =
             if (ds1Knock.isNotEmpty()) {
                 val asked = args.dbl("ethanol_pct") != null || args.str("fuel_type") != null
                 val banks = if (!asked) null else ecuModule.writeTargetPolicy.resolveActiveTargets(
@@ -355,7 +406,9 @@ internal object AgentSharedCalibrators {
                         ?: if (args.str("fuel_type").equals("GASOLINE", ignoreCase = true)) 0.0 else 100.0,
                 ).map { it.first.tableName.substringBeforeLast(' ').substringAfterLast(' ') }.toSet()
                 ds1Knock.map { it.first }.filter { banks == null || it.first.tableName.substringBeforeLast(' ').substringAfterLast(' ') in banks }
-            } else if (!isKfzwop && isCanonicalKfzwAlias && ecuModule.writeTargetPolicy.supportsMapSwitching) {
+            } else if (configured.isNotEmpty()) {
+                configured
+            } else if (hasDs1Switches) {
                 val fuelFilter = args.str("fuel_type")?.uppercase(Locale.ROOT)
                 val ethanolArg = args.dbl("ethanol_pct") ?: when (fuelFilter) {
                     "ETHANOL" -> 100.0
@@ -367,21 +420,26 @@ internal object AgentSharedCalibrators {
                     maps = engine.mapList,
                     mapSwitch = args.int("map_switch"),
                     ethanolPercent = ethanolArg,
-                ).ifEmpty { listOfNotNull(engine.findMap(defaultName)) }
+                ).ifEmpty { listOfNotNull(selectedMap()) }
             } else {
-                listOfNotNull(engine.findMap(explicitMapName ?: defaultName))
+                listOfNotNull(selectedMap())
             }
-        if (targets.isEmpty()) throw engine.mapNotFound(explicitMapName ?: defaultName)
+        if (targets.isEmpty()) throw engine.missingMap(slot, explicitMapName ?: address)
         // The ECU fires from KFZW2 with the intake cam switched: it takes the same axes, and the knock logged on it.
-        val switchedTiming = if (!isKfzwop && isCanonicalKfzwAlias && ecuModule.workflow.capabilities.hasCamSwitchedTiming) {
+        val switchedTiming = if (!isKfzwop && ecuModule.workflow.capabilities.hasCamSwitchedTiming &&
+            (useFamilyTargets || explicitMapName.equals("KFZW", ignoreCase = true) && address.isNullOrBlank())
+        ) {
             CamTiming.switched(targets.first(), engine.mapList)
         } else null
 
         val normalizedKfmiopPair by lazy {
-            engine.pendingProposals["KFMIOP"]
-                ?: engine.findMap("KFMIOP")?.let { (iopDef, iopMap) ->
-                    iopDef to ecuModule.physics.normalizeKfmiop(iopMap, iopDef)
-                }
+            val assignmentSlot = CalibrationMapSlot.KFMIOP
+            val selected = engine.resolveMap(assignmentSlot, fallbackSymbols = arrayOf("KFMIOP"))
+            engine.pendingProposals["KFMIOP"]?.takeIf {
+                !engine.hasMapAssignment(assignmentSlot) || it.first == selected?.first
+            } ?: selected?.let { (iopDef, iopMap) ->
+                iopDef to ecuModule.physics.normalizeKfmiop(iopMap, iopDef)
+            }
         }
 
         val explicitX = args.dblList("new_x_axis").takeIf { it.isNotEmpty() }?.toTypedArray()
@@ -394,14 +452,14 @@ internal object AgentSharedCalibrators {
 
         // ADR 0003 / 0004 (#138): match KfzwViewModel refusal when KFMIOP is a heuristic-scanned legacy KP record.
         if (syncX || syncY) {
+            if (normalizedKfmiopPair == null && engine.hasMapAssignment(CalibrationMapSlot.KFMIOP)) {
+                throw engine.missingMap(CalibrationMapSlot.KFMIOP)
+            }
             if (normalizedKfmiopPair?.first?.kpAddressNote == true) {
-                throw IllegalStateException(
-                    "Not applied: MxT reads this KP's KFMIOP only by guessing its layout " +
-                        "(the KP stores no counted record for it), so its axes can't be trusted"
-                )
+                throw IllegalStateException(KFMIOP_KP_REFUSAL)
             }
         }
-        val normalizedKfmiop = normalizedKfmiopPair?.second
+        val normalizedKfmiop = if (syncX || syncY) normalizedKfmiopPair?.second else null
 
         data class ComputedKfzwTarget(
             val def: data.parser.xdf.TableDefinition,
@@ -418,6 +476,7 @@ internal object AgentSharedCalibrators {
         }.getOrNull()
 
         val computedTargets = (targets + listOfNotNull(switchedTiming)).map { (def, baseMap) ->
+            requireTimingAxes(baseMap, isKfzwop, targetMaxLoad)
             var res = Map3d(baseMap)
             var axesChanged = false
             var loadAxisChanged = false

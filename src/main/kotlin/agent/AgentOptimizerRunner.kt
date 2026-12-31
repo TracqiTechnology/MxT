@@ -10,6 +10,9 @@ import data.parser.bin.BinParser
 import data.parser.xdf.TableDefinition
 import domain.math.storedAtOrBelow
 import domain.math.map.Map3d
+import domain.model.ldrpid.BaseBoostRatio
+import domain.model.optimizer.KfurlSolver
+import domain.port.CalibrationMapSlot
 import data.profile.ConfigurationProfile
 import data.project.CarHardware
 import data.project.withHardware
@@ -133,15 +136,24 @@ internal object AgentOptimizerRunner {
         val rawMed17 = parsedLogs.rawMed17Values
         val logMap = parsedLogs.me7FormatValues
 
-        val kfldrlPair = engine.findMap("KFLDRL")
-        val kfldimxPair = engine.findMap("KFLDIMX")
-        val kfpbrkPair = engine.findMap("KFPBRK")
-        val kfmiopPair = engine.findMap("KFMIOP")
-        val kfmirlPair = engine.findMap("KFMIRL")
-        val kfurlPair = engine.findMap("KFURL")
-        val rawKfldrq0Pair = engine.findMap("KFLDRQ0")
-        val rawKfldrq1Pair = engine.findMap("KFLDRQ1")
-        val rawKfldrq2Pair = engine.findMap("KFLDRQ2")
+        val kfldrlPair = engine.resolveMap(CalibrationMapSlot.KFLDRL, fallbackSymbols = arrayOf("KFLDRL"))
+        val kfldimxPair = engine.resolveMap(CalibrationMapSlot.KFLDIMX, fallbackSymbols = arrayOf("KFLDIMX"))
+        val kfpbrkPair = engine.resolveMap(CalibrationMapSlot.KFPBRK, fallbackSymbols = arrayOf("KFPBRK"))
+        val kfmiopPair = engine.resolveMap(CalibrationMapSlot.KFMIOP, fallbackSymbols = arrayOf("KFMIOP"))
+        val kfmirlPair = engine.resolveMap(CalibrationMapSlot.KFMIRL, fallbackSymbols = arrayOf("KFMIRL"))
+        val kfurlSetup = engine.resolveMap(CalibrationMapSlot.KFURL)
+        val kfurlSelection = KfurlSolver.selectKfurl(engine.mapList, kfurlSetup)
+        val kfurlWarning = "KFURL is defined twice — select one in Setup".takeIf {
+            kfurlSetup == null && kfurlSelection.definedTwice
+        }
+        val kfurlPair = when {
+            engine.hasMapAssignment(CalibrationMapSlot.KFURL) -> kfurlSetup
+            kfurlWarning != null -> null
+            else -> engine.resolveMap(CalibrationMapSlot.KFURL, fallbackSymbols = arrayOf("KFURL"))
+        }
+        val rawKfldrq0Pair = engine.resolveMap(CalibrationMapSlot.KFLDRQ0, fallbackSymbols = arrayOf("KFLDRQ0"))
+        val rawKfldrq1Pair = engine.resolveMap(CalibrationMapSlot.KFLDRQ1, fallbackSymbols = arrayOf("KFLDRQ1"))
+        val rawKfldrq2Pair = engine.resolveMap(CalibrationMapSlot.KFLDRQ2, fallbackSymbols = arrayOf("KFLDRQ2"))
         val norm = ecuModule.mapCatalog.normalizeOptimizerMaps(
             mapList = engine.mapList,
             kfldimxPair = kfldimxPair,
@@ -150,8 +162,8 @@ internal object AgentOptimizerRunner {
             kfldrq1Pair = rawKfldrq1Pair,
             kfldrq2Pair = rawKfldrq2Pair,
             hack5120 = effectiveHack5120,
-            selectedMaps = engine.mapAssignments(),
             autoDetect5120FromBin = false,
+            preferExplicitPairs = true,
             kfldrlPair = kfldrlPair,
         )
         val kfmiopMaxEncodable = kfmiopPair?.first?.let { engine.binWriteGateway.encodableRange(it.zAxis)?.endInclusive }
@@ -170,13 +182,39 @@ internal object AgentOptimizerRunner {
         }
         var boost: BoostControlProposal.Inputs? = null
         var boostUnreadable: String? = null
-        val drlPair = norm.kfldrlPair ?: kfldrlPair
-        val imxPair = norm.kfldimxPair ?: kfldimxPair
-        val boostRunWarning = drlPair?.let { boostRunWarning(engine, it) }
+        val drlPair = norm.kfldrlPair
+        val imxPair = norm.kfldimxPair
+        val boostTargets = setOf("KFLDRL", "KFLDIMX", "KFLDRQ0", "KFLDRQ1", "KFLDRQ2")
+        val torqueTargets = setOf("KFMIOP", "KFMIRL")
+        val wantedTargets = args.strList("targets").map { it.uppercase(Locale.ROOT) }.toSet()
+        if (apply || dryRun) {
+            listOf(
+                CalibrationMapSlot.KFLDRL to drlPair, CalibrationMapSlot.KFLDIMX to imxPair,
+                CalibrationMapSlot.KFPBRK to kfpbrkPair, CalibrationMapSlot.KFMIOP to kfmiopPair,
+                CalibrationMapSlot.KFMIRL to kfmirlPair, CalibrationMapSlot.KFLDRQ0 to norm.kfldrq0.pair,
+                CalibrationMapSlot.KFLDRQ1 to norm.kfldrq1.pair, CalibrationMapSlot.KFLDRQ2 to norm.kfldrq2.pair,
+            ).firstOrNull { (slot, pair) -> pair == null && slot.name in wantedTargets && engine.hasMapAssignment(slot) }
+                ?.let { throw engine.missingMap(it.first) }
+        }
+        val boostRefusal = ecuModule.workflow.ldrpidWriteBlockedReason(drlPair?.first, imxPair?.first)
+            ?: BaseBoostRatio.refusal(engine.mapList)
+        val torqueRefusal = kfmiopPair?.first?.let { def ->
+            ecuModule.workflow.kfmiopWriteBlockedReason(def)
+                ?: AgentSharedCalibrators.KFMIOP_KP_REFUSAL.takeIf { def.kpAddressNote }
+        }
+        val writtenRefusal = boostRefusal?.takeIf { wantedTargets.any { it in boostTargets } }
+            ?: torqueRefusal?.takeIf { wantedTargets.any { it in torqueTargets } }
+        if ((apply || dryRun) && writtenRefusal != null) throw IllegalStateException(writtenRefusal)
+
+        val boostRunWarning = boostRefusal ?: drlPair?.let { boostRunWarning(engine, it) }
         if (boostRunWarning != null) {
             boostUnreadable = boostRunWarning
-            engine.pendingProposals.keys.removeAll(setOf("KFLDRL", "KFLDIMX", "KFLDRQ0", "KFLDRQ1", "KFLDRQ2"))
-            engine.latestDeltas.keys.removeAll(setOf("KFLDRL", "KFLDIMX", "KFLDRQ0", "KFLDRQ1", "KFLDRQ2"))
+            engine.pendingProposals.keys.removeAll(boostTargets)
+            engine.latestDeltas.keys.removeAll(boostTargets)
+        }
+        if (torqueRefusal != null) {
+            engine.pendingProposals.keys.removeAll(torqueTargets)
+            engine.latestDeltas.keys.removeAll(torqueTargets)
         }
         if (drlPair != null && imxPair != null && boostRunWarning == null) {
             // Boost Control's own parse, so the command and the page propose from the same rows.
@@ -227,10 +265,10 @@ internal object AgentOptimizerRunner {
                     kfldrlMap = norm.kfldrlForAnalysis ?: kfldrlPair?.second,
                     kfldimxMap = norm.kfldimxForAnalysis,
                     kfpbrkMap = kfpbrkPair?.second,
-                    kfmiopMap = kfmiopPair?.second,
-                    kfmiopDefinition = kfmiopPair?.first,
-                    kfmirlMap = kfmirlPair?.second,
-                    kfmirlDefinition = kfmirlPair?.first,
+                    kfmiopMap = kfmiopPair?.second?.takeIf { torqueRefusal == null },
+                    kfmiopDefinition = kfmiopPair?.first?.takeIf { torqueRefusal == null },
+                    kfmirlMap = kfmirlPair?.second?.takeIf { torqueRefusal == null },
+                    kfmirlDefinition = kfmirlPair?.first?.takeIf { torqueRefusal == null },
                     ldrxnTarget = args.dbl("ldrxn_target") ?: 191.0,
                     toleranceMbar = toleranceMbar,
                     minThrottleAngle = minThrottleAngle,
@@ -265,8 +303,6 @@ internal object AgentOptimizerRunner {
         val stagedWriteMaps = mutableMapOf<String, Map3d>()
         val proposedWrites = mutableListOf<Pair<TableDefinition, Map3d>>()
         val stagedProposals = mutableMapOf<String, Pair<TableDefinition, Map3d>>()
-        val wantedTargets = args.strList("targets").map { it.uppercase(Locale.ROOT) }.toSet()
-
         fun registerDelta(name: String, pair: Pair<TableDefinition, Map3d>?, delta: MapDelta?) {
             if (pair == null || delta == null || delta.cellsWithData <= 0) return
             stagedDeltas[name] = pair.first to delta
@@ -288,8 +324,10 @@ internal object AgentOptimizerRunner {
             registerDelta("KFLDIMX", norm.kfldimxPair ?: kfldimxPair, result.suggestedMaps.kfldimx)
         }
         registerDelta("KFPBRK", kfpbrkPair, result.suggestedMaps.kfpbrk)
-        registerDelta("KFMIOP", kfmiopPair, result.suggestedMaps.kfmiop)
-        registerDelta("KFMIRL", kfmirlPair, result.suggestedMaps.kfmirl)
+        if (torqueRefusal == null) {
+            registerDelta("KFMIOP", kfmiopPair, result.suggestedMaps.kfmiop)
+            registerDelta("KFMIRL", kfmirlPair, result.suggestedMaps.kfmirl)
+        }
         if (boostRunWarning == null) {
             result.pidOptimization?.let { pid ->
                 fun registerPid(
@@ -386,7 +424,7 @@ internal object AgentOptimizerRunner {
                     "kfldimx_from_steady_duty takes KFLDIMX from the steady duty instead."
             ).takeIf { result.kfldrlRefusal == OptimizerBoostMaps.NO_LINEARIZABLE_ROW }.orEmpty()
             val logWarning = parsedLogs.warning?.takeIf { it.isNotBlank() }
-            val warnings = result.warnings + boostWarnings + axisWarnings + listOfNotNull(boostRunWarning, logWarning)
+            val warnings = result.warnings + boostWarnings + axisWarnings + listOfNotNull(boostRunWarning, torqueRefusal, kfurlWarning, logWarning)
             put("warnings", JsonArray(warnings.distinct().map { JsonPrimitive(it) }))
             writeRes?.let { put("write_result", it) }
         }

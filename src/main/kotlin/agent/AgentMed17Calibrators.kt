@@ -51,6 +51,7 @@ import domain.session.analyzeFuelTrimData
 import domain.session.carryFuelTrimOntoDraftAxes
 import domain.session.formatInjectorInput
 import domain.session.krkateValue
+import domain.session.injectorSharedBytesRefusal
 import domain.session.normalizeReferenceGdiPressureBar
 import domain.session.planFuelTrim
 import domain.session.planPfiShareWriteBatch
@@ -79,6 +80,12 @@ internal object AgentMed17Calibrators {
 
     fun calibrateMed17(engine: MxTAgentEngine, args: JsonObject): JsonObject {
         val calc = args.reqStr("calculator").lowercase(Locale.ROOT)
+        if (!args.str("address_hex").isNullOrBlank()) {
+            require(calc in setOf("krkate", "krkte", "kfmiop", "kfmirl", "kfzw", "kfzwop") ||
+                calc in setOf("dual_injection", "pfi_split") && args.str("sub_action").equals("scale_injector", ignoreCase = true)) {
+                "address_hex is not used by this calculator."
+            }
+        }
         val apply = args.bool("apply_to_draft", default = false)
         val dryRun = args.bool("dry_run", default = false)
 
@@ -134,6 +141,24 @@ internal object AgentMed17Calibrators {
             else -> Result.failure(
                 IllegalArgumentException("Unsupported fuel_type '$raw'. Use GASOLINE (E0), E85, or ETHANOL (E100).")
             )
+        }
+    }
+
+    private fun nativeInjectorTargets(
+        engine: MxTAgentEngine,
+        args: JsonObject,
+        isGdi: Boolean,
+        nativeTables: List<Pair<TableDefinition, Map3d>>,
+    ): List<Pair<TableDefinition, Map3d>> {
+        val slot = if (isGdi) CalibrationMapSlot.KRKTE_GDI else CalibrationMapSlot.KRKTE_PFI
+        val name = args.str("map_name")?.takeUnless { it.isBlank() }
+        val address = args.str("address_hex")?.takeUnless { it.isBlank() }
+        if (name != null || address != null) {
+            return listOf(engine.resolveMap(slot, name, address) ?: throw engine.missingMap(slot, name ?: address))
+        }
+        if (engine.hasMapAssignment(slot)) return listOfNotNull(engine.resolveMap(slot))
+        return nativeTables.ifEmpty {
+            listOfNotNull(engine.resolveMap(slot, fallbackSymbols = arrayOf(if (isGdi) "KRKATE" else "KRKATEPFI")))
         }
     }
 
@@ -204,7 +229,9 @@ internal object AgentMed17Calibrators {
         val family = if (isGdi) CalibrationMapFamily.KRKATE_GDI else CalibrationMapFamily.KRKATE_PFI
         val catalog = ecuModule.writeTargetPolicy.discoverTargets(family, engine.mapList)
         val dualFuel = args.bool("dual_fuel", default = catalog.totalSwitchSlots > 0 && fuelKind == null)
-        val writeDs1Slots = args.bool("write_ds1_slots", default = catalog.totalSwitchSlots > 0 && (dualFuel || fuelKind != null))
+        val explicitTarget = !args.str("map_name").isNullOrBlank() || !args.str("address_hex").isNullOrBlank()
+        val writeDs1Slots = !explicitTarget && args.bool("write_ds1_slots", default = catalog.hasSwitchSlots && (dualFuel || fuelKind != null))
+        val nativeTargets by lazy { nativeInjectorTargets(engine, args, isGdi, catalog.nativeTables) }
         val includeNative = args.bool("include_native", default = !writeDs1Slots)
 
         val scalarE0 = Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(e0Krkte)))
@@ -221,36 +248,37 @@ internal object AgentMed17Calibrators {
             }
             if (includeNative) {
                 val nativeMap = if (isEthanolOnly) scalarE100 else scalarE0
-                catalog.nativeTables.forEach { (def, _) ->
+                nativeTargets.forEach { (def, _) ->
                     if (writes.none { it.first.zAxis.address == def.zAxis.address }) {
                         writes += def to nativeMap
                     }
                 }
             }
         } else {
-            val singlePair = args.str("map_name")?.let { engine.findMap(it) }
-                ?: catalog.nativeTables.firstOrNull()
-                ?: engine.findMap(if (isGdi) "KRKATE" else "KRKATEPFI")
+            val singlePair = nativeTargets.firstOrNull()
             if (singlePair != null) {
                 val valMap = if (isEthanolOnly) scalarE100 else scalarE0
                 writes += singlePair.first to valMap
             }
         }
 
-        if ((apply || dryRun) && writes.isEmpty()) {
+        val nativeSlot = if (isGdi) CalibrationMapSlot.KRKTE_GDI else CalibrationMapSlot.KRKTE_PFI
+        if (writes.isEmpty() && engine.hasMapAssignment(nativeSlot)) throw engine.missingMap(nativeSlot)
+        if (writes.isEmpty() && (apply || dryRun)) {
             return errorObj("No ${if (isGdi) "KRKATE (GDI)" else "KRKATEPFI (PFI)"} scalar maps found in loaded definitions")
         }
+        injectorSharedBytesRefusal(writes)?.let { return errorObj(it) }
         val writeRes = if ((apply || dryRun) && writes.isNotEmpty()) {
             if (writes.size == 1) {
                 val targetDef = writes.first().first
-                val current = engine.mapList.firstOrNull { it.first.zAxis.address == targetDef.zAxis.address }?.second
+                val current = engine.mapList.firstOrNull { it.first == targetDef }?.second
                 engine.commitOrPreviewBatch(writes.first(), current, dryRun = dryRun)
             } else {
                 engine.commitMultiTableBatch(writes, dryRun = dryRun)
             }
         } else null
 
-        val nativeCurrent = catalog.nativeTables.firstNotNullOfOrNull(::krkateValue)
+        val nativeCurrent = nativeTargets.firstNotNullOfOrNull(::krkateValue)
         val primaryCalculated = if (isEthanolOnly) e100Krkte else e0Krkte
         return okObj {
             put("calculator", "med17.krkate")
@@ -495,29 +523,37 @@ internal object AgentMed17Calibrators {
                     oldSpec = InjectorSpec(flowRateCcPerMin = oldFlow, fuelPressureBar = oldBar),
                     newSpec = InjectorSpec(flowRateCcPerMin = newFlow, fuelPressureBar = newBar),
                 )
-                var writeRes: JsonObject? = null
                 val targetKind = (args.str("target") ?: args.str("injector") ?: "PFI").uppercase(Locale.ROOT)
                 val isGdi = targetKind == "GDI"
-                var scaledSlots = 0
-                if (apply || dryRun) {
-                    val ecuModule = engine.ecuModule
-                    val family = if (isGdi) CalibrationMapFamily.KRKATE_GDI else CalibrationMapFamily.KRKATE_PFI
-                    val catalog = ecuModule.writeTargetPolicy.discoverTargets(family, engine.mapList)
-                    val targets = (catalog.allSwitchPairs + catalog.nativeTables).distinctBy { it.first.zAxis.address }
-                    val writes = targets.mapNotNull { target ->
-                        val cur = krkateValue(target) ?: return@mapNotNull null
-                        target.first to Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(cur * res.scaleFactor)))
+                val family = if (isGdi) CalibrationMapFamily.KRKATE_GDI else CalibrationMapFamily.KRKATE_PFI
+                val catalog = engine.ecuModule.writeTargetPolicy.discoverTargets(family, engine.mapList)
+                val explicit = !args.str("map_name").isNullOrBlank() || !args.str("address_hex").isNullOrBlank()
+                val nativeTargets = nativeInjectorTargets(engine, args, isGdi, catalog.nativeTables)
+                val includeSwitches = !explicit && args.bool("write_ds1_slots", default = catalog.hasSwitchSlots)
+                val slot = if (isGdi) CalibrationMapSlot.KRKTE_GDI else CalibrationMapSlot.KRKTE_PFI
+                val setupPick = engine.hasMapAssignment(slot)
+                if (!includeSwitches && setupPick && nativeTargets.isEmpty()) throw engine.missingMap(slot)
+                val switchTargets = if (includeSwitches) catalog.allSwitchPairs else emptyList()
+                val targets = (switchTargets + nativeTargets).distinctBy { it.first.zAxis.address }
+                val writes = targets.mapNotNull { (definition, map) ->
+                    val current = krkateValue(definition to map)
+                    val symbol = if (isGdi) "KRKATE" else "KRKATEPFI"
+                    if (current == null && nativeTargets.any { it.first == definition } &&
+                        (explicit || setupPick)
+                    ) {
+                        throw IllegalArgumentException("Refusing to write '${definition.tableName}': $symbol needs a positive scalar value")
                     }
-                    if (writes.isEmpty()) {
-                        return errorObj("No ${if (isGdi) "KRKATE" else "KRKATEPFI"} maps found to scale in loaded definitions")
-                    }
-                    scaledSlots = writes.size
-                    writeRes = if (writes.size == 1) {
-                        val current = targets.firstOrNull { it.first == writes.first().first }?.second
-                        engine.commitOrPreviewBatch(writes.first(), current, dryRun = dryRun)
-                    } else {
-                        engine.commitMultiTableBatch(writes, dryRun = dryRun)
-                    }
+                    current?.let { definition to Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(it * res.scaleFactor))) }
+                }
+                if ((apply || dryRun) && writes.isEmpty()) {
+                    return errorObj("No ${if (isGdi) "KRKATE" else "KRKATEPFI"} maps found to scale in loaded definitions")
+                }
+                injectorSharedBytesRefusal(writes)?.let { return errorObj(it) }
+                val writeRes = if (!apply && !dryRun) null else if (writes.size == 1) {
+                    val current = targets.firstOrNull { it.first == writes.first().first }?.second
+                    engine.commitOrPreviewBatch(writes.first(), current, dryRun = dryRun)
+                } else {
+                    engine.commitMultiTableBatch(writes, dryRun = dryRun)
                 }
                 okObj {
                     put("calculator", "med17.dual_injection.scale_injector")
@@ -525,7 +561,8 @@ internal object AgentMed17Calibrators {
                     put("scale_factor", num(res.scaleFactor, 5))
                     put("flow_ratio", num(res.flowRatio, 5))
                     put("pressure_correction", num(res.pressureCorrection, 5))
-                    if (apply || dryRun) put("slots_scaled", scaledSlots)
+                    if (apply || dryRun) put("slots_scaled", writes.size)
+                    putJsonArray("target_maps") { writes.forEach { (def, _) -> add(def.tableName) } }
                     put("warnings", JsonArray(res.warnings.map { JsonPrimitive(it) }))
                     writeRes?.let { put("write_result", it) }
                 }
