@@ -4,6 +4,7 @@ import data.contract.Me7LogFileContract
 import data.contract.Me7LogFileContract.Header as H
 import data.logger.LoggedFlagColumn
 import data.logger.detectCsvDelimiter
+import data.logger.isLogTimeHeader
 import data.logger.parseLogDouble
 import domain.model.ldrpid.IlimitChannels
 import org.apache.commons.csv.CSVFormat
@@ -240,7 +241,8 @@ class Me7LogParser(
         onMissingColumns: (List<Me7LogFileContract.Header>) -> Unit = {},
     ) {
         resetIndices()
-        currentDelimiter = detectCsvDelimiter(file)
+        val timeName = col(H.TIME_STAMP_COLUMN_HEADER).trim()
+        currentDelimiter = detectCsvDelimiter(file, timeName)
         val flagsByName = H.entries.filter { it.isOneBitFlag }.groupBy(::col)
         try {
             file.bufferedReader(Charsets.ISO_8859_1).use { reader ->
@@ -256,6 +258,7 @@ class Me7LogParser(
                             ecuDefinitionName = string.substringAfter("Used EcuDefinition file:").trim().ifEmpty { null }
                         }
                         startClockIn(string)?.let { map[Me7LogFileContract.Header.START_TIME_HEADER]!!.add(it) }
+                        if (timeColumnIndex < 0 && record.size() > 1 && isLogTimeHeader(string, timeName)) timeColumnIndex = 0
                     }
 
                     for (i in 0 until record.size()) {
@@ -266,7 +269,7 @@ class Me7LogParser(
                             .trim()
                         flagsByName[trimmed]?.forEach { flagIndices[it] = i }
                         when {
-                            col(Me7LogFileContract.Header.TIME_STAMP_COLUMN_HEADER) == trimmed -> timeColumnIndex = i
+                            timeName.equals(trimmed, ignoreCase = true) -> timeColumnIndex = i
                             col(Me7LogFileContract.Header.RPM_COLUMN_HEADER) == trimmed -> rpmColumnIndex = i
                             col(Me7LogFileContract.Header.STFT_COLUMN_HEADER) == trimmed -> stftColumnIndex = i
                             col(Me7LogFileContract.Header.LTFT_COLUMN_HEADER) == trimmed -> ltftColumnIndex = i

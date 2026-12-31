@@ -3,6 +3,7 @@ package data.logs
 import data.contract.AfrLogFileContract
 import data.logger.detectCsvDelimiter
 import data.logger.indexOfLogNamesRow
+import data.logger.indexOfTimedLogNamesRow
 import data.logger.parseLogDouble
 import data.logger.readLogLines
 import data.parser.med17log.Ds1TimeColumn
@@ -19,7 +20,9 @@ object LogDetector {
     private val REQUESTED_WAS = Regex("""\s*\(requested was .*\)\s*$""")
     private val ME7_FIELD = Regex("""^\s*([A-Za-z]+)\s*=\s*(.*)$""")
 
-    fun inspect(file: File): LogFacts {
+    fun inspect(file: File): LogFacts = inspect(file, null)
+
+    fun inspect(file: File, timeName: String?): LogFacts {
         if (!file.isFile) return unknown("not a file")
         if (file.length() == 0L) return unknown("the file is empty")
         if (looksBinary(file)) return unknown("a binary file, not a CSV log")
@@ -30,10 +33,10 @@ object LogDetector {
         }
         val first = lines.firstOrNull { it.isNotBlank() }?.let(::stripBom)?.trim() ?: return unknown("the file has no text")
         return when {
-            first.startsWith("DS1 firmware", ignoreCase = true) -> ds1(file, lines)
-            lines.take(5).any { stripBom(it).trim().startsWith("; MxT Logger Export") } -> mxt(lines)
+            first.startsWith("DS1 firmware", ignoreCase = true) -> ds1(file, lines, timeName)
+            lines.take(5).any { stripBom(it).trim().startsWith("; MxT Logger Export") } -> mxt(lines, timeName)
             isWideband(lines) -> wideband(lines)
-            else -> me7Logger(lines)
+            else -> me7Logger(lines, timeName)
         }
     }
 
@@ -70,13 +73,10 @@ object LogDetector {
 
     // --- ME7Logger ---------------------------------------------------------------------------
 
-    private fun me7Logger(lines: List<String>): LogFacts {
-        val namesRow = lines.indexOfLogNamesRow()
-        val delim = detectCsvDelimiter(lines)
-        val firstField = if (namesRow >= 0) stripBomAndQuotes(lines[namesRow].substringBefore(delim)) else ""
-        val hasNames = namesRow >= 0 && firstField.startsWith("TIME", ignoreCase = true) &&
-            lines[namesRow].contains(delim)
-        if (!hasNames) {
+    private fun me7Logger(lines: List<String>, timeName: String?): LogFacts {
+        val delim = detectCsvDelimiter(lines, timeName)
+        val namesRow = lines.indexOfTimedLogNamesRow(timeName, delim)
+        if (namesRow < 0) {
             val banner = lines.any { it.contains("Logfile created by ME7-Logger") }
             return unknown(
                 if (banner) "has the ME7-Logger banner but no signal names row"
@@ -103,9 +103,9 @@ object LogDetector {
 
     // --- MxT export --------------------------------------------------------------------------
 
-    private fun mxt(lines: List<String>): LogFacts {
-        val namesRow = lines.indexOfLogNamesRow()
-        val delim = detectCsvDelimiter(lines)
+    private fun mxt(lines: List<String>, timeName: String?): LogFacts {
+        val namesRow = lines.indexOfLogNamesRow(timeName)
+        val delim = detectCsvDelimiter(lines, timeName)
         val header = (if (namesRow > 0) lines.subList(0, namesRow) else lines.takeWhile { stripBom(it).trim().startsWith(";") })
             .map(::stripHeaderRowPadding).filter { it.isNotBlank() }
         val started = header.firstNotNullOfOrNull { l ->
@@ -121,9 +121,9 @@ object LogDetector {
 
     // --- Dyno Spectrum -----------------------------------------------------------------------
 
-    private fun ds1(file: File, lines: List<String>): LogFacts {
+    private fun ds1(file: File, lines: List<String>, timeName: String?): LogFacts {
         val firstIdx = lines.indexOfFirst { it.isNotBlank() }
-        val delim = detectCsvDelimiter(lines)
+        val delim = detectCsvDelimiter(lines, timeName)
         val meta = stripBom(lines[firstIdx]).split(delim).map(::stripBomAndQuotes)
         val lastFlash = meta.getOrNull(4)?.removePrefix("Last flash:")?.trim()?.ifEmpty { null }
         val namesRow = (firstIdx + 1 until lines.size).firstOrNull { it -> lines[it].isNotBlank() && lines[it].trimEnd(',', ';').isNotBlank() }

@@ -30,7 +30,8 @@ interface LogPlotterRepository {
         id: String,
         label: String,
         revision: Int?,
-        hack5120: Boolean
+        hack5120: Boolean,
+        carId: String? = null,
     ): LogTable?
 
     /** Discover CSV/log files inside a cohort [folder]. */

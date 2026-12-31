@@ -1,5 +1,6 @@
 package data.repository
 
+import data.logs.LogChannelCheck
 import data.logs.StoredLog
 import data.project.Car
 import domain.model.logplotter.AggregateSetAnalyzer
@@ -57,8 +58,14 @@ class StoreLogPlotterRepository(
         label: String,
         revision: Int?,
         hack5120: Boolean,
+        carId: String?,
     ): LogTable? = runCatching {
-        UniversalLogLoader.load(file, id, label, revision, hack5120)
+        val timeName = carId?.let { owner ->
+            project.cars.value.firstOrNull { it.id == owner }?.let {
+                LogChannelCheck.timeNameFor(it, logLibrary.effectiveSettingsFor(it))
+            }
+        }
+        UniversalLogLoader.load(file, id, label, revision, hack5120, timeName)
     }.getOrNull()?.takeIf { it.rowCount > 0 }
 
     override fun scanLogFilesInFolder(folder: File): List<File> =

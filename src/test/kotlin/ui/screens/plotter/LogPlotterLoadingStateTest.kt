@@ -755,7 +755,7 @@ class LogPlotterLoadingStateTest {
             var failLogLoad = true
             var failCohortList = true
             val throwingRepo = object : LogPlotterRepository by baseRepo {
-                override fun loadLogTable(file: File, id: String, label: String, revision: Int?, hack5120: Boolean): LogTable? {
+                override fun loadLogTable(file: File, id: String, label: String, revision: Int?, hack5120: Boolean, carId: String?): LogTable? {
                     if (failLogLoad) throw IOException("Disk read failed")
                     return wotTable.copy(id = id, label = label, revision = revision)
                 }
@@ -822,7 +822,7 @@ class LogPlotterLoadingStateTest {
                 )
             }
             val threadSafeRepo = object : LogPlotterRepository by baseRepo {
-                override fun loadLogTable(file: File, id: String, label: String, revision: Int?, hack5120: Boolean): LogTable? =
+                override fun loadLogTable(file: File, id: String, label: String, revision: Int?, hack5120: Boolean, carId: String?): LogTable? =
                     wotTable.copy(id = id, label = label, revision = revision)
             }
             val realDispatchers = object : DispatcherProvider {

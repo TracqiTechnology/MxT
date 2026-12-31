@@ -11,6 +11,7 @@ import agent.AgentJson.reqStr
 import agent.AgentJson.str
 import agent.AgentJson.strList
 import data.contract.Me7LogFileContract
+import data.model.EcuPlatform
 import data.parser.afrlog.AfrLogParser
 import data.parser.me7log.Me7LogParser
 import data.parser.me7log.WdkugdnLogParser
@@ -51,7 +52,6 @@ import domain.model.wdkugdn.Wdkugdn
 import domain.model.wdkugdn.WdkugdnCam
 import domain.model.wdkugdn.WdkugdnSetup
 import domain.port.CalibrationMapSlot
-import ecu.api.EcuLogAdapter
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -567,8 +567,7 @@ internal object AgentMe7Calibrators {
 
     /** KFTARX, KFTARXZK, LDIATA, FWFTBRTA and KFZWWLNM, from the ECU's own model and, when logs are loaded, what they show. */
     private fun me7IntakeTemp(engine: MxTAgentEngine, args: JsonObject, apply: Boolean, dryRun: Boolean): JsonObject {
-        val logs = ecu.registry.EcuModules.forPlatform(engine.platform).logs
-        require(logs.supportsConsumer(EcuLogAdapter.LogConsumer.INTAKE_TEMP)) { "intake_temp is for ME7 only; this is ${engine.platform}." }
+        require(engine.platform == EcuPlatform.ME7) { "intake_temp is for ME7 only; this is ${engine.platform}." }
         val peak = args.dbl("peak_load_pct")
         require(peak == null || peak in 50.0..480.0) { "peak_load_pct must be a load in percent, 50 to 480." }
         val physics = ecu.registry.EcuModules.forPlatform(engine.platform).physics
@@ -587,7 +586,7 @@ internal object AgentMe7Calibrators {
         val tables = IntakeTempTables.resolve(
             engine.mapList, timing, requireNotNull(engine.activeBinFile) { "Load a BIN first." }.readBytes(),
         )
-        val rows = IntakeTempLogs.load(engine.loadedLogFiles, engine::hack5120Of, engine.currentLogHeaderConfig())
+        val rows = IntakeTempLogs.load(engine.loadedLogFiles, engine.platform, engine::hack5120Of, engine.currentLogHeaderConfig())
         val res = IntakeTempCalibrator.analyze(
             calibration = snapshot,
             tables = tables,

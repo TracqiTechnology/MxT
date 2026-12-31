@@ -363,8 +363,8 @@ class ParserLogSessionRepository(
         )
     }
 
-    override suspend fun loadIntakeTempRows(files: List<File>, hack5120: (File) -> Boolean): List<IntakeTempRow> =
-        withContext(dispatchers.io) { IntakeTempLogs.load(files, hack5120, headersProvider()) }
+    override suspend fun loadIntakeTempRows(files: List<File>, family: EcuPlatform, hack5120: (File) -> Boolean): List<IntakeTempRow> =
+        withContext(dispatchers.io) { IntakeTempLogs.load(files, family, hack5120, headersProvider()) }
 
     override suspend fun loadGearRows(file: File): Result<List<GearRow>> =
         withContext(dispatchers.io) {

@@ -137,11 +137,11 @@ class StoreCarLogLibraryRepository(
         if (fresh.isEmpty()) return
         analysisScope.launch {
             try {
-                logStore.detect(fresh)
+                logStore.detect(fresh, carId)
             } finally {
                 discovering.removeAll(fresh.toSet())
             }
-            fresh.filter(logStore::isUnreadable).forEach { retryWhileOpen(carId, it) }
+            fresh.filter { logStore.isUnreadable(it, carId) }.forEach { retryWhileOpen(carId, it) }
             // Whatever the reads found, a listing called these files unread.
             bump()
         }
@@ -171,10 +171,10 @@ class StoreCarLogLibraryRepository(
                     return
                 }
                 if (forgotten) pause = FIRST_RETRY_MILLIS
-                if (logStore.detect(listOf(file))) bump()
-                if (logStore.isRead(file)) return
+                if (logStore.detect(listOf(file), carId)) bump()
+                if (logStore.isRead(file, carId)) return
                 // It changed while it was being tried: what is there now has not been tried.
-                if (!logStore.isUnreadable(file)) pause = FIRST_RETRY_MILLIS
+                if (!logStore.isUnreadable(file, carId)) pause = FIRST_RETRY_MILLIS
             } finally {
                 discovering.remove(file)
             }
@@ -229,7 +229,7 @@ class StoreCarLogLibraryRepository(
 
     private fun targetNow(car: Car): Int? {
         var listing = logStore.listCarNow(car)
-        if (listing.unread.isNotEmpty() && logStore.detect(listing.unread)) listing = logStore.listCarNow(car)
+        if (listing.unread.isNotEmpty() && logStore.detect(listing.unread, car.id)) listing = logStore.listCarNow(car)
         return CarLogLibraryRepository.logTarget(car, listing)?.number
     }
 

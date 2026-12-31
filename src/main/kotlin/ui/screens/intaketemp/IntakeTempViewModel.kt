@@ -296,7 +296,7 @@ class IntakeTempViewModel(
                 val halved = logs.associateWith(session.workspace::hack5120Of)
                 val key = IntakeTempRowsKey(logs.map { Triple(it, it.lastModified(), halved.getValue(it)) }, headers)
                 val rows = synchronized(lock) { readRows }?.takeIf { it.first == key }?.second
-                    ?: session.logs.loadIntakeTempRows(logs, halved::getValue).also { loaded ->
+                    ?: session.logs.loadIntakeTempRows(logs, session.context.family, halved::getValue).also { loaded ->
                         synchronized(lock) {
                             val now = session.workspace.state.value
                             if (generation == mine && now.logHeaders == headers.me7 && now.med17LogHeaders == headers.med17) {

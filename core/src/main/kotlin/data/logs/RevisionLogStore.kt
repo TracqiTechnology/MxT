@@ -76,7 +76,8 @@ data class CarLogListing(
  */
 class RevisionLogStore(
     private val project: ProjectStore,
-    private val inspect: (File) -> LogFacts = LogDetector::inspect,
+    private val timeNameForCar: (String) -> String?,
+    private val inspect: ((File) -> LogFacts)? = null,
 ) {
     @Serializable
     private data class IndexEntry(
@@ -96,8 +97,13 @@ class RevisionLogStore(
     private val json = Json { prettyPrint = true; ignoreUnknownKeys = true; encodeDefaults = true }
     private val lock = Any()
 
-    /** What files that had to be read turned out to be, keyed by path, size and mtime. Only of files that were read. */
-    private val unindexed = ConcurrentHashMap<Triple<String, Long, Long>, Pair<String, LogFacts>>()
+    private data class CachedFacts(val timeName: String?, val answer: Pair<String, LogFacts>)
+
+    /** Facts of unindexed files by path, size and mtime. A Setup rename can change recognition without editing the file. */
+    private val unindexed = ConcurrentHashMap<Triple<String, Long, Long>, CachedFacts>()
+
+    private fun cached(key: Triple<String, Long, Long>, timeName: String?): Pair<String, LogFacts>? =
+        unindexed[key]?.takeIf { it.timeName == timeName }?.answer
 
     /** Files that could not be opened or read. Another program may let go of one without changing its key. */
     private val failed = ConcurrentHashMap.newKeySet<Triple<String, Long, Long>>()
@@ -126,14 +132,14 @@ class RevisionLogStore(
         ProjectStore.writeAtomic(indexFile(dir), json.encodeToString(Index.serializer(), index))
 
     /** The logs of one revision, oldest first. */
-    fun list(carId: String, revision: Int): List<StoredLog> = listReading { listLocked(carId, revision, it) }
+    fun list(carId: String, revision: Int): List<StoredLog> = listReading(carId) { listLocked(carId, revision, it) }
 
     /** The logs of every revision of [car] (plus any pre-BIN car logs), by revision number. */
-    fun listCar(car: Car): Map<Int, List<StoredLog>> = listReading { listCarLocked(car, it) }
+    fun listCar(car: Car): Map<Int, List<StoredLog>> = listReading(car.id) { listCarLocked(car, it) }
 
     /** [listCar] for a caller that must not wait for a file to be read, such as a screen being composed. */
     fun listCarNow(car: Car): CarLogListing = synchronized(lock) {
-        val left = NotRead()
+        val left = NotRead(timeNameForCar(car.id))
         CarLogListing(listCarLocked(car, left), left.unread, left.unreadable)
     }
 
@@ -142,16 +148,17 @@ class RevisionLogStore(
      * True when a listing now says something else because of this call: it read a file, or one failed for the first
      * time.
      */
-    fun detect(files: List<File>): Boolean {
+    fun detect(files: List<File>, carId: String? = null): Boolean {
+        val timeName = carId?.let(timeNameForCar)
         var changed = false
         for (file in files) {
             oneReader(file) { key ->
-                if (unindexed.containsKey(key)) return@oneReader
-                val answer = read(file)
+                if (cached(key, timeName) != null) return@oneReader
+                val answer = read(file, timeName)
                 if (answer == null) {
                     if (failed.add(key)) changed = true
                 } else {
-                    unindexed[key] = answer
+                    unindexed[key] = CachedFacts(timeName, answer)
                     failed.remove(key)
                     changed = true
                 }
@@ -161,10 +168,11 @@ class RevisionLogStore(
     }
 
     /** Whether there is an answer for [file] as it is now. */
-    fun isRead(file: File): Boolean = unindexed.containsKey(fileKey(file))
+    fun isRead(file: File, carId: String? = null): Boolean = cached(fileKey(file), carId?.let(timeNameForCar)) != null
 
     /** Whether [file], as it is now, could not be read and has not been since. */
-    fun isUnreadable(file: File): Boolean = fileKey(file).let { it in failed && !unindexed.containsKey(it) }
+    fun isUnreadable(file: File, carId: String? = null): Boolean =
+        fileKey(file).let { it in failed && cached(it, carId?.let(timeNameForCar)) == null }
 
     /** Forgets the failures of [file] as it no longer is: deleted or changed. True when there was one. */
     fun forgetFailures(file: File): Boolean {
@@ -182,13 +190,13 @@ class RevisionLogStore(
         synchronized(reading.computeIfAbsent(file.absolutePath) { Any() }) { block(fileKey(file)) }
 
     /** What [file] is, or null when it could not be opened or read to its end, which says nothing about it. */
-    private fun read(file: File): Pair<String, LogFacts>? {
+    private fun read(file: File, timeName: String?): Pair<String, LogFacts>? {
         onRead?.invoke(file)
         return try {
             holdingOpen(listOf(file)) { opened ->
                 if (!opened) return@holdingOpen null
                 val sha = ProjectStore.sha256(file)
-                val facts = inspect(file)
+                val facts = inspect?.invoke(file) ?: LogDetector.inspect(file, timeName)
                 // The detector answers "not a log" when a read failed under it, and only its reason says so.
                 if (facts.reason?.startsWith(DETECTOR_COULD_NOT_READ) == true) null else sha to facts
             }
@@ -198,11 +206,11 @@ class RevisionLogStore(
     }
 
     /** The answer for [file], read now if there is none; null when it cannot be read. */
-    private fun readInPlace(file: File): Pair<String, LogFacts>? {
+    private fun readInPlace(file: File, timeName: String?): Pair<String, LogFacts>? {
         var recovered = false
         val answer = oneReader(file) { key ->
-            unindexed[key] ?: read(file)?.also {
-                unindexed[key] = it
+            cached(key, timeName) ?: read(file, timeName)?.also {
+                unindexed[key] = CachedFacts(timeName, it)
                 recovered = failed.remove(key)
             }
         }
@@ -212,20 +220,21 @@ class RevisionLogStore(
     }
 
     /** What a listing could not answer without reading, and what has already been read for it. */
-    private class NotRead(val got: Map<File, Pair<String, LogFacts>?> = emptyMap()) {
+    private class NotRead(val timeName: String?, val got: Map<File, Pair<String, LogFacts>?> = emptyMap()) {
         val unread = mutableListOf<File>()
         val unreadable = mutableListOf<File>()
     }
 
     /** [list], with every file it needs read outside the store's lock, so that no [listCarNow] waits for a read. */
-    private fun <T> listReading(list: (NotRead) -> T): T {
+    private fun <T> listReading(carId: String, list: (NotRead) -> T): T {
+        val timeName = timeNameForCar(carId)
         val got = mutableMapOf<File, Pair<String, LogFacts>?>()
         while (true) {
-            val left = NotRead(got)
+            val left = NotRead(timeName, got)
             val listed = synchronized(lock) { list(left) }
             val missing = left.unread + left.unreadable
             if (missing.isEmpty()) return listed
-            for (file in missing) got[file] = readInPlace(file)
+            for (file in missing) got[file] = readInPlace(file, timeName)
         }
     }
 
@@ -238,7 +247,7 @@ class RevisionLogStore(
     }
 
     fun count(carId: String, revision: Int): Int =
-        listReading { listLocked(carId, revision, it, refreshLegacyDurations = false).size }
+        listReading(carId) { listLocked(carId, revision, it, refreshLegacyDurations = false).size }
 
     fun find(carId: String, id: String): StoredLog? {
         val prefix = id.substringBefore('/')
@@ -253,6 +262,7 @@ class RevisionLogStore(
         left: NotRead? = null,
         refreshLegacyDurations: Boolean = true,
     ): List<StoredLog> {
+        val timeName = if (left != null) left.timeName else timeNameForCar(carId)
         val dir = dir(carId, revision)
         val files = dir.listFiles { f ->
             f.isFile &&
@@ -269,23 +279,23 @@ class RevisionLogStore(
                     entry.facts.kind == LogKind.DS1_CSV && entry.facts.durationSeconds != null
                 val facts = if (oldDs1Duration) {
                     // Until the file is read its stored span may be milliseconds: list the log without one.
-                    entry.facts.copy(durationSeconds = cachedOrRead(file, left)?.second?.durationSeconds)
+                    entry.facts.copy(durationSeconds = cachedOrRead(file, timeName, left)?.second?.durationSeconds)
                 } else {
                     entry.facts
                 }
                 StoredLog(carId, revision, file, entry.origin, entry.originalName, entry.addedAt, entry.sha256, facts)
             } else {
-                val (sha, facts) = cachedOrRead(file, left) ?: return@mapNotNull null
+                val (sha, facts) = cachedOrRead(file, timeName, left) ?: return@mapNotNull null
                 if (!facts.recognised) null
                 else StoredLog(carId, revision, file, LogOrigin.UNKNOWN, file.name, null, sha, facts)
             }
         }.sortedWith(compareBy({ it.addedAt ?: "" }, { it.name }))
     }
 
-    private fun cachedOrRead(file: File, left: NotRead?): Pair<String, LogFacts>? {
+    private fun cachedOrRead(file: File, timeName: String?, left: NotRead?): Pair<String, LogFacts>? {
         val key = fileKey(file)
-        unindexed[key]?.let { return it }
-        if (left == null) return readInPlace(file)
+        cached(key, timeName)?.let { return it }
+        if (left == null) return readInPlace(file, timeName)
         // A file that changed since it was read for this listing keeps that answer.
         if (file in left.got) return left.got[file]
         (if (key in failed) left.unreadable else left.unread).add(file)
@@ -302,7 +312,7 @@ class RevisionLogStore(
             if (revision != UNASSIGNED_REVISION && car.revisions.none { it.number == revision }) {
                 return ImportResult.Failed(name, "${car.name} has no ${revLabel(revision)}")
             }
-            val facts = LogDetector.inspect(source)
+            val facts = LogDetector.inspect(source, timeNameForCar(car.id))
             when (val verdict = LogPolicy.judge(name, facts, car.family)) {
                 is LogPolicy.Verdict.Refused -> return ImportResult.Refused(name, verdict.text)
                 LogPolicy.Verdict.Accepted -> Unit
@@ -326,7 +336,7 @@ class RevisionLogStore(
             dir.mkdirs()
             tmp = File.createTempFile("recording", ".csv.tmp", dir)
             CsvExporter.export(session, tmp)
-            val facts = LogDetector.inspect(tmp)
+            val facts = LogDetector.inspect(tmp, timeNameForCar(car.id))
             if (!facts.recognised) return ImportResult.Failed(fileName, "the recording is not a readable log: ${facts.reason}")
             val sha = ProjectStore.sha256(tmp)
             val stored = register(car.id, revision, tmp, fileName, LogOrigin.RECORDED, sha, facts)

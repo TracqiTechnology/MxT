@@ -1109,7 +1109,7 @@ class LogPlotterViewModel(
                     for (log in stored) {
                         val revNum = log.revision.takeIf { it >= 0 }
                         val label = if (revNum != null) "${revLabel(revNum)} · ${log.name}" else log.name
-                        session.plotter.loadLogTable(log.file, log.id, label, revNum, scales.getValue(log.revision))?.let { out += it }
+                        session.plotter.loadLogTable(log.file, log.id, label, revNum, scales.getValue(log.revision), log.carId)?.let { out += it }
                     }
                     for (ext in external) {
                         session.plotter.loadLogTable(ext.file, ext.id, ext.file.name, null, scales.getValue(UNASSIGNED_REVISION))?.let { out += it }
@@ -1170,24 +1170,25 @@ class LogPlotterViewModel(
             val outcome = try {
                 val loaded = withContext(session.dispatchers.io) {
                     val result = LinkedHashMap<String, List<LogTable>>()
-                    val parseCache = HashMap<String, LogTable?>()
+                    val parseCache = HashMap<Triple<String, Boolean, String?>, LogTable?>()
 
-                    fun loadCached(file: File, id: String, label: String, rev: Int?, hack: Boolean): LogTable? {
-                        val key = runCatching { file.canonicalPath }.getOrDefault(file.absolutePath) + "|$hack"
+                    fun loadCached(log: CohortLogFile, owner: String?): LogTable? {
+                        val path = runCatching { log.file.canonicalPath }.getOrDefault(log.file.absolutePath)
+                        val key = Triple(path, log.hack5120, owner)
                         val cached = parseCache.getOrPut(key) {
-                            session.plotter.loadLogTable(file, id, label, rev, hack)
+                            session.plotter.loadLogTable(log.file, log.id, log.label, log.revision, log.hack5120, owner)
                         }
-                        return cached?.copy(id = id, label = label, revision = rev)
+                        return cached?.copy(id = log.id, label = log.label, revision = log.revision)
                     }
 
                     for (cohort in cohorts) {
-                        val memberFiles = LinkedHashMap<String, CohortLogFile>()
+                        val memberFiles = LinkedHashMap<String, Pair<CohortLogFile, String?>>()
                         for (rev in cohort.revisions.sorted()) {
                             val revNum = rev.takeIf { it >= 0 }
                             for (log in session.plotter.listRevisionLogs(carId, rev)) {
                                 val canon = runCatching { log.file.canonicalPath }.getOrDefault(log.file.absolutePath)
                                 val label = if (revNum != null) "${revLabel(revNum)} · ${log.name}" else log.name
-                                memberFiles.putIfAbsent(canon, CohortLogFile(log.id, log.file, label, revNum, scales.getValue(rev)))
+                                memberFiles.putIfAbsent(canon, CohortLogFile(log.id, log.file, label, revNum, scales.getValue(rev)) to log.carId)
                             }
                         }
                         for (otherId in cohort.otherCarIds) {
@@ -1198,24 +1199,24 @@ class LogPlotterViewModel(
                                 for (log in logs) {
                                     val canon = runCatching { log.file.canonicalPath }.getOrDefault(log.file.absolutePath)
                                     val label = if (revNum != null) "${otherCar.name} ${revLabel(revNum)} · ${log.name}" else "${otherCar.name} · ${log.name}"
-                                    memberFiles.putIfAbsent(canon, CohortLogFile("${otherCar.id}/${log.id}", log.file, label, revNum, otherScales.getValue(rev)))
+                                    memberFiles.putIfAbsent(canon, CohortLogFile("${otherCar.id}/${log.id}", log.file, label, revNum, otherScales.getValue(rev)) to log.carId)
                                 }
                             }
                         }
                         for (folder in cohort.folders) {
                             for (f in session.plotter.scanLogFilesInFolder(folder)) {
                                 val canon = runCatching { f.canonicalPath }.getOrDefault(f.absolutePath)
-                                memberFiles.putIfAbsent(canon, CohortLogFile("folder:$canon", f, "${folder.name}/${f.name}", null, scales.getValue(UNASSIGNED_REVISION)))
+                                memberFiles.putIfAbsent(canon, CohortLogFile("folder:$canon", f, "${folder.name}/${f.name}", null, scales.getValue(UNASSIGNED_REVISION)) to null)
                             }
                         }
                         for (f in cohort.files) {
                             val canon = runCatching { f.canonicalPath }.getOrDefault(f.absolutePath)
-                            memberFiles.putIfAbsent(canon, CohortLogFile("file:$canon", f, f.name, null, scales.getValue(UNASSIGNED_REVISION)))
+                            memberFiles.putIfAbsent(canon, CohortLogFile("file:$canon", f, f.name, null, scales.getValue(UNASSIGNED_REVISION)) to null)
                         }
 
                         val list = memberFiles.values.toList()
                         val tables = mutableListOf<LogTable>()
-                        list.forEachIndexed { i, entry ->
+                        list.forEachIndexed { i, (entry, owner) ->
                             if (list.size > 10 && i % 5 == 0) {
                                 synchronized(stateLock) {
                                     if (seq == cohortLoadSeq) {
@@ -1227,7 +1228,7 @@ class LogPlotterViewModel(
                                     }
                                 }
                             }
-                            loadCached(entry.file, entry.id, entry.label, entry.revision, entry.hack5120)?.let { tables += it }
+                            loadCached(entry, owner)?.let { tables += it }
                         }
                         result[cohort.id] = tables
                     }

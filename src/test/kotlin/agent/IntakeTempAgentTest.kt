@@ -51,6 +51,18 @@ class IntakeTempAgentTest {
         put("calculator", "intake_temp"); put("apply_to_draft", apply); put("dry_run", dryRun); if (peak != null) put("peak_load_pct", peak)
     })
 
+    @Test
+    fun `ME7 intake_temp refuses a MED17 car before proposing or writing`(@TempDir tmp: File) =
+        onStock(tmp, platform = "MED17") { engine, draft ->
+            val bytes = draft.readBytes()
+            val proposals = engine.pendingProposals.toMap()
+            val result = engine.intakeTemp(apply = true)
+            assertEquals(false, result.ok)
+            assertEquals("intake_temp is for ME7 only; this is MED17.", result.getValue("error").jsonPrimitive.content)
+            assertEquals(proposals, engine.pendingProposals)
+            assertContentEquals(bytes, draft.readBytes())
+        }
+
     /**
      * The 2017 XDF points LDORXN and eight other maps at 0x197B6; the ECU reads them on the boost maps' engine speeds at
      * 0x10085 (count 08, then 19 26 32 3f 4b 64 7d 96 x 40 rpm), where the 2019 XDF has them. KFLDHBN's 5000 and 6000 rpm

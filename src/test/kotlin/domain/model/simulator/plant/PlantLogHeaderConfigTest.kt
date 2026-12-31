@@ -4,6 +4,7 @@ import data.adapter.ParserLogSessionRepository
 import data.contract.LogHeaderConfig
 import data.logs.LogChannelCheck
 import data.logs.LogKind
+import data.model.EcuPlatform
 import domain.port.DefaultDispatcherProvider
 import ecu.api.EcuLogAdapter.LogConsumer
 import kotlinx.coroutines.runBlocking
@@ -89,10 +90,10 @@ class PlantLogHeaderConfigTest {
     }
 
     @Test
-    fun `Intake Temp recognises a MED17 export from its configured pressure signal`() {
+    fun `Intake Temp reads the MED17 family export with a configured pressure signal`() {
         val config = LogHeaderConfig.fromMaps(med17Overrides = names + ("PRE_THROTTLE_PRESSURE_HEADER" to "BoostActual"))
         val log = csv("; MxT Logger Export\nTIME,EngineSpeed,PlateAngle,ChargeTemp,BoostActual,rl_w,wkrv_1\n0.10,2800,87,13,1240,115,2")
-        val sample = read(log, config).single()
+        val sample = read(log, config, EcuPlatform.MED17).single()
         assertSample(sample)
         assertEquals(1240.0, sample.observed.prePressureMbar)
     }
@@ -168,9 +169,9 @@ class PlantLogHeaderConfigTest {
     private fun csv(content: String) = File(dir, "log.csv").apply { writeText(content + "\n") }
 
     // The production repository reads through IntakeTempLogs into PlantLogLoader on both revisions.
-    private fun read(log: File, config: LogHeaderConfig = headers): List<EngineLogSample> = runBlocking {
+    private fun read(log: File, config: LogHeaderConfig = headers, family: EcuPlatform = EcuPlatform.ME7): List<EngineLogSample> = runBlocking {
         ParserLogSessionRepository(DefaultDispatcherProvider, { config }).use { repo ->
-            repo.loadIntakeTempRows(listOf(log)) { false }.map { it.sample }
+            repo.loadIntakeTempRows(listOf(log), family) { false }.map { it.sample }
         }
     }
 }

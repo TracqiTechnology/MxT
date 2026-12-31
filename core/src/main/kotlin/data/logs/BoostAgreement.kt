@@ -4,6 +4,7 @@ import data.contract.LogHeaderConfig
 import data.contract.Me7LogFileContract
 import data.contract.Med17LogFileContract
 import data.logger.detectCsvDelimiter
+import data.logger.indexOfTimedLogNamesRow
 import data.logger.parseLogDouble
 import data.parser.med17log.Med17LogParser
 import domain.math.Index
@@ -178,8 +179,9 @@ object BoostAgreement {
     ): LogBoost {
         val preview = readPreviewLines(file, 80)
         if (preview.isEmpty()) return LogBoost.EMPTY
-        val delim = detectCsvDelimiter(preview)
-        val namesIdx = findMe7NamesRow(preview, delim)
+        val timeName = me7Headers[Me7LogFileContract.Header.TIME_STAMP_COLUMN_HEADER]
+        val delim = detectCsvDelimiter(preview, timeName)
+        val namesIdx = findMe7NamesRow(preview, delim, timeName)
         if (namesIdx < 0) return LogBoost.EMPTY
         val cols = splitHeaderColumns(preview[namesIdx], delim)
         val colByLower = buildColumnIndex(cols)
@@ -278,7 +280,7 @@ object BoostAgreement {
     ): Map<Int, DoubleArray> {
         val preview = readPreviewLines(file, 20)
         if (preview.size < 2) return emptyMap()
-        val delim = detectCsvDelimiter(preview)
+        val delim = detectCsvDelimiter(preview, med17Headers[Med17LogFileContract.Header.TIME_STAMP_COLUMN_HEADER])
         val firstIdx = preview.indexOfFirst { it.isNotBlank() }
         if (firstIdx < 0) return emptyMap()
         val namesIdx = (firstIdx + 1 until preview.size).firstOrNull {
@@ -364,17 +366,8 @@ object BoostAgreement {
         return out
     }
 
-    internal fun findMe7NamesRow(preview: List<String>, delim: Char): Int {
-        for (i in preview.indices) {
-            val cleaned = preview[i].removePrefix("\uFEFF").removePrefix("\u00EF\u00BB\u00BF").trim()
-            if (cleaned.isEmpty() || cleaned.startsWith(";") || cleaned.startsWith("#")) continue
-            val first = cleaned.substringBefore(delim).trim().removeSurrounding("\"").trim()
-            if (first.startsWith("TIME", ignoreCase = true) && delim in cleaned) {
-                return i
-            }
-        }
-        return -1
-    }
+    internal fun findMe7NamesRow(preview: List<String>, delim: Char, timeName: String?): Int =
+        preview.indexOfTimedLogNamesRow(timeName, delim)
 
     internal fun splitHeaderColumns(line: String, delim: Char): List<String> =
         line.split(delim).map(::stripBomAndQuotes)

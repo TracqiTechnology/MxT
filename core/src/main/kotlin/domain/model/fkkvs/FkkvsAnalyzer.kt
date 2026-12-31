@@ -1,6 +1,9 @@
 package domain.model.fkkvs
 
 import data.contract.LogHeaderConfig
+import data.contract.Me7LogFileContract
+import data.logger.cleanLogHeader
+import data.logger.isLogTimeHeader
 import data.logger.LoggedFlagColumn
 import data.logger.detectCsvDelimiter
 import data.logger.parseLogDouble
@@ -88,29 +91,29 @@ object FkkvsAnalyzer {
     /** Parse ME7Logger CSV files directly for FKKVS analysis. */
     fun loadMe7Files(files: List<File>, headers: LogHeaderConfig): List<FkkvsSample> {
         val columns = PlantLogColumns.forMe7(headers.me7)
+        val timeName = headers.me7[Me7LogFileContract.Header.TIME_STAMP_COLUMN_HEADER]
         val out = mutableListOf<FkkvsSample>()
         for (file in files) {
             if (!file.isFile) continue
             val fileStart = out.size
             val closedLoopFlag = LoggedFlagColumn()
             runCatching {
-                val delimiter = detectCsvDelimiter(file)
+                val delimiter = detectCsvDelimiter(file, timeName)
                 file.bufferedReader(Charsets.ISO_8859_1).use { reader ->
                     val parser = CSVFormat.RFC4180.withDelimiter(delimiter).parse(reader)
                     var colMap: Map<String, Int>? = null
+                    var timeIdx: Int? = null
                     var dataStarted = false
                     for (rec in parser) {
                         if (colMap == null) {
-                            val first = if (rec.size() > 0) {
-                                rec.get(0).trim().removePrefix("\uFEFF").removePrefix("\u00EF\u00BB\u00BF").removeSurrounding("\"").trim()
-                            } else ""
-                            if (first.equals("TimeStamp", ignoreCase = true) || first.equals("TIME", ignoreCase = true)) {
+                            if (rec.size() > 0 && isLogTimeHeader(rec.get(0), timeName)) {
                                 val map = mutableMapOf<String, Int>()
                                 for (i in 0 until rec.size()) {
-                                    val h = rec.get(i).trim().removePrefix("\uFEFF").removeSurrounding("\"").trim()
+                                    val h = cleanLogHeader(rec.get(i))
                                     if (h.isNotEmpty()) map.putIfAbsent(h.lowercase(Locale.ROOT), i)
                                 }
                                 colMap = map
+                                timeIdx = columns.firstColumnIndex(map, *TIME)
                             }
                             continue
                         }
@@ -122,13 +125,12 @@ object FkkvsAnalyzer {
                             else Double.NaN
                         }
 
-                        val time = col(*TIME)
+                        val time = if (timeIdx != null) col(*TIME) else parseLogDouble(rec.get(0), delimiter) ?: Double.NaN
                         val rpm = col(*RPM)
                         val ti = col(*PULSE)
                         val stft = col(*SHORT_TRIM)
                         if (!dataStarted && !time.isFinite() && !rpm.isFinite() && !ti.isFinite() && !stft.isFinite()) {
-                            val timeIdx = columns.firstColumnIndex(cm, *TIME)
-                            val timeToken = timeIdx?.takeIf { it < rec.size() }
+                            val timeToken = (timeIdx ?: 0).takeIf { it < rec.size() }
                                 ?.let { rec.get(it).trim().removeSurrounding("\"").trim() }
                                 .orEmpty()
                             if (timeToken.isNotEmpty()) continue
@@ -167,24 +169,22 @@ object FkkvsAnalyzer {
      * requires is missing from the header (#307).
      */
     fun findSkippedFileWarnings(files: List<File>, headers: LogHeaderConfig): List<String> {
+        val timeName = headers.me7[Me7LogFileContract.Header.TIME_STAMP_COLUMN_HEADER]
         val required = requiredColumnNames(PlantLogColumns.forMe7(headers.me7))
         return files.filter { it.isFile }.mapNotNull { file ->
-            val header = readMe7Header(file) ?: return@mapNotNull null
+            val header = readMe7Header(file, timeName) ?: return@mapNotNull null
             val missing = required.filter { names -> names.none { it.lowercase(Locale.ROOT) in header } }.map { it.first() }
             if (missing.isEmpty()) null else "Skipped ${file.name}: lacks ${missing.joinToString(", ")}."
         }
     }
 
-    /** The lower-cased column names of [file]'s `TimeStamp` row, or null when it has none. */
-    private fun readMe7Header(file: File): Set<String>? = runCatching {
+    /** The lower-cased column names of [file]'s names row, or null when it has none. */
+    private fun readMe7Header(file: File, timeName: String?): Set<String>? = runCatching {
         file.bufferedReader(Charsets.ISO_8859_1).use { reader ->
-            CSVFormat.RFC4180.withDelimiter(detectCsvDelimiter(file)).parse(reader)
+            CSVFormat.RFC4180.withDelimiter(detectCsvDelimiter(file, timeName)).parse(reader)
                 .firstNotNullOfOrNull { rec ->
-                    val names = (0 until rec.size()).map {
-                        rec.get(it).trim().removePrefix("\uFEFF").removePrefix("\u00EF\u00BB\u00BF")
-                            .removeSurrounding("\"").trim().lowercase(Locale.ROOT)
-                    }
-                    names.takeIf { it.firstOrNull() == "timestamp" || it.firstOrNull() == "time" }?.toSet()
+                    if (rec.size() == 0 || !isLogTimeHeader(rec.get(0), timeName)) null
+                    else (0 until rec.size()).mapTo(mutableSetOf()) { cleanLogHeader(rec.get(it)).lowercase(Locale.ROOT) }
                 }
         }
     }.getOrNull()

@@ -1,5 +1,6 @@
 package domain.model.logplotter
 
+import data.logger.configuredLogTimeName
 import data.logger.detectCsvDelimiter
 import data.logger.indexOfLogNamesRow
 import data.logger.parseLogDouble
@@ -24,11 +25,12 @@ object UniversalLogLoader {
         label: String = file.name,
         revision: Int? = null,
         hack5120: Boolean = false,
+        timeName: String? = null,
     ): LogTable {
         val lines = file.readLogLines()
-        val kind = runCatching { LogDetector.inspect(file).kind }.getOrDefault(LogKind.UNKNOWN)
-        val delimiter = detectCsvDelimiter(lines)
-        val namesIdx = lines.indexOfLogNamesRow()
+        val kind = runCatching { LogDetector.inspect(file, timeName).kind }.getOrDefault(LogKind.UNKNOWN)
+        val delimiter = detectCsvDelimiter(lines, timeName)
+        val namesIdx = lines.indexOfLogNamesRow(timeName)
         if (namesIdx < 0 || namesIdx >= lines.size) {
             return LogTable(id, label, revision, file, kind, DoubleArray(0), emptyList(), emptyMap(), emptyList())
         }
@@ -111,7 +113,10 @@ object UniversalLogLoader {
         }
 
         // Resolve time axis (normalize ms -> sec if time steps look like milliseconds, or synthesize 10Hz)
-        val timeChannel = rawChannels.firstOrNull { ch ->
+        val configuredTime = configuredLogTimeName(timeName)?.let { name ->
+            rawChannels.firstOrNull { it.name.equals(name, ignoreCase = true) }
+        }
+        val timeChannel = configuredTime ?: rawChannels.firstOrNull { ch ->
             val n = normalizeName(ch.name)
             n == "timestamp" || n == "time" || n.startsWith("time(") || n == "t" || n == "zeit"
         } ?: rawChannels.firstOrNull()

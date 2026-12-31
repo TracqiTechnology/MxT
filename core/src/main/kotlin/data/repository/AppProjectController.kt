@@ -2,6 +2,7 @@ package data.repository
 
 import data.logs.LogDateRange
 import data.logs.ImportResult
+import data.logs.LogChannelCheck
 import data.logs.LogDetector
 import data.logs.LogFamilyDetector
 import data.logs.LogPolicy
@@ -96,7 +97,9 @@ class AppProjectController(
     private val _binSelectVersion = MutableStateFlow(0L)
     val binSelectVersion: StateFlow<Long> = _binSelectVersion.asStateFlow()
 
-    val logStore: RevisionLogStore = RevisionLogStore(store)
+    val logStore: RevisionLogStore = RevisionLogStore(store, timeNameForCar = { carId ->
+        store.cars.value.firstOrNull { it.id == carId }?.let { LogChannelCheck.timeNameFor(it, effectiveSettingsFor(it)) }
+    })
 
     val draftProjects: StoreBackedDraftProjects = StoreBackedDraftProjects(
         store = store,
