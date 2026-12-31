@@ -164,5 +164,35 @@ class SetupRowCountTest {
             88, listOf(83, 74, 75), EcuPlatform.MED17, car.bin, car.xdf,
             listOf(CalibrationMapSlot.KFMIOP to "KFMIOP"),
         )
+        // A row without a picker is named by the map's symbol, also where the DS1 title carries none. Gasoline 0's
+        // ignition and fuel correction maps are picker rows, so three and four of each are left.
+        val rows = read(EcuPlatform.MED17, car.bin, car.xdf, Mode.NONE).rows
+        for ((symbol, count) in listOf(
+            "KRKATE" to 4, "InjSys_facPrtnPfiGdiHomNrmWrm_GM" to 4, "IgCtl_agGDIout_GM" to 3,
+            "InjSys_RelMCorHom1_MAP" to 4,
+        )) {
+            assertEquals(count, rows.count { it == symbol }, symbol)
+        }
+    }
+
+    @Test
+    fun `a row whose title is prose takes the symbol its description starts with`() {
+        val bin = File(root, "faults.bin").apply { writeBytes(ByteArray(512)) }
+        val xdf = File(root, "faults.xdf").apply {
+            writeText(
+                """
+                <XDFFORMAT version="1.60">
+                  <XDFCONSTANT>
+                    <title>Minimum engine speed for the boost fault</title>
+                    <description>NDLDRAPU engine speed threshold</description>
+                    <EMBEDDEDDATA mmedaddress="0x100" mmedelementsizebits="16"/>
+                    <MATH equation="X"><VAR id="X"/></MATH>
+                  </XDFCONSTANT>
+                </XDFFORMAT>
+                """.trimIndent(),
+            )
+        }
+        val rows = read(EcuPlatform.ME7, bin, xdf, Mode.NONE).entries
+        assertEquals("NDLDRAPU", rows.single { it.slot == null && it.definition != null }.title)
     }
 }
