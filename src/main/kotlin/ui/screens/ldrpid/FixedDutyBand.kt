@@ -8,6 +8,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -36,6 +38,8 @@ import java.util.Locale
 internal fun FixedDutyBand(state: LdrpidUiState, target: WriteTarget, vm: LdrpidViewModel, toolLogs: ToolLogs?) {
     val status = state.writeOutcome.toWriteStatus()
     val tag = Modifier.testTag("ldrpid-write-band")
+    val calibrationPending by vm.sweepCalibrationPending.collectAsState()
+    val pending = state.showProgress || state.fixedDutyLoading || calibrationPending || (toolLogs?.pendingRevisions ?: 0) > 0
     val reason = state.writeBlockReason ?: state.fixedDuty?.history?.refusal?.takeIf {
         (state.bandMode as? FixedDutyBandMode.Next)?.duty != 0
     }
@@ -56,7 +60,7 @@ internal fun FixedDutyBand(state: LdrpidUiState, target: WriteTarget, vm: Ldrpid
                 target = target,
                 onWrite = { vm.requestRunWrite(target, mode.duty) },
                 modifier = tag,
-                pending = state.showProgress || state.fixedDutyLoading,
+                pending = pending,
                 values = values,
                 reason = reason,
                 status = status,
@@ -114,7 +118,6 @@ internal fun FixedDutyBand(state: LdrpidUiState, target: WriteTarget, vm: Ldrpid
             val actualNames = vm.finishingNames(state)
             val names = actualNames.ifEmpty { listOf("KFLDRL", "KFLDIMX") }
             val products = remember(state) { state.sweepMaps() }
-            val pending = state.showProgress || state.fixedDutyLoading
             val notice = if (status == BinWriteStatus.Idle && !pending && state.nothingToWrite) {
                 BinWriteStatus.Blocked(state.nothingToWriteReason)
             } else status

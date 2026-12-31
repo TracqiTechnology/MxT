@@ -62,6 +62,7 @@ import javax.imageio.ImageIO
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -393,7 +394,10 @@ class FixedDutyRunReplayTest : ReplayTestBase() {
             }
             val bytes = replacement.binFile.readBytes()
             val commits = fixture.binWriter.commitCount.value
+            mainClock.autoAdvance = false
             onNodeWithText("Yes").performClick()
+            assertEquals(WriteTarget.DRAFT_CHANGED, assertFailsWith<AssertionError> { awaitWriteSuccess(vm) }.message)
+            mainClock.advanceTimeBy(3200)
             awaitText("Write failed: ${WriteTarget.DRAFT_CHANGED}")
             assertEquals(BinWriteOutcome.Error(WriteTarget.DRAFT_CHANGED), vm.uiState.value.writeOutcome)
             assertEquals(commits, fixture.binWriter.commitCount.value)
@@ -416,7 +420,7 @@ class FixedDutyRunReplayTest : ReplayTestBase() {
         fixture.logLibrary.setChoice(car.id, LogTool.LDRPID.key, ToolLogChoice(0, ids.toSet()))
 
         lateinit var vm: LdrpidViewModel
-        runReplayUiTest(size = Size(1100f, 800f)) {
+        runReplayUiTest(size = Size(1100f, 800f), paint = true) {
             setFixtureContent { boostControl { vm = it } }
             waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) {
                 !vm.uiState.value.showProgress && !vm.uiState.value.fixedDutyLoading &&
@@ -453,8 +457,30 @@ class FixedDutyRunReplayTest : ReplayTestBase() {
             // Finishing without a 0 % run restores pre-run stock KFDLULS bytes exactly.
             awaitAction("Write 3 maps to Rev. 2")
             onNodeWithText("Write 3 maps to Rev. 2").performClick()
-            onNode(hasText("Yes") or hasText("Write anyway")).performClick()
-            waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) { vm.uiState.value.writeOutcome is BinWriteOutcome.Success }
+            val answer = hasText("Yes") or hasText("Write anyway")
+            waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) {
+                val state = vm.uiState.value
+                failOnWriteRefusal(state.writeOutcome)
+                state.pendingSweepWrite != null && onAllNodes(answer).fetchSemanticsNodes().isNotEmpty()
+            }
+            mainClock.autoAdvance = false
+            onNode(answer).performClick()
+            awaitWriteSuccess(vm)
+            val commit = fixture.binWriter.commitCount.value
+            waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) {
+                val state = vm.uiState.value
+                fixture.calibration.state.value.readCommit == commit &&
+                    !state.fixedDutyLoading && !state.showProgress &&
+                    state.fixedDuty?.revision == runDraft.number && state.fixedDuty.activeDuty == null
+            }
+            val notice = onNode(hasAnyAncestor(hasTestTag("ldrpid-write-band")) and hasText("Written successfully"))
+            mainClock.advanceTimeBy(250)
+            notice.assertIsDisplayed()
+            capture("finish-write-success-light")
+            mainClock.advanceTimeBy(2600)
+            notice.assertIsDisplayed()
+            mainClock.advanceTimeBy(350)
+            notice.assertDoesNotExist()
             val finishedBytes = runDraft.binFile.readBytes()
             assertContentEquals(
                 stock.copyOfRange(cutRange.first, cutRange.last + 1),
@@ -462,6 +488,20 @@ class FixedDutyRunReplayTest : ReplayTestBase() {
                 "Without a 0 % run, KFDLULS must return to the pre-run file's exact bytes"
             )
         }
+    }
+
+    private fun ComposeUiTest.awaitWriteSuccess(vm: LdrpidViewModel) {
+        var outcome: BinWriteOutcome? = null
+        waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) {
+            outcome = vm.uiState.value.writeOutcome
+            failOnWriteRefusal(outcome)
+            outcome != null
+        }
+        assertEquals(BinWriteOutcome.Success, outcome)
+    }
+
+    private fun failOnWriteRefusal(outcome: BinWriteOutcome?) {
+        if (outcome is BinWriteOutcome.Error) throw AssertionError(outcome.message)
     }
 
     @Composable
