@@ -11,7 +11,6 @@ import agent.AgentJson.reqStr
 import agent.AgentJson.str
 import agent.AgentJson.strList
 import data.contract.Me7LogFileContract
-import data.model.EcuPlatform
 import data.parser.afrlog.AfrLogParser
 import data.parser.me7log.Me7LogParser
 import data.parser.me7log.WdkugdnLogParser
@@ -567,10 +566,11 @@ internal object AgentMe7Calibrators {
 
     /** KFTARX, KFTARXZK, LDIATA, FWFTBRTA and KFZWWLNM, from the ECU's own model and, when logs are loaded, what they show. */
     private fun me7IntakeTemp(engine: MxTAgentEngine, args: JsonObject, apply: Boolean, dryRun: Boolean): JsonObject {
-        require(engine.platform == EcuPlatform.ME7) { "intake_temp is for ME7 only; this is ${engine.platform}." }
+        val module = ecu.registry.EcuModules.forPlatform(engine.platform)
+        require(module.workflow.capabilities.intakeTempWritesKfzwwlnm) { "intake_temp is for ME7 only; this is ${engine.platform}." }
         val peak = args.dbl("peak_load_pct")
         require(peak == null || peak in 50.0..480.0) { "peak_load_pct must be a load in percent, 50 to 480." }
-        val physics = ecu.registry.EcuModules.forPlatform(engine.platform).physics
+        val physics = module.physics
         val fueling = engine.effectiveSettings()?.primaryFueling
         val snapshot = EcuCalibrationSnapshot.fromMapList(
             mapList = engine.mapList,
