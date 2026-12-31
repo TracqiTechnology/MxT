@@ -276,6 +276,21 @@ jobs:
             echo "publish=true" >> "$GITHUB_OUTPUT"
           fi
 
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: steps.beta.outputs.publish == 'true'
+        with:
+          # The verification workflow also uploads a preview MSI and ZIP.
+          pattern: '{macos-aarch64,windows-packages,linux-packages}'
+          merge-multiple: true
+          path: artifacts
+
+      - name: Flatten artifacts
+        if: steps.beta.outputs.publish == 'true'
+        run: |
+          mkdir -p flat
+          find artifacts -type f \( -name '*.dmg' -o -name '*.msi' -o -name '*.deb' -o -name '*.jar' -o -name '*.tar.gz' -o -name '*.zip' \) -exec cp {} flat/ \;
+
+      # Only when the new packages are here: the beta must not be gone for a day over a failed download.
       - name: Delete previous beta pre-releases
         if: steps.beta.outputs.publish == 'true'
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
@@ -306,20 +321,6 @@ jobs:
                 }
               }
             }
-
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: steps.beta.outputs.publish == 'true'
-        with:
-          # The verification workflow also uploads a preview MSI and ZIP.
-          pattern: '{macos-aarch64,windows-packages,linux-packages}'
-          merge-multiple: true
-          path: artifacts
-
-      - name: Flatten artifacts
-        if: steps.beta.outputs.publish == 'true'
-        run: |
-          mkdir -p flat
-          find artifacts -type f \( -name '*.dmg' -o -name '*.msi' -o -name '*.deb' -o -name '*.jar' -o -name '*.tar.gz' -o -name '*.zip' \) -exec cp {} flat/ \;
 
       - name: Create GitHub Pre-Release
         if: steps.beta.outputs.publish == 'true'
