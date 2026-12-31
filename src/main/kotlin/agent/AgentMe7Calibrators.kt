@@ -345,17 +345,22 @@ internal object AgentMe7Calibrators {
             ?: throw engine.missingMap(CalibrationMapSlot.WDKUGDN, mapName ?: address)
         val kfwdkmsnPair = engine.resolveMap(CalibrationMapSlot.KFWDKMSN, fallbackSymbols = arrayOf("KFWDKMSN"))
             ?: throw engine.missingMap(CalibrationMapSlot.KFWDKMSN)
-        val kfurlPair = engine.resolveMap(CalibrationMapSlot.KFURL)
-        val kfprgPair = engine.resolveMap(CalibrationMapSlot.KFPRG)
-        if (kfurlPair == null && engine.hasMapAssignment(CalibrationMapSlot.KFURL)) throw engine.missingMap(CalibrationMapSlot.KFURL)
-        if (kfprgPair == null && engine.hasMapAssignment(CalibrationMapSlot.KFPRG)) throw engine.missingMap(CalibrationMapSlot.KFPRG)
-        val setup = WdkugdnSetup.resolve(engine.mapList, kfurlPair, kfprgPair)
+        val standalone = engine.activeCar() == null
+        fun pressureMap(slot: CalibrationMapSlot) =
+            engine.resolveMap(slot, fallbackSymbols = if (standalone) arrayOf(slot.name) else emptyArray())
+                .also { if (it == null && engine.hasMapAssignment(slot)) throw engine.missingMap(slot) }
+        val setup = WdkugdnSetup.resolve(
+            engine.mapList, pressureMap(CalibrationMapSlot.KFURL), pressureMap(CalibrationMapSlot.KFPRG),
+        )
         val refusals = setup.refusals + listOfNotNull(
             "KFURL is defined twice — select one in Setup".takeIf { setup.kfurlNeedsChoice },
             "KFPRG is defined twice — select one in Setup".takeIf { setup.kfprgNeedsChoice },
         )
-        require(refusals.isEmpty()) { refusals.joinToString(" ") }
-        val baseInputs = checkNotNull(setup.inputs(wdkPair.second, kfwdkmsnPair.second, hack5120 = engine.hack5120))
+        require(standalone || refusals.isEmpty()) { refusals.joinToString(" ") }
+        val baseInputs = setup.inputs(wdkPair.second, kfwdkmsnPair.second, hack5120 = engine.hack5120)
+            ?: throw IllegalArgumentException(
+                "Could not resolve WDKUGDN inputs (KFURL, KFPRG, KUMSRL, KLAF, or compatible KFURL/KFPRG scale) from loaded BIN/definition."
+            )
         val refPvdk = args.dbl("reference_pvdk_hpa") ?: baseInputs.referencePvdkHpa
         val inputs = Wdkugdn.Inputs(
             wdkugdn = baseInputs.wdkugdn,

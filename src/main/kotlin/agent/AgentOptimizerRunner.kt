@@ -144,7 +144,7 @@ internal object AgentOptimizerRunner {
         val kfurlSetup = engine.resolveMap(CalibrationMapSlot.KFURL)
         val kfurlSelection = KfurlSolver.selectKfurl(engine.mapList, kfurlSetup)
         val kfurlWarning = "KFURL is defined twice — select one in Setup".takeIf {
-            kfurlSetup == null && kfurlSelection.definedTwice
+            car != null && kfurlSetup == null && kfurlSelection.definedTwice
         }
         val kfurlPair = when {
             engine.hasMapAssignment(CalibrationMapSlot.KFURL) -> kfurlSetup
@@ -163,7 +163,7 @@ internal object AgentOptimizerRunner {
             kfldrq2Pair = rawKfldrq2Pair,
             hack5120 = effectiveHack5120,
             autoDetect5120FromBin = false,
-            preferExplicitPairs = true,
+            preferExplicitPairs = car != null,
             kfldrlPair = kfldrlPair,
         )
         val kfmiopMaxEncodable = kfmiopPair?.first?.let { engine.binWriteGateway.encodableRange(it.zAxis)?.endInclusive }
@@ -182,8 +182,8 @@ internal object AgentOptimizerRunner {
         }
         var boost: BoostControlProposal.Inputs? = null
         var boostUnreadable: String? = null
-        val drlPair = norm.kfldrlPair
-        val imxPair = norm.kfldimxPair
+        val drlPair = norm.kfldrlPair ?: kfldrlPair
+        val imxPair = norm.kfldimxPair ?: kfldimxPair
         val boostTargets = setOf("KFLDRL", "KFLDIMX", "KFLDRQ0", "KFLDRQ1", "KFLDRQ2")
         val torqueTargets = setOf("KFMIOP", "KFMIRL")
         val wantedTargets = args.strList("targets").map { it.uppercase(Locale.ROOT) }.toSet()

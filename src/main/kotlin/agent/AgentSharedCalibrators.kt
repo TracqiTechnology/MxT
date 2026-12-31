@@ -364,7 +364,8 @@ internal object AgentSharedCalibrators {
         val explicitMapName = args.str("map_name")?.takeUnless { it.isBlank() }
         val address = args.str("address_hex")
         val useFamilyTargets = !isKfzwop && address.isNullOrBlank() &&
-            (explicitMapName == null || explicitMapName.equals("KFZW_MAIN", ignoreCase = true))
+            (explicitMapName == null || explicitMapName.equals("KFZW_MAIN", ignoreCase = true) ||
+                explicitMapName.equals("KFZW", ignoreCase = true))
         val hasDs1Switches = useFamilyTargets &&
             ecuModule.writeTargetPolicy.discoverTargets(MapWriteTargetPolicy.CalibrationMapFamily.KFZW_MAIN, engine.mapList).hasSwitchSlots
         val applyKnock = args.bool("apply_knock_retard", default = false) && engine.loadedLogFiles.isNotEmpty()
@@ -391,10 +392,12 @@ internal object AgentSharedCalibrators {
                 )
             } else emptyList()
 
-        val configured = if (useFamilyTargets && !applyKnock &&
+        val configured = if (useFamilyTargets && explicitMapName == null && !applyKnock &&
             args.int("map_switch") == null && args.str("fuel_type") == null && args.dbl("ethanol_pct") == null
         ) engine.kfzwSwitchMaps() else emptyList()
-        fun selectedMap() = engine.resolveMap(slot, explicitMapName.takeUnless { useFamilyTargets }, address, defaultName)
+        fun selectedMap() = engine.resolveMap(
+            slot, explicitMapName.takeUnless { hasDs1Switches }, address, defaultName,
+        )
         val targets: List<Pair<TableDefinition, Map3d>> =
             if (ds1Knock.isNotEmpty()) {
                 val asked = args.dbl("ethanol_pct") != null || args.str("fuel_type") != null
@@ -426,9 +429,7 @@ internal object AgentSharedCalibrators {
             }
         if (targets.isEmpty()) throw engine.missingMap(slot, explicitMapName ?: address)
         // The ECU fires from KFZW2 with the intake cam switched: it takes the same axes, and the knock logged on it.
-        val switchedTiming = if (!isKfzwop && ecuModule.workflow.capabilities.hasCamSwitchedTiming &&
-            (useFamilyTargets || explicitMapName.equals("KFZW", ignoreCase = true) && address.isNullOrBlank())
-        ) {
+        val switchedTiming = if (useFamilyTargets && ecuModule.workflow.capabilities.hasCamSwitchedTiming) {
             CamTiming.switched(targets.first(), engine.mapList)
         } else null
 

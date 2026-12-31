@@ -21,6 +21,8 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import support.RecordedProfileLogCar
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -227,6 +229,51 @@ class AgentSetupTargetsTest {
         }
         val reply = Json.parseToJsonElement(checkNotNull(handleMessage(request.toString()))).jsonObject
         return reply.getValue("result").jsonObject
+    }
+
+    @Test
+    fun `unfiltered KFZW alias selects both fuel banks of the DS1 switch`(@TempDir dir: File) {
+        val gasoline = "Ignition GDI ex cam control/std valve lift (MAIN) Gasoline 0"
+        val ethanol = "Ignition GDI ex cam control/std valve lift (MAIN) Ethanol 0"
+        val stored = ByteBuffer.allocate(512).order(ByteOrder.LITTLE_ENDIAN)
+        stored.put(0x80, 90.toByte())
+        stored.put(0x81, 160.toByte())
+        stored.putShort(0x90, 2000.toShort())
+        stored.putShort(0x92, 4000.toShort())
+        for (i in 0..3) {
+            stored.put(0x100 + i, 20.toByte())
+            stored.put(0x110 + i, 18.toByte())
+        }
+        val bin = File(dir, "switch.bin").apply { writeBytes(stored.array()) }
+        fun ignition(title: String, address: String) = """
+            <XDFTABLE uniqueid="$address" flags="0x0">
+              <title>$title</title>
+              <XDFAXIS id="x"><EMBEDDEDDATA mmedaddress="0x80" mmedelementsizebits="8" mmedcolcount="2"/><indexcount>2</indexcount><units>%</units><MATH equation="X"><VAR id="X"/></MATH></XDFAXIS>
+              <XDFAXIS id="y"><EMBEDDEDDATA mmedaddress="0x90" mmedelementsizebits="16" mmedcolcount="2"/><indexcount>2</indexcount><units>RPM</units><MATH equation="X"><VAR id="X"/></MATH></XDFAXIS>
+              <XDFAXIS id="z"><EMBEDDEDDATA mmedaddress="$address" mmedelementsizebits="8" mmedrowcount="2" mmedcolcount="2"/><units>deg</units><MATH equation="X"><VAR id="X"/></MATH></XDFAXIS>
+            </XDFTABLE>
+        """.trimIndent()
+        val xdf = File(dir, "switch.xdf").apply {
+            writeText("""
+                <XDFFORMAT version="1.60">
+                  <XDFHEADER><deftitle>Synthetic DS1 ignition</deftitle><DEFAULTS lsbfirst="1"/></XDFHEADER>
+                  ${ignition(gasoline, "0x100")}
+                  ${ignition(ethanol, "0x110")}
+                </XDFFORMAT>
+            """.trimIndent())
+        }
+        MxTAgentEngine(storeRoot = File(dir, "store")).use { engine ->
+            engine.call("mxt_load_ecu") {
+                put("platform", "MED17")
+                put("definition_path", xdf.absolutePath)
+                put("bin_path", bin.absolutePath)
+            }
+            val answer = engine.call("mxt_calibrate_med17") {
+                put("calculator", "kfzw")
+                put("map_name", "KFZW")
+            }
+            assertEquals(listOf(gasoline, ethanol), answer.getValue("kfzw_targets").jsonArray.map { it.jsonPrimitive.content })
+        }
     }
 
     private class Scalars(dir: File, family: EcuPlatform = EcuPlatform.ME7) {

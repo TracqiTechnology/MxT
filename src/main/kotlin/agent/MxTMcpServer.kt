@@ -413,7 +413,7 @@ class MxTMcpServer(
                 prop("calculator", "string", "One of: fuel_trim, dual_injection, krkate, ldrpid, kfmiop, kfmirl, kfzw, kfzwop, plsol")
                 prop("apply_to_draft", "boolean", "Commit calculated map(s) to the active draft BIN (default false)")
                 prop("dry_run", "boolean", "Preview/validate batch write without touching disk (default false)")
-                prop("map_name", "string", "Optional explicit map name for krkate, kfmiop, kfmirl, kfzw, kfzwop or dual_injection scale_injector. By default the calculator uses its family targets and the Setup pick, then the symbol for a slot with no pick.")
+                prop("map_name", "string", "Optional explicit map name for krkate, kfmiop, kfmirl, kfzw, kfzwop or dual_injection scale_injector. On DS1, KFZW and KFZW_MAIN select the ignition family and honor switch and fuel filters. For single tables, the default is the Setup pick or the symbol for a slot with no pick.")
                 prop("address_hex", "string", "Optional hex address (e.g. 0x1dcf4) of the map to write for krkate, kfmiop, kfmirl, kfzw, kfzwop or dual_injection scale_injector. Without a name or address, uses its family targets and the Setup pick, then the symbol for a slot with no pick.")
                 prop("include_wot_wideband", "boolean", "For fuel_trim: include WOT wideband lambda error bins")
                 prop("trim_threshold_pct", "number", "For fuel_trim: minimum trim % to adjust (default 3.0)")

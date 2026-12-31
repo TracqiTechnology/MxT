@@ -762,7 +762,7 @@ internal object AgentProjectService {
         engine: MxTAgentEngine,
         parsed: List<Pair<TableDefinition, Map3d>>,
     ): List<Pair<TableDefinition, Map3d>> {
-        if (engine.platform != EcuPlatform.ME7) return parsed
+        if (engine.platform != EcuPlatform.ME7 || engine.activeCar() == null) return parsed
         val assignments = engine.mapAssignments()
         val supported = if (engine.hack5120) CalibrationPlatform.ME7_5120 else CalibrationPlatform.STOCK
         val groups = parsed.mapNotNull { (definition, _) ->

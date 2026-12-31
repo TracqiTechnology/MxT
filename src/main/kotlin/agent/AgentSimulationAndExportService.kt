@@ -181,7 +181,7 @@ internal object AgentSimulationAndExportService {
                     kfldrq1Pair = engine.resolveMap(CalibrationMapSlot.KFLDRQ1, fallbackSymbols = arrayOf("KFLDRQ1")),
                     kfldrq2Pair = engine.resolveMap(CalibrationMapSlot.KFLDRQ2, fallbackSymbols = arrayOf("KFLDRQ2")),
                     hack5120 = engine.hack5120,
-                    preferExplicitPairs = true,
+                    preferExplicitPairs = engine.activeCar() != null,
                     kfldrlPair = kfldrlPair,
                 )
                 val pidRes = PidSimulator.simulate(
