@@ -55,8 +55,6 @@ import androidx.compose.ui.window.DialogProperties
 import data.logs.CorrectionMapGroup
 import data.logs.ImportResult
 import data.logs.LogChannelCheck
-import data.profile.ProfileCatalog
-import data.repository.StoreCarLogLibraryRepository
 import data.logs.LogRange
 import data.logs.LogPlatformWarning
 import data.logs.automaticLogExclusions
@@ -616,12 +614,7 @@ fun resolveToolLogs(
     // Open loop corrects only against a wideband reading; without a wideband log its columns are not asked for.
     val openLoopToo = tool == LogTool.MAF &&
         listing.byRevision.values.any { list -> list.any { it.facts.kind == LogKind.WIDEBAND_CSV } }
-    val settings = if (logLibrary is StoreCarLogLibraryRepository) {
-        logLibrary.effectiveSettingsFor(car)
-    } else {
-        ProfileCatalog.effectiveSettingsFor(car, ProfileCatalog.bundledProfiles, emptyList())
-    }
-    val headerConfig = LogChannelCheck.headerConfigFor(settings)
+    val headerConfig = LogChannelCheck.headerConfigFor(logLibrary.effectiveSettingsFor(car))
     val missingByLogId = LinkedHashMap<String, List<String>>()
     for ((_, revLogs) in all) {
         for (log in revLogs) {

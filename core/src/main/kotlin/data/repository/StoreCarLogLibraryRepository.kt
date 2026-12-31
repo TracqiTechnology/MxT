@@ -116,7 +116,7 @@ class StoreCarLogLibraryRepository(
         }
     }
 
-    fun effectiveSettingsFor(car: Car): ConfigurationProfile? = controller.effectiveSettingsFor(car)
+    override fun effectiveSettingsFor(car: Car): ConfigurationProfile? = controller.effectiveSettingsFor(car)
 
     private fun key(carId: String, toolKey: String) = "$carId/$toolKey"
 

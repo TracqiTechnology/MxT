@@ -5,6 +5,7 @@ import data.logs.CarLogAnalysisSnapshot
 import data.logs.CarLogListing
 import data.logs.ImportResult
 import data.logs.StoredLog
+import data.profile.ConfigurationProfile
 import data.project.Car
 import data.project.Revision
 import kotlinx.coroutines.flow.StateFlow
@@ -18,6 +19,9 @@ import java.io.File
  */
 interface CarLogLibraryRepository {
     val changes: StateFlow<Long>
+
+    /** Settings in force for channel checks, including the recorded profile before the first save. */
+    fun effectiveSettingsFor(car: Car): ConfigurationProfile?
 
     fun listCar(car: Car): Map<Int, List<StoredLog>>
     /**

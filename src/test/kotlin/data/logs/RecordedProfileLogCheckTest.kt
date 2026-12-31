@@ -3,6 +3,7 @@ package data.logs
 import data.model.EcuPlatform
 import data.repository.AppProjectController
 import data.repository.StoreCarLogLibraryRepository
+import domain.port.CarLogLibraryRepository
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import org.junit.jupiter.api.Test
@@ -27,6 +28,27 @@ class RecordedProfileLogCheckTest {
     @Test
     fun `MED17 log picker and revision analysis use the unsaved recorded profile`(@TempDir dir: File) {
         checkProfileLogs(RecordedProfileLogCar(dir, EcuPlatform.MED17))
+    }
+
+    @Test
+    fun `tool log checks read a user profile through a library decorator`(@TempDir dir: File) {
+        val fixture = RecordedProfileLogCar(dir, EcuPlatform.ME7)
+        val dispatcher = StandardTestDispatcher()
+        AppProjectController(fixture.store).use { projects ->
+            StoreCarLogLibraryRepository(projects, TestDispatcherProvider(dispatcher)).use { logs ->
+                projects.openCar(fixture.car.id)
+                val car = projects.openCar.value!!
+                assertNull(car.setup.settings)
+                val picked = assertIs<ImportResult.Imported>(logs.import(car, 0, listOf(fixture.customLog)).single()).log
+                val unpicked = assertIs<ImportResult.Imported>(logs.import(car, 0, listOf(fixture.defaultLog)).single()).log
+                val library = object : CarLogLibraryRepository by logs {}
+                val before = fixture.carJson.readBytes()
+                val listing = resolveToolLogs(car, LogTool.LDRPID, library)
+                assertEquals(emptyList(), listing.missingChannelsByLogId[picked.id].orEmpty())
+                assertEquals(listOf("custom_rpm"), listing.missingChannelsByLogId[unpicked.id])
+                assertContentEquals(before, fixture.carJson.readBytes())
+            }
+        }
     }
 
     private fun checkProfileLogs(fixture: RecordedProfileLogCar) {

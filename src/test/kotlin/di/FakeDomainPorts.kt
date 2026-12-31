@@ -1354,8 +1354,15 @@ class FakeAppProjectRepository(initialCar: Car? = null) : AppProjectRepository {
     override fun resetActiveWorkspace() {}
 }
 
+// Keeps shared test doubles usable when the production port is rewound for the bug-fix gate.
+interface LogSettingsStub {
+    fun effectiveSettingsFor(car: Car): ConfigurationProfile?
+}
+
 /** Minimal in-memory [CarLogLibraryRepository] fake for isolated tests. */
-class FakeCarLogLibraryRepository : CarLogLibraryRepository {
+class FakeCarLogLibraryRepository : CarLogLibraryRepository, LogSettingsStub {
+    override fun effectiveSettingsFor(car: Car): ConfigurationProfile? = car.setup.settings
+
     private val _changes = MutableStateFlow(0L)
     override val changes: StateFlow<Long> = _changes.asStateFlow()
     private val choices = mutableMapOf<String, CarLogLibraryRepository.ToolLogChoice>()
