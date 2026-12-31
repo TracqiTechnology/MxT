@@ -245,15 +245,32 @@ object FuelTrimAnalyzer {
         fun heldChannel(header: H): List<Double>? =
             channel(header)?.let { sampleAndHold(it, fileIndex) }
 
-        // ── Filter channels (no proxies — each filter needs its own channel) ──
+        fun filesWithChannel(values: List<Double>?): Set<Double> {
+            if (values == null) return emptySet()
+            return buildSet {
+                for (i in 0 until minOf(sampleCount, values.size)) {
+                    if (values[i].isFinite()) add(fileOf(i))
+                }
+            }
+        }
+
+        // Pick the first available channel in each file, in the order the filter prefers.
+        fun channelByFile(vararg channels: Pair<H, List<Double>?>): Map<Double, H> = buildMap {
+            for ((header, values) in channels) {
+                for (file in filesWithChannel(values)) {
+                    if (file !in this) put(file, header)
+                }
+            }
+        }
+
+        fun channelNames(channels: Map<Double, H>): String? = channels.values.distinct()
+            .joinToString("/") { it.defaultHeader }
+            .ifEmpty { null }
+
         val bLr = heldChannel(H.LAMBDA_CONTROL_ACTIVE_HEADER)
         val bLrs = heldChannel(H.LAMBDA_CONTROL_CONTINUOUS_HEADER)
-        val filesWithBlr: Set<Double> = if (bLr != null) {
-            (0 until sampleCount).filter { bLr.getOrNull(it)?.isFinite() == true }.mapTo(mutableSetOf()) { fileOf(it) }
-        } else emptySet()
-        val filesWithBlrs: Set<Double> = if (bLrs != null) {
-            (0 until sampleCount).filter { bLrs.getOrNull(it)?.isFinite() == true }.mapTo(mutableSetOf()) { fileOf(it) }
-        } else emptySet()
+        val filesWithBlr = filesWithChannel(bLr)
+        val filesWithBlrs = filesWithChannel(bLrs)
         val closedLoopBit: List<Double>? = when {
             filesWithBlr.isEmpty() && filesWithBlrs.isEmpty() -> null
             filesWithBlrs.isEmpty() -> bLr
@@ -335,12 +352,12 @@ object FuelTrimAnalyzer {
             "Fuel cut settle ${SA_SETTLE_SECONDS} s (stands for IMLSALR)",
             Med17LogFileContract.FUEL_CUT_LABEL.takeIf { bSa != null }, bSa != null
         )
-        val purgeChannelName = when {
-            bTe != null -> Med17LogFileContract.PURGE_ACTIVE_LABEL
-            tateout != null -> Med17LogFileContract.PURGE_RATE_LABEL
-            ftead != null -> Med17LogFileContract.PURGE_FUEL_SHARE_LABEL
-            else -> null
-        }
+        val purgeChannels = channelByFile(
+            H.PURGE_ACTIVE_HEADER to bTe,
+            H.PURGE_RATE_HEADER to tateout,
+            H.PURGE_FUEL_SHARE_HEADER to ftead,
+        )
+        val purgeChannelName = channelNames(purgeChannels)
         val purgeStat = FilterCounter("Canister purge", purgeChannelName, purgeChannelName != null)
         val fullLoadStat = FilterCounter(
             "Full-load enrichment",
@@ -350,11 +367,11 @@ object FuelTrimAnalyzer {
             "Catalyst heating",
             Med17LogFileContract.CATALYST_HEATING_LABEL.takeIf { bLamkh != null }, bLamkh != null
         )
-        val transientCompChannelName = when {
-            bUkg != null -> Med17LogFileContract.TRANSIENT_COMP_ACTIVE_LABEL
-            rkukg != null -> Med17LogFileContract.TRANSIENT_COMP_MASS_LABEL
-            else -> null
-        }
+        val transientCompChannels = channelByFile(
+            H.TRANSIENT_COMP_ACTIVE_HEADER to bUkg,
+            H.TRANSIENT_COMP_MASS_HEADER to rkukg,
+        )
+        val transientCompChannelName = channelNames(transientCompChannels)
         val transientCompStat = FilterCounter(
             "Transient compensation", transientCompChannelName, transientCompChannelName != null
         )
@@ -543,10 +560,10 @@ object FuelTrimAnalyzer {
                 continue
             }
             // Canister purge (B_te preferred, tateout_w, then ftead_w)
-            val purgeActive = when {
-                bTe != null -> bTe.getOrNull(i)?.takeIf { it.isFinite() }?.let { it != 0.0 } == true
-                tateout != null -> tateout.getOrNull(i)?.takeIf { it.isFinite() }?.let { it > 0.0 } == true
-                ftead != null -> ftead.getOrNull(i)?.takeIf { it.isFinite() }?.let { it > FTEAD_MAX } == true
+            val purgeActive = when (purgeChannels[fileOf(i)]) {
+                H.PURGE_ACTIVE_HEADER -> bTe?.getOrNull(i)?.takeIf { it.isFinite() }?.let { it != 0.0 } == true
+                H.PURGE_RATE_HEADER -> tateout?.getOrNull(i)?.takeIf { it.isFinite() }?.let { it > 0.0 } == true
+                H.PURGE_FUEL_SHARE_HEADER -> ftead?.getOrNull(i)?.takeIf { it.isFinite() }?.let { it > FTEAD_MAX } == true
                 else -> false
             }
             if (purgeActive) {
@@ -572,9 +589,9 @@ object FuelTrimAnalyzer {
                 continue
             }
             // Strong transient compensation
-            val transientCompActive = when {
-                bUkg != null -> bUkg.getOrNull(i)?.takeIf { it.isFinite() }?.let { it != 0.0 } == true
-                rkukg != null -> rkukg.getOrNull(i)?.takeIf { it.isFinite() }
+            val transientCompActive = when (transientCompChannels[fileOf(i)]) {
+                H.TRANSIENT_COMP_ACTIVE_HEADER -> bUkg?.getOrNull(i)?.takeIf { it.isFinite() }?.let { it != 0.0 } == true
+                H.TRANSIENT_COMP_MASS_HEADER -> rkukg?.getOrNull(i)?.takeIf { it.isFinite() }
                     ?.let { abs(it) > RKUKG_MAX_ABS_PCT } == true
                 else -> false
             }
@@ -1124,7 +1141,6 @@ java.util.Locale.ROOT,                     sampleCount,
     // contamination/adaptation channels must survive the merge or they never
     // reach the analyzer).
     private val MERGE_CARRIED_CHANNELS = listOf(
-        H.LAMBDA_CONTROL_ACTIVE_HEADER,
         H.REQUESTED_LAMBDA_HEADER,
         H.ENGINE_TEMPERATURE_HEADER,
         H.STFT_BANK1_HEADER,
@@ -1132,22 +1148,15 @@ java.util.Locale.ROOT,                     sampleCount,
         H.FUEL_MASS_REL_HEADER,
         H.ADDITIVE_ADAPTATION_HEADER,
         H.MAP_SWITCH_HEADER,
-        H.LAMBDA_CONTROL_CONTINUOUS_HEADER,
-        H.FUEL_CUT_HEADER,
-        H.PURGE_ACTIVE_HEADER,
         H.PURGE_RATE_HEADER,
         H.PURGE_FUEL_SHARE_HEADER,
-        H.FULL_LOAD_ENRICHMENT_HEADER,
-        H.CATALYST_HEATING_HEADER,
-        H.TRANSIENT_COMP_ACTIVE_HEADER,
         H.TRANSIENT_COMP_MASS_HEADER,
-        H.CONTROLLER_HELD_MIN_HEADER,
-        H.CONTROLLER_HELD_STRATEGY_HEADER,
         H.WIDE_BAND_O2_HEADER,
         H.PFI_SPLIT_FACTOR_HEADER,
         H.FUEL_PRESSURE_DIRECT_HEADER,
         H.FUEL_PRESSURE_PORT_HEADER
-    ) + Med17RowChannels.HELD.map { it.first }.filterNot { it == H.MAP_SWITCH_HEADER }
+    ) + Med17RowChannels.HELD.map { it.first }.filterNot { it == H.MAP_SWITCH_HEADER } +
+        H.entries.filter { it.isOneBitFlag && Med17RowChannels.HELD.none { (logged, _) -> logged == it } }
 
     /**
      * Merge separately parsed fuel-trim files without losing row identity when

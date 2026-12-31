@@ -182,7 +182,7 @@ class OpenLoopMlhfmCorrectionManager(
             fun chainFactor(k: Int): Double? {
                 if (!hasAdditive) return Me7FuelChain.trims(stftInPull[k], ltftInPull[k])
                 val rka = rkaInPull[k]
-                if (rka != 0.0 && purgeLogged && purgeInPull[k] != 0.0) return null
+                if (rka != 0.0 && purgeLogged && purgeInPull[k].isFinite() && purgeInPull[k] != 0.0) return null
                 val lamsbg = if (lamsbgInPull.size == pullSize) lamsbgInPull[k] else null
                 return Me7FuelChain.withAdditive(stftInPull[k], ltftInPull[k], rkInPull[k], rka, lamsbg)
             }

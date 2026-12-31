@@ -93,7 +93,11 @@ class ClosedLoopFuelingCorrectionManager(
         val lambdaTarget = me7LogMap[Me7LogFileContract.Header.REQUESTED_LAMBDA_HEADER].orEmpty()
         val n = me7Voltages.size
         val hasAdditive = relFuelMass.size == n && additiveAdaptation.size == n
-        val hasFuelCut = fuelCut.size == n && fuelCut.any { it.isFinite() }
+        fun hasFlag(values: List<Double>) = values.size == n && values.any { it.isFinite() }
+        val hasPurge = hasFlag(canisterPurge)
+        val hasFullLoad = hasFlag(fullLoad)
+        val hasCatHeating = hasFlag(catHeating)
+        val hasFuelCut = hasFlag(fuelCut)
         additiveAdaptationCorrected = hasAdditive
 
         var removedPurge = 0
@@ -123,9 +127,9 @@ class ClosedLoopFuelingCorrectionManager(
                 // Sample-quality filters (scope addition): canister purge shut, no
                 // full-load enrichment, no catalyst heating, no transient fuelling
                 // compensation, settle time after fuel cut.
-                if (canisterPurge.size == n && canisterPurge[idx] != 0.0) { removedPurge++; continue }
-                if (fullLoad.size == n && fullLoad[idx] != 0.0) { removedFullLoad++; continue }
-                if (catHeating.size == n && catHeating[idx] != 0.0) { removedCatHeating++; continue }
+                if (hasPurge && canisterPurge[idx].isFinite() && canisterPurge[idx] != 0.0) { removedPurge++; continue }
+                if (hasFullLoad && fullLoad[idx].isFinite() && fullLoad[idx] != 0.0) { removedFullLoad++; continue }
+                if (hasCatHeating && catHeating[idx].isFinite() && catHeating[idx] != 0.0) { removedCatHeating++; continue }
                 if (transient.size == n && transient[idx] != 0.0) { removedTransient++; continue }
                 if (hasFuelCut && fuelCut[idx].isFinite() && (fuelCut[idx] != 0.0 ||
                         me7Timestamps[idx] - lastFuelCutEnd < FUEL_CUT_SETTLE_SECONDS)) {
@@ -175,9 +179,9 @@ class ClosedLoopFuelingCorrectionManager(
         }
 
         sampleFilterReports = listOf(
-            SampleFilterReport("Canister purge shut", Me7LogFileContract.CANISTER_PURGE_ACTIVE_LABEL, canisterPurge.size == n, removedPurge),
-            SampleFilterReport("No full-load enrichment", Me7LogFileContract.FULL_LOAD_ENRICHMENT_LABEL, fullLoad.size == n, removedFullLoad),
-            SampleFilterReport("No catalyst heating", Me7LogFileContract.CATALYST_HEATING_LABEL, catHeating.size == n, removedCatHeating),
+            SampleFilterReport("Canister purge shut", Me7LogFileContract.CANISTER_PURGE_ACTIVE_LABEL, hasPurge, removedPurge),
+            SampleFilterReport("No full-load enrichment", Me7LogFileContract.FULL_LOAD_ENRICHMENT_LABEL, hasFullLoad, removedFullLoad),
+            SampleFilterReport("No catalyst heating", Me7LogFileContract.CATALYST_HEATING_LABEL, hasCatHeating, removedCatHeating),
             SampleFilterReport("No transient fuelling compensation", Me7LogFileContract.TRANSIENT_COMPENSATION_LABEL, transient.size == n, removedTransient),
             SampleFilterReport("Settled after fuel cut", Me7LogFileContract.FUEL_CUT_ACTIVE_LABEL, hasFuelCut, removedFuelCut)
         )
