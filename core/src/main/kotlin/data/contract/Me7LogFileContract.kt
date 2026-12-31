@@ -58,7 +58,7 @@ object Me7LogFileContract {
     // angle, me7-raw.txt l.52965); read by the WDKUGDN tool. A user who logs wnwi_w sets it in Setup -> Log Headers.
     const val INTAKE_CAM_ANGLE_LABEL = "wnwsrm_w"
 
-    enum class Header(val header: String, val title: String) {
+    enum class Header(val header: String, val title: String, val isOneBitFlag: Boolean = false) {
         START_TIME_HEADER(START_TIME_LABEL, "Start Time"),
         TIME_STAMP_COLUMN_HEADER(TIME_COLUMN_LABEL, "Timestamp"),
         RPM_COLUMN_HEADER(RPM_COLUMN_LABEL, "RPM"),
@@ -67,7 +67,7 @@ object Me7LogFileContract {
         MAF_VOLTAGE_HEADER(MAF_VOLTAGE_LABEL, "MAF Voltage"),
         MAF_GRAMS_PER_SECOND_HEADER(MAF_GRAMS_PER_SECOND_LABEL, "MAF g/sec"),
         THROTTLE_PLATE_ANGLE_HEADER(THROTTLE_PLATE_ANGLE_LABEL, "Throttle Plate Angle"),
-        LAMBDA_CONTROL_ACTIVE_HEADER(LAMBDA_CONTROL_ACTIVE_LABEL, "Lambda Control"),
+        LAMBDA_CONTROL_ACTIVE_HEADER(LAMBDA_CONTROL_ACTIVE_LABEL, "Lambda Control", isOneBitFlag = true),
         REQUESTED_LAMBDA_HEADER(REQUESTED_LAMBDA_LABEL, "Requested Lambda"),
         FUEL_INJECTOR_ON_TIME_HEADER(FUEL_INJECTOR_ON_TIME_LABEL, "Fuel Injector On-Time"),
         ENGINE_LOAD_HEADER(ENGINE_LOAD_LABEL, "Engine Load"),
@@ -85,11 +85,11 @@ object Me7LogFileContract {
         RELATIVE_REQUESTED_PRESSURE_HEADER(RELATIVE_REQUESTED_PRESSURE_LABEL, "Relative Requested Pressure"),
         RELATIVE_FUEL_MASS_HEADER(RELATIVE_FUEL_MASS_LABEL, "Relative Fuel Mass"),
         ADDITIVE_ADAPTATION_HEADER(ADDITIVE_ADAPTATION_LABEL, "Additive Adaptation"),
-        CANISTER_PURGE_ACTIVE_HEADER(CANISTER_PURGE_ACTIVE_LABEL, "Canister Purge Active"),
-        FULL_LOAD_ENRICHMENT_HEADER(FULL_LOAD_ENRICHMENT_LABEL, "Full Load Enrichment"),
-        CATALYST_HEATING_HEADER(CATALYST_HEATING_LABEL, "Catalyst Heating"),
+        CANISTER_PURGE_ACTIVE_HEADER(CANISTER_PURGE_ACTIVE_LABEL, "Canister Purge Active", isOneBitFlag = true),
+        FULL_LOAD_ENRICHMENT_HEADER(FULL_LOAD_ENRICHMENT_LABEL, "Full Load Enrichment", isOneBitFlag = true),
+        CATALYST_HEATING_HEADER(CATALYST_HEATING_LABEL, "Catalyst Heating", isOneBitFlag = true),
         TRANSIENT_COMPENSATION_HEADER(TRANSIENT_COMPENSATION_LABEL, "Transient Compensation"),
-        FUEL_CUT_ACTIVE_HEADER(FUEL_CUT_ACTIVE_LABEL, "Fuel Cut Active"),
+        FUEL_CUT_ACTIVE_HEADER(FUEL_CUT_ACTIVE_LABEL, "Fuel Cut Active", isOneBitFlag = true),
         INTAKE_CAM_ANGLE_HEADER(INTAKE_CAM_ANGLE_LABEL, "Intake Cam Angle");
 
         /** The column name the contract ships with (immutable; per-car overrides live in [LogHeaderConfig]). */

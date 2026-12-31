@@ -171,6 +171,25 @@ class OpenLoopProductFormulaTest {
     }
 
     @Test
+    fun `open loop retains an unknown purge sample but excludes that same sample when purge is on`() {
+        fun withPurgeAtSample(purge: Double) = correctionFor(
+            stft = 1.0, ltft = 1.0, afr = 12.0, rk = 15.0, rka = 1.5, targetLambda = 1.0,
+            purge = List(100) { if (it == 10) purge else 0.0 },
+        )
+
+        val unknown = withPurgeAtSample(Double.NaN)
+        val on = withPurgeAtSample(16.0)
+        assertEquals(0, unknown.additiveNotCorrectedSamples)
+        assertEquals(1, on.additiveNotCorrectedSamples)
+        val samples = unknown.correctionsAfrMap.getValue(2.0).filter { it.isFinite() }
+        assertEquals(on.correctionsAfrMap.getValue(2.0).count { it.isFinite() } + 1, samples.size)
+        // 15 % logged mass minus 1.5 % adaptation leaves 13.5 % base mass.
+        // Raw lambda is (12 / 14.7) × (15 / 13.5), relative to a 1.0 target.
+        val expected = 12.0 / 14.7 * (15.0 / 13.5) - 1.0
+        samples.forEach { assertEquals(expected, it, 1e-9) }
+    }
+
+    @Test
     fun `transient compensation samples are dropped from open loop when rkukg is logged`() {
         // rkukg_w != 0 marks tip-in wall-film compensation (ME7 FR me7-raw.txt
         // 158187, 163437). Flag 10 interior pull samples: they are removed and

@@ -110,7 +110,7 @@ object Med17LogFileContract {
     const val ROW_FLAP_FACTOR_LABEL = "mxt_row_flb"
     const val ROW_VALVE_LIFT_STATE_LABEL = "mxt_row_valvelift"
 
-    enum class Header(val header: String, val title: String) {
+    enum class Header(val header: String, val title: String, val isOneBitFlag: Boolean = false) {
         START_TIME_HEADER(START_TIME_LABEL, "Start Time"),
         TIME_STAMP_COLUMN_HEADER(TIME_COLUMN_LABEL, "Timestamp"),
         RPM_COLUMN_HEADER(RPM_COLUMN_LABEL, "RPM"),
@@ -118,7 +118,7 @@ object Med17LogFileContract {
         STFT_MIXED_COLUMN_HEADER(STFT_MIXED_COLUMN_LABEL, "Short Term Fuel Trim (Mixed)"),
         LTFT_COLUMN_HEADER(LTFT_COLUMN_LABEL, "Long Term Fuel Trim"),
         THROTTLE_PLATE_ANGLE_HEADER(THROTTLE_PLATE_ANGLE_LABEL, "Throttle Plate Angle"),
-        LAMBDA_CONTROL_ACTIVE_HEADER(LAMBDA_CONTROL_ACTIVE_LABEL, "Lambda Control"),
+        LAMBDA_CONTROL_ACTIVE_HEADER(LAMBDA_CONTROL_ACTIVE_LABEL, "Lambda Control", isOneBitFlag = true),
         REQUESTED_LAMBDA_HEADER(REQUESTED_LAMBDA_LABEL, "Requested Lambda"),
         ENGINE_TEMPERATURE_HEADER(ENGINE_TEMPERATURE_LABEL, "Coolant Temperature"),
         FUEL_INJECTOR_ON_TIME_PORT_HEADER(FUEL_INJECTOR_ON_TIME_PORT_LABEL, "Port Injector On-Time"),
@@ -161,17 +161,17 @@ object Med17LogFileContract {
         ADDITIVE_ADAPTATION_HEADER(ADDITIVE_ADAPTATION_LABEL, "Additive Mixture Adaptation"),
         MAP_SWITCH_HEADER(MAP_SWITCH_LABEL, "Map Switch"),
         ETHANOL_CONTENT_HEADER(ETHANOL_CONTENT_LABEL, "Ethanol Content"),
-        LAMBDA_CONTROL_CONTINUOUS_HEADER(LAMBDA_CONTROL_CONTINUOUS_LABEL, "Lambda Control (Continuous)"),
-        FUEL_CUT_HEADER(FUEL_CUT_LABEL, "Overrun Fuel Cut"),
-        PURGE_ACTIVE_HEADER(PURGE_ACTIVE_LABEL, "Canister Purge Active"),
+        LAMBDA_CONTROL_CONTINUOUS_HEADER(LAMBDA_CONTROL_CONTINUOUS_LABEL, "Lambda Control (Continuous)", isOneBitFlag = true),
+        FUEL_CUT_HEADER(FUEL_CUT_LABEL, "Overrun Fuel Cut", isOneBitFlag = true),
+        PURGE_ACTIVE_HEADER(PURGE_ACTIVE_LABEL, "Canister Purge Active", isOneBitFlag = true),
         PURGE_RATE_HEADER(PURGE_RATE_LABEL, "Canister Purge Rate"),
         PURGE_FUEL_SHARE_HEADER(PURGE_FUEL_SHARE_LABEL, "Purge Fuel Share"),
-        FULL_LOAD_ENRICHMENT_HEADER(FULL_LOAD_ENRICHMENT_LABEL, "Full-Load Enrichment"),
-        CATALYST_HEATING_HEADER(CATALYST_HEATING_LABEL, "Catalyst Heating"),
-        TRANSIENT_COMP_ACTIVE_HEADER(TRANSIENT_COMP_ACTIVE_LABEL, "Transient Compensation Active"),
+        FULL_LOAD_ENRICHMENT_HEADER(FULL_LOAD_ENRICHMENT_LABEL, "Full-Load Enrichment", isOneBitFlag = true),
+        CATALYST_HEATING_HEADER(CATALYST_HEATING_LABEL, "Catalyst Heating", isOneBitFlag = true),
+        TRANSIENT_COMP_ACTIVE_HEADER(TRANSIENT_COMP_ACTIVE_LABEL, "Transient Compensation Active", isOneBitFlag = true),
         TRANSIENT_COMP_MASS_HEADER(TRANSIENT_COMP_MASS_LABEL, "Transient Compensation Fuel"),
-        CONTROLLER_HELD_MIN_HEADER(CONTROLLER_HELD_MIN_LABEL, "Controller Held (Component Protection)"),
-        CONTROLLER_HELD_STRATEGY_HEADER(CONTROLLER_HELD_STRATEGY_LABEL, "Controller Held (Strategy)"),
+        CONTROLLER_HELD_MIN_HEADER(CONTROLLER_HELD_MIN_LABEL, "Controller Held (Component Protection)", isOneBitFlag = true),
+        CONTROLLER_HELD_STRATEGY_HEADER(CONTROLLER_HELD_STRATEGY_LABEL, "Controller Held (Strategy)", isOneBitFlag = true),
 
         // What a row ran on: flex blends, the stock ignition mix, and the Logger's percent trims
         FUEL_BLEND_HEADER(FUEL_BLEND_LABEL, "Fuel Blend"),
@@ -180,7 +180,7 @@ object Med17LogFileContract {
         INTAKE_CAM_FACTOR_HEADER(INTAKE_CAM_FACTOR_LABEL, "Intake Cam Factor"),
         EXHAUST_CAM_FACTOR_HEADER(EXHAUST_CAM_FACTOR_LABEL, "Exhaust Cam Factor"),
         FLAP_FACTOR_HEADER(FLAP_FACTOR_LABEL, "Charge Motion Flap Factor"),
-        VALVE_LIFT_STATE_HEADER(VALVE_LIFT_STATE_LABEL, "Valve Lift State"),
+        VALVE_LIFT_STATE_HEADER(VALVE_LIFT_STATE_LABEL, "Valve Lift State", isOneBitFlag = true),
         STFT_PERCENT_HEADER(STFT_PERCENT_LABEL, "Short Term Fuel Trim (%)"),
         LTFT_PERCENT_HEADER(LTFT_PERCENT_LABEL, "Long Term Fuel Trim (%)"),
 

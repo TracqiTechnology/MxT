@@ -6,6 +6,7 @@ import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /**
  * #678: ME7LogParser judges B_lr and B_sa per file before rows are dropped.
@@ -32,6 +33,67 @@ class Me7LogParserFlagColumnsTest {
 
     // Open-loop columns add: mshfm_w,lamsbg_w,ti_b1
     private val olHeader = "TIME,nmot,fr_w,fra_w,uhfm_w,wdkba,B_lr,rl_w,mshfm_w,lamsbg_w,ti_b1"
+
+    @Test
+    fun `contract flags are checked per file including remapped columns and dropped rows`() {
+        // Enumerate the contract's Bosch bit names so the test also compiles with the fix reverted.
+        for (flag in H.entries.filter { it.defaultHeader.startsWith("B_") }) {
+            val required = flag == H.LAMBDA_CONTROL_ACTIVE_HEADER
+            for ((type, extraHeader, extraCells) in listOf(
+                Triple(Me7LogParser.LogType.CLOSED_LOOP, "", ""),
+                Triple(Me7LogParser.LogType.OPEN_LOOP, ",mshfm_w,lamsbg_w,ti_b1", ",120,0.85,8.0"),
+            )) {
+                val header = "TIME,nmot,fr_w,fra_w,uhfm_w,wdkba," +
+                    (if (required) "CustomBit,rl_w" else "B_lr,rl_w,CustomBit") + extraHeader
+                fun row(time: String, rpm: String, value: Int): String =
+                    "$time,$rpm,1.02,1.00,2.5,25," +
+                        (if (required) "$value,55" else "1,55,$value") + extraCells
+
+                val good = me7File("masked.csv", header, listOf(row("0.0", "2500", 0), row("1.0", "2600", 16)).joinToString("\n"))
+                val bad = me7File("whole-byte.csv", header, listOf(
+                    row("0.0", "2700", 4), row("1.0", "2800", 0), row("2.0", "", 12),
+                ).joinToString("\n"))
+
+                val parser = Me7LogParser(mapOf(flag to "CustomBit"))
+                val label = "$type ${flag.defaultHeader}"
+                val goodRows = parser.parseLogFile(type, good)
+                assertEquals(listOf(0.0, 16.0), goodRows.getValue(flag), label)
+                val badRows = parser.parseLogFile(type, bad)
+                assertTrue(badRows.getValue(flag).isEmpty(), label)
+                assertEquals(if (required) emptyList() else listOf(2700.0, 2800.0), badRows.getValue(H.RPM_COLUMN_HEADER), label)
+
+                val pooled = parser.parseLogFiles(type, listOf(good, bad)) { _, _ -> }
+                assertEquals(
+                    if (required) listOf(2500.0, 2600.0) else listOf(2500.0, 2600.0, 2700.0, 2800.0),
+                    pooled.getValue(H.RPM_COLUMN_HEADER), label,
+                )
+                assertEquals(
+                    if (required) listOf(0.0, 16.0) else listOf(0.0, 16.0, Double.NaN, Double.NaN),
+                    pooled.getValue(flag), label,
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `a blank optional flag cell keeps its row and a usable flag`() {
+        for (flag in H.entries.filter { it.defaultHeader.startsWith("B_") && it != H.LAMBDA_CONTROL_ACTIVE_HEADER }) {
+            val file = me7File(
+                "blank.csv", "$olHeader,${flag.defaultHeader}",
+                """
+                0.0,2500,1.02,1.00,2.5,25,1,55,120,0.85,8.0,0
+                1.0,2600,1.02,1.00,2.5,25,1,55,120,0.85,8.0,
+                2.0,2700,1.02,1.00,2.5,25,1,55,120,0.85,8.0,16
+                """,
+            )
+            for (type in listOf(Me7LogParser.LogType.CLOSED_LOOP, Me7LogParser.LogType.OPEN_LOOP)) {
+                val parsed = Me7LogParser().parseLogFile(type, file)
+                val label = "$type ${flag.defaultHeader}"
+                assertEquals(listOf(2500.0, 2600.0, 2700.0), parsed.getValue(H.RPM_COLUMN_HEADER), label)
+                assertEquals(listOf(0.0, Double.NaN, 16.0), parsed.getValue(flag), label)
+            }
+        }
+    }
 
     @Test
     fun `closed loop leaves out a whole byte B_lr file including when the second nonzero is on a dropped row`() {

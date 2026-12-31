@@ -1,6 +1,7 @@
 package domain.model.fueltrim
 
 import data.contract.Med17LogFileContract
+import data.contract.Med17LogFileContract.Header as H
 import data.parser.med17log.Med17LogParser
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
@@ -36,6 +37,122 @@ class FuelTrimFlagColumnsTest {
             loadBins = loadBins,
             settings = FuelTrimSettings(minimumSamples = 1, trimThresholdPercent = 1.0),
         )
+    }
+
+    private val contaminationFilters = mapOf(
+        H.PURGE_ACTIVE_HEADER to "Canister purge",
+        H.FULL_LOAD_ENRICHMENT_HEADER to "Full-load enrichment",
+        H.CATALYST_HEATING_HEADER to "Catalyst heating",
+        H.TRANSIENT_COMP_ACTIVE_HEADER to "Transient compensation",
+        H.CONTROLLER_HELD_MIN_HEADER to "Controller held",
+        H.CONTROLLER_HELD_STRATEGY_HEADER to "Controller held",
+    )
+
+    @Test
+    fun `whole byte contamination flags remove no Fuel Trim rows and report the missing channel`() {
+        for ((flag, filter) in contaminationFilters) {
+            val name = flag.defaultHeader
+            val log = ds1File("whole.csv", "Time(s),nmot_w,rl_w,frm_w,$name", """
+                0.0,2500,60,1.04,4
+                1.0,2500,60,1.04,12
+                2.0,2500,60,1.04,0
+            """)
+            val result = analyze(listOf(log))
+            val stat = result.filterStats.single { it.label == filter }
+            assertFalse(stat.channelPresent, name)
+            assertEquals(0, stat.samplesRemoved, name)
+            assertEquals(3, result.diagnostics[0][0].sampleCount, name)
+            val missingName = if (filter == "Controller held") "B_lamsmn" else name
+            assertTrue(missingName in result.missingChannels, name)
+        }
+    }
+
+    @Test
+    fun `pooled contamination flags remove just the masked file's flagged row`() {
+        for ((flag, filter) in contaminationFilters) {
+            val name = flag.defaultHeader
+            val header = "Time(s),nmot_w,rl_w,frm_w,$name"
+            val good = ds1File("good.csv", header, """
+                0.0,2500,60,1.04,0
+                1.0,2500,60,1.10,16
+                2.0,2500,60,1.04,0
+            """)
+            val bad = ds1File("whole.csv", header, """
+                0.0,2500,60,1.04,4
+                1.0,2500,60,1.04,12
+                2.0,2500,60,1.04,0
+            """)
+            val result = analyze(listOf(good, bad))
+            val stat = result.filterStats.single { it.label == filter }
+            assertEquals(name, stat.channelUsed)
+            assertEquals(1, stat.samplesRemoved, name)
+            assertEquals(5, result.diagnostics[0][0].sampleCount, name)
+        }
+    }
+
+    @Test
+    fun `whole byte purge and transient flags fall back to an amount in their own file`() {
+        for ((flag, amount, amountOn) in listOf(
+            Triple(H.PURGE_ACTIVE_HEADER, H.PURGE_RATE_HEADER, 4.0),
+            Triple(H.PURGE_ACTIVE_HEADER, H.PURGE_FUEL_SHARE_HEADER, 0.05),
+            Triple(H.TRANSIENT_COMP_ACTIVE_HEADER, H.TRANSIENT_COMP_MASS_HEADER, -4.0),
+        )) {
+            val name = flag.defaultHeader
+            val standIn = amount.defaultHeader
+            val file = ds1File("whole-with-amount.csv", "Time(s),nmot_w,rl_w,frm_w,$name,$standIn", """
+                0.0,2500,60,1.04,4,0
+                1.0,2500,60,1.04,12,0
+                2.0,2500,60,1.20,0,$amountOn
+            """)
+            val result = analyze(listOf(file))
+            val stat = result.filterStats.single { it.label == contaminationFilters.getValue(flag) }
+            assertEquals(standIn, stat.channelUsed)
+            assertEquals(1, stat.samplesRemoved, standIn)
+            assertEquals(2, result.diagnostics[0][0].sampleCount, standIn)
+            assertFalse(name in result.missingChannels, standIn)
+        }
+    }
+
+    @Test
+    fun `pooled purge and transient filters use the flag where usable and the amount from the other file`() {
+        for ((flag, amount) in listOf(
+            H.PURGE_ACTIVE_HEADER to H.PURGE_RATE_HEADER,
+            H.TRANSIENT_COMP_ACTIVE_HEADER to H.TRANSIENT_COMP_MASS_HEADER,
+        )) {
+            val name = flag.defaultHeader
+            val standIn = amount.defaultHeader
+            val header = "Time(s),nmot_w,rl_w,frm_w,$name,$standIn"
+            val good = ds1File("good.csv", header, """
+                0.0,2500,60,1.04,0,4
+                1.0,2500,60,1.20,16,0
+                2.0,2500,60,1.04,0,4
+            """)
+            val bad = ds1File("whole-with-amount.csv", header, """
+                0.0,2500,60,1.04,4,0
+                1.0,2500,60,1.20,12,4
+                2.0,2500,60,1.20,0,6
+            """)
+            val result = analyze(listOf(good, bad))
+            val stat = result.filterStats.single { it.label == contaminationFilters.getValue(flag) }
+            assertEquals("$name/$standIn", stat.channelUsed)
+            assertEquals(3, stat.samplesRemoved, name)
+            assertEquals(3, result.diagnostics[0][0].sampleCount, name)
+        }
+    }
+
+    @Test
+    fun `the strategy flag alone filters when the controller minimum flag is a whole byte`() {
+        val log = ds1File("held.csv", "Time(s),nmot_w,rl_w,frm_w,B_lamsmn,B_lrmsbs", """
+            0.0,2500,60,1.04,4,0
+            1.0,2500,60,1.04,12,0
+            2.0,2500,60,1.20,0,16
+        """)
+        val result = analyze(listOf(log))
+        val stat = result.filterStats.single { it.label == "Controller held" }
+        assertEquals("B_lrmsbs", stat.channelUsed)
+        assertEquals(1, stat.samplesRemoved)
+        assertEquals(2, result.diagnostics[0][0].sampleCount)
+        assertFalse("B_lamsmn" in result.missingChannels)
     }
 
     @Test

@@ -74,7 +74,7 @@ class Med17LogParser(
         )
 
         /** Read as a row channel: a cell that is not a finite number is unknown and never costs the row. */
-        private val ROW_CHANNEL_HEADERS = Med17RowChannels.HELD.map { it.first }.toSet()
+        private val HELD_ROW_CHANNELS = Med17RowChannels.HELD.toMap()
 
         /**
          * Bug #6: optional fuel-trim channels — additive idle adaptation
@@ -86,22 +86,16 @@ class Med17LogParser(
             H.MAP_SWITCH_HEADER,
             H.ETHANOL_CONTENT_HEADER,
             H.ENGINE_TEMPERATURE_HEADER,
-            H.LAMBDA_CONTROL_CONTINUOUS_HEADER,
-            H.FUEL_CUT_HEADER,
-            H.PURGE_ACTIVE_HEADER,
             H.PURGE_RATE_HEADER,
             H.PURGE_FUEL_SHARE_HEADER,
-            H.FULL_LOAD_ENRICHMENT_HEADER,
-            H.CATALYST_HEATING_HEADER,
-            H.TRANSIENT_COMP_ACTIVE_HEADER,
             H.TRANSIENT_COMP_MASS_HEADER,
-            H.CONTROLLER_HELD_MIN_HEADER,
-            H.CONTROLLER_HELD_STRATEGY_HEADER,
             H.WIDE_BAND_O2_HEADER,
             H.PFI_SPLIT_FACTOR_HEADER,
             H.FUEL_PRESSURE_DIRECT_HEADER,
             H.FUEL_PRESSURE_PORT_HEADER
-        ) + ROW_MIX_HEADERS
+        ) + ROW_MIX_HEADERS + H.entries.filter {
+            it.isOneBitFlag && it != H.LAMBDA_CONTROL_ACTIVE_HEADER && it !in ROW_MIX_HEADERS
+        }
 
         fun extractSignalName(header: String): String {
             val groups = Regex("\\(([^)]+)\\)").findAll(header).toList()
@@ -254,6 +248,7 @@ class Med17LogParser(
         columnIndices.clear()
         currentDelimiter = detectCsvDelimiter(file)
         var attemptedRows = 0
+        var preambleRows = 0
         var acceptedRows = 0
         var rejectedRows = 0
         val errors = mutableListOf<String>()
@@ -266,13 +261,8 @@ class Med17LogParser(
         val rawTimes = mutableListOf<Double>()
         // What each row channel reads at the tick being parsed. This file's own: nothing comes from an earlier one.
         val rowValues = mutableMapOf<H, Double>()
-        val liftFlag = LoggedFlagColumn()
-        val lambdaControlFlag = LoggedFlagColumn()
-        val lambdaContinuousFlag = LoggedFlagColumn()
-        val fuelCutFlag = LoggedFlagColumn()
-        val lambdaControlStart = map[H.LAMBDA_CONTROL_ACTIVE_HEADER]?.size ?: 0
-        val lambdaContinuousStart = map[H.LAMBDA_CONTROL_CONTINUOUS_HEADER]?.size ?: 0
-        val fuelCutStart = map[H.FUEL_CUT_HEADER]?.size ?: 0
+        var flags = emptyMap<H, LoggedFlagColumn>()
+        val columnStarts = map.mapValues { it.value.size }
 
         try {
             file.bufferedReader(Charsets.ISO_8859_1).use { reader ->
@@ -377,7 +367,9 @@ class Med17LogParser(
                         }
 
                         headersFound = headersFound(logType)
-                        if (!headersFound && columnIndices.isNotEmpty()) {
+                        if (headersFound) {
+                            flags = columnIndices.keys.filter { it.isOneBitFlag }.associateWith { LoggedFlagColumn() }
+                        } else if (columnIndices.isNotEmpty()) {
                             val missing = missingHeaders(logType).size
                             if (missing < fewestMissing) {
                                 closestHeader = columnIndices.toMap()
@@ -387,39 +379,28 @@ class Med17LogParser(
                         continue
                     }
 
-                    // MxT CsvExporter / ME7Logger CSVs emit two metadata lines immediately after the
-                    // signal-name header row before numeric samples begin: units ("sec.ms, ...") and
-                    // quoted aliases ("\"TIME\", ..."). Skip only those two preamble rows before data starts.
-                    if (attemptedRows == 0) {
-                        val timeIdx = columnIndices[H.TIME_STAMP_COLUMN_HEADER]
-                        if (timeIdx != null && timeIdx < record.size()) {
-                            val timeToken = record.get(timeIdx).trim().removeSurrounding("\"").trim()
-                            if (
-                                timeToken.equals("sec.ms", ignoreCase = true) ||
-                                timeToken.equals("TIME", ignoreCase = true) ||
-                                timeToken.equals("TimeStamp", ignoreCase = true)
-                            ) {
-                                continue
-                            }
+                    val rawTime = getOptionalDouble(record, H.TIME_STAMP_COLUMN_HEADER)
+                    // A Logger export has at most two metadata rows after the names. A NaN
+                    // timestamp belongs to a sample, even if the exporter metadata is absent.
+                    if (attemptedRows == 0 && (!isLoggerExport || preambleRows < 2)) {
+                        val timeIndex = columnIndices.getValue(H.TIME_STAMP_COLUMN_HEADER)
+                        val timeToken = if (timeIndex < record.size()) {
+                            record.get(timeIndex).trim().removeSurrounding("\"").trim()
+                        } else ""
+                        val knownPreamble = timeToken.equals("sec.ms", ignoreCase = true) ||
+                            timeToken.equals("TIME", ignoreCase = true) ||
+                            timeToken.equals("TimeStamp", ignoreCase = true)
+                        val loggerPreamble = isLoggerExport && rawTime.isNaN() && timeToken.isNotEmpty() &&
+                            !timeToken.equals("NaN", ignoreCase = true)
+                        if (knownPreamble || loggerPreamble) {
+                            preambleRows++
+                            continue
                         }
                     }
-
-                    val rawTime = getOptionalDouble(record, H.TIME_STAMP_COLUMN_HEADER)
-                    // The Logger writes a units row and an alias row between the names and the first sample.
-                    if (isLoggerExport && attemptedRows == 0 && rawTime.isNaN()) {
-                        val timeIdx = columnIndices[H.TIME_STAMP_COLUMN_HEADER]
-                        val timeToken = timeIdx?.takeIf { it < record.size() }
-                            ?.let { record.get(it).trim().removeSurrounding("\"").trim() }
-                            .orEmpty()
-                        if (timeToken.isNotEmpty()) continue
-                    }
                     rawTimes.add(rawTime)
-                    // Before the row is chosen: a channel sampled on a tick that is dropped still counts.
+                    // A channel sampled on a tick that is dropped still counts.
                     takeRowChannels(record, rowValues)
-                    rowValues[H.VALVE_LIFT_STATE_HEADER]?.let(liftFlag::sample)
-                    lambdaControlFlag.sample(getOptionalDouble(record, H.LAMBDA_CONTROL_ACTIVE_HEADER))
-                    lambdaContinuousFlag.sample(getOptionalDouble(record, H.LAMBDA_CONTROL_CONTINUOUS_HEADER))
-                    fuelCutFlag.sample(getOptionalDouble(record, H.FUEL_CUT_HEADER))
+                    for ((header, flag) in flags) flag.sample(getOptionalDouble(record, header))
 
                     // Parse data rows
                     attemptedRows++
@@ -458,27 +439,14 @@ class Med17LogParser(
             throw IllegalArgumentException("Could not read log file '${file.name}'", e)
         }
 
-        // A one-bit flag has at most one nonzero value. An unmasked byte cannot tell us which lift ran.
-        if (liftFlag.isWholeByte) {
-            for (header in listOf(H.VALVE_LIFT_STATE_HEADER, H.ROW_VALVE_LIFT_STATE_HEADER)) {
-                val column = map[header] ?: continue
-                for (i in firstRow until column.size) column[i] = Double.NaN
-            }
+        fun blankFileColumn(header: H) {
+            val column = map[header] ?: return
+            for (i in columnStarts.getValue(header) until column.size) column[i] = Double.NaN
         }
-        if (lambdaControlFlag.isWholeByte) {
-            map[H.LAMBDA_CONTROL_ACTIVE_HEADER]?.let { column ->
-                for (i in lambdaControlStart until column.size) column[i] = Double.NaN
-            }
-        }
-        if (lambdaContinuousFlag.isWholeByte) {
-            map[H.LAMBDA_CONTROL_CONTINUOUS_HEADER]?.let { column ->
-                for (i in lambdaContinuousStart until column.size) column[i] = Double.NaN
-            }
-        }
-        if (fuelCutFlag.isWholeByte) {
-            map[H.FUEL_CUT_HEADER]?.let { column ->
-                for (i in fuelCutStart until column.size) column[i] = Double.NaN
-            }
+        for ((header, flag) in flags) {
+            if (!flag.isWholeByte) continue
+            blankFileColumn(header)
+            HELD_ROW_CHANNELS[header]?.let(::blankFileColumn)
         }
 
         val secondsPerUnit = Ds1TimeColumn.secondsPerUnit(rawTimes)
@@ -748,7 +716,7 @@ class Med17LogParser(
                 }
             } else if (header in columnIndices) {
                 map[header]?.add(
-                    if (header in ROW_CHANNEL_HEADERS) getOptionalDouble(record, header)
+                    if (header in HELD_ROW_CHANNELS) getOptionalDouble(record, header)
                     else getDouble(record, header) ?: Double.NaN
                 )
             }
@@ -875,6 +843,9 @@ class Med17LogParser(
         if (idx >= record.size()) return null
         val raw = record.get(idx).trim()
         if (raw.isEmpty()) return null
+        if (header == H.TIME_STAMP_COLUMN_HEADER && raw.removeSurrounding("\"").trim().equals("NaN", ignoreCase = true)) {
+            return null
+        }
         return parseLogDouble(raw, currentDelimiter)
             ?: throw IllegalArgumentException(
                 "column '${col(header)}' contains non-numeric or non-finite value '$raw'"

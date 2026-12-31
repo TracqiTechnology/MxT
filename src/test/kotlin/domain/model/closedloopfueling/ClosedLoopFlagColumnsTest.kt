@@ -43,6 +43,44 @@ class ClosedLoopFlagColumnsTest {
     }
 
     @Test
+    fun `whole byte optional flags filter only the good file in pooled MAF and none on their own`() {
+        val base = "TIME,nmot,fr_w,fra_w,uhfm_w,wdkba,B_lr,rl_w"
+        for (flag in H.entries.filter { it.defaultHeader.startsWith("B_") && it != H.LAMBDA_CONTROL_ACTIVE_HEADER && it != H.FUEL_CUT_ACTIVE_HEADER }) {
+            val label = flag.defaultHeader
+            val good = csv(
+                "good.csv", "$base,$label",
+                """
+                0.0,2100,1.02,1.00,2.0,25,1,55,0
+                0.5,2200,1.02,1.00,2.0,25,1,55,16
+                1.0,2300,1.02,1.00,2.0,25,1,55,0
+                """,
+            )
+            val bad = csv(
+                "whole.csv", "$base,$label",
+                """
+                0.0,2500,1.02,1.00,2.0,25,1,55,4
+                0.5,2600,1.02,1.00,2.0,25,1,55,12
+                1.0,2700,1.02,1.00,2.0,25,1,55,4
+                """,
+            )
+            val parser = Me7LogParser()
+            val type = Me7LogParser.LogType.CLOSED_LOOP
+            val pooled = runManager(parser.parseLogFiles(type, listOf(good, bad)) { _, _ -> })
+            val pooledReport = pooled.sampleFilterReports.single { it.channel == label }
+            assertTrue(pooledReport.applied, label)
+            assertEquals(1, pooledReport.removed, label)
+            // The derivative skips the first row of each file. Only 2200 rpm is flagged.
+            assertEquals(listOf(2300.0, 2600.0, 2700.0), pooled.samples.map { it.rpm }, label)
+
+            val single = runManager(parser.parseLogFile(type, bad))
+            val singleReport = single.sampleFilterReports.single { it.channel == label }
+            assertFalse(singleReport.applied, label)
+            assertEquals(0, singleReport.removed, label)
+            assertEquals(listOf(2600.0, 2700.0), single.samples.map { it.rpm }, label)
+        }
+    }
+
+    @Test
     fun `closed loop accepts rows when B_lr uses zero and a single nonzero value other than one`() {
         // 5 rows total; manager starts at idx=1 (derivative uses pairs (idx-1, idx)).
         // idx=1: B_lr=16 (accepted), idx=2: B_lr=0 (open loop, dropped),
