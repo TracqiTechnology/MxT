@@ -2,30 +2,35 @@
 
 This guide covers calibration workflows for Bosch MED17 ECUs — Audi RS3/TTRS 2.5T TFSI (EA855 EVO), 4.0T TFSI, 5.2 V10, and related platforms. For ME7 (B5 S4 2.7T, 1.8T), see the [ME7 Calibration Guide](me7-calibration-guide.md). For Motronic or MED9, see the [Motronic](../technical/motronic/motronic-tuning-workflow.md) and [MED9](../technical/med9/med9-tuning-workflow.md) tuning workflows.
 
-Calibration order matters. Start with fueling (both port and direct injectors), then torque/load tables, then boost PID. MED17's adaptive VE model eliminates the need for manual MAF scaling, and the throttle control architecture is handled internally — so the tools that apply to ME7 (MLHFM, KFVPDKSD, WDKUGDN, Alpha-N) are not covered here. One less thing to calibrate, one less thing to get wrong.
-
-This guide is the companion to the [README](../README.md#tool-catalog). Where the README tells you *what* each tool does and *whether* you need it, this guide tells you *how* — step by step, with screenshots, algorithms, and the kind of detail that only matters when you're actually doing the work.
+Start with the fitted injectors and fuel evidence, then review pressure sensors, torque and timing, and boost. The [README catalog](../README.md#tool-catalog) compares the steps across families.
 
 ---
 
 ## Before You Start: The Car, the Draft and the Logs
 
-The calibration tools in this guide are tabs of **Calibration** on a MED17 car's rail. If you have not made the car yet, the [README](../README.md#the-workflow-step-by-step) walks through it: add a customer, create the car from its stock BIN, and import your DS1 logs.
+The sections follow the MED17 car rail from **Fueling** to **Air Model**, **Torque & Timing** and **Boost**. If you have not made the car yet, the [README](../README.md#the-workflow-step-by-step) walks through it: add a customer, create the car from its stock BIN, and import your DS1 logs.
 
-The tools share the same car, draft and logs:
+### Setup
 
 * **Setup holds the car.** Its name, customer, BIN and definitions are on **Setup**. **In use** marks the definition the tools read, **Use** switches, and **Add definition** registers another and puts it in use. The choice stays with what is open, the draft or the revision being viewed, and changes no other one. The map each tool reads and writes is assigned under **Maps in the definition** (**Choose** for an empty picker slot and **Change** for an assigned slot). A profile under **Profiles** applies its assignments. DS1 logs need no log header setup.
-* **Maps in the definition** counts the maps MxT read and wrote back unchanged in a temporary BIN copy. The total includes rows marked **Not found** and maps with a writer refusal. If any map passes the check, the rail leaves out steps whose maps are all missing or fail. When every checked map fails, Setup shows the reasons and the rail keeps the steps available.
-* **Tools write only into a draft.** The stock BIN is Rev. 0 and stays locked. The first write starts a draft from the revision on screen. The changes picker in the bar lists changed maps and lets you discard the draft. MxT does not update MED17 checksums: your flashing tool has to.
-* **Logs are filed on the revision they were recorded or imported for.** New logs go to the newest finished revision while it has no logs, otherwise to the one marked **On the car**, and mark it. Choose **Mark on the car** on **Revisions** after flashing an older file back. The correction tools VE Model, Closed Loop, Open Loop MAF, Knock and PID gains start with that revision's logs where the step is available. Boost Control and Intake Temp pool logs from revisions whose measured full-throttle boost agrees with the revision on the car. Fuel Trim, PFI Share and Boost Request pool revisions whose fueling agrees.
+* **Maps in the definition** counts the maps MxT read and wrote back unchanged in a temporary BIN copy. The total includes rows marked **Not found** and maps with a writer refusal. If any map passes the check, the rail leaves out steps whose maps are all missing or fail. When every checked map fails, Setup shows the reasons and the rail keeps the steps available. A missing step can return when you add a compatible definition or assign the map with **Choose** or **Change**. Steps with a usable subset still open.
 
-When no revision is marked **On the car**, the correction tools start with the open revision. If it has no compatible logs, VE Model and PID gains can use the newest revision with compatible logs unless the recorded boost shows a disagreement. The import button files new logs under the newest finished revision.
+<img src="/documentation/images/med17/configuration_med17.png" alt="MED17 example Setup with the made-up definition and map checks" width="800">
 
-Closed Loop, Open Loop MAF, Knock and VE Model start with the source revision’s logs unchecked when the relevant fueling, ignition or VE maps differ from the open revision. Tick a log in **Change logs** to use it. A selection stays with the revision you made it on: once you open one whose maps differ, these tools go back to their automatic logs.
+### Revisions and logs
 
-PID gains uses the logs from the revision on the car even when they fall outside the Boost Control pool’s dates. A selection applied in **Change logs** is shared by both views. Reset the selection in the picker to restore each view’s automatic logs. If the on-car revision has different dynamic gain maps from the open revision, PID gains keeps the logs for tracking and shows **Gains differ**. Pick logs by hand to use them in the optimizer.
+* **Tools write only into a draft.** The stock BIN is Rev. 0 and stays locked. The first write starts a draft from the revision on screen. Each band offers one action and writes only the changed maps as an atomic batch. A no-op leaves the file untouched. The band gives the reason if a value or shared-axis change is refused. The changes picker lists draft changes and offers discard. MxT does not update MED17 checksums: your flashing tool has to.
+* **Logs are filed on the revision they were recorded or imported for.** New logs go to the newest finished revision awaiting its first logs unless you marked a revision by hand after it was finished. Otherwise they go to the one marked **On the car**, or to the newest if no revision is marked. The first log on the waiting revision marks it on the car. Choose **Mark on the car** on **Revisions** after flashing an older file back. Knock and PID gains start with that revision's logs. Boost Control and Intake Temp pool logs from revisions whose measured full-throttle boost agrees with the revision on the car. Fuel Trim, PFI Share and Boost Request pool revisions whose fueling agrees.
+
+When no revision is marked **On the car**, the correction tools start with the open revision. If it has no compatible logs, PID gains can use the newest compatible revision unless the recorded boost disagrees.
+
+Knock starts with the source revision’s logs unchecked when its ignition maps differ from the open revision. Tick a log in **Change logs** to use it. A selection stays with the revision you made it on: once you open one whose maps differ, these tools go back to their automatic logs.
+
+PID gains uses the logs from the revision on the car even when they fall outside the Boost Control pool’s dates. A selection applied in **Change logs** is shared by both views. Reset the selection in the picker to restore each view’s automatic logs. If the on-car revision has different dynamic gain maps from the open revision, PID gains keeps the logs for tracking and shows **Gains differ**. Pick logs by hand to use them in the gains calculation.
 
 Open **Change logs** to set the inclusive **From** and **To** dates. The range starts at the latest definition change, or the oldest log if the definition has never changed, and ends at the newest log. You can move either date. MxT saves the range with the car. Log ticks last for the session. The picker starts with disagreeing revisions unchecked, and you can tick them in.
+
+A whole-byte flag with multiple distinct nonzero values is treated as absent. Log the named bit when a calculation needs that operating state.
 
 The first day with learned trim after a fueling change starts unchecked until a run accumulates 60 seconds with each learned trim staying within two percentage points. Flat logs add no time. When the run qualifies, MxT includes its logs from the start of the run. Logs without learned trim and logs on later days are eligible as usual.
 
@@ -37,11 +42,11 @@ To record with MxT, open the car's **Logger**. **Edit signals** selects availabl
 
 ## MED17 vs ME7: What's Different
 
-MED17 follows the same torque-based architecture as ME7 — torque request, load request, pressure target, boost control. The driver model, torque monitoring, and intervention logic are conceptually identical. The differences are in the details.
+Both families use a torque request to derive load and a pressure target. MED17 uses a different pressure-to-load model and supports definition-dependent stock and switched tables.
 
 | Feature | ME7 | MED17 |
 |---------|-----|-------|
-| Injection | Single bank | Dual (port + direct) |
+| Injection | Port | Direct with optional port |
 | MAF Scaling | MLHFM linearization curve | Not applicable (adaptive VE model via `fupsrls_w`) |
 | VE Model | KFURL/KFPBRK (static maps) | Adaptive (`fupsrls_w` / `pbrints_w`) |
 | Throttle Model | KFVPDKSD + WDKUGDN | Different architecture (not calibratable here) |
@@ -51,15 +56,15 @@ MED17 follows the same torque-based architecture as ME7 — torque request, load
 | Boost PID | KFLDRL / KFLDIMX | Same maps, same PID — but non-linear response with aftermarket hardware |
 | Log Format | ME7Logger CSV | DS1 CSV |
 
-The most significant architectural difference is the adaptive VE model. ME7 uses static maps (KFURL, KFPBRK) to convert between pressure and load — if you change hardware, you have to recalibrate those maps manually. MED17 replaces this with an adaptive volumetric efficiency value (`fupsrls_w`, typically around 0.104 %/hPa on the 2.5T at standard conditions, auto-extracted from WOT logs) that the ECU adjusts continuously alongside residual-gas partial pressure (`pbrints_w`). This means you never have to manually scale the MAF or fiddle with VE correction factors. The ECU handles it. When the adaptive model drifts (hardware changes, altitude, aging), the ECU compensates through fuel trims — and the Fuel Trim tool corrects those.
+The most significant architectural difference is the adaptive VE model. ME7 uses static maps (KFURL, KFPBRK) to convert between pressure and load — if you change hardware, you have to recalibrate those maps manually. MED17 replaces this with an adaptive volumetric efficiency value (`fupsrls_w`, read from full-throttle logs) that the ECU adjusts continuously alongside residual-gas partial pressure (`pbrints_w`). This means you never have to manually scale the MAF or fiddle with VE correction factors. The ECU handles it. When the adaptive model drifts (hardware changes, altitude, aging), the ECU compensates through fuel trims — and the Fuel Trim tool corrects those.
 
 ---
 
 ## Stock and DS1 calibration
 
-Select MED17 in **New car** and load its definition. The file lists identify **Stock** and **DS1** definitions where MxT can tell.
+Select MED17 in **New car** and load its definition. The file lists identify **Stock** and **DS1** definitions where MxT can tell. The pictures in this guide come from a made-up MED17 car.
 
-<img src="/documentation/images/med17/new_car_med17.png" alt="New car on MED17 with the definition and matching profiles" width="800">
+<img src="/documentation/images/med17/new_car_med17.png" alt="New car with the made-up MED17 example BIN and its matching example definition" width="800">
 
 - With a stock definition, the pages find the native Bosch tables by name and keep the available maps writable in the draft.
 - With a DS1 definition and a DS1 binary, the pages use switch tables where they exist. A car can have switched ignition and native fuel trim.
@@ -88,36 +93,36 @@ The 2.5T cars make insane power very easily and get into high load territory fas
 
 ## Table of Contents
 
-By the groups and steps of the car's rail.
-
 **Fueling**
 
-1. Injectors: [Fueling (KRKATE & Injector Scaling)](#fueling-krkate--injector-scaling)
-2. PFI Share: [Dual Injection (KRKATE_PFI & KRKATE_GDI)](#dual-injection-krkate_pfi--krkate_gdi)
-3. Fuel Trim: [Fuel Trim (rk_w Correction)](#fuel-trim-rk_w-correction)
+1. [Injectors](#injectors)
+2. [PFI Share](#pfi-share)
+3. [Fuel Trim](#fuel-trim)
+4. [Lambda Target](#lambda-target)
 
 **Air Model**
 
-4. [Pressure Sensors](#pressure-sensors)
+5. [Pressure Sensors](#pressure-sensors)
 
 **Torque & Timing**
 
-5. [KFMIOP (Load/Fill to Torque)](#kfmiop-loadfill-to-torque)
-6. [KFMIRL (Torque to Load/Fill)](#kfmirl-torque-to-loadfill)
-7. [KFZW Ignition](#kfzw-ignition)
+6. [Torque & Timing](#torque--timing) · [Pedal](#pedal) · [Knock](#knock)
 
 **Boost**
 
-8. [Corrections from WOT logs](#corrections-from-wot-logs-med17)
-9. Boost Request: [PLSOL (Pressure to Load Conversion)](#plsol-pressure-to-load-conversion)
-10. Boost Control: [LDRPID (Feed-Forward PID)](#ldrpid-feed-forward-pid)
-11. [Intake Temp](#intake-temp)
+7. [Boost Request](#boost-request)
+8. [Boost Control](#boost-control)
+9. [Intake Temp](#intake-temp)
+
+[Setup](#setup) · [Tools](#tools)
 
 ---
 
 ## Fueling
 
-### Fueling (KRKATE & Injector Scaling)
+### Injectors
+
+#### Fueling (KRKATE & Injector Scaling)
 
 The **Injectors** step calculates the injector constants from the engine, the fuel and the injector's size. It has
 a view for the direct injectors (`KRKATE`), one for the port injectors (`KRKATE_PFI`) and one for the port
@@ -143,14 +148,13 @@ injector at another pressure, enter that pressure as **Rated Pressure** and MxT 
 flow at reference = rated flow × sqrt(reference pressure / rated pressure)
 ```
 
-The reference pressure belongs to the ECU and is not an input. The stock direct injectors flow 1077 cc/min
-(DAZA) and 1333 cc/min (DNWA) at 100 bar, which gives the `KRKATE_GDI` the stock files hold.
+The reference pressure belongs to the ECU and is not an input.
 
 Setup's *On the car* holds the same two sizes: **Port injectors** at 3 bar (files with port injection) and
 **Direct injectors**. A size changed in Setup or on the Injectors page is the same value, stored at 3 and 100 bar.
 *New car* asks for the port injectors. Changing a size never writes to the BIN.
 
-The DNWA port constant in the stock file is about 4 % above what 145 cc/min gives, so a port injector swap calculated from the injector size starts about 4 % leaner than scaling the stock value would, and Fuel Trim corrects it.
+Use the open file's injector constants and fresh trim logs to check the starting estimate after an injector change.
 
 #### Two fuels
 
@@ -162,6 +166,10 @@ When Fuel Trim on DNWA scales the non-reference fuel's `KRKATE` and `KRKATE_PFI`
 factor is kept with the car and shown on the Fuel card. Subsequent injector writes apply the active trim factor
 to the size-derived constant so an injector change does not undo Fuel Trim.
 
+<img src="/documentation/images/med17/fueling_med17.png" alt="MED17 Direct Injector view with the E0 and E100 constants in the write band" width="800">
+
+<img src="/documentation/images/med17/dual_injection_port.png" alt="MED17 Port Injector view with injector size, rated pressure and the KRKATE_PFI write band" width="800">
+
 #### Dead time
 
 Port injectors have an opening delay that depends on battery voltage. Enter the voltage and dead time pairs from
@@ -169,13 +177,13 @@ the data sheet, or the value at 14 V alone and MxT estimates the curve with 1/V 
 `TVUB_PFI` stands beside the file's and can be edited or pasted over before writing. Direct injector dead time is
 handled by the MED17 firmware and has no table to tune.
 
-<img src="/documentation/images/med17/fueling_med17.png" alt="MED17 Injectors: the direct injector view with the E0 and E100 constants in the write band" width="800">
-
 <a id="fueling-dual-injection--krkte_pfi--krkte_gdi"></a>
 
 ---
 
-### Dual Injection (KRKATE_PFI & KRKATE_GDI)
+### PFI Share
+
+#### Dual Injection (KRKATE_PFI & KRKATE_GDI)
 
 The 2.5T TFSI (and other MED17 dual-fuel platforms) fire both port injectors and direct injectors at once, each
 bank with its own constant. The ECU works out each bank's injection time from the same fuel mass:
@@ -189,10 +197,10 @@ The share between the banks is what the **PFI Share** step sets. The direct inje
 inject in, so the input is the longest DI on-time you allow at full load: about 6 ms for a DAZA high-pressure
 pump and 5 ms for a DNWA.
 
-#### PFI Share
+#### Reviewing the split
 
 1. Open **PFI Share** from the revision you want to tune
-2. Choose the logs; the measured DI on-time and port share are read from them, weighted per map switch and fuel blend
+2. If the log bar asks you to pick one, open **Change logs**, choose the relevant log and click **Apply**. The measured DI on-time and port share are read from that log by switch and fuel blend
 3. Enter **Target DI on-time**
 4. Compare **Suggested** with **In Rev. n** and **Change**, and edit or paste over the suggested cells if needed
 5. Pick the map switches (all 10 by default, or any non-empty subset — shared with Fuel Trim and kept with the car) and write
@@ -218,13 +226,13 @@ The **On-time...** button holds what the suggestion is calculated with, and the 
 The settings in the dialog drive the suggested table. The pressure correction applied to a constant entered at
 another pressure is `× sqrt(reference / operating)`.
 
-<img src="/documentation/images/med17/dual_injection_port.png" alt="MED17 Injectors: the port injector view with the E0 and E100 constants in the write band" width="800">
-
 <img src="/documentation/images/med17/dual_injection.png" alt="MED17 PFI Share: suggested share and DI on-time at full load" width="800">
 
 ---
 
-### Fuel Trim (rk_w Correction)
+### Fuel Trim
+
+#### Fuel Trim (rk_w Correction)
 
 Fuel Trim corrects Bosch's three direct homogeneous fuel-mass tables. On DAZA with DS1, **All map switches** also
 writes each of the 60 gasoline and ethanol copies, for 63 in total. Pick a set of switches to write six tables per
@@ -244,8 +252,6 @@ the proposed breakpoints and writes the new axes and corrections together.
 
 A cell that only moves with an axis may reach its storage limit. Fuel Trim holds it there and counts it in the
 write band. A corrected value that cannot be stored stops the write.
-
-<img src="/documentation/images/med17/fuel_trim_axes_no_logs.png" alt="Fuel Trim load and RPM breakpoint rows before recording a log" width="800">
 
 #### Logs and corrections
 
@@ -296,15 +302,21 @@ batch to the draft. If any corrected value cannot be stored, the batch is refuse
 - **Rich-limit advisory**: If any proposed cell sits richer than `CoEng_ratLamHomMin_Crv` or `KFLBTSBG`, MxT shows an advisory noting the active rich floor without blocking the write or modifying the limit maps.
 - **Full-throttle trace**: Plots the file's highest-load trace (dashed) against the proposed trace (solid), with optional full-throttle wideband samples (`lamsoni_w`) filtered to the selected DS1 fuel and switch. Logs are never required.
 
+<img src="/documentation/images/med17/lambda_target_med17.png" alt="MED17 example Lambda Target with the full-throttle trace and writable KFLBTS" width="800">
+
 ---
 
-## Pressure Sensors
+## Air Model
+
+### Pressure Sensors
 
 Open **Air Model → Pressure Sensors**. There is one card for each sensor, **Manifold** and **Before the throttle**, with the constants the file holds: factor and offset, then the sensor type on a digital (SENT) sensor or the upper and lower voltage limits on an analog one. Type the fitted sensor's values over them. A digital manifold sensor's factor and offset are stored twice, and one field sets both. **Reset** takes a card's typed values back.
 
 **Highest reading** is the absolute pressure the constants reach at the largest signal, or the stored limit (`PVDMX` before the throttle, `PSRMX` in the manifold) if that is lower. On a digital sensor the largest signal is taken to be 3896 counts, from the Infineon KP276A1201 data sheet. MxT does not write the limits. When one lies below the sensor's new top, the card and the write band say so, and the write stays available.
 
 The write puts the constants that changed into the draft in one batch, eight at most. A constant the definition lacks is named and the others can still be written. A value the definition cannot store greys the button and says why.
+
+<img src="/documentation/images/med17/pressure_sensors_med17.png" alt="MED17 example manifold and pre-throttle sensor constants" width="800">
 
 ## Torque & Timing
 
@@ -322,7 +334,7 @@ On a definition that exposes KFMIOP as a single ceiling value, **Max Load** writ
 
 The **Torque monitor** tick starts on whenever the stored MDNORM changes, including when it decreases. The batch scales the monitor pedal maps, both full-pedal maxima and `MoX_trqOfs_MAP` in Nm. If the offset exceeds its storage limit, the band counts the cells held at that limit. `KFMIW_UM` moves to the new load ceiling and reads from the new KFMIOP surface. Shared readers such as `KFZWW_UM` move with it and hold the last stored column past the old top. Percentage tolerances and the offset-reduction curve keep their stored values.
 
-If the monitor pedal map still reflects an earlier, lower MDNORM, the tick is offered off when the draft is reopened. The band compares full-pedal demand with the file's monitor maximum while it is off. Tick it to bring the available monitor tables into line with the current calibration.
+If the monitor pedal map still reflects an earlier, lower MDNORM, the tick is offered off when the draft is reopened. The band compares full-pedal demand with the file's monitor maximum while it is off. The ECU estimates torque independently using its own optimum-torque map and torque scale. A divergent scale can cause intervention at part pedal, and leaving the monitor maximum behind can cap a higher driver request. Review its pedal maps and maxima along with the driver maps and normalization copies.
 
 ### KFMIRL (Torque to Load/Fill)
 
@@ -342,24 +354,14 @@ For an extended load axis, the proposal retains the old top and lower breakpoint
 
 The ticks count the maps on the shared axis, including verified ignition copies and any compatible DS1 switch tables found in the car's definition library. When a DS1 binary is open with a stock definition, these switch tables can move with the native maps. The band reports any switch slots it cannot verify. The lambda group includes the knock-enrichment multiplier and gear-dependent enrichment on definitions that provide them. Some DS1 definitions omit those helpers.
 
+A DS1 definition alone can omit the monitor's optimum-torque table and lambda protection helpers. MxT checks the car's compatible definition library for tables on the moved axis. It verifies the applicable unlisted ignition copies against the BIN before including them. A genuinely unseen table cannot be re-spaced, and the same stored cells can be read at different loads after an axis moves. Review the listed followers and missing tables with the definition that matches the software.
+
 Use **KFZW** to review or edit the selected ignition map. On a DS1 definition, the fuel and switch controls select the Gasoline or Ethanol slot. Use **Tools → Axis Rescaler** for KFZWOP. **Knock** remains the view for log-based timing corrections.
 
 <img src="/documentation/images/med17/kfzw_med17.png" alt="MED17 KFZW preview with the ignition load-axis family selected" width="800">
 
-#### Knock
+### Pedal
 
-**Knock** lowers timing only in the cells the logs show knock in (0.75° or more), at the nearest rpm and load breakpoint, by no more than the largest retard logged there (times 1.25 if picked). Where a map cannot store that exactly, the cell keeps the next value with less retard.
-
-On a stock file the maps are found by name, without assigning them: the base ignition maps for both cam positions, the charge-motion flap open and closed, and both exhaust valve lifts. A row counts in full for every map the ECU was reading, from `fwnwe`, `fwnwa`, `flb_w` and `Ign_bVlvLExNxtIAs`. For the valve lift, a set `Ign_bVlvLExNxtIAs` means the default maps (`Out`, `Basc`, `KFZW2`, `KFZWOUT`) and a clear one the others (`Out2`, `Bas2`, `KFZW210`, `KFZWOUT10`). Where a log lacks one of these, it counts for both sides, and the band says which was missing.
-
-* Maps with both cams at reference or both at target exist once for each injection mode, and each copy of an active state takes the same change.
-* With both cams at target and the flap open there are also three market maps. A market copy the definition does not list is written only if the file holds it byte for byte like the listed map; otherwise it is left alone and counted.
-
-On a DS1 file, Knock uses the logged ignition blend or the file's ignition blend curve at the logged ethanol content.
-Without either, 0% goes to Gasoline and 100% to Ethanol. Other rows with unknown blend count for both, with a warning
-for mixed ethanol content. Any positive share counts in full.
-
-### Pedal maps
 
 The **Pedal** tab lists every driver pedal map the definition holds, in Nm, with engine speed down and pedal position across. Type over any cell, or use the knobs:
 
@@ -373,93 +375,33 @@ The **Torque Monitor** tick comes on when a change asks for more torque than bef
 
 <img src="/documentation/images/med17/pedal_med17.png" alt="The Pedal tab on MED17 with its knobs, Applies to and the write band" width="800">
 
+### Knock
+
+**Knock** lowers timing only in the cells the logs show knock in (0.75° or more), at the nearest rpm and load breakpoint, by no more than the largest retard logged there (times 1.25 if picked). Where a map cannot store that exactly, the cell keeps the next value with less retard.
+
+On a stock file the maps are found by name, without assigning them: the base ignition maps for both cam positions, the charge-motion flap open and closed, and both exhaust valve lifts. A row counts in full for every map the ECU was reading, from `fwnwe`, `fwnwa`, `flb_w` and `Ign_bVlvLExNxtIAs`. For the valve lift, a set `Ign_bVlvLExNxtIAs` means the default maps (`Out`, `Basc`, `KFZW2`, `KFZWOUT`) and a clear one the others (`Out2`, `Bas2`, `KFZW210`, `KFZWOUT10`). Where a log lacks one of these, it counts for both sides, and the band says which was missing.
+
+* Maps with both cams at reference or both at target exist once for each injection mode, and each copy of an active state takes the same change.
+* With both cams at target and the flap open there are also three market maps. A market copy the definition does not list is written only if the file holds it byte for byte like the listed map; otherwise it is left alone and counted.
+
+On a DS1 file, Knock uses the logged ignition blend or the file's ignition blend curve at the logged ethanol content.
+Without either, 0% goes to Gasoline and 100% to Ethanol. Other rows with unknown blend count for both, with a warning
+for mixed ethanol content. Any positive share counts in full.
+
+
+<img src="/documentation/images/med17/knock_med17.png" alt="MED17 example Knock view with logged retard by operating state" width="800">
+
 ---
 
 ## Boost
 
-### Corrections from WOT logs (MED17)
+### Boost Request
 
-[LDRPID](#ldrpid-feed-forward-pid) reads the revision's full-throttle pulls and writes KFLDRL or KFLDIMX into the
-draft. MED17 has no VE Model page: the adaptive `fupsrls_w` handles filling, so a load that stays off with boost on
-target points to hardware (boost leak, wastegate, turbo) rather than to a map.
+Review the pressure limit, load limit and compressor ceiling in the draft before flashing. Use full-throttle logs for the pressure-to-load overlay, then verify the new request on a fresh log.
 
-#### Prerequisites
+#### PLSOL (Pressure to Load Conversion)
 
-Before using it, you should have already:
-
-1. **Calibrated KRKATE_PFI and KRKATE_GDI** (Fueling → Injectors) for both injector banks
-2. **Defined KFMIOP/KFMIRL** (torque and load tables) scaled for your hardware
-3. **Rough KFLDRL baseline** from Boost Control or manual tuning
-
-MED17's adaptive VE model (`fupsrls_w`) eliminates the need for manual MAF scaling.
-
-#### What to Log (DS1)
-
-| Signal | Description |
-|--------|-------------|
-| `nmot_w` | Engine speed (RPM) |
-| `wdkba` | Throttle plate angle (%) |
-| `ldtvm_w` (or `tvldste_w` in a log without it) | Wastegate duty cycle (%) |
-| `pu_w` | Barometric pressure (mbar) |
-| `psrg_w` (or `pvdg1_w` / `pvdkds_w`) | Actual manifold / pre-throttle pressure (mbar) |
-| `pvds_w` | Requested pressure before throttle (mbar) |
-| `rlsol_w` (or `rlmds_w`) | Requested load (%) |
-| `rl_w` | Actual engine load (%) |
-| `fupsrls_w` / `pbrints_w` | Live adaptive VE factor and residual-gas partial pressure |
-| `ti_l` / `InjSys_facPrtnPfiTar` / `mapswitch` / `ethanolpercent` | Optional WOT DI on-time, PFI split, and DS1 fuel/slot diagnostics |
-
-Get WOT pulls across the full RPM range. DS1 logs need no log header setup: MxT matches the signal names from the CSV.
-
-#### Usage
-
-1. Open **Boost Control** under **Boost**
-2. Import the logs or pick them with **Change logs**
-3. MAP Tolerance, KFLDIMX Overhead and Min Throttle Angle are on **Setup**, under **Boost Control Parameters**
-4. Press the page's **Write**
-5. Preview the draft on **Simulate**, which shows the predicted boost and load against their targets. **Simulator inputs**
-   counts what it read from each BIN, and **Show list** names each map or constant with its address, or the default used in
-   its place, or that it is not modelled. A figure marked **default** rests on such a default in one of the two BINs.
-
-   **Calibration diff** lists the maps that changed between the files. **Checks** runs the draft at four intake
-   temperatures and three ambient pressures in each offered gear. Select a result to open its worst case and select
-   it again to return to your previous view. The checks leave writes and exports available. The diamond marks
-   a condition outside the logs. On charts, the shaded error band comes from past revisions and **Beyond the logs**
-   marks the engine speeds outside recorded coverage.
-
-   The DS1 fuel and slot pickers appear when the chosen files have active switch calibration. The simulated target
-   lambda follows the selected fuel and slot. A stock definition opens Simulate without these pickers. The example
-   DS1 sweep on an Apple M3 Ultra Mac Studio took 0.128 s for 72 cases and 0.136 s with fit, each the median of five
-   runs. See the [checks and chart layout in the ME7 guide](me7-calibration-guide.md).
-
-   The run takes from the car's logs:
-
-   | What | From the logs | Without them |
-   |------|---------------|--------------|
-   | Wastegate | The boost this revision's pulls held at each engine speed and duty; past the duties logged, a straight line carries on | A straight line over duty |
-   | Intake temperature | **IAT (°C)** is the start of the pull, and it climbs as in your logged pulls (four or more) | It stays at **IAT (°C)** |
-   | Knock | The retard your pulls expect at each point comes off the torque | No retard |
-
-   Exhaust temperature is estimated from load and speed. Injection time is modelled for port injection only, and
-   mixture adaptation is the trim your logs show
-
-   The **ECU** and **Engine** error figures under the title, and **Open this run in the Plotter**, work as described in
-   the [ME7 guide](me7-calibration-guide.md). Simulated values the DS1 logs have no channel for, such as the parts of
-   the boost controller's duty, appear under names that start with `sim_`
-6. Flash, log again, and take the next correction
-
-`mxt-cli optimize` and the MCP tool `mxt_optimize` analyse the same logs headless.
-
----
-
-### PLSOL (Pressure to Load Conversion)
-
-PLSOL is your reality-check calculator. It answers the question every tuner eventually asks: "how much boost do I actually need to hit X% load?" — and, by extension, "can my hardware even do that?"
-
-The model is deliberately simple. The *only* parameter that affects load is pressure. Barometric pressure, intake air temperature, and the pressure-to-load conversion factor are all treated as constants. This means the model says 16 psi is 16 psi no matter what turbo produces it — a stock turbo making 16 psi and a GT35R making 16 psi produce the same load at the same RPM.
-
-Despite the simplicity, this model is remarkably consistent with real-world results. The reason it works is that the ECU *itself* uses this simplified model — so even if the physics are more complex, the ECU's behavior follows this math.
-
-You can edit barometric pressure, intake air temperature, and the pressure-to-load conversion to see how the ECU would respond to these parameters changing in the real world.
+Use the pressure-to-load conversion to inspect how the requested pressure translates to cylinder filling. At full load MED17 uses its adapted slope `fupsrls_w` and the modeled pressure offset `pbrints_w`. Load, airflow and power estimates depend on those inputs and the selected conditions. Compare them with measured data from the intended revision.
 
 #### Writing the boost limits
 
@@ -508,31 +450,33 @@ Boost Request draws the full-throttle points of the revision's DS1 logs as **Log
 - On the engine-speed chart, a point is the logged pressure before the throttle (`pvdg1_w`, or `psrg_w` in a log without it) at its engine speed, at full pedal from 1800 rpm. It reads through **Airflow** and **Horsepower** the same way as the request, so a point on the request lies on its line. On a DS1 file only rows of the picked **Map switch** are drawn; a log without `mapswitch` counts for every switch.
 - On the load chart, a point is the logged pressure over the logged load.
 
-The pictures below are of a file without a boost limit.
+The example below has a KFVNTUXS boost limit. The airflow and power estimates use the displacement entered in the calculator.
 
-<img src="/documentation/images/med17/plsol_med17.png" alt="MED17 PLSOL, Load: requested pressure over load with the logged WOT points" width="800">
+<img src="/documentation/images/med17/plsol_med17.png" alt="MED17 Boost Request: boost limit over RPM with logged full-throttle points" width="800">
 
 #### PLSOL -> Airflow (Pressure to Airflow)
 
 The **Airflow** pill estimates mass airflow (`g/s`) for a given relative load based on engine displacement and RPM.
 
-<img src="/documentation/images/med17/plsol_airflow_med17.png" alt="MED17 PLSOL, Airflow: estimated airflow over load for the 2.5 L engine" width="800">
+<img src="/documentation/images/med17/plsol_airflow_med17.png" alt="MED17 Boost Request airflow estimate over RPM with logged points" width="800">
 
 #### PLSOL -> Power (Pressure to Horsepower)
 
 The **Horsepower** pill estimates brake horsepower (`bhp`) from airflow over relative load.
 
-<img src="/documentation/images/med17/plsol_power_med17.png" alt="MED17 PLSOL, Power: estimated horsepower over load for the 2.5 L engine" width="800">
+<img src="/documentation/images/med17/plsol_power_med17.png" alt="MED17 Boost Request power estimate over RPM with logged points" width="800">
 
 ---
 
-### LDRPID (Feed-Forward PID)
+### Boost Control
 
-The stock boost controller is a PID loop that fights the wastegate. It works, but it's reactive — it waits for boost error and then corrects. A feed-forward (pre-control) factor tells the PID *approximately* what duty cycle to start with at each RPM and boost level, so the PID only has to handle small corrections instead of doing all the work from scratch. The result is faster spool, less overshoot, and more consistent boost curves.
+**Safety before a run.** Fixed-duty and oscillation runs use temporary calibration values. Fixed duty holds the wastegate output. Oscillation mode uses the trial gain and opens the applicable limiter curves. Check the maps, duty or gains, and the cut before flashing. When a fixed-duty write cannot predict boost it leaves the cut as it was. Finish or leave the run through Boost Control, verify protection and temporary settings have been restored, and take fresh logs.
 
-This is one of the highest-value calibrations you can do. Highly recommended for any setup — stock or modified.
+For normal fitting, leave the run controls off and select qualifying logs in the date range. A zero-duty full-throttle reference is required when establishing MED17 base boost. The guided duty sweep is optional for a normal fit with existing logs.
 
-The linearization process is tedious to do by hand — you need WOT pulls at various fixed duty cycles, manual duty cycle vs. boost pressure plotting, and careful interpolation. MxT automates most of this. You provide the logs; it provides the linearization table.
+#### LDRPID (Feed-Forward PID)
+
+Use Linearization to compare the measured response against duty and review KFLDRL and KFLDIMX. Where the definition has low-valve-lift twins, the available changes are included with their main maps in the batch.
 
 <img src="/documentation/images/med17/ldrpid_med17.png" alt="MED17 Boost Control, Linearization: measured boost over duty, KFLDRL and KFLDIMX" width="800">
 
@@ -577,17 +521,9 @@ Every cell in every gain map is typeable; hand edits turn amber with a per-map c
 
 - On MED17, the boost controller scales the gains by gear and altitude factor maps (`F0 = KLLDRQ0GANG × KFLDRQ0H`, `F1 = KLLDRQ1GANG × KFLDRQ1H`, `F2 = KLLDRQ2GANG × KFLDRQ2H`, with `fho = pu_w / 1013 hPa`).
 - With a **0 % baseline** run, gear (`gangi`), ambient pressure (`pu_w`), and all six factor maps present, **KFLDRQ0** is `100 % / emax / F0` (using the largest `F0` across logged gears) and **KFLDRQ2** is capped at `0.6 × KFLDRQ0 × (F0 / F2)` (using the smallest `F0 / F2` across logged gears), `0` below 2500 rpm and outside 100–500 hPa of deviation; neither raises a cell above the file's value. **KFLDRQ1** keeps the log-based optimizer suggestion.
-- Without a 0 % baseline, or when gear, ambient pressure, or any factor map is missing, the **PidGainOptimizer** suggestions are kept for **KFLDRQ0**, **KFLDRQ1**, and **KFLDRQ2** (MxT never assumes factor = 1).
+- Without a 0 % baseline, or when gear, ambient pressure, or any factor map is missing, the ordinary log-based suggestions are kept for **KFLDRQ0**, **KFLDRQ1**, and **KFLDRQ2** (MxT never assumes factor = 1).
 - **Steady-state gains** (tick in the write band, available when the definition holds `LDRQ0ST`, `LDRQ1ST`, and **both** `KLUMDYLDRL` and `KLUMDYLDRR`) writes `LDRQ1ST = 0`, `LDRQ0ST` to the gain you enter, and both limiter curves to their largest encodable value in one atomic draft batch. If only one of `KLUMDYLDRL` / `KLUMDYLDRR` is defined, no run is offered.
 - After logging the oscillation run, `LDRQ0ST = 0.4 × Kkrit` (`F0` cancels) and `LDRQ1ST = 0.5 × Kkrit × (F0 / F1) × 0.05 s / Tkrit`. If gear or ambient pressure is missing, gear changes inside the oscillation, or a factor map is absent, only `LDRQ0ST` is suggested and `LDRQ1ST` restores to the base revision's value. The next write leaving the run restores both `KLUMDYLDRL` and `KLUMDYLDRR` to the base revision's values. Logs driven on an oscillation run never feed `KFLDRL`, `KFLDIMX`, or dynamic gain suggestions.
-
-One practical tip: at RPM ranges where the turbo can't produce enough boost to crack the wastegates, request 95% duty cycle. There's no reason to be conservative when you're below the wastegate cracking pressure — you want the turbo spooling as hard as possible.
-
-#### Why LDRPID Matters on the 2.5T
-
-The 2.5T with aftermarket turbos is where LDRPID really earns its keep. The stock PID was linearized for a turbo that doesn't exist on your car anymore — the boost response is completely non-linear, the PID hunts and overshoots, and you're left chasing boost control issues across the entire RPM range. LDRPID rewrites the pre-control table from your actual logged data, giving the PID a known-good starting point at every RPM breakpoint. This alone can save you dozens of log-and-reflash iterations.
-
----
 
 ### Intake Temp
 
@@ -600,7 +536,7 @@ ones that changed:
   pedal above 2500 rpm, as it would be at 20 °C, and takes that share off the cells below 20 °C, by at most 15 % duty.
   Cells at 20 °C and above keep the file's values. Without such a log `LDIATA` stays. Every cell can be typed.
 - **I-limit by outside air** (`BstCtl_rIntglLimAmbT_M`, % duty over engine speed and outside temperature): the
-  file's, open to typing. MxT does not work it out from logs.
+  file's, open to typing. The write takes your edits. The logged duty is used without subtracting this outside-air offset.
 - **Load limit** (`KFRLXTSRN`, % load over engine speed and manifold temperature): the file's, open to typing. It is
   the only one of the three kept per map switch, so the **Map switch** picker sits on it. A typed cell goes to both
   fuels; **All 10 map switches** puts it on every switch.
@@ -609,6 +545,11 @@ A table the definition lacks is named and the others still work. Logs are pooled
 full-throttle boost agrees with the revision on the car.
 
 <img src="/documentation/images/med17/intake_temp_med17.png" alt="MED17 Intake Temp: logged boost over intake temperature" width="800">
+
+
+## Tools
+
+[Axis Rescaler](../README.md#axis-rescaler) previews maps on new breakpoints and writes the affected axis family when supported. For torque-owned maps, use **Open Torque & Timing** for the joint write. [A2L → XDF Generator](../README.md#a2l--xdf-generator) converts a compatible A2L definition.
 
 ---
 

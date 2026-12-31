@@ -10,8 +10,7 @@ Checked, over README.md and every Markdown file under docs/, documentation/ and 
 docs/handoffs/ (a handoff is a frozen copy: it neither needs a picture kept nor counts as showing one):
 
   1. every picture a document shows is a file under documentation/images/;
-  2. every file under documentation/images/ is shown by a document, unless it is a test capture
-     (TEST_CAPTURES below: pictures the screenshot harness takes to check a layout or a state);
+  2. every file under documentation/images/ is shown by a document;
   3. every <img> of a documentation picture has alt text.
 
 --older-than takes a date (2026-12-20) and lists the screenshots some document shows whose last commit
@@ -31,13 +30,6 @@ IMAGES = "documentation/images"
 DOCS = ["README.md", "docs", "documentation", "technical"]
 HANDOFFS = os.path.join(ROOT, "docs", "handoffs")
 
-# Test captures: written by the harness, shown by no document.
-TEST_CAPTURES = (
-    "narrow/", "components/", "logs/", "draft/",
-    "configuration_required.png",
-    "dialogs/eula.png", "dialogs/map_picker.png",
-    "dialogs/write_confirmation_plain.png", "dialogs/write_status.png",
-)
 # Pictures that are not screenshots of the app.
 NOT_SCREENSHOTS = ("charts/", "compressor_maps/", "banner.png")
 
@@ -100,9 +92,8 @@ def main():
         for name in names:
             on_disk.append(os.path.relpath(os.path.join(folder, name), ROOT).replace(os.sep, "/"))
     for path in sorted(on_disk):
-        rel = path[len(IMAGES) + 1:]
-        if path not in shown and not rel.startswith(TEST_CAPTURES):
-            problems.append(f"{path}: no document shows it (delete it, show it, or list it in TEST_CAPTURES)")
+        if path not in shown:
+            problems.append(f"{path}: no document shows it")
 
     stale = []
     if older_than:

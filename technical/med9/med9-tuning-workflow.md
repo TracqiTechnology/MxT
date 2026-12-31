@@ -1,239 +1,124 @@
 # MED9 Tuning Workflow
 
-> Verify every output against your own reference before you write it.
-> **Scope:** Bosch MED9.1 on the VW/Audi EA113 2.0 TFSI (Golf V GTI, A3 2.0T, Leon FR and related). The bundled profile is *VW Golf V GTI 2.0 TFSI — MED9.1* (AXX/BWA, K03).
-> **Source of truth:** the MxT code. `CalibrationTab`, `ToolsTab` and `EcuPlatform` decide what MED9 shows; where this guide and the code disagree, the code is right and this guide is the bug.
-> **Related:** [README](../../README.md#how-med9-works-direct-injection-me7) for the platform background, the [ME7](../../documentation/me7-calibration-guide.md) and [MED17](../../documentation/med17-calibration-guide.md) calibration guides for the tools MED9 shares with them, and [A2L → ECU Pipeline](../a2l-ecu-pipeline.md).
+This guide follows the rail for Bosch MED9.1. The public example is the **Golf V GTI 2.0 TFSI** with the bundled MED9.1 profile, BIN and XDF in `example/med9`.
 
----
+[Setup](#setup) · [Logs](#logs) · [Fueling](#fueling) · [Air Model](#air-model) · [Torque & Timing](#torque--timing) · [Boost](#boost) · [Tools](#tools) · [Limitations](#limitations)
 
-## What MxT does on MED9
-
-MED9 follows ME7's torque-based structure and most of its map names, so MxT reuses the ME7 tools. Three things differ and decide what works: direct injection only (KRKATE instead of KRKTE), a period-based MAF (MSHFMTPH instead of the voltage-based MLHFM) and a 2 MB big-endian binary (MPC562, PowerPC) that stores some maps with RPM and load swapped relative to ME7.
-
-| Tab | On MED9 today |
+| Rail group | Steps and views |
 |---|---|
-| Fueling | Works. KRKATE calculator and injector scaling. The first sub-tab is still labelled "KRKTE". |
-| MAF | **Not offered.** See [MAF correction](#maf-correction-not-available). |
-| PLSOL | Works. |
-| KFMIOP | Works. Handles the MED9 axis orientation. |
-| KFMIRL | Runs, but the result is **unverified on MED9** (see below). |
-| KFZWOP | Works. Its write is refused while KFMIOP's recalculated axes are still unwritten. |
-| KFZW | Works, in multi-map mode when the profile supplies the switch maps. |
-| KFVPDKLD | **Refused** for the bundled XDF's KFVPDKLD table. |
-| Alpha-N | WDKUGDN is **not calculated** with the bundled XDF (its prerequisite maps are not in the file). MAF vs throttle model works. |
-| VE Model | Fits KFURL from logs; only maps the definition has can be written. |
-| LDRPID | Works. |
+| Fueling | [Injectors](#injectors-krkate) |
+| Air Model | [VE Model](#ve-model) · [Alpha-N](#alpha-n) |
+| Torque & Timing | [Torque & Timing](#torque--timing) · [Knock](#knock) view |
+| Boost | [Boost Request](#boost-request) · [Throttle Handoff](#throttle-handoff) · [Boost Control](#boost-control) |
 
-Dual Injection and Fuel Trim are MED17-only and do not appear.
+## Setup
 
-The labels on MED9: the KFVPDKSD tab reads **KFVPDKLD**, KFMIOP and KFMIRL keep their ME7 names, and the primary injector view reads **KRKATE**.
+Choose the stock BIN in **New car**. MxT can match a profile from the BIN or a definition next to it. Use **Change** to correct the family and choose the right files. **Setup → Definitions** holds the XDF, A2L, WinOLS KP or CSV definitions for this car. The example uses `example/med9/1K090711S.xdf`. The bundled profile supplies the injector and engine inputs and common map and log assignments.
 
-## Setting up a MED9 car
+<img src="/documentation/images/med9/configuration_med9.png" alt="Golf V GTI MED9 Setup with the open definition and map check" width="800">
 
-<img src="/documentation/images/med9/configuration_med9.png" alt="MED9 Setup shows 11 of 20 maps read and written back, with the three VE maps marked Not found" width="800">
-
-MxT works per car. You start a car from its **stock BIN**; MxT keeps that file untouched, and every write goes to the car's draft revision (the write buttons read *Write … to R<n>*).
-
-1. **New car.** Pick the stock BIN. MxT looks for a bundled profile's part number as ASCII text in the BIN (the MED9 profile lists `1K0907115` and `0261S02469`) and otherwise matches the table names in an XDF next to the BIN. File size is never used as evidence. If it cannot tell, you choose the ECU family yourself. A MED9 car is a 2 MB image; `example/med9/MED9_STOCK.bin` is 2,097,152 bytes.
-2. **Definitions.** MED9 maps come from one of:
-   - a TunerPro XDF (`XDF → Select XDF...`; the example is `example/med9/1K090711S.xdf`, 81 tables);
-   - an **A2L** calibration file (the Setup card *A2L Calibration File (MED9)*), which lets you work without an XDF;
-   - a WinOLS KP or CSV export (`WinOLS` menu).
-
-   The **A2L → XDF Generator** (Tools, MED9 only) builds an XDF from the CHARACTERISTIC blocks of a MED9.1 A2L, with big-endian axes and no base offset.
-3. **Profile.** The bundled MED9 profile fills the Setup map slots and the numeric settings. Load or save others from the `Profiles` menu.
-4. **Setup.** MED9 offers 15 map slots: KRKTE (the profile key is `KRKATE`), KFMIOP, KFMIRL, KFZWOP, KFZW, KFVPDKSD, WDKUGDN, KFWDKMSN, KFLDRL, KFLDIMX, KFLDIOPU, KFWTBR and KFLDRQ0 to KFLDRQ2. There is no MLHFM, KFPBRK, KFPRG or KFFWTBR slot, because MED9.1 does not use those maps. With the example XDF, KFWDKMSN, KFLDIOPU, KFWTBR and KFLDRQ0 to KFLDRQ2 have no table to select.
-
-   The profile also carries a `KFLDHBN` entry. MxT has no slot for it and ignores it.
-
-**Maps in the definition** counts missing maps and writer refusals in the total. Missing maps from a hidden step appear by name. When every checked map fails, Setup shows the refusals and the rail keeps the steps available.
-
-Pick the definition for **every** slot yourself when the XDF holds several tables with different units for one map. Setup is also where the log column names are edited (see [Logs](#logs)).
-
-### What the bundled profile sets
-
-| Setting | Value |
-|---|---|
-| Engine | 1.984 dm³ total, 4 cylinders (the KRKATE screen divides by the cylinder count) |
-| Fueling | injector 200 cc/min, gasoline 0.7 g/cc, stoichiometric AFR 14.7, air density 1.2929 |
-| PLSOL | 1013 mbar, 20 °C, KFURL 0.1037, 6500 rpm |
-| KFMIOP | MAP sensor limit 2300 mbar, boost limit 1800 mbar |
-| Open Loop filters | throttle ≥ 80, rpm ≥ 2000, ≥ 75 ME7-log points, ≥ 150 wideband points, AFR ≤ 16 (unused on MED9) |
-| KFZW switch maps | `KFZW_0_A`, `KFZW_1_A`, `KFZW_2_A` |
+**Maps in the definition** counts read-and-write-back checks on temporary copies. In **11 of 20 read and written back**, 11 entries passed and the total includes **Not found** and writer refusals. Read the reason on the affected row. **Choose** or **Change** selects a compatible map and its units. A step can open with the available subset. A step whose required maps are missing or all refused can disappear when other maps pass. If every tested map fails, the rail stays available so you can inspect the definition and refusals.
 
 ## Logs
 
-MxT reads these log kinds for a MED9 car: **ME7Logger CSV**, **MxT Logger CSV** (header `; MxT Logger Export`) and **Zeitronix wideband CSV**. Formats are detected from the file content, not the extension. A VCDS export, a DS1 file or a file from another ECU is refused with a message that names what MxT found and what the car reads. There is no CCP parser.
+Open **Revisions** to inspect the stock copy, finished BINs and their logs. **Logger** records ME7Logger or MxT Logger CSV, and **Plotter** compares the imported figures. MED9 can also import a Zeitronix wideband CSV. The bundled profile uses `nmot_w` for engine speed and `ti_w` for injector time. Correct differing signals in **Setup → Log Headers**.
 
-Logs are imported **into a revision** (Logger section, or *Import logs into Rev. \<n\>…* on a tool's log bar). Boost Control, VE Model, Boost Request, Throttle Handoff and Intake Temp pool every revision whose measured WOT boost agrees with the revision on the car; other tools read the active revision. There is no per-tab "Load Log" button. A tool's bar shows how many logs and revisions it reads (plus any excluded revisions or missing channels) and opens *Change logs*, alongside *Reload* and *Open Logger*.
+New logs go to the newest finished revision awaiting logs, unless you marked a revision by hand after it was finished. Otherwise they go to the revision marked **On the car**, with the newest as fallback. Use **Mark on the car** after flashing an older BIN. **Change logs** lets you review the selected revision or date pool and the excluded files. On tools that support the signal, a whole byte with multiple nonzero flag values is treated as absent.
 
-The profile names the columns MxT expects. They are ME7Logger names: RPM is `nmot_w` (not `nmot`) and injector time is `ti_w`. Edit them in Setup if your log differs.
-
-| Tool | Columns it needs |
+| Step or view | Log evidence |
 |---|---|
-| KFVPDKSD / KFVPDKLD | `TIME`, RPM, `wdkba`, `pus_w`, `pvdks_w` |
-| PLSOL | `TIME`, `rl_w`, `pvdks_w`, `pus_w`, `wdkba` |
-| LDRPID | `TIME`, RPM, `wdkba`, `ldtvm`, `pus_w`, `pvdks_w`, `gangi`; the boost setpoint is `plsol_w`, else `plsol` (never `pssol_w`) |
-| VE Model | `TIME`, RPM, `wdkba`, `ldtvm`, `pus_w`, `pvdks_w`, `pssol_w`, `rlsol_w`, `rl_w` |
+| Boost Request | `TIME`, `rl_w`, `pvdks_w`, `pus_w`, `wdkba` for the full-throttle overlay |
+| Throttle Handoff | `TIME`, engine speed, `wdkba`, `pus_w`, `pvdks_w` for the held boost curve |
+| Boost Control | Engine speed, `wdkba`, `ldtvm`, `pus_w`, `pvdks_w` and `gangi`. Add the setpoint, normally `plsol_w` or `plsol`, for tracking and gains. |
+| VE Model | Engine speed, `wdkba`, `ldtvm`, `pus_w`, `pvdks_w`, `rl_w` and available request or airflow channels |
+| Knock | Engine speed, load and cylinder retard plus the logged channels that identify the active ignition map |
 
-`example/med9/logs/` holds three ME7Logger-format samples (closed loop, open loop, LDRPID). The LDRPID sample has no `pssol_w`.
+The first write creates a draft from the open finished revision. Each page shows the proposed changes and one action in its write band. A write takes changed maps together. A storage refusal leaves the batch unwritten and a no-op makes no change. Amber rail dots show a result awaiting a write, lime dots a draft change. [Simulate](../../README.md#6-preview-the-draft-in-the-simulator) previews the draft before it is finished and exported.
 
-<a id="fueling-krkate-and-injector-scaling"></a>
+## Fueling
 
-## Injectors (KRKATE)
+### Injectors (KRKATE)
 
-<img src="/documentation/images/med9/fueling_med9.png" alt="MED9 Fueling: the KRKATE calculator" width="800">
+<img src="/documentation/images/med9/fueling_med9.png" alt="MED9 Injectors showing the KRKATE calculation in a draft" width="800">
 
-MED9 injects directly, so injection time is `te = rk_w × KRKATE + TVUB(ubat)`. KRKATE is a scalar in ms/% and plays the role of ME7's KRKTE. In the XDF it is *Conversion of Relative Fuel Mass into Effective Injection time (KRKATE)*, a 1×1 map.
+**KRKATE** is the direct-injection constant in ms per percent of relative fuel mass. Use the fitted injector flow, total displacement and cylinder count, fuel density and stoichiometric AFR. If the supplied flow is rated at a different rail pressure, **Adjust for rail pressure** converts it from the rated to the operating pressure. Review the calculated value against the one the BIN holds. The injector size is shared with **Setup → On the car**. The example XDF exposes KRKATE. TVUB, TEMIN and FKKVS views depend on the maps in the loaded definition. A readback or log from your own setup is needed to verify fueling after flashing.
 
-**KRKATE view** (the calculator for KRKATE on MED9):
+## Air Model
 
-The injector size starts from Setup's *On the car* (or *New car*), and a size typed here is the same value.
+### VE Model
 
-1. Inputs: injector size (cc/min), displacement (dm³, the engine total), number of cylinders, gasoline density, stoichiometric AFR, rail-pressure adjustment, and an *Injector Offset* slider of −25 % to +25 %. Air density is read-only (1.2929).
-2. *Apply Engine Preset* offers EA855 EVO 2.5T, EA825 4.0T, 5.2 V10 FSI, EA113 1.8T and EA835 2.7T. There is **no EA113 2.0 TFSI preset**: the MED9 profile preloads 1.984 dm³ and 4 cylinders instead.
-3. *Apply Fuel Preset* offers E0 (0.755 g/cc, AFR 14.7), E85 (0.78, 9.765), E100 (0.789, 9.0), Race Gas 100 and Race Gas 116 (leaded). *Ethanol Blend (E0–E100 slider)* interpolates between the E0 and E100 endpoints, and *Expert* edits those endpoints.
-4. The pinned write band shows `In Rev. <n> <bin> → Calculated <calc> ms/% <change>` (or only the calculated side when the file value is unknown) and *Write KRKATE to Rev. <n>* writes the value to the KRKTE slot.
+**VE Model** fits the available KFURL, KFPRG and KFPBRK maps to logged pressures and load. Use qualifying logs that span the pressure and RPM you want to fit. The write includes only the proposed or typed tables that changed. The public MED9 XDF lacks these maps. Setup shows the missing inputs. Add a compatible definition to use the fit. [VE Model method](../../documentation/me7-calibration-guide.md#ve-model)
 
-The calculator has **no rail-pressure term**: it works from the nominal injector flow, air density, cylinder displacement (the engine total divided by the cylinder count), fuel density and AFR.
+<img src="/documentation/images/med9/ve_model_med9.png" alt="MED9 Setup inventory for the example definition without the VE fitting maps" width="800">
 
-The bundled MED9 definitions show **KRKATE** only. TVUB, TEMIN, and FKKVS appear when the open definition contains their maps.
+### Alpha-N
 
-The HPFP is the limit for power on larger-turbo builds, because direct-injector flow follows rail pressure. MxT does not model or log the pump; verify rail pressure under load in your own logs.
+#### WDKUGDN (throttle angle without restriction)
 
-## MAF correction (not available)
+This view calculates the throttle choke point from an available WDKUGDN and its input maps. The example definition holds WDKUGDN and lacks KFWDKMSN, KFURL and KFPRG. The file's map can be viewed. The proposed WDKUGDN needs the missing inputs and KUMSRL. **MAF vs throttle model** compares measured airflow `mshfm_w` with `msdk_w` at logged engine speeds when those columns are present. The public logs lack `msdk_w`.
 
-Setup lists **MAF** under **Not on MED9 yet**. The ECU linearises its air mass meter with `MSHFMTPH`, a mass flow curve over the sensor's signal period, not an `MLHFM` curve over voltage, so MxT cannot calculate or write a correction. A profile that points the MLHFM slot at `MSHFMTPH` does not change this.
+<img src="/documentation/images/med9/wdkugdn_med9.png" alt="MED9 Alpha-N shows the available WDKUGDN and missing inputs" width="800">
 
-To correct `MSHFMTPH` (*MAF Mass Flow vs Period*, 256 points in the example XDF) use another tool. Log fuel trims and wideband AFR with the Data Logger and review them yourself.
+## Torque & Timing
 
-## PLSOL (pressure to load)
+Use the joint page to review the torque and timing proposal. A write includes the changed maps and the maps that share any moved breakpoints. A change confined to ignition cells keeps the torque maps as they were.
 
-**Boost Request** converts between manifold pressure and relative load. Pills: **Request**, **Airflow**, and **Horsepower**, in **psi over ambient** or **mbar**. When `Max Load (LDXRN)` is loaded from the open calibration, Boost Request plots the requested curve over RPM alongside full-throttle (`wdkba > 90 %`) log points; switch to **By load** for the classic load-to-pressure curve. Inputs: barometric pressure, intake air temperature, KFURL, displacement, RPM, and target load.
+### KFMIOP (optimal torque)
 
-The bundled profile sets KFURL to 0.1037; change it if your engine's measured value differs.
+<img src="/documentation/images/med9/kfmiop_med9.png" alt="MED9 Torque & Timing with the KFMIOP view selected" width="800">
 
-**Boost Request** also writes *Max Load (LDXRN)* (typed as boost or as % load) and the ceiling *Max Compressor Pressure Ratio (KFLDHBN)* in one batch. The example XDF has no knock-limit companion, so none is written. A load past the end of KFMIOP's load axis is refused with that number.
+Set the sensor and boost targets for the loaded calibration and review the resulting torque scale, RPM and load axes. MED9 can store RPM on the X axis and load on Y. MxT reads that orientation and writes in the file's orientation. **KFMIRL** converts requested torque back to load and follows the KFMIOP proposal. Review the inverse alongside its file values in the same batch.
 
-## KFMIOP (optimal torque)
+### KFZWOP and KFZW (ignition)
 
-<img src="/documentation/images/med9/kfmiop_med9.png" alt="KFMIOP on a MED9 car" width="800">
+<img src="/documentation/images/med9/kfzw_med9.png" alt="MED9 Torque & Timing with the KFZW ignition view selected" width="800">
 
-MED9.1 stores KFMIOP with **RPM on the x axis and load on the y axis**, the reverse of the convention the calculation uses. The KFMIOP tab reads the stored orientation from the axes (their unit or identifier; only an unlabeled map falls back to the platform) and converts to load-on-x before it calculates or displays. It converts back before it writes.
+**KFZWOP** is the optimum timing table and **KFZW** the base timing table. Select the intended KFZW map or switch variant. The proposed axes and shared families are part of the joint torque and timing batch. Some MED9.1 software selects fuel-quality maps through VKKRAQU. The map you select to edit in MxT does not change which one the ECU selects.
 
-Stock KFMIOP in the example: 16 RPM columns, 11 load rows, values in percent torque.
+### Knock
 
-1. All torque and timing maps share the unified **Torque & Timing** page (`KFMIOP`, `KFMIRL`, `KFZWOP`, `KFZW`, `Knock`) with one pinned write band.
-2. *Select Map* picks `KFMIOP` (or any other map pill).
-3. **Target (Desired)** starts at **Current (Analyzed)**. Enter a new **MAP Sensor Max** and **Boost Pressure Max** in mbar (or edit the RPM axis) to rescale `KFMIOP`, `KFMIRL`, `KFZWOP`, and `KFZW` together in one atomic batch.
-4. Use **Tables** / **Charts** inside each pill (**KFMIOP → Charts** shows boost curves and deltas in `PSI` / `mbar abs`).
-5. The page refuses any torque above what the map can encode (never clamping). A confirmation dialog lists every shared-axis sibling resampled in the batch.
+Select the relevant ignition log and compare the retard against the ignition tables that ran. The view shows logged coverage and the proposed reduction at affected cells. Review the operating state and variant before applying the change. Use a fresh log after flashing to validate the result.
 
-Editing only `KFZWOP` or `KFZW` leaves `KFMIOP` untouched (no "Write KFMIOP first" block); hand-editing an axis shared with `KFMIOP` resamples `KFMIOP` in the same batch.
+<img src="/documentation/images/med9/knock_med9.png" alt="MED9 Knock view with the selected log evidence" width="800">
 
-## KFMIRL (torque to load)
+## Boost
 
-KFMIRL is the inverse of KFMIOP. The **KFMIRL** pill of the **Torque & Timing** page works it out from the KFMIOP on that page, beside the map in the file, and one write takes both.
+### Boost Request
 
-**Unverified on MED9.** MED9 stores both maps with RPM on x. MxT turns them for the calculation and back for the write, but no MED9 test checks the KFMIRL it writes. Compare it with the stock table first.
+#### PLSOL (pressure to load)
 
-In the example XDF, KFMIRL has 16 RPM columns and 12 torque rows. Keep KFMIRL's load ceiling at or above KFMIOP's top load, or the ECU never requests the extra load.
+Review the boost request and the maps that limit it before flashing. The **Request**, **Airflow** and **Horsepower** views convert between pressure, relative load and the estimates for the engine. Full-throttle logs supply the overlay. Enter the desired boost or load when the definition exposes the request. The write includes the available load request and limiting maps, such as **Max Compressor Pressure Ratio** (`KFLDHBN`), when they change. A load outside a usable torque axis can be refused with the supported value in the band.
 
-## KFZWOP and KFZW (ignition)
+<img src="/documentation/images/med9/plsol_med9.png" alt="MED9 Boost Request with the request and logged full-throttle data" width="800">
 
-<img src="/documentation/images/med9/kfzw_med9.png" alt="KFZW on a MED9 car" width="800">
+### Throttle Handoff
 
-The example XDF carries these ignition tables:
+#### KFVPDKLD (max permissible pressure ratio)
 
-| Group | Titles |
-|---|---|
-| Optimal ignition | *Optimal Ignition Angle (KFZWOP)*, *Optimal Ignition Angle Variant 2 (KFZWOP2)* |
-| Base ignition | *Ignition Timing KFZW_0_A*, *KFZW_1_A*, *KFZW_2_A*, *KFZW2_0_A*, *KFZW2_1_A*, *KFZW2_2_A* |
-| Minimum angle | *Minimum Ignition Angle (ZWMN)*, *KFZWMNST*, *KFZWMN_LB*, *KFZWMN_KH*, *KFZWMN_GE* |
+Use full-throttle logs that cover the RPM of interest and compare the boost the system holds. Any wastegate duty is eligible. **Base-spring only** is an optional filter when the log has the duty channel. KFVPDKLD is a diagnostic pressure ratio table on MED9. This page shows the held boost chart. There is no dynamic time window and no draft write.
 
-Some MED9.1 software versions select between the KFZW and KFZW2 sets through VKKRAQU, the long-coding fuel-quality selector; see the [README](../../README.md#how-med9-works-direct-injection-me7). Selecting maps in MxT does not change how the ECU selects them.
+<img src="/documentation/images/med9/kfvpdkld_med9.png" alt="MED9 Throttle Handoff showing the held boost diagnostic" width="800">
 
-- **KFZWOP** resamples the optimal-ignition map onto the rescaled load and RPM axes. While KFMIOP's recalculated axes are unwritten, the write is refused (*Write KFMIOP first: KFZWOP and KFZWOP2 share its axis*); afterwards it goes through the shared-axis confirmation.
-- **KFZW** runs in single-map mode, or in **multi-map mode** when the profile's `KFZW_SWITCH` list is loaded (the bundled profile lists `KFZW_0_A`, `KFZW_1_A`, `KFZW_2_A`; the `KFZW2_*` maps are not in the list). Multi-map mode has an *Active Map* selector, *+ Add Switch Map* and *Write All Switch Maps*.
+### Boost Control
 
-MxT rescales the axes. It does not tune the ignition values: validate timing with knock logging.
+**Safety before a run.** Review the selected duty, trial gains, cut and map changes before flashing any temporary run. Fixed duty bypasses normal controller output and an oscillation run uses temporary gain and limiter values. When boost cannot be predicted, the run leaves the cut as it was. Verify restoration of the temporary settings and protection when leaving the run, then collect fresh logs. For ordinary fitting, use qualifying logs in the selected range with the run options off. The guided sweep is optional.
 
-## KFVPDKLD (max permissible pressure ratio)
+#### LDRPID (boost control linearization)
 
-On MED9, **Throttle Handoff** uses **KFVPDKLD**, the equivalent of ME7's KFVPDKSD (pills **Boost Chart** and **KFVPDKLD**, pinned write band *Write KFVPDKLD to Rev. `<n>`*). With the bundled XDF it **refuses**: *Max Permissible Pressure Ratio (KFVPDKLD)* stores 8-bit values (x 0.015625, 10 by 12 cells), while the KFVPDKSD calculation expects unsigned 16-bit pressure ratios. The write band states the refusal ("not a KFVPDKSD layout … No suggestion is calculated and nothing is written"), the write button is disabled and the BIN is unchanged (replay test `MED9 KFVPDKLD is refused as not a KFVPDKSD layout and cannot be written`). The boost chart draws from any full-throttle logs, whatever their wastegate duty.
+**Linearization** shows measured boost over duty and the proposed **KFLDRL** and **KFLDIMX**. Check where the logs cover each RPM. The public logs show measured boost but leave gaps in duty coverage for a fit. For closed-loop pulls on target, **KFLDIMX from steady duty** can fit the integrator limit from the held duty. **Invert through KFLDRL** uses the file's linearization for that conversion. One draft write includes the changed maps selected in the band.
 
-Edit KFVPDKLD outside MxT. When you raise boost, check the related limiters too: *Max Compressor Pressure Ratio (KFLDHBN)* and *Max Load (LDXRN)* on **Boost Request**, and *Boost Altitude Correction (KFDPLGU)*, which MxT has no screen for.
+<img src="/documentation/images/med9/ldrpid_med9.png" alt="MED9 Boost Control Linearization using the public logs" width="800">
 
-## WDKUGDN (throttle angle without restriction)
+**PID gains** shows tracking and the proposed gains for the available maps. The public example shows the tracking chart and reports that its definition lacks KFLDRQ2. Include the pressure setpoint and RPM in the logs and review overshoot and I-limit behavior before writing. Use fresh logs to check the result.
 
-**Air Model → Alpha-N** calculates *Throttle Angle No-Restriction (WDKUGDN)* from KFWDKMSN, KFURL, KFPRG, KUMSRL and the cam angle. The example MED9 XDF has **none of KFWDKMSN, KFURL or KFPRG**, so the page shows the file's WDKUGDN read-only, names the four missing maps (KUMSRL too) and keeps the write button disabled. A definition source that includes those maps would unlock it; that has not been tested on MED9.
-
-**MAF vs throttle model**, on the same page, does not need them. It compares `mshfm_w` with the throttle-model `msdk_w` from a log (columns `nmot`, `mshfm_w`, `msdk_w`) and works on MED9.
-
-## LDRPID (boost control linearization)
-
-<img src="/documentation/images/med9/ldrpid_med9.png" alt="LDRPID on a MED9 car" width="800">
-
-LDRPID turns WOT logs into a linearized wastegate duty map. In the example XDF the maps are *Boost Linearization (KFLDRL)* (x engine speed, y duty cycle from controller; 16 by 10) and *Boost I-Regulator Limit (KFLDIMX)* (x engine speed, y relative pressure; 16 by 8).
-
-1. Import WOT logs into the revision (see [Logs](#logs) for the columns).
-2. Views: **Measured** (WOT rows by duty and rpm, boost over duty, the non-linear and linear maps), **KFLDRL**, **KFLDIMX**, **Tracking** (requested and logged boost by rpm) and **PID gains**.
-3. *Write 2 maps to Rev. <n>* writes KFLDRL and KFLDIMX together. Untick a map to leave it. **KFLDIMX from steady duty** (off by default) takes KFLDIMX from the duty the logs held on their boost request and keeps KFLDRL; **Invert through KFLDRL** does the same through the file's KFLDRL.
-
-After a turbo or wastegate change the stock KFLDRL no longer matches the hardware. Repeat the log, write and re-log cycle: each pass gives the next one cleaner data.
-
-## VE Model
-
-**Air Model → VE Model** fits the VE maps the definition has (KFURL, KFPRG and KFPBRK) to the pressures in your logs, and
-one write puts the maps that changed into the draft together. The example XDF lists none of the three, so assign them in
-**Setup** from your own definition. The method is in the [ME7 guide](../../documentation/me7-calibration-guide.md#ve-model).
+<img src="/documentation/images/med9/ldrpid_pid_gains_med9.png" alt="MED9 Boost Control with the PID gains view selected" width="800">
 
 ## Tools
 
-| Tool | Notes on MED9 |
-|---|---|
-| **Data Logger** | ME7Logger.exe wrapper (Windows; needs the program path, an `.ecu` and a `.cfg`) or **Native KWP** (K-line over a serial port; needs an `.ecu` and a COM port, the `.cfg` is optional). Native UDS over CAN is MED17-only. *Export CSV* saves the session, and Ctrl+Shift+D starts a demo mode that replays the example logs in `example/med9/logs/`. |
-| **Make from an A2L** | Under the Logger's **Variables**: writes the `.ecu` and `.cfg` files from a DAMOS A2L. See [A2L → ECU Pipeline](../a2l-ecu-pipeline.md). |
-| **A2L → XDF Generator** | MED9 only. Generates a TunerPro XDF from MED9.1 A2L CHARACTERISTIC blocks (PowerPC big-endian, no base offset). |
-| **Find addresses in a BIN** | Under the Logger's **Variables**: finds relocated RAM addresses in another software version's binary. MED9 uses 4-byte addresses and the RAM range `0x7F0000` to `0x7FFFFF`. |
-| **Axis Rescaler** | Stable. Paste a map, edit its axes and rescale it (bilinear or monotone cubic interpolation); *Copy to Clipboard* returns the result. It does not write the BIN. |
+**Axis Rescaler** previews a map on new breakpoints. For a car map the write takes its affected axis family. Torque-owned maps use **Open Torque & Timing** for the joint write. **A2L → XDF Generator** creates a TunerPro definition from a compatible A2L. The Logger also prepares `.ecu` and `.cfg` files from a suitable A2L or finds relocated addresses in a BIN. [A2L → ECU Pipeline](../a2l-ecu-pipeline.md)
 
-## Maps that MxT does not edit on MED9
+<img src="/documentation/images/med9/tools_xdf_generator_med9.png" alt="MED9 Tools with A2L to XDF Generator open" width="800">
 
-These exist in the example XDF and have no MxT screen or slot. Edit them in TunerPro or WinOLS.
+## Limitations
 
-| Group | XDF titles |
-|---|---|
-| Air mass | *MAF Mass Flow vs Period (MSHFMTPH)*, *MAF Correction Map (KFKHFM)* |
-| Lambda | *Lambda Drivers Wish LAMFA_0_A*, *LAMFA_1_A*, *LAMFA_2_A* |
-| High-pressure fuel | *HPFP Volume (VHDP)*, *HPFP Piston Area/Radius (RQUAHDPK)*, *HPFP Compression Limit (SKHDPMX)*, *PRV Threshold (PGBDVHDO)* |
-| Low-pressure fuel | *LPFP Target Pressure (KFNTBKS)*, *LPFP Duty Cycle (KFFLAF)*, *LPFP Max Duty Cycle (LEPWMMX)* |
-| Injection timing | *Injection Start Angle 1* to *4* (KFWBHO1SLE, KFWBHO1SWE, KFWBHO1SS, KFWBHO1SWS), *Injection End Angle 1* and *2* (KFWEHK2K1, KFWEHP2K1) |
-| Start and warm-up | *Cold Start Enrichment KFKSTT_0_A* to *5_A*, *HP Cold Start Enrichment KFKSTTHDR_0_A* to *5_A*, *Warmup Fuel (KFLASWLR)* |
-| Limits | *Max Load (LDXRN)*, *Max Compressor Pressure Ratio (KFLDHBN)*, *Boost Altitude Correction (KFDPLGU)*, the NMAX* speed limits |
-
-## Suggested order of work
-
-For a turbo upgrade on MED9, in the order that respects the tools' dependencies:
-
-1. **Fueling:** KRKATE for the new injectors; scale injectors with the rail pressure of their data sheet.
-2. **Outside MxT:** MSHFMTPH for a changed MAF, and KFVPDKLD for the new boost.
-3. **Boost Request:** set LDXRN and KFLDHBN for the new boost target.
-4. **KFMIOP:** rescale the axes, then write.
-5. **KFMIRL:** compute and compare with stock before writing (see the caveat).
-6. **KFZWOP, then KFZW:** rescale onto the new axes.
-7. **LDRPID:** log WOT pulls, generate KFLDRL and KFLDIMX, write, re-log and repeat.
-8. **VE Model:** with boost on target, fit the VE maps to new logs.
-9. Validate AFR, rail pressure and knock in your own logs.
-
-## Where this is defined
-
-| Question | Look at |
-|---|---|
-| Which tabs and labels MED9 has | `Med9WorkflowDescriptor`, `ToolsTab`, `EcuPlatform` |
-| KFMIOP axis orientation | `KfmiopAxisConvention`, `KfmiopScreen` |
-| KFVPDKLD refusal | `Kfvpdksd.layoutProblem`, replay test `ThrottleW10ReplayTest` |
-| Log kinds per ECU family | `LogPolicy`, `LogTool` |
-| Profile contents | `MED9_Golf_GTI_2_0_TFSI.mxtprofile.json` |
-| MED9 test contract | `Med9WorkflowContractTest`, `Med9ProfileIntegrationTest`, `ClosedOpenLoopW8ReplayTest` |
+MED9 uses `MSHFMTPH`, a period-based air mass curve. MxT's voltage-based MLHFM correction is unavailable and Setup lists **MAF** under **Not on MED9 yet**. Use Plotter to review fuel trims and airflow and use a compatible editor for changes to MSHFMTPH. Fuel-system tables such as the high-pressure pump volume, rail targets and ignition minimums require their own validation and editing workflow. Use your flashing tool to handle MED9 checksums.

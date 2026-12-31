@@ -2,28 +2,31 @@
 
 Complete calibration reference for Bosch ME7 ECUs (B5 S4 2.7T, 1.8T platforms). For MED17 (RS3/TTRS 2.5T), see the [MED17 Calibration Guide](med17-calibration-guide.md). For Motronic or MED9, see the [Motronic](../technical/motronic/motronic-tuning-workflow.md) and [MED9](../technical/med9/med9-tuning-workflow.md) tuning workflows.
 
-This guide tells you *how* to calibrate — step by step, with screenshots, algorithms, and the kind of detail that only matters when you're actually doing the work. It's organized in calibration order. Start at the top and work down. Skip sections that don't apply to your hardware.
-
-*It is critical that you calibrate primary fueling first.* This is not a suggestion. If you skip this, everything downstream is built on a lie. Once fueling is calibrated, you can take logs and have MxT suggest a MAF scaling. Once both fueling and MAF are calibrated, load request, ignition advance, and pressure (boost) can be calibrated.
+The sections follow the ME7 calibration groups and steps in the car's rail. Start with Injectors when changing fuel hardware. Use Logger and Plotter to qualify the revision's logs before you apply a log-driven result.
 
 ---
 
 ## Before You Start: The Car, the Draft and the Logs
 
-The calibration tools in this guide are tabs of **Calibration** on a car's rail. If you have not made the car yet, the [README](../README.md#the-workflow-step-by-step) walks through it: add a customer, create the car from its stock BIN, and import your logs.
+The steps in this guide sit under **Fueling**, **Air Model**, **Torque & Timing**, **Boost**, **Engine Speed** and **Drivetrain**. If you have not made the car yet, the [README](../README.md#the-workflow-step-by-step) walks through it: add a customer, create the car from its stock BIN, and import your logs.
 
-The tools share the same car, draft and logs:
+### Setup
 
 * **Setup holds the car.** Its name, customer, BIN and definitions are on **Setup**. **In use** marks the definition the tools read, **Use** switches, and **Add definition** registers another and puts it in use. The choice stays with what is open, the draft or the revision being viewed, and changes no other one. MxT reads the definition and BIN separately for stock or 5120 pressure scale. The definition picker names a mismatch beside the file, and a definition with both views uses the scale of the BIN. **Attach KP / A2L / CSV…** adds a file on top of the XDF. The map each tool reads and writes is assigned under **Maps in the definition** (**Choose** for an empty picker slot and **Change** for an assigned slot), and the log column names under **Log Headers**. A profile under **Profiles** applies its assignments; a profile loaded from a file is kept for the next start.
-* **Maps in the definition** counts the maps MxT read and wrote back unchanged in a temporary BIN copy. The total includes rows marked **Not found** and maps with a writer refusal. If any map passes the check, the rail leaves out steps whose maps are all missing or fail. When every checked map fails, Setup shows the reasons and the rail keeps the steps available.
-* **Tools write only into a draft.** The stock BIN is Rev. 0 and stays locked. The first write starts a draft from the revision on screen. From stock, the button reads **Write KRKTE to Rev. 1**. The changes picker in the bar lists changed maps and lets you discard the draft. MxT updates supported ME7 checksums on each write. The draft bar at the top of the window shows their state: **Checksums OK**, **2 of 68 checksums to fix · Fix**, or **Checksums not updated · run ME7Sum before flashing**.
-* **Logs are filed on the revision they were recorded or imported for.** New logs go to the newest finished revision while it has no logs, otherwise to the one marked **On the car**, and mark it. Choose **Mark on the car** on **Revisions** after flashing an older file back. VE Model, MAF, Knock and PID gains start with the logs from that revision. Boost Control, Boost Request, Throttle Handoff and Intake Temp pool logs from revisions whose measured full-throttle boost agrees with the revision on the car. Fuel Trim starts with revisions whose fueling agrees.
+* **Maps in the definition** counts the maps MxT read and wrote back unchanged in a temporary BIN copy. The total includes rows marked **Not found** and maps with a writer refusal. If any map passes the check, the rail leaves out steps whose maps are all missing or fail. When every checked map fails, Setup shows the reasons and the rail keeps the steps available. If a step is missing, use **Choose** or **Change** with a compatible definition. A step with a usable subset still opens.
 
-When no revision is marked **On the car**, the correction tools start with the open revision. If it has no compatible logs, VE Model and PID gains can use the newest revision with compatible logs unless the recorded boost shows a disagreement. The import button files new logs under the newest finished revision.
+<img src="/documentation/images/configuration.png" alt="ME7 Setup shows the BIN, definition and map check" width="800">
+
+### Revisions and logs
+
+* **Tools write only into a draft.** The stock BIN is Rev. 0 and stays locked. The first write starts a draft from the revision on screen. From stock, the button reads **Write KRKTE to Rev. 1**. The changes picker in the bar lists changed maps and lets you discard the draft. MxT updates supported ME7 checksums on each write. The draft bar at the top of the window shows their state: **Checksums OK**, **2 of 68 checksums to fix · Fix**, or **Checksums not updated · run ME7Sum before flashing**.
+* **Logs are filed on the revision they were recorded or imported for.** New logs go to the newest finished revision awaiting them unless you marked a revision by hand after it was finished. Otherwise they go to the one marked **On the car**, or to the newest if there is no mark. A waiting revision is marked on its first log. Choose **Mark on the car** on **Revisions** after flashing an older file back. VE Model, MAF, Knock and PID gains start with the logs from that revision. Boost Control, Boost Request, Throttle Handoff and Intake Temp pool logs from revisions whose measured full-throttle boost agrees with the revision on the car.
+
+When no revision is marked **On the car**, the correction tools start with the open revision. If it has no compatible logs, VE Model and PID gains can use the newest revision with compatible logs unless the recorded boost shows a disagreement.
 
 MAF, Knock and VE Model start with the source revision’s logs unchecked when the relevant fueling, ignition or VE maps differ from the open revision. Tick a log in **Change logs** to use it. A selection stays with the revision you made it on: once you open one whose maps differ, these tools go back to their automatic logs.
 
-PID gains uses the logs from the revision on the car even when they fall outside the Boost Control pool’s dates. A selection applied in **Change logs** is shared by both views. Reset the selection in the picker to restore each view’s automatic logs. If the on-car revision has different dynamic gain maps from the open revision, PID gains keeps the logs for tracking and shows **Gains differ**. Pick logs by hand to use them in the optimizer.
+PID gains uses the logs from the revision on the car even when they fall outside the Boost Control pool’s dates. A selection applied in **Change logs** is shared by both views. Reset the selection in the picker to restore each view’s automatic logs. If the on-car revision has different dynamic gain maps from the open revision, PID gains keeps the logs for tracking and shows **Gains differ**. Pick logs by hand to use them in the gains calculation.
 
 Open **Change logs** to edit the pool's **From** and **To** dates. Both dates are inclusive. The default starts on the most recent definition change or, if there is none, the oldest log date, and ends on the newest log date. MxT saves the range with the car and shares it across pooled tools. You can move **From** earlier than the definition change. Individual log selections last for the session.
 
@@ -35,11 +38,11 @@ The picker also starts with disagreeing revisions and other-platform logs unchec
 
 <img src="/documentation/images/logs/platform_revision_1440x900.png" alt="Revisions shows one log of the other pressure platform on Rev. 0" width="800">
 
-Every write asks first and names the map and the revision it will change:
+The write band names the draft and the maps that change. If a page shows a confirmation, review the batch there. A no-op leaves the draft unchanged. An encoding or shared-axis refusal leaves the entire batch unwritten.
 
 <img src="/documentation/images/dialogs/write_confirmation.png" alt="The confirmation MxT shows before it writes KFMIOP to draft Rev. 1" width="800">
 
-An amber dot on a rail item, step or view marks a result ready to write. A lime dot marks a map changed in the open draft. When all pending writes are complete, an idle write band offers **Finish Rev. 1**. Then choose **Export Rev. 1…** in its row on **Revisions** to flash. An idle band offers **Import logs into Rev. 1…** once the finished revision is ready for its first log, which marks it on the car. You do not need a second editor to apply a result.
+An amber dot on a rail item, step or view marks a result ready to write. A lime dot marks a map changed in the open draft. When all pending writes are complete, an idle write band offers **Finish Rev. 1**. Then choose **Export Rev. 1…** in its row on **Revisions** to flash. An idle band offers **Import logs into Rev. 1…** once the finished revision is ready for its first log, which marks it on the car. Use [Simulate](../README.md#6-preview-the-draft-in-the-simulator) to review expected knock, cut behavior and pedal scaling where the model has the inputs.
 
 **New car** takes a BIN, which decides the workflow and finds the definition beside it; a car can also be made without one and given a BIN later with **Import BIN**. If a draft's BIN is deleted or damaged outside MxT, the draft bar offers **Discard draft…**, which removes that draft only; finished revisions stay.
 
@@ -77,7 +80,7 @@ The stock MAP limit is the brick wall. A stock M-box has *just* enough overhead 
 Read [MAP Sensor](https://s4wiki.com/wiki/Manifold_air_pressure)
 Read [5120 Hack](http://nefariousmotorsports.com/forum/index.php?topic=3027.0)
 
-Unless you're planning on making more than 2.5 bar absolute (~22.45 psi relative) of pressure, you don't need the Calibration workflow. You may still benefit from the [log-driven corrections](#corrections-from-wot-logs).
+Unless you're planning on making more than 2.5 bar absolute (~22.45 psi relative) of pressure, you don't need the Calibration workflow. You may still benefit from the [log-driven corrections](#boost-control).
 
 ##### Turbo Airflow
 
@@ -85,7 +88,7 @@ Unless you're planning on making more than 2.5 bar absolute (~22.45 psi relative
 
 Note: Remember to multiply by the number of turbos. The 2.7T has two turbos. (Yes, people forget this. No, we won't stop reminding you.)
 
-Unless you are maxing your K04's or running a larger turbo frame, you don't need the Calibration workflow. The [log-driven corrections](#corrections-from-wot-logs) can still improve your tune at any power level.
+Unless you are maxing your K04's or running a larger turbo frame, you don't need the Calibration workflow. The [log-driven corrections](#boost-control) can still improve your tune at any power level.
 
 ##### MAF Airflow
 
@@ -93,7 +96,7 @@ Unless you are maxing your K04's or running a larger turbo frame, you don't need
 
 Read [MAF Sensor](https://s4wiki.com/wiki/Mass_air_flow)
 
-Unless you are maxing the stock MAF or running a larger housing, you don't need MAF recalibration. The [log-driven corrections](#corrections-from-wot-logs) can still improve your tune at any power level.
+Unless you are maxing the stock MAF or running a larger housing, you don't need MAF recalibration. The [log-driven corrections](#boost-control) can still improve your tune at any power level.
 
 ##### Fuel for Airflow (10:1 AFR)
 
@@ -117,47 +120,42 @@ Note that a stock M-box has a maximum load request of 191%, but can be increased
 
 ## Table of Contents
 
-By the groups and steps of the car's rail.
-
 **Fueling**
 
-1. Injectors: [Injectors](#injectors)
-2. MAF: [MAF (MLHFM)](#maf-mlhfm)
+1. [Injectors](#injectors)
+2. [MAF](#maf)
 3. [Lambda Target](#lambda-target)
 
 **Air Model**
 
-4. MAP Sensor: [Limits & MAP](#limits--map)
+4. [MAP Sensor](#map-sensor)
 5. [VE Model](#ve-model)
-6. Alpha-N: [WDKUGDN (Throttle Body Choke Point)](#wdkugdn-throttle-body-choke-point)
-   - [Alpha-N Calibration & Diagnostic Tool](#alpha-n-calibration--diagnostic-tool)
+6. [Alpha-N](#alpha-n)
 7. [Displacement](#displacement)
 
 **Torque & Timing**
 
-8. [KFMIOP (Load/Fill to Torque)](#kfmiop-loadfill-to-torque)
-9. [KFMIRL (Torque Request to Load/Fill Request)](#kfmirl-torque-request-to-loadfill-request)
-10. [KFZWOP (Optimal Ignition Timing)](#kfzwop-optimal-ignition-timing)
-11. [KFZW/2 (Ignition Timing)](#kfzw2-ignition-timing)
+8. [Torque & Timing](#torque--timing) · [Pedal](#pedal) · [Knock](#knock)
 
 **Boost**
 
-12. [Corrections from WOT logs](#corrections-from-wot-logs)
-13. Boost Request: [PLSOL - Pressure to Load Conversion](#plsol---pressure-to-load-conversion)
-14. Throttle Handoff: [KFVPDKSD (Throttle Transition)](#kfvpdksd-throttle-transition)
-15. Boost Control: [LDRPID (Feed-Forward PID)](#ldrpid-feed-forward-pid)
-16. [Intake Temp](#intake-temp)
+9. [Boost Request](#boost-request)
+10. [Throttle Handoff](#throttle-handoff)
+11. [Boost Control](#boost-control)
+12. [Intake Temp](#intake-temp)
 
 **Engine Speed**
 
-17. [Rev Limit](#rev-limit)
-18. [Idle](#idle)
+13. [Rev Limit](#rev-limit)
+14. [Idle](#idle)
 
 **Drivetrain**
 
-19. [Speed Limit](#speed-limit)
-20. [Wheels & Gears](#wheels--gears)
-21. [Traction](#traction)
+15. [Speed Limit](#speed-limit)
+16. [Wheels & Gears](#wheels--gears)
+17. [Traction](#traction)
+
+[Setup](#setup) · [Tools](#tools)
 
 ---
 
@@ -233,7 +231,9 @@ Some definitions list the injection-time axis with a rounded 0.004 ms per count.
 
 ---
 
-### MAF (MLHFM)
+### MAF
+
+#### MAF (MLHFM)
 
 Your MAF sensor is a liar. Not intentionally — it's a hot-wire anemometer trying to measure chaotic airflow through a tube, and it has 512 voltage bins to do it with. Over time, contamination, housing changes, and thermal drift all conspire to make the linearization curve (MLHFM) inaccurate.
 
@@ -348,6 +348,8 @@ Import the log into the revision it was recorded on (along with other logs from 
 
 ##### Wideband logs for open loop
 
+Use a controlled setting for full-throttle pulls. Check fueling and protection before collecting wideband evidence, and end the pull if either behaves unexpectedly.
+
 Open loop reads two logs of the same drive: one from ME7Logger, one from the Zeitronix. Record both on the same computer, so that their clocks agree. MxT finds the open-loop pulls in each ME7 log, finds the Zeitronix log recorded with it, and reads the AFR at the moment of each ME7 sample.
 
 The clocks only have to agree to within a few seconds, and a Zeitronix export may be whole time zones off. The engine speed in the two logs then confirms the pair and sets the exact offset. Without matching clocks, MxT needs at least a minute of driving that fits at only one time.
@@ -367,7 +369,7 @@ The ME7 log for open loop holds:
 * Requested Lambda - 'lamsbg_w'
 * Fuel Injector On-Time - 'ti_bl'
 
-Start both ME7Logger and the Zeitronix Logger. Do as many WOT pulls as possible — 2nd and 3rd gear from 2000 RPM gives the best RPM sweep. More pulls means more data points across the voltage range, and more data means better corrections. Stop both loggers when finished.
+Start both ME7Logger and the Zeitronix Logger. Record full-throttle pulls that cover the RPM and MAF voltage range you want to correct. Stop both loggers when finished.
 
 Import both logs into the revision they were recorded on. The Zeitronix logs of every revision are compared, so an export filed on another revision is found too.
 
@@ -435,7 +437,9 @@ If MLHFM gets "bumpy" after several iterations — peaks and valleys that don't 
 
 ## Air Model
 
-### Limits & MAP
+### MAP Sensor
+
+#### Limits & MAP
 
 Open **Air Model → MAP Sensor** on an ME7 car. The page shows the sensor at three levels, and each can be typed over:
 
@@ -448,16 +452,6 @@ A known range fills the points, and the points give the constants. A change high
 The range is the car's, the same value as **Setup → On the car → MAP sensor range**. With nothing saved the page opens on the sensor it reads from the BIN.
 
 <img src="/documentation/images/me7_limits_and_map.png" alt="ME7 MAP Sensor on draft Rev. 1 with a 3000 mbar range typed: its two points, DSLGRAD and DSLOFS, the chart against the file and the write band">
-
-#### Limit Maps
-
-Raw boost/protection and WOT fueling table editors live under **Tools → Limit Maps**:
-
-- **Boost & Protection** exposes `KFDLULS`, `LDRQ0DY`, `LDRQ1DY`, `LDRQ1ST`, `LDRQ0S`, and `KFLDRQ2`.
-  `LDRXN`, `LDRXNZK` and `KFLDHBN` are written on **Boost → [Boost Request](#writing-the-boost-request)**.
-- **WOT Fueling** exposes `KFLBTS` and `TABGBTS`. `LAMFA` is calibrated on **Fueling → [Lambda Target](#lambda-target)**.
-- `DSLGRAD` and `DSLOFS` are calibrated on **Air Model → MAP Sensor**, `KFTARX` on **Boost →
-  Intake Temp**, and `KFMIZUFIL` on **Torque & Timing**.
 
 ---
 
@@ -485,7 +479,9 @@ Raw boost/protection and WOT fueling table editors live under **Tools → Limit 
 
 ---
 
-### WDKUGDN (Throttle Body Choke Point)
+### Alpha-N
+
+#### WDKUGDN (Throttle Body Choke Point)
 
 WDKUGDN is a 1D Kennlinie (`RPM → throttle angle °`) that defines the **choked flow point** of the throttle body at each RPM. It tells the ECU at what throttle angle airflow transitions from **throttled** (restricted by the plate) to **unthrottled** (the throttle body is no longer the bottleneck — airflow is limited only by the turbo and engine).
 
@@ -504,28 +500,9 @@ When the throttle angle is below `WDKUGDN(rpm)`:
 - Throttle position is set via KFWDKMSN (mass flow → angle inverse map)
 - The ECU uses the throttle angle as the primary load control actuator
 
-#### Why Changing WDKUGDN for Alpha-N is Wrong
+#### What to change when airflow disagrees
 
-This keeps coming up, so let's be thorough about *why* it's wrong, not just *that* it's wrong.
-
-WDKUGDN defines *when* the throttle chokes — it does **not** define *how much air flows* at a given angle. The common tuning advice ("compare msdk_w vs mshfm_w, adjust WDKUGDN until they match") conflates two completely different problems. It's like adjusting your speedometer cable because your fuel gauge reads wrong — you're turning the correct knob on the wrong instrument.
-
-| Problem | Correct Solution | **Wrong** Solution |
-|---------|------------------|--------------------|
-| msdk_w ≠ mshfm_w (alpha-n inaccuracy) | Calibrate BGSRM VE model (KFURL/KFPBRK/KFPRG), KFMSNWDK | Adjusting WDKUGDN |
-| Throttle body physically changed | Use its matching flow maps and recalculate WDKUGDN | Reusing the old choke angle |
-
-When you change WDKUGDN to "fix" an msdk_w vs mshfm_w discrepancy, here is exactly what goes wrong:
-
-1. **The B_ugds flag fires at the wrong angle.** The ECU now thinks the throttle is choked when it isn't (or vice versa). Every downstream system that checks B_ugds — throttle control mode, fuel adaptation, boost control handoff — makes the wrong decision.
-
-2. **Fuel adaptation (FUEREG) disables at the wrong throttle angle.** If WDKUGDN is set too low, FUEREG turns off too early and you lose closed-loop fueling in a region where the MAF is still the primary load signal. If it's set too high, FUEREG stays active into boost where it has no business being.
-
-3. **The Ueberweg calculation produces wrong values.** The bypass interpolation between WDKUGDN and 100% throttle is calculated from the WDKUGDN breakpoint. Move the breakpoint and the entire pressure-ratio transition zone (KFVPDKSD region >0.95) is wrong.
-
-4. **The actual problem (msdk_w ≠ mshfm_w) is still there.** You've just masked where it's visible by changing *when* the ECU switches between load calculation modes. The VE model is still wrong, the throttle-to-airflow mapping is still wrong, and the moment conditions change slightly, the error reappears in a new and more confusing way.
-
-The correct fix is always to calibrate the maps that actually model airflow — KFMSNWDK for the throttle body flow curve, and the BGSRM VE maps (KFURL/KFPBRK/KFPRG) for the volumetric efficiency model. See [Alpha-N Calibration](#alpha-n-calibration--diagnostic-tool) below.
+WDKUGDN sets the transition at the throttle body's choke point. Fix the airflow error in the model that produced it. A changed throttle body needs matching flow maps, and a changed filling model may need a new VE fit. Moving the choke point alone can shift fuel adaptation and the boost handoff away from the actual transition.
 
 <img src="/documentation/images/wdkugdn.png" alt="WDKUGDN: the calculated choke point at each RPM and the sources it was calculated from" width="800">
 
@@ -573,7 +550,7 @@ On Motronic the first view is named after KFTLWS. A definition that names the ma
 
 ---
 
-### Alpha-N Calibration & Diagnostic Tool
+#### Alpha-N Calibration & Diagnostic Tool
 
 Alpha-N (speed-density) mode is what happens when the MAF gives up — or more precisely, when the ECU determines the MAF has failed (`B_ehfm = true`) and switches from `mshfm_w` (MAF-measured airflow) to `msdk_w` (throttle-model-estimated airflow) as the sole load input. This also happens when you intentionally unplug the MAF, which some people do for racing applications because a broken MAF sensor can't report wrong values if it's not plugged in.
 
@@ -581,7 +558,7 @@ The catch: if `msdk_w` doesn't match reality when the MAF goes away, *everything
 
 **MAF vs throttle model**, on **Air Model → Alpha-N**, compares `mshfm_w` against `msdk_w` to assess how well your car will run with the MAF unplugged.
 
-> **Important:** WDKUGDN defines the throttle body choke point — the angle at which airflow becomes unthrottled. **Do NOT adjust WDKUGDN to fix alpha-n accuracy.** WDKUGDN should only be changed if you have physically changed the throttle body diameter. See the [BGSRM VE Model](#bgsrm-ve-model--the-correct-maps-for-alpha-n) section below for the correct maps to modify.
+Use the diagnostic to find the airflow error before changing hardware inputs or map values. See [VE Model](#ve-model) for the fit, and recalculate WDKUGDN after applying the air-model changes that affect it.
 
 #### Background: Main vs Side Load Signals
 
@@ -640,7 +617,7 @@ where:
 | **KFPRG** | Residual gas offset (hPa per RPM) — the manifold pressure at which cylinder filling = 0 | Yes | Previously hardcoded `70.0 hPa`, now parameterized |
 | **FWFTBRTA** | Weighting of the filling over intake air temperature; KFFWTBR says how far the coolant warms the air | Yes, from logs on [Intake Temp](#intake-temp) | A simplified formula only where the definition has neither map |
 | **PSMXN** | Max manifold pressure cap — physical limit on pressure in the VE model | No | N/A |
-| **KUMSRL** | Mass flow → load conversion constant — depends on displacement and cylinder count | No | Implicit in KFURL calculation |
+| **KUMSRL** | Mass flow → load conversion constant | [Displacement](#displacement) | Read from the BIN |
 
 ##### Which Component to Adjust Based on Error Pattern
 
@@ -704,6 +681,8 @@ The scaling for KISRM assumes the intake manifold volume and cylinder count are 
 ---
 
 ## Torque & Timing
+
+Open **Torque & Timing** to review KFMIOP, its inverse KFMIRL, and the applicable ignition maps. The proposal is one batch. Type over a cell or breakpoint, review the followers and named maps, then write the changed maps to the draft. For a log-derived timing change use [Knock](#knock). The [Pedal](#pedal) view has its own write.
 
 ### KFMIOP (Load/Fill to Torque)
 
@@ -851,13 +830,11 @@ All torque and timing maps share the unified **Torque & Timing** page with one p
 
 ME7 works the engine's torque out twice. The second time it uses `KFMI_UM`, a coarser copy of KFMIOP, and compares the result with what the pedal allows: `KFMPED_UM` plus the tolerance in `KFMDZOF_UM`. When the torque stays above that, the ECU cuts the fuel.
 
-A rescale puts KFMIOP on a new torque scale. If `KFMI_UM` stays on the old one, the monitor reads more torque than the engine is asked for. At full pedal nothing happens, because the monitor allows 99.6 % there. At part throttle the tolerance is mostly 12 %. Worked out from the stock 551M's maps, with LDRXN raised in proportion, a rescale for a 4 bar sensor uses it up around 40 % pedal and 1500 to 2000 rpm; one for 3.5 bar does not.
-
-The **KFMIOP** pill shows the proposed **KFMI_UM** when it needs to catch up. The write band includes it automatically when KFMIOP moves the load axis or the monitor copy is behind. Enable **Torque Monitor** in the write band to review and edit **KFMIZUOF** in the same write.
+When KFMIOP moves to a different scale and KFMI_UM stays behind, the independent estimate can exceed the driver's permitted torque, especially at part pedal. Correct the scale before interpreting the intervention as a boost-control problem. KFMI_UM follows the usable KFMIOP proposal and KFZW_UM follows KFZWOP. Review any missing or older copy in the monitor view. The **Torque Monitor** option for KFMIZUOF is opt-in.
 
 <img src="/documentation/images/kfmiop_monitor_follower.png" alt="Proposed KFMI_UM and editable KFMIZUOF below KFMIOP with Torque Monitor enabled" width="800">
 
-Open the **Torque Monitor** pill for checks against the file and separate writes:
+Open the **Torque Monitor** view to review the follower maps and their limits:
 
 | Map | What MxT checks |
 |---|---|
@@ -890,7 +867,7 @@ This means KFMIRL is mechanically derived from KFMIOP. If you change KFMIOP, you
 
 #### Algorithm
 
-Inverts the input for the output. That's it. It's a matrix inversion, not a personality test.
+At each RPM the lookup is reversed to express load as a function of requested torque.
 
 #### Usage
 
@@ -917,8 +894,6 @@ The page says which of the two it did.
 
 **Pay very close attention to the output.** Extrapolation works reasonably for linear functions. Ignition timing as a function of load is *not* a linear function — at high loads, optimal timing decreases rapidly to avoid detonation, and a linear extrapolation will happily suggest advancing timing into knock territory. The math doesn't know this. You do. Examine the output and make sure it's physically reasonable before using it. You will almost certainly have to rework the high-load end of the output manually.
 
-If you extrapolate ignition timing and flash it without checking, you deserve whatever happens next.
-
 #### Usage
 
 KFZWOP, KFZWOP2, KFZW, KFZW2, and Knock all live on the unified **Torque & Timing** page with one pinned write band.
@@ -930,7 +905,7 @@ KFZWOP, KFZWOP2, KFZW, KFZW2, and Knock all live on the unified **Torque & Timin
 
 #### Torque Monitor and Optimal Timing
 
-The torque monitor works torque out with an optimal timing map of its own, `KFZW_UM`. If you raise KFZWOP or KFZWOP2 and leave it alone, the monitor reads more torque than the engine makes and can cut the fuel. MxT warns when `KFZW_UM` is more than 0.75° below or 4.5° above the higher of the two maps, which is the range the stock file keeps. The **Torque Monitor** view shows the map in the file beside the one that follows, with its own write button.
+The torque monitor works torque out with an optimal timing map of its own, `KFZW_UM`. If you raise KFZWOP or KFZWOP2 and leave it alone, the monitor reads more torque than the engine makes and can cut the fuel. MxT warns when `KFZW_UM` is more than 0.75° below or 4.5° above the higher of the two maps, which is the range the stock file keeps. The **Torque Monitor** view shows the map in the file beside the proposed follower. Review it in the batch before writing.
 
 ---
 
@@ -954,7 +929,22 @@ The input KFZW/2 is extrapolated to the input KFZW/2 x-axis range (engine load f
 * A cell you typed keeps its load and RPM when you move an axis afterwards. MxT says how many cells are past the original axis range, and whether they were extrapolated or hold the edge value
 * **Write KFZW to Rev. 1**
 
-#### Knock overlay
+### Pedal
+
+The **Pedal** tab holds KFPED, the pedal map in percent torque by pedal position and engine speed. Type over any cell, or move the line where boost is first asked for:
+
+- **Boost from** sets, per engine speed, the pedal position at which KFPED first asks for as much torque as the engine makes without boost (from KFMIOP, KFMIRL and LDRXN). The curve below and above that point is stretched to meet it.
+- **Response** bends the curve below that line: above 0 brings torque in earlier in the pedal travel, below 0 later.
+
+Both ends of every curve stay as they are, and so do the columns below 1250 rpm. A Boost from outside the pedal axis, or an emptied field, leaves that speed at the file's line. The table counts the cells typed by hand and its **Reset** takes them back; the **Reset** beside the knobs takes back everything.
+
+The band counts where the change runs into another map: KFPEDR or KFPEDL no longer below KFPED, KFMIZUFIL capping the new request, and the torque monitor not raised. Counts are measured against the car's first revision. None of them stops the write.
+
+The opt-in **Torque Monitor** tick also raises KFMPED_UM, by as much as KFPED was raised at each point and never downwards. KFMPED_UM is read by pedal sensor voltage, so the tick appears only when one of the car's logs holds both `wped_w` and `upwg1_w`, with the pedal held steady at a low and a high position.
+
+<img src="/documentation/images/pedal.png" alt="The Pedal tab with Boost from lowered at three engine speeds" width="800">
+
+### Knock
 
 The **Knock** pill on the **Torque & Timing** page projects logged knock retard (`° crank`) over `rpm × load`. It reads `dwkrz_0` to `dwkrz_5` (or `dwkrz_1` to `dwkrz_6`) from the selected revision's logs and counts samples at 40% load or more.
 
@@ -968,160 +958,14 @@ The **Knock** pill on the **Torque & Timing** page projects logged knock retard 
 
 > Verify the affected cells against fuel quality, intake temperature and mechanical noise before writing, and confirm knock-free pulls on a fresh log.
 
-### Pedal (KFPED)
-
-The **Pedal** tab holds KFPED, the pedal map in percent torque by pedal position and engine speed. Type over any cell, or move the line where boost is first asked for:
-
-- **Boost from** sets, per engine speed, the pedal position at which KFPED first asks for as much torque as the engine makes without boost (from KFMIOP, KFMIRL and LDRXN). The curve below and above that point is stretched to meet it.
-- **Response** bends the curve below that line: above 0 brings torque in earlier in the pedal travel, below 0 later.
-
-Both ends of every curve stay as they are, and so do the columns below 1250 rpm. A Boost from outside the pedal axis, or an emptied field, leaves that speed at the file's line. The table counts the cells typed by hand and its **Reset** takes them back; the **Reset** beside the knobs takes back everything.
-
-The band counts where the change runs into another map: KFPEDR or KFPEDL no longer below KFPED, KFMIZUFIL capping the new request, and the torque monitor not raised. Counts are measured against the car's first revision. None of them stops the write.
-
-The **Torque Monitor** tick also raises KFMPED_UM, by as much as KFPED was raised at each point and never downwards. KFMPED_UM is read by pedal sensor voltage, so the tick appears only when one of the car's logs holds both `wped_w` and `upwg1_w`, with the pedal held steady at a low and a high position.
-
-<img src="/documentation/images/pedal.png" alt="The Pedal tab with Boost from lowered at three engine speeds" width="800">
 
 ---
 
 ## Boost
 
-### Corrections from WOT logs
+### Boost Request
 
-[Boost Control](#ldrpid-feed-forward-pid) and [VE Model](#ve-model) read the revision's full-throttle pulls, and each
-writes its own maps into the draft. Correct boost control first, then fit the VE maps to new logs.
-
-#### Prerequisites
-
-Before using them, you should have already:
-
-1. **Calibrated KRKTE and TVUB** (Fuel) so the ECU knows the correct injector constant and dead times
-2. **Scaled MLHFM** (MAF sensor) on the MAF page so that fuel trims are near 0% and actual AFR matches requested AFR
-3. **Defined KFMIRL/KFMIOP** (load and torque tables) scaled for your MAP sensor limits
-4. **Calibrated Boost Control** (KFLDRL) with at least a rough baseline
-
-#### Setup
-
-##### Maps in the definition
-
-In **Setup** under Maps in the definition, select:
-
-| Map | Purpose |
-|-----|---------|
-| **KFMIOP**, **KFMIRL** | Optimal torque and requested load |
-| **KFLDRL** | Wastegate pre-control |
-| **KFLDIMX** | PID I-limiter |
-| **KFPBRK** | Volumetric efficiency multiplier (cams off) |
-| **KFURL** | Pressure-to-load slope |
-
-Where the definition lists KFURL twice, assign one: until then VE Model does not offer KFURL, KFPRG or KFPBRK.
-
-##### Log Headers
-
-In **Setup** under Log Headers, the headers must match the column names in your ME7Logger CSV files:
-
-| Parameter | Default Header | Description |
-|-----------|---------------|-------------|
-| RPM | `nmot` | Engine RPM |
-| Throttle Plate Angle | `wdkba` | Throttle position (degrees) |
-| Wastegate Duty Cycle | `ldtvm` | Total wastegate duty cycle (%) |
-| Barometric Pressure | `pus_w` | Ambient barometric pressure (mbar) |
-| Absolute Pressure | `pvdks_w` | Actual absolute manifold pressure (mbar) |
-| Requested Pressure | `pssol_w` | ECU's requested manifold pressure (mbar) |
-| Requested Load | `rlsol_w` | ECU's requested load (%) |
-| Engine Load | `rl_w` | Actual measured engine load (%) |
-| Actual Load | `rl` | Actual load (optional, alternative to rl_w) |
-
-#### Usage
-
-1. Open **Boost Control** under **Boost**, or **VE Model** under **Air Model**
-2. Import the logs or pick them with **Change logs**. The logs bar counts the WOT rows and their rpm range. Each page
-   keeps its own choice of logs
-3. MAP Tolerance, KFLDIMX Overhead and Min Throttle Angle are on **Setup**, under **Boost Control Parameters**
-4. Press the page's **Write**. The confirmation names what it writes
-5. Preview the draft on **Simulate**, which shows the predicted boost and load against their targets. **Simulator inputs**
-   counts what it read from each BIN, and **Show list** names each map or constant with its address, or the default used in
-   its place, or that it is not modelled. A figure marked **default** rests on such a default in one of the two BINs.
-   When boost exceeds its request by more than KFDLULS for TULV1, the pull chart marks the cut. With LDORXN and TULV1
-   from the BIN, load is capped from the next step to the end. The intake cam angle is read under the column named on
-   **Setup → Log Headers**
-
-   **Calibration diff** shows all maps that changed between the two files. **Checks over 60 conditions** runs the
-   candidate at the reference intake temperature and at 0, −15 and 45 °C, at the reference pressure and at 850 and
-   1040 mbar, in each of the five offered gears. Select a check to open its worst case on the relevant tab. Select it
-   again to restore your previous view. The diamond marks a case outside the logged conditions. Writes and exports
-   are available regardless of the check results.
-
-   **Torque monitor** checks the candidate's torque margin across the pedal range using the BIN. With logs it also
-   checks the load and ignition the simulated pulls reach. Without logs it still checks the steady-pedal margin.
-   The candidate trace carries a band for each signal the past-revision check measured. **Beyond the logs** shades
-   the engine speeds where a model used inputs outside its recorded coverage.
-
-   The public 551M example on an Apple M3 Ultra Mac Studio took 5.39 s for the 60 cases once fitted and 5.49 s
-   including fit, each the median of five runs.
-
-   <img src="/documentation/images/workflow/me7-simulate.png" alt="ME7 Simulate showing 60 conditions with the I-term case open and measured error bands below">
-
-   The run takes from the car's logs:
-
-   | What | From the logs | Without them |
-   |------|---------------|--------------|
-   | Wastegate | The boost this revision's pulls held at each engine speed and duty; past the duties logged, a straight line carries on | A straight line over duty |
-   | Intake temperature | **IAT (°C)** is the start of the pull, and it climbs as in your logged pulls (four or more) | It stays at **IAT (°C)** |
-   | Knock | The retard your pulls expect at each point comes off the torque | No retard |
-   | Exhaust temperature | KFLBTS switches on the logged `tabgm_w` | An estimate from load and speed |
-
-   **Show list** names what fell back to the right-hand column
-
-   Under the title, **ECU** and **Engine** score each half of the simulator on its own over the same past revisions.
-   **ECU** runs each revision's BIN on what its logged sensors read, and compares what the functions ask for with what
-   the log says the ECU asked for. **Engine** gives the engine model, fitted on earlier revisions, what the ECU
-   commanded, and compares what the engine did. Each figure is the error of the median pull; a signal the logs do not
-   carry has none. A large **ECU** figure means the BIN is not the one the log was taken on, or that a function behind
-   that signal is not modelled.
-
-   **Open this run in the Plotter** puts the simulated base and candidate beside the car's logged pulls. Their channels
-   carry the names your log files use, so the panes, **Channels** and the virtual dyno read them as they read a log.
-   Each side has a tick under **Simulated run**. The run is not saved with the car: open **Plotter** again from the
-   sidebar and it is gone.
-
-   <img src="/documentation/images/workflow/me7-simulate-plotter.png" alt="ME7 Plotter showing a logged pull with the simulated base and candidate pulls in power, boost and ignition panes">
-6. Flash, log again, and take the next correction
-
-**Collect WOT logs** with `nmot`, `wdkba`, `ldtvm`, `pus_w`, `pvdks_w`, `pssol_w`, `rlsol_w` and `rl_w`, across the full
-rpm range.
-
-`mxt-cli optimize` and the MCP tool `mxt_optimize` analyse the same logs headless.
-
-#### Sensor Voltage Saturation Detection
-
-All ME7 analog sensors output 0–5 V. When a tuned engine pushes a sensor beyond its measurement range, the voltage clips at or near 5 V and the ECU cannot measure the real value. `mxt-cli optimize` and `mxt_optimize` warn about this — because garbage in, garbage out.
-
-##### Detected Sensors
-
-| Sensor | Log Signal | What Saturates | Stock Max | Upgrade Path |
-|--------|-----------|----------------|-----------|--------------|
-| **MAF (HFM5)** | `uhfm_w` | Airflow exceeds MLHFM top voltage bin | ~4.96 V (~370 g/s) | Rescale MLHFM for larger MAF housing (e.g., 80mm → 85mm) |
-| **MAP (3-bar)** | `pvdks_w` | Boost pressure exceeds sensor ceiling | ~2550 mbar | Upgrade to 4-bar MAP sensor, update KFVPDKSD/KFVPDKSE |
-| **MAP (4-bar)** | `pvdks_w` | Boost pressure exceeds sensor ceiling | ~3500 mbar | Upgrade to 5-bar MAP sensor, update KFVPDKSD/KFVPDKSE |
-| **MAP (5-bar)** | `pvdks_w` | Boost pressure exceeds sensor ceiling | ~4500 mbar | 6-bar or dual-sensor setup |
-
-##### How It Works
-
-1. **MAF Voltage Clipping:** If `uhfm_w` is logged, the analysis checks whether ≥10% of WOT samples are at or above 4.8 V. When saturated, `mshfm_w` (airflow in g/s) plateaus — any airflow beyond the top MLHFM bin is invisible. This means all downstream calculations (load, fueling, VE model corrections) at high-RPM/high-load are based on incorrect airflow readings.
-
-2. **MAP Sensor Type Auto-Detection:** The analysis classifies the installed MAP sensor type (3-bar, 4-bar, 5-bar, etc.) from the observed maximum `pvdks_w` pressure, then checks whether samples are plateauing near that sensor's ceiling.
-
-3. **Data Reliability Warning:** When any sensor is saturated, the analysis marks solver suggestions at affected operating points as potentially unreliable and warns that the sensor was at its limit.
-
-##### Recommended Logging
-
-For optimal sensor saturation detection, include `uhfm_w` (MAF voltage) in your ME7Logger configuration alongside the channels above. The MAP sensor saturation is detected from `pvdks_w` which is already a required channel.
-
----
-
-### PLSOL - Pressure to Load Conversion
+#### PLSOL - Pressure to Load Conversion
 
 PLSOL is your reality-check calculator. It answers the question every tuner eventually asks: "how much boost do I actually need to hit X% load?" — and, by extension, "can my hardware even do that?"
 
@@ -1186,7 +1030,11 @@ The **Horsepower** pill estimates brake horsepower (`bhp`) from airflow across R
 
 ---
 
-### KFVPDKSD (Throttle Transition)
+### Throttle Handoff
+
+Review the proposed ratios against the logged boost response before writing. Use pulls that cover the intended RPM and pressure. If boost or load behavior changes after the draft is flashed, use fresh logs for the next result.
+
+#### KFVPDKSD (Throttle Transition)
 
 In a turbocharged ME7 application, the throttle isn't just an on/off switch — it's one half of a pressure control system. The ECU coordinates the throttle body valve and the turbo wastegate (N75 valve) to hit the requested manifold pressure. KFVPDKSD defines where the handoff happens.
 
@@ -1232,15 +1080,15 @@ In MxT (**Throttle Handoff**):
 
 ---
 
-### LDRPID (Feed-Forward PID)
+### Boost Control
 
-The stock ME7 boost controller is a PID loop that fights the wastegate. It works, but it's reactive — it waits for boost error and then corrects. A feed-forward (pre-control) factor tells the PID *approximately* what duty cycle to start with at each RPM and boost level, so the PID only has to handle small corrections instead of doing all the work from scratch. The result is faster spool, less overshoot, and more consistent boost curves.
+**Safety before a run.** Fixed-duty and oscillation runs are temporary calibrations. They replace normal boost control with a fixed output or temporary gains. A fixed-duty write can raise the overboost cut where MxT predicts boost. Without a prediction the band identifies the missing estimate and leaves the cut at its file value. Review the duty, gains, cut and named maps before flashing. Finish the sweep or leave the run through Boost Control to restore temporary gains, limiters and protection as applicable. Verify the restoration and take fresh logs.
 
-This is one of the highest-value calibrations you can do. Highly recommended for any setup — stock or modified.
+For normal fitting, leave the run controls off and select qualifying logs within the date range. A fixed-duty sweep and its zero-duty reference are optional for that workflow. Suggestions that explicitly compare a run against its zero-duty baseline still need that baseline.
 
-The linearization process is tedious to do by hand — you need WOT pulls at various fixed duty cycles, manual duty cycle vs. boost pressure plotting, and careful interpolation. MxT automates most of this. You provide the logs; it provides the linearization table.
+#### LDRPID (Feed-Forward PID)
 
-Read [Actual pre-control in LDRPID](http://nefariousmotorsports.com/forum/index.php?topic=12352.0title=)
+KFLDRL gives the controller a linearized duty response. KFLDIMX constrains its integral term to the duty supported by the logged pressures. Fitting them from logs gives the closed-loop controller less pressure error to correct.
 
 <img src="/documentation/images/ldrpid.png" alt="Boost Control, Linearization: measured boost over duty, KFLDRL and KFLDIMX" width="800">
 
@@ -1273,24 +1121,22 @@ Open **Options** in the header to configure:
 
 Untick any map in the write band to leave it as it is; only changed maps are written.
 
-**Faults** groups the ME7 charge-pressure underboost fault maps (`NDLDRAPU` minimum RPM for checking the fault, `TDLDRA` fault delay timer, `EDLDRP` deviation threshold, and `SDLDRL` duty threshold) alongside a **Time to boost** chart against `TDLDRA`. Raising `NDLDRAPU` narrows the underboost fault and also raises the minimum RPM gate on overboost-fault healing (detection is not gated). Note that `TDLDRA2` is the pre-throttle pressure-ratio fault delay (`B_mxldra`), not the boost-deviation fault timer.
-
-<img src="/documentation/images/ldrpid_faults.png" alt="Boost Control, Faults: KFDLULS, LDORXN and ME7 charge-pressure fault maps" width="800">
-
-**PID gains** shows the boost-over-RPM chart with the signed tracking error strip directly underneath, plus all dynamic gain maps at once (**LDRQ0DY**, **LDRQ1DY**, and **KFLDRQ2**) and (opt-in) steady-state gains **LDRQ0S** and **LDRQ1ST**. When logged rows sit at the ECU's effective I-limit in the controller domain, the metrics strip reports the **at I-limit** count and the optimizer refuses to raise I-gain into windup.
+**PID gains** shows the boost-over-RPM chart with the signed tracking error strip directly underneath, plus all dynamic gain maps at once (**LDRQ0DY**, **LDRQ1DY**, and **KFLDRQ2**) and (opt-in) steady-state gains **LDRQ0S** and **LDRQ1ST**. When logged rows sit at the ECU's effective I-limit in the controller domain, the metrics strip reports the **at I-limit** count and the gains calculation avoids raising I-gain into windup.
 
 <img src="/documentation/images/ldrpid_pid_gains.png" alt="Boost Control, PID gains: boost tracking over RPM with error strip and all dynamic gain maps" width="800">
 
 1-D maps are plotted as curves over RPM alongside their tables. Every cell in every gain map is typeable; hand edits turn amber with a per-map count and **Reset** restores the suggestion. Unmoved maps stay out of writes.
 
 - With a **0 % baseline** run in the sweep, **LDRQ0DY** is `100 % / emax` (`emax` = mean full-load requested boost minus mean 0 %-duty base boost over the shared rpm rows, in % per 100 hPa). **KFLDRQ2** is capped at `0` below 2500 rpm and outside 100–500 hPa of deviation, and at `0.6 × LDRQ0DY` otherwise. Suggestions only lower a cell (`min(file, calculated)`); cells already lower or zero are left unchanged.
-- Without a 0 % baseline, **LDRQ0DY** shows **No 0 % baseline** with **Open Linearization**, and **KFLDRQ2** keeps the log-based optimizer suggestion.
+- Without a 0 % baseline, **LDRQ0DY** shows **No 0 % baseline** with **Open Linearization**, and **KFLDRQ2** keeps the log-based gain suggestion.
 - **LDRQ1DY** is fitted from RPM load steps in your logs: it lowers cells where boost overshoots after a load step, raises cells where boost arrives slowly while controller-domain duty stays below the effective I-limit, and holds cells unchanged when pinned on the I-limit or when the logs contain no load steps (tagged **No load steps**).
 - **Steady-state gains** (tick in the write band, available when a 0 % baseline exists and the definition carries `LDRQ0S`, `LDRQ1ST`, and `UMDYLDR`, and not blocked by a fixed-duty run) runs the Ziegler-Nichols oscillation test: it writes `LDRQ1ST = 0`, `LDRQ0S` to the gain you enter, and `UMDYLDR` to its largest encodable value in one atomic draft batch.
 - With logs of the oscillation run selected, MxT looks for a sustained sinusoidal oscillation (at least 3 complete cycles, at least 6 samples per period, period CV ≤ 15 % and max deviation ≤ 20 %, and per-cycle amplitude at least 3× the logged signal step). If found, it suggests `LDRQ0S = 0.4 × Kkrit` and `LDRQ1ST = 0.5 × Kkrit × 0.05 s / Tkrit` across every rpm cell (`Kkrit` is read from the run revision's own BIN). If not clearly periodic, it warns **No clear oscillation in these logs** and offers another run with a higher gain.
 - Any write that leaves an oscillation run (from **PID gains** or **Linearization**) restores `UMDYLDR` to the base revision's value and sets `LDRQ0S` / `LDRQ1ST` to the oscillation result (when ticked and present) or back to the base revision's values. Logs driven on an oscillation run never feed `KFLDRL`, `KFLDIMX`, or dynamic gain suggestions.
 
-One practical tip: at RPM ranges where the turbo can't produce enough boost to crack the wastegates, request 95% duty cycle. There's no reason to be conservative when you're below the wastegate cracking pressure — you want the turbo spooling as hard as possible.
+**Faults** groups the ME7 charge-pressure underboost fault maps (`NDLDRAPU` minimum RPM for checking the fault, `TDLDRA` fault delay timer, `EDLDRP` deviation threshold, and `SDLDRL` duty threshold) alongside a **Time to boost** chart against `TDLDRA`. Raising `NDLDRAPU` gives the turbo more time to spool before underboost detection starts. A real leak or other boost shortfall below the new RPM threshold can also escape detection. The threshold also applies to overboost-fault healing. Note that `TDLDRA2` is the pre-throttle pressure-ratio fault delay (`B_mxldra`), not the boost-deviation fault timer.
+
+<img src="/documentation/images/ldrpid_faults.png" alt="Boost Control, Faults: KFDLULS, LDORXN and ME7 charge-pressure fault maps" width="800">
 
 ---
 
@@ -1456,7 +1302,7 @@ usable.
 
 ### Traction
 
-<img src="/documentation/images/drivetrain/traction.png" alt="Traction with On, Ignition only and Off available, Ignition only selected, and CWMSRCAN and KLDMASRL in the write band" width="800">
+<img src="/documentation/images/drivetrain/traction.png" alt="ME7 Traction with Off selected and the restoration-related maps in the write band" width="800">
 
 | Control | Constants | What it does |
 |---|---|---|
@@ -1474,6 +1320,23 @@ Going back to **Ignition only** restores `NASNOTKL` and keeps `KLDMASRL` topped.
 `KLDMASRL` if it was topped. The page takes each curve from its newest compatible earlier revision with an untopped
 curve. If it finds none, enter every cell by hand within the definition's range before writing. Switching left-foot
 braking off also restores its topped thresholds from earlier revisions or lets you enter them by hand.
+
+## Tools
+
+Use [Axis Rescaler](../README.md#axis-rescaler) to move a map to new breakpoints. Torque-owned maps can be previewed there and are written on Torque & Timing.
+
+### Limit Maps
+
+Raw boost/protection and WOT fueling table editors live under **Tools → Limit Maps**:
+
+- **Boost & Protection** exposes `KFDLULS`, `LDRQ0DY`, `LDRQ1DY`, `LDRQ1ST`, `LDRQ0S`, and `KFLDRQ2`.
+  `LDRXN`, `LDRXNZK` and `KFLDHBN` are written on **Boost → [Boost Request](#writing-the-boost-request)**.
+- **WOT Fueling** exposes `KFLBTS` and `TABGBTS`. `LAMFA` is calibrated on **Fueling → [Lambda Target](#lambda-target)**.
+- `DSLGRAD` and `DSLOFS` are calibrated on **Air Model → MAP Sensor**, `KFTARX` on **Boost →
+  Intake Temp**, and `KFMIZUFIL` on **Torque & Timing**.
+
+
+<img src="/documentation/images/tools/limit_maps.png" alt="ME7 Limit Maps in Tools" width="800">
 
 ---
 
