@@ -7,6 +7,7 @@ import data.project.CarSetup
 import data.project.MapAssignment
 import data.project.ProjectStore
 import domain.port.CalibrationMapSlot
+import ecu.api.CalibrationStrategy
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonObjectBuilder
@@ -276,7 +277,70 @@ class AgentSetupTargetsTest {
         }
     }
 
-    private class Scalars(dir: File, family: EcuPlatform = EcuPlatform.ME7) {
+    @Test
+    fun `a switch-only DS1 batch writes when the native injector pick is withheld`(@TempDir dir: File) {
+        val fixture = Scalars(dir, EcuPlatform.MED17, ds1 = true)
+        fixture.engine().use { engine ->
+            val draft = engine.openDraft(fixture.car.id)
+            val before = draft.readBytes()
+            val result = engine.writeDs1InjectorBatch(includeNative = false)
+            assertTrue(result.getValue("ok").jsonPrimitive.boolean, "$result")
+            assertTrue(result.getValue("write_result").jsonObject.getValue("ok").jsonPrimitive.boolean, "$result")
+            assertFalse("current_native_krkate" in result)
+            val after = draft.readBytes()
+            assertContentEquals(before.copyOfRange(0x100, 0x102), after.copyOfRange(0x100, 0x102))
+            assertFalse(before.copyOfRange(0x160, 0x162).contentEquals(after.copyOfRange(0x160, 0x162)))
+            assertFalse(before.copyOfRange(0x180, 0x182).contentEquals(after.copyOfRange(0x180, 0x182)))
+        }
+    }
+
+    @Test
+    fun `withheld injector pick refuses a DS1 batch that includes native before writing`(@TempDir dir: File) {
+        val fixture = Scalars(dir, EcuPlatform.MED17, ds1 = true)
+        fixture.engine().use { engine ->
+            val draft = engine.openDraft(fixture.car.id)
+            val before = draft.readBytes()
+            val result = engine.writeDs1InjectorBatch(includeNative = true)
+            assertFalse(result.getValue("ok").jsonPrimitive.boolean, "$result")
+            assertEquals("Map not found: Shop injector constant (no CSV temperature axis offset)", result["error"]?.jsonPrimitive?.content)
+            assertContentEquals(before, draft.readBytes())
+        }
+    }
+
+    @Test
+    fun `MED17 KRKATE falls back to the family native constant for a stale pick`(@TempDir dir: File) {
+        val fixture = Scalars(dir, EcuPlatform.MED17)
+        fixture.store.updateCar(fixture.car.id) { car ->
+            car.copy(setup = car.setup.copy(maps = mapOf(
+                CalibrationMapSlot.KRKTE_GDI.storageKey to MapAssignment("Old injector constant", "", "ms/%"),
+            )))
+        }
+        fixture.engine().use { engine ->
+            val draft = engine.openDraft(fixture.car.id)
+            val before = draft.readBytes()
+            val result = engine.call("mxt_calibrate_med17") {
+                put("calculator", "krkate")
+                put("injector_cc", 650.0)
+                put("apply_to_draft", true)
+            }
+            assertTrue(result.getValue("write_result").jsonObject.getValue("ok").jsonPrimitive.boolean, "$result")
+            assertEquals(listOf("KRKATE"), result.getValue("target_maps").jsonArray.map { it.jsonPrimitive.content })
+            val after = draft.readBytes()
+            assertFalse(before.copyOfRange(0x100, 0x102).contentEquals(after.copyOfRange(0x100, 0x102)))
+            assertContentEquals(before.copyOfRange(0x120, 0x122), after.copyOfRange(0x120, 0x122))
+        }
+    }
+
+    private fun MxTAgentEngine.writeDs1InjectorBatch(includeNative: Boolean) =
+        callTool("mxt_calibrate_med17", buildJsonObject {
+            put("calculator", "krkate")
+            put("injector_cc", 650.0)
+            put("write_ds1_slots", true)
+            put("include_native", includeNative)
+            put("apply_to_draft", true)
+        })
+
+    private class Scalars(dir: File, family: EcuPlatform = EcuPlatform.ME7, ds1: Boolean = false) {
         private val slot = if (family == EcuPlatform.ME7) CalibrationMapSlot.KRKTE else CalibrationMapSlot.KRKTE_GDI
         private val symbol = if (family == EcuPlatform.ME7) "KRKTE" else "KRKATE"
         val store = ProjectStore(File(dir, "store"))
@@ -285,20 +349,29 @@ class AgentSetupTargetsTest {
                 <XDFFORMAT version="1.60">
                   <XDFHEADER><deftitle>Injector constants</deftitle></XDFHEADER>
                   ${constant(symbol, "0x100")}
-                  ${constant("Shop injector constant", "0x120")}
+                  ${if (ds1) "" else constant("Shop injector constant", "0x120")}
                   ${constant("Addressed injector constant", "0x140")}
+                  ${if (ds1) constant("KRKATE Gasoline 0", "0x160") else ""}
+                  ${if (ds1) constant("KRKATE Ethanol 0", "0x180") else ""}
                 </XDFFORMAT>
             """.trimIndent())
         }
         private val bin = File(dir, "source.bin").apply {
             writeBytes(ByteArray(512).also { it[0x100] = 60; it[0x120] = 70; it[0x140] = 80 })
         }
+        private val csv = if (ds1) File(dir, "withheld.csv").apply {
+            val example = File("example/me7/kp/8D0907551M-20190711.csv").readLines(Charsets.ISO_8859_1)
+            val row = example.single { it.startsWith("\"NLLM (") }
+                .replace("\"NLLM (AR 1A2D4)\"", "\"Shop injector constant\"")
+            writeText(listOf(example.first(), row).joinToString("\n"), Charsets.ISO_8859_1)
+        } else null
         val car = store.createCar(
             store.addCustomer("Shop").id, "Scalar test car", family, bin,
-            CarDefinitions(xdf = xdf.absolutePath), Car.NO_PROFILE, null,
-            setup = CarSetup(maps = mapOf(
-                slot.storageKey to MapAssignment("Shop injector constant", "", "ms/%"),
-            )),
+            CarDefinitions(xdf = xdf.absolutePath, winOlsCsv = csv?.absolutePath), Car.NO_PROFILE, null,
+            setup = CarSetup(
+                maps = mapOf(slot.storageKey to MapAssignment("Shop injector constant", "", "ms/%")),
+                calibrationStrategy = CalibrationStrategy.DS1.takeIf { ds1 },
+            ),
         )
 
         fun engine() = MxTAgentEngine(storeRoot = store.root)

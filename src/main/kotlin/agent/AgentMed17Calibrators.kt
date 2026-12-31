@@ -149,6 +149,7 @@ internal object AgentMed17Calibrators {
         args: JsonObject,
         isGdi: Boolean,
         nativeTables: List<Pair<TableDefinition, Map3d>>,
+        allowSymbolFallback: Boolean,
     ): List<Pair<TableDefinition, Map3d>> {
         val slot = if (isGdi) CalibrationMapSlot.KRKTE_GDI else CalibrationMapSlot.KRKTE_PFI
         val name = args.str("map_name")?.takeUnless { it.isBlank() }
@@ -156,7 +157,10 @@ internal object AgentMed17Calibrators {
         if (name != null || address != null) {
             return listOf(engine.resolveMap(slot, name, address) ?: throw engine.missingMap(slot, name ?: address))
         }
-        if (engine.hasMapAssignment(slot)) return listOfNotNull(engine.resolveMap(slot))
+        if (engine.hasMapAssignment(slot)) {
+            return listOfNotNull(engine.resolveMap(slot) ?: nativeTables.firstOrNull())
+        }
+        if (!allowSymbolFallback) return nativeTables
         return nativeTables.ifEmpty {
             listOfNotNull(engine.resolveMap(slot, fallbackSymbols = arrayOf(if (isGdi) "KRKATE" else "KRKATEPFI")))
         }
@@ -230,15 +234,27 @@ internal object AgentMed17Calibrators {
         val catalog = ecuModule.writeTargetPolicy.discoverTargets(family, engine.mapList)
         val dualFuel = args.bool("dual_fuel", default = catalog.totalSwitchSlots > 0 && fuelKind == null)
         val explicitTarget = !args.str("map_name").isNullOrBlank() || !args.str("address_hex").isNullOrBlank()
-        val writeDs1Slots = !explicitTarget && args.bool("write_ds1_slots", default = catalog.hasSwitchSlots && (dualFuel || fuelKind != null))
-        val nativeTargets by lazy { nativeInjectorTargets(engine, args, isGdi, catalog.nativeTables) }
-        val includeNative = args.bool("include_native", default = !writeDs1Slots)
+        val writeDs1Slots = !explicitTarget && catalog.hasSwitchSlots &&
+            args.bool("write_ds1_slots", default = dualFuel || fuelKind != null)
+        val includeNative = !writeDs1Slots || args.bool("include_native", default = false)
+        val nativeSlot = if (isGdi) CalibrationMapSlot.KRKTE_GDI else CalibrationMapSlot.KRKTE_PFI
+        val nativeTargets = if (includeNative) {
+            nativeInjectorTargets(engine, args, isGdi, catalog.nativeTables, allowSymbolFallback = !writeDs1Slots)
+        } else emptyList()
+        val hasNativePick = engine.hasMapAssignment(nativeSlot)
+        if (includeNative && hasNativePick && nativeTargets.isEmpty()) throw engine.missingMap(nativeSlot)
+        val nativeCurrent = when {
+            includeNative -> nativeTargets.firstNotNullOfOrNull(::krkateValue)
+            // A switch-only write can still report a readable native value.
+            hasNativePick -> engine.resolveMap(nativeSlot, reportUnavailable = false)?.let(::krkateValue)
+            else -> catalog.nativeTables.firstNotNullOfOrNull(::krkateValue)
+        }
 
         val scalarE0 = Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(e0Krkte)))
         val scalarE100 = Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(e100Krkte)))
 
         val writes = mutableListOf<Pair<TableDefinition, Map3d>>()
-        if (writeDs1Slots && catalog.totalSwitchSlots > 0) {
+        if (writeDs1Slots) {
             if (!isEthanolOnly) {
                 catalog.gasolineSlots.forEach { writes += it.definition to scalarE0 }
             }
@@ -262,8 +278,6 @@ internal object AgentMed17Calibrators {
             }
         }
 
-        val nativeSlot = if (isGdi) CalibrationMapSlot.KRKTE_GDI else CalibrationMapSlot.KRKTE_PFI
-        if (writes.isEmpty() && engine.hasMapAssignment(nativeSlot)) throw engine.missingMap(nativeSlot)
         if (writes.isEmpty() && (apply || dryRun)) {
             return errorObj("No ${if (isGdi) "KRKATE (GDI)" else "KRKATEPFI (PFI)"} scalar maps found in loaded definitions")
         }
@@ -278,7 +292,6 @@ internal object AgentMed17Calibrators {
             }
         } else null
 
-        val nativeCurrent = nativeTargets.firstNotNullOfOrNull(::krkateValue)
         val primaryCalculated = if (isEthanolOnly) e100Krkte else e0Krkte
         return okObj {
             put("calculator", "med17.krkate")
@@ -528,11 +541,11 @@ internal object AgentMed17Calibrators {
                 val family = if (isGdi) CalibrationMapFamily.KRKATE_GDI else CalibrationMapFamily.KRKATE_PFI
                 val catalog = engine.ecuModule.writeTargetPolicy.discoverTargets(family, engine.mapList)
                 val explicit = !args.str("map_name").isNullOrBlank() || !args.str("address_hex").isNullOrBlank()
-                val nativeTargets = nativeInjectorTargets(engine, args, isGdi, catalog.nativeTables)
-                val includeSwitches = !explicit && args.bool("write_ds1_slots", default = catalog.hasSwitchSlots)
+                val includeSwitches = !explicit && catalog.hasSwitchSlots && args.bool("write_ds1_slots", default = true)
+                val nativeTargets = nativeInjectorTargets(engine, args, isGdi, catalog.nativeTables, allowSymbolFallback = !includeSwitches)
                 val slot = if (isGdi) CalibrationMapSlot.KRKTE_GDI else CalibrationMapSlot.KRKTE_PFI
                 val setupPick = engine.hasMapAssignment(slot)
-                if (!includeSwitches && setupPick && nativeTargets.isEmpty()) throw engine.missingMap(slot)
+                if (setupPick && nativeTargets.isEmpty()) throw engine.missingMap(slot)
                 val switchTargets = if (includeSwitches) catalog.allSwitchPairs else emptyList()
                 val targets = (switchTargets + nativeTargets).distinctBy { it.first.zAxis.address }
                 val writes = targets.mapNotNull { (definition, map) ->

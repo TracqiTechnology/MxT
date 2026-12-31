@@ -408,6 +408,7 @@ class MxTAgentEngine(
         explicitName: String? = null,
         addressHex: String? = null,
         vararg fallbackSymbols: String,
+        reportUnavailable: Boolean = true,
     ): Pair<TableDefinition, Map3d>? {
         if (!explicitName.isNullOrBlank() || !addressHex.isNullOrBlank()) {
             return findMap(explicitName.orEmpty(), addressHex)
@@ -416,6 +417,8 @@ class MxTAgentEngine(
         if (assignment?.assigned != true) return fallbackSymbols.firstNotNullOfOrNull { findMap(it) }
 
         MapSlotResolver.resolve(assignment, mapList)?.let { return it }
+        // An optional readout can omit an unavailable pick.
+        if (!reportUnavailable) return null
         val excluded = excludedDefinitions.firstOrNull { table ->
             assignment.title.equals(table.tableName, ignoreCase = true)
         }
