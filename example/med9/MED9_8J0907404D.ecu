@@ -30,6 +30,7 @@ EngineId          = {2.5L R5 TFSI (TT RS)}
 ; Conversion: Normal: phys = Factor * raw - Offset
 ;             Inverse: phys = Factor / (raw - Offset)
 ;
+Eng_stAcc_VW    , {}                                  , 0x000000,  1, 0x0000,  {-}       , 0, 0,              1,       0, {State of adaptive cruise control}
 B_adcc_um       , {}                                  , 0x7F8104,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung ADC-Test aktiv}
 ei_adcc_um      , {}                                  , 0x7F8105,  1, 0x0001,  {}        , 0, 0,              1,       0, {irreversibles Fehlerbit bei der AD-Wandler-Überwachung}
 ei_adcq_um      , {}                                  , 0x7F8106,  1, 0x0001,  {}        , 0, 0,              1,       0, {irreversibles Fehlerbit bei der AD-Wandler-Queue-Überwachung}
@@ -2075,6 +2076,7 @@ dplpvdAusNVBits20ms, {}                                  , 0x7F95F1,  1, 0x0000,
 B_hfmhfs        , {}                                  , 0x7F95F2,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung HFM ist Hauptfüllungssensor}
 anlbkmn         , {}                                  , 0x7F95F3,  1, 0x0000,  {}        , 0, 0,              1,       0, {Anzahl der MIN-Fehlererkennungen}
 B_dknach        , {}                                  , 0x7F95F6,  1, 0x0008,  {}        , 0, 0,              1,       0, {Dauer-RAM, Bedingung: DK im Nachlauf stromlos und in NLP}
+B_dveklrn       , {}                                  , 0x7F95F6,  1, 0x0010,  {}        , 0, 0,              1,       0, {Drosselklappen "kann"-Lernen ermöglicht}
 B_lrnerf        , {}                                  , 0x7F95F6,  1, 0x0002,  {}        , 0, 0,              1,       0, {Lernerfolg Bit}
 B_lrnws         , {}                                  , 0x7F95F6,  1, 0x0001,  {}        , 0, 0,              1,       0, {Lernwertspeicherung Bit}
 B_nlperf        , {}                                  , 0x7F95F6,  1, 0x0004,  {}        , 0, 0,              1,       0, {Dauer-RAM, Bedingung: NLP-Erfassung erfolgreich}
@@ -2210,7 +2212,7 @@ B_zhsver        , {}                                  , 0x7F97CD,  1, 0x0020,  {
 B_zhsvr         , {}                                  , 0x7F97CD,  1, 0x0040,  {}        , 0, 0,              1,       0, {Zyklusinformation für Readiness-Bildung LSU-Heizung}
 B_zhsvsar       , {}                                  , 0x7F97CD,  1, 0x0080,  {}        , 0, 0,              1,       0, {Zyklusinformation für Readiness-Bildung LSU-Heizung Schubprüfung}
 dimchlsLokBitsNov_1, {}                                  , 0x7F97CD,  1, 0x0000,  {}        , 0, 0,              1,       0, {}
-B_rhlsio2       , {}                                  , 0x7F97CE,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung interne ready-Information der Sonden-Heizungsüberwachung im i.o-Fall, }
+B_rhlsio2       , {}                                  , 0x7F97CE,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung interne ready-Information der Sonden-Heizungsüberwachung im i.o-Fall,}
 B_rhlsmil2      , {}                                  , 0x7F97CE,  1, 0x0002,  {}        , 0, 0,              1,       0, {Bedingung interne ready-Information der Sonden-Heizungsüberwachung im n.i.o-Fall}
 B_zhlsver       , {}                                  , 0x7F97CE,  1, 0x0004,  {}        , 0, 0,              1,       0, {Zyklusinformation für Readiness-Bildung allgemeinen Fehler Lambdasonde}
 dimchlsLokBitsNov_3, {}                                  , 0x7F97CE,  1, 0x0000,  {}        , 0, 0,              1,       0, {}
@@ -2234,7 +2236,7 @@ B_zlshr         , {}                                  , 0x7F97D3,  1, 0x0020,  {
 B_zpllsur       , {}                                  , 0x7F97D3,  1, 0x0080,  {}        , 0, 0,              1,       0, {Zyklusinformation für Readiness-Bildung Plausibilität Lambdasonde}
 B_zulsur        , {}                                  , 0x7F97D3,  1, 0x0040,  {}        , 0, 0,              1,       0, {Zyklusinformation für Readiness-Bildung Spannungswert Lambdasonde}
 dimclsLokBitsNov1, {}                                  , 0x7F97D3,  1, 0x0000,  {}        , 0, 0,              1,       0, {}
-B_rlsmil2       , {}                                  , 0x7F97D4,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung interne ready-Information der Lambdasondenüberwachung im N.I.O.-Fall, }
+B_rlsmil2       , {}                                  , 0x7F97D4,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung interne ready-Information der Lambdasondenüberwachung im N.I.O.-Fall,}
 dimclsLokBitsNov1_2, {}                                  , 0x7F97D4,  1, 0x0000,  {}        , 0, 0,              1,       0, {}
 B_zlsuipr       , {}                                  , 0x7F97D5,  1, 0x0010,  {}        , 0, 0,              1,       0, {Zyklusinformation für Readiness-Bildung Sonde vor Kat}
 B_zlsuksr       , {}                                  , 0x7F97D5,  1, 0x0020,  {}        , 0, 0,              1,       0, {Zyklusinformation für Readiness-Bildung Sonde vor Kat}
@@ -2254,6 +2256,19 @@ m5sonsmx        , {}                                  , 0x7F97DF,  1, 0x0000,  {
 m5sonssa        , {}                                  , 0x7F97E0,  1, 0x0000,  {}        , 0, 0,              1,       0, {Mode 5: Lambda Soll an Sonde Signalausgabe DLSSA, Bank 1}
 usftshsa        , {}                                  , 0x7F97E1,  1, 0x0000,  {V}       , 0, 0,          0.005,       0, {fett erkannter Sondenspannungswert h.K. (neu), DLSSA}
 usmgshsa        , {}                                  , 0x7F97E2,  1, 0x0000,  {V}       , 0, 0,          0.005,       0, {mager erkannter Sondenspannungswert h.K. (neu), DLSSA}
+t6v0183         , {}                                  , 0x7F97E4,  2, 0x0000,  {}        , 0, 0,              1,       0, {Array für values der LS-Diagnose B1 S1 "dynlsu" in Service $06}
+t6v0184         , {}                                  , 0x7F97EC,  2, 0x0000,  {}        , 1, 0,              1,       0, {Array für values der LS-Diagnose B1 S1 "dlahi" in Service $06}
+t6v0201         , {}                                  , 0x7F97F4,  2, 0x0000,  {}        , 0, 0,              1,       0, {Array für values der LS-Diagnose B1 S2 "Regelschw. rich to lean" in Service $06}
+t6v0202         , {}                                  , 0x7F97FC,  2, 0x0000,  {}        , 0, 0,              1,       0, {Array für LS-Diagnose B1 S2  "Regelschw. lean to rich" in Service $06}
+t6v0205         , {}                                  , 0x7F9804,  2, 0x0000,  {}        , 0, 0,              1,       0, {Array für values der LS-Diagnose B1 S2 "Transient time" in Service $06}
+t6v0207         , {}                                  , 0x7F980C,  2, 0x0000,  {}        , 0, 0,              1,       0, {Array für values der LS-Diagnose B1 S2 "Minimum sensor voltage" in Service $06}
+t6v0208         , {}                                  , 0x7F9814,  2, 0x0000,  {}        , 0, 0,              1,       0, {Array für values der LS-Diagnose B1 S2 "Maximum sensor voltage" in Service $06}
+t6v0281         , {}                                  , 0x7F981C,  2, 0x0000,  {}        , 0, 0,              1,       0, {Array für values der LS-Diagnose B1 S2 "Schwingungsprüfung" in Service $06}
+t6v0282         , {}                                  , 0x7F9824,  2, 0x0000,  {}        , 0, 0,              1,       0, {Array für values der LS-Diagnose B1 S2 "Schwingungsprüfung" in Service $06}
+t6v0283         , {}                                  , 0x7F982C,  2, 0x0000,  {}        , 0, 0,              1,       0, {Array für values der LS-Diagnose B1 S2 "Schubprüfung" in Service $06}
+t6v0286         , {}                                  , 0x7F9834,  2, 0x0000,  {}        , 0, 0,              1,       0, {Array für values der LS-Diagnose B1 S2 "Response time" in Service $06}
+t6v4185         , {}                                  , 0x7F983C,  2, 0x0000,  {}        , 0, 0,              1,       0, {Array für values der LS-Diagnose B1 S1 TID 85 "Heater Power" in Service $06}
+t6v4281         , {}                                  , 0x7F9844,  2, 0x0000,  {}        , 0, 0,              1,       0, {Array für values der LS-Diagnose B1 S2 "Heater Ri" in Service $06}
 dylhl2r_w       , {}                                  , 0x7F984C,  2, 0x0000,  {V/s}     , 0, 0,   9.536743e-04,       0, {Gradient vom gefilterten Transient time L2R von Lambdasonde hinter Hauptkatalysa}
 dylhr2l_w       , {}                                  , 0x7F984E,  2, 0x0000,  {V/s}     , 0, 0,   9.536743e-04,       0, {Gradient vom gefilterten Transient time R2L von Lambdasonde hinter Hauptkatalysa}
 redshmn_w       , {}                                  , 0x7F9850,  2, 0x0000,  {s}       , 0, 0,           0.01,       0, {Min Response Zeit ungefiltert Sonde hinter Haupt-KAT}
@@ -2273,6 +2288,7 @@ tropdhn_w       , {}                                  , 0x7F986A,  2, 0x0000,  {
 zdyhmeimp       , {}                                  , 0x7F986C,  1, 0x0000,  {}        , 0, 0,              1,       0, {Anzahl der Messungen IUMPR Sonde hinter Haupt-KAT}
 zdymeshre       , {}                                  , 0x7F986D,  1, 0x0000,  {}        , 0, 0,              1,       0, {Anzahl der Messungen der Response Zeit Sonde hinter Haupt-KAT}
 zdymeshtr       , {}                                  , 0x7F986E,  1, 0x0000,  {}        , 0, 0,              1,       0, {Anzahl der Messungen der Transient Zeit Sonde hinter Haupt-KAT}
+zdytrgash       , {}                                  , 0x7F986F,  1, 0x0000,  {}        , 0, 0,              1,       0, {Anzahl der "Step change" Messungen der Transient Zeit Sonde hinter Haupt-KAT}
 apdkt           , {}                                  , 0x7F9870,  1, 0x0000,  {}        , 0, 0,              1,       0, {Anzahl Prüfungen der Katalysatordiagnose}
 B_dktstab       , {}                                  , 0x7F9871,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung: Katdiagnose ist initialisiert nach Reset}
 m6sdkt_w        , {}                                  , 0x7F9872,  2, 0x0000,  {}        , 0, 0,              1,       0, {Ausgabe Schwellwert SCAN-Tool Mode 6 aus Katalysatordiagnose}
@@ -2288,6 +2304,10 @@ tc6ldps         , {}                                  , 0x7F9886,  2, 0x0000,  {
 tc6ldpw         , {}                                  , 0x7F9888,  2, 0x0000,  {}        , 0, 0,              1,       0, {Ausgabe Prüfwert SCAN-Tool Mode 6 aus LDP-Diagnose}
 ctr_fein        , {}                                  , 0x7F988A,  1, 0x0000,  {}        , 0, 0,              1,       0, {Zähler für erkannte Feinlecks (>= 1.0 mm)}
 ctr_feinst      , {}                                  , 0x7F988B,  1, 0x0000,  {}        , 0, 0,              1,       0, {Zähler für erkannte Feinstlecks (>= 0.5 mm)}
+t6v3atesg       , {}                                  , 0x7F988C,  2, 0x0000,  {}        , 0, 0,              1,       0, {Array für Values für Grobleck  (0,09") Leckprüfung (Tankleckdiagnose) OBDMID$3A}
+t6v3btesf       , {}                                  , 0x7F9894,  2, 0x0000,  {}        , 0, 0,              1,       0, {Array für Values für 1,0 mm (0,04") Leck Prüfung (Tankleckdiagnose) OBDMID$3B TI}
+t6v3ctesxf      , {}                                  , 0x7F989C,  2, 0x0000,  {}        , 0, 0,              1,       0, {Array für Values für 0.5 mm  (0,02") Leckprüfung (Tankleckdiagnose) OBDMID$3C TI}
+t6v3ctesxi      , {}                                  , 0x7F98A4,  2, 0x0000,  {}        , 0, 0,              1,       0, {Array für Values für 0.5 mm  (0,02") Leckprüfung (Tankleckdiagnose) OBDMID$3C TI}
 B_tdwlei        , {}                                  , 0x7F98AC,  1, 0x0001,  {}        , 0, 0,              1,       0, {interne Bedingung für Tankdeckelwarnlampe ein}
 B_tdwwmn        , {}                                  , 0x7F98AC,  1, 0x0002,  {}        , 0, 0,              1,       0, {Mindestwarnzeit abgelaufen}
 tmotnlmx        , {}                                  , 0x7F98AD,  1, 0x0000,  {Grad C}  , 0, 0,           0.75,      48, {Maximale Motortemperatur während SG-Nachlauf}
@@ -2322,11 +2342,11 @@ orap_w          , {}                                  , 0x7F98D6,  2, 0x0000,  {
 oras_w          , {}                                  , 0x7F98D8,  2, 0x0000,  {%}       , 1, 0,       0.046875,       0, {additive Gemischkorrektur der Gemischadaption beim Start der GA}
 oratlps_w       , {}                                  , 0x7F98DA,  2, 0x0000,  {%}       , 1, 0,       0.046875,       0, {temp. abhängiger additiver adaptionswert aus letzter Fahrt}
 oratlp_w        , {}                                  , 0x7F98DC,  2, 0x0000,  {%}       , 1, 0,       0.046875,       0, {Tiefpass gefilterter Wert von ORATBR_w}
-FAC_COR_TCO_A_1 , {}                                  , 0x7F98DE,  2, 0x0000,  {-}       , 1, 0, 0.00152587890625,       0, {correction of adaptation value at interpolation point A after validation (bench }
-FAC_COR_TCO_B_1 , {}                                  , 0x7F98E0,  2, 0x0000,  {-}       , 1, 0, 0.00152587890625,       0, {correction of adaptation value at interpolation point B after validation (bench }
-FAC_COR_TCO_C_1 , {}                                  , 0x7F98E2,  2, 0x0000,  {-}       , 1, 0, 0.00152587890625,       0, {correction of adaptation value at interpolation point C after validation (bench }
-FAC_COR_TCO_D_1 , {}                                  , 0x7F98E4,  2, 0x0000,  {-}       , 1, 0, 0.00152587890625,       0, {correction of adaptation value at interpolation point D after validation (bench }
-FAC_COR_TCO_E_1 , {}                                  , 0x7F98E6,  2, 0x0000,  {-}       , 1, 0, 0.00152587890625,       0, {correction of adaptation value at interpolation point E after validation (bench }
+FAC_COR_TCO_A_1 , {}                                  , 0x7F98DE,  2, 0x0000,  {-}       , 1, 0, 0.00152587890625,       0, {correction of adaptation value at interpolation point A after validation (bench}
+FAC_COR_TCO_B_1 , {}                                  , 0x7F98E0,  2, 0x0000,  {-}       , 1, 0, 0.00152587890625,       0, {correction of adaptation value at interpolation point B after validation (bench}
+FAC_COR_TCO_C_1 , {}                                  , 0x7F98E2,  2, 0x0000,  {-}       , 1, 0, 0.00152587890625,       0, {correction of adaptation value at interpolation point C after validation (bench}
+FAC_COR_TCO_D_1 , {}                                  , 0x7F98E4,  2, 0x0000,  {-}       , 1, 0, 0.00152587890625,       0, {correction of adaptation value at interpolation point D after validation (bench}
+FAC_COR_TCO_E_1 , {}                                  , 0x7F98E6,  2, 0x0000,  {-}       , 1, 0, 0.00152587890625,       0, {correction of adaptation value at interpolation point E after validation (bench}
 FAC_LAM_AD_WUP_1, {}                                  , 0x7F98E8,  2, 0x0000,  {-}       , 1, 0, 0.00152587890625,       0, {fuel mass set point factor of lambda adaptation in warm-up phase (bench 1)}
 FAC_LAM_TCO_A_1 , {}                                  , 0x7F98EA,  2, 0x0000,  {-}       , 1, 0, 0.00152587890625,       0, {Lambda controller output at C_TCO_A_LAM_AD_WUP (bench 1)}
 FAC_LAM_TCO_B_1 , {}                                  , 0x7F98EC,  2, 0x0000,  {-}       , 1, 0, 0.00152587890625,       0, {Lambda controller output at C_TCO_B_LAM_AD_WUP (bench 1)}
@@ -2490,7 +2510,7 @@ tnachlsg_w      , {}                                  , 0x7F9A36,  2, 0x0000,  {
 coreskom        , {}                                  , 0x7F9A38,  1, 0x0000,  {}        , 0, 0,              1,       0, {Resetzähler für Standzeit vom Kombi}
 B_zastoff       , {}                                  , 0x7F9A39,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung: Empfang der ZAS-Botschaft für Timertriggerung im SG-Nachlauf nicht me}
 B_fgtabcff      , {}                                  , 0x7F9A3A,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung: Auswertung der Standzeit aus Kombi-Botschaft ist erfolgt}
-B_tabcne        , {}                                  , 0x7F9A3A,  1, 0x0002,  {}        , 0, 0,              1,       0, {Bedingung: Auswertung der Standzeit aus Kombibotschaft ist erfolgt (Resetierung }
+B_tabcne        , {}                                  , 0x7F9A3A,  1, 0x0002,  {}        , 0, 0,              1,       0, {Bedingung: Auswertung der Standzeit aus Kombibotschaft ist erfolgt (Resetierung}
 tospab          , {}                                  , 0x7F9A3B,  1, 0x0000,  {Grad C}  , 0, 0,           0.75,      48, {Öltemperatur im Ölsumpf zu Beginn des Nachlaufs}
 B_eta3tcc       , {}                                  , 0x7F9A3C,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung Fehlerableitung Ansauglufttemp.-Sensor aus 3-Signal-CrossCheck/Pinpoin}
 B_etm3tcc       , {}                                  , 0x7F9A3D,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung Fehlerableitung Motortemp.-Sensor aus 3-Signal-CrossCheck/Pinpointing}
@@ -3181,6 +3201,7 @@ B_ftdskv        , {}                                  , 0x7F9B68,  2, 0x0010,  {
 B_mndskv        , {}                                  , 0x7F9B68,  2, 0x0200,  {}        , 0, 0,              1,       0, {Fehlertyp min.: Hochdrucksensor}
 B_mxdskv        , {}                                  , 0x7F9B68,  2, 0x0100,  {}        , 0, 0,              1,       0, {Fehlertyp max.: Hochdrucksensor}
 B_npdskv        , {}                                  , 0x7F9B68,  2, 0x0800,  {}        , 0, 0,              1,       0, {Fehlerart: Raildrucksensor unplausibel}
+B_sidskv        , {}                                  , 0x7F9B68,  2, 0x0400,  {}        , 0, 0,              1,       0, {Fehlertyp "Signal": Hochdrucksensor}
 E_dskv          , {}                                  , 0x7F9B68,  2, 0x0001,  {}        , 0, 0,              1,       0, {Errorflag: Hochdrucksensor}
 sfpdskv         , {}                                  , 0x7F9B68,  2, 0x0000,  {}        , 0, 0,              1,       0, {Status Fehlerpfad: Hochdrucksensortest}
 TYP_dskv        , {}                                  , 0x7F9B68,  2, 0x0F00,  {}        , 0, 0,              1,       0, {}
@@ -3192,6 +3213,7 @@ B_ftdskvr       , {}                                  , 0x7F9B6A,  2, 0x0010,  {
 B_mndskvr       , {}                                  , 0x7F9B6A,  2, 0x0200,  {}        , 0, 0,              1,       0, {Fehlertyp min.: Hochdrucksensor plausibel}
 B_mxdskvr       , {}                                  , 0x7F9B6A,  2, 0x0100,  {}        , 0, 0,              1,       0, {Fehlertyp max.: Hochdrucksensor pausibel}
 B_npdskvr       , {}                                  , 0x7F9B6A,  2, 0x0800,  {}        , 0, 0,              1,       0, {Fehlerart: Hochdrucksensor plausibel unplausibel}
+B_sidskvr       , {}                                  , 0x7F9B6A,  2, 0x0400,  {}        , 0, 0,              1,       0, {Fehlertyp "Signal": Hochdrucksensor plausibel}
 E_dskvr         , {}                                  , 0x7F9B6A,  2, 0x0001,  {}        , 0, 0,              1,       0, {Errorflag: Hochdrucksensor plausibel}
 sfpdskvr        , {}                                  , 0x7F9B6A,  2, 0x0000,  {}        , 0, 0,              1,       0, {Status Fehlerpfad: Hochdrucksensortest plausibel}
 TYP_dskvr       , {}                                  , 0x7F9B6A,  2, 0x0F00,  {}        , 0, 0,              1,       0, {}
@@ -3282,10 +3304,16 @@ TYP_dvef        , {}                                  , 0x7F9B78,  2, 0x0F00,  {
 Z_dvef          , {}                                  , 0x7F9B78,  2, 0x0002,  {}        , 0, 0,              1,       0, {Zyklusflag: DV-E Fehler bei Federprüfung}
 B_bedvefo       , {}                                  , 0x7F9B7A,  2, 0x0020,  {}        , 0, 0,              1,       0, {Nicht benutzt}
 B_bkdvefo       , {}                                  , 0x7F9B7A,  2, 0x0040,  {}        , 0, 0,              1,       0, {Nicht benutzt}
+B_cldvefo       , {}                                  , 0x7F9B7A,  2, 0x0080,  {}        , 0, 0,              1,       0, {Flag für Löschung: Fehler bei Federprüfung "Öffnen"}
 B_ftdvefo       , {}                                  , 0x7F9B7A,  2, 0x0010,  {}        , 0, 0,              1,       0, {Nicht benutzt}
+B_mndvefo       , {}                                  , 0x7F9B7A,  2, 0x0200,  {}        , 0, 0,              1,       0, {Fehlertyp min.: Fehler bei Federprüfung "Öffnen"}
+B_mxdvefo       , {}                                  , 0x7F9B7A,  2, 0x0100,  {}        , 0, 0,              1,       0, {Fehlertyp max.: Fehler bei Federprüfung "Öffnen"}
 B_npdvefo       , {}                                  , 0x7F9B7A,  2, 0x0800,  {}        , 0, 0,              1,       0, {Nicht benutzt}
 B_sidvefo       , {}                                  , 0x7F9B7A,  2, 0x0400,  {}        , 0, 0,              1,       0, {Nicht benutzt}
+E_dvefo         , {}                                  , 0x7F9B7A,  2, 0x0001,  {}        , 0, 0,              1,       0, {Errorflag: DV-E-Fehler bei Federprüfung "Öffnen"}
+sfpdvefo        , {}                                  , 0x7F9B7A,  2, 0x0000,  {}        , 0, 0,              1,       0, {Statuswort: DV-E-Fehler bei Federprüfung "Öffnen"}
 TYP_dvefo       , {}                                  , 0x7F9B7A,  2, 0x0F00,  {}        , 0, 0,              1,       0, {}
+Z_dvefo         , {}                                  , 0x7F9B7A,  2, 0x0002,  {}        , 0, 0,              1,       0, {Zyklusflag: DV-E-Fehler bei Federprüfung "Öffnen"}
 B_bedvel        , {}                                  , 0x7F9B7C,  2, 0x0020,  {}        , 0, 0,              1,       0, {Nicht benutzt}
 B_bkdvel        , {}                                  , 0x7F9B7C,  2, 0x0040,  {}        , 0, 0,              1,       0, {Bedingung: DV-E Lageabweichung}
 B_cldvel        , {}                                  , 0x7F9B7C,  2, 0x0080,  {}        , 0, 0,              1,       0, {Flag für Löschmaßnahmen: DV-E Lageabweichung}
@@ -3328,6 +3356,7 @@ B_cldvet        , {}                                  , 0x7F9B82,  2, 0x0080,  {
 B_ftdvet        , {}                                  , 0x7F9B82,  2, 0x0010,  {}        , 0, 0,              1,       0, {Nicht benutzt}
 B_mndvet        , {}                                  , 0x7F9B82,  2, 0x0200,  {}        , 0, 0,              1,       0, {Nicht benutzt}
 B_mxdvet        , {}                                  , 0x7F9B82,  2, 0x0100,  {}        , 0, 0,              1,       0, {Nicht benutzt}
+B_npdvet        , {}                                  , 0x7F9B82,  2, 0x0800,  {}        , 0, 0,              1,       0, {Fehlertyp "unplausibel": DV-E-Tauscherkennung ohne Adaption}
 B_sidvet        , {}                                  , 0x7F9B82,  2, 0x0400,  {}        , 0, 0,              1,       0, {Nicht benutzt}
 E_dvet          , {}                                  , 0x7F9B82,  2, 0x0001,  {}        , 0, 0,              1,       0, {Errorflag: DV-E-Tauscherkennung ohne Adaption}
 sfpdvet         , {}                                  , 0x7F9B82,  2, 0x0000,  {}        , 0, 0,              1,       0, {Statuswort: DV-E-Tauscherkennung ohne Adaption}
@@ -3363,6 +3392,7 @@ B_cldveuw       , {}                                  , 0x7F9B88,  2, 0x0080,  {
 B_ftdveuw       , {}                                  , 0x7F9B88,  2, 0x0010,  {}        , 0, 0,              1,       0, {Nicht benutzt}
 B_mndveuw       , {}                                  , 0x7F9B88,  2, 0x0200,  {}        , 0, 0,              1,       0, {Nicht benutzt}
 B_mxdveuw       , {}                                  , 0x7F9B88,  2, 0x0100,  {}        , 0, 0,              1,       0, {Nicht benutzt}
+B_npdveuw       , {}                                  , 0x7F9B88,  2, 0x0800,  {}        , 0, 0,              1,       0, {Fehlertyp "unplausibel" bei UMA-Wiederlernen}
 B_sidveuw       , {}                                  , 0x7F9B88,  2, 0x0400,  {}        , 0, 0,              1,       0, {Nicht benutzt}
 E_dveuw         , {}                                  , 0x7F9B88,  2, 0x0001,  {}        , 0, 0,              1,       0, {Errorflag: Fehler bei UMA-Wiederlernen}
 sfpdveuw        , {}                                  , 0x7F9B88,  2, 0x0000,  {}        , 0, 0,              1,       0, {Statuswort: UMA-Wiederlernen}
@@ -3850,6 +3880,7 @@ TYP_hdrppm      , {}                                  , 0x7F9BD8,  2, 0x0F00,  {
 Z_hdrppm        , {}                                  , 0x7F9BD8,  2, 0x0002,  {}        , 0, 0,              1,       0, {Zyklusflag: Mengensteuerventil in DHDRPP}
 B_behelsu       , {}                                  , 0x7F9BDA,  2, 0x0020,  {}        , 0, 0,              1,       0, {Bedingung: Bandendefunktionanford. für DHELSU}
 B_bkhelsu       , {}                                  , 0x7F9BDA,  2, 0x0040,  {}        , 0, 0,              1,       0, {Bedingung Ersatzwert aktiv: Heizereinkopplungsdiagnose}
+B_clhelsu       , {}                                  , 0x7F9BDA,  2, 0x0080,  {}        , 0, 0,              1,       0, {Bedingung Fehlerflag "Heizereinkopplung LSU" löschen}
 B_fthelsu       , {}                                  , 0x7F9BDA,  2, 0x0010,  {}        , 0, 0,              1,       0, {Bedingung Fehlereintrag durch Tester: Heizereinkopplung}
 B_mnhelsu       , {}                                  , 0x7F9BDA,  2, 0x0200,  {}        , 0, 0,              1,       0, {Fehlerart: min-Fehler der Heizereinkopplungsdiagnose}
 B_mxhelsu       , {}                                  , 0x7F9BDA,  2, 0x0100,  {}        , 0, 0,              1,       0, {Fehlerart: max-Fehler der Heizereinkopplungsdiagnose}
@@ -4137,6 +4168,7 @@ TYP_lash        , {}                                  , 0x7F9C08,  2, 0x0F00,  {
 Z_lash          , {}                                  , 0x7F9C08,  2, 0x0002,  {}        , 0, 0,              1,       0, {Zyklusflag: Lambda-Sondenalterung hinter Kat}
 B_belbk         , {}                                  , 0x7F9C0A,  2, 0x0020,  {}        , 0, 0,              1,       0, {Bedingung Bandende-Funktionsanforderung LBK}
 B_bklbk         , {}                                  , 0x7F9C0A,  2, 0x0040,  {}        , 0, 0,              1,       0, {Bedingung Ersatzwert aktiv: LBK}
+B_cllbk         , {}                                  , 0x7F9C0A,  2, 0x0080,  {}        , 0, 0,              1,       0, {Bedingung: Fehlerpfad "LBK-Fehler" löschen}
 B_ftlbk         , {}                                  , 0x7F9C0A,  2, 0x0010,  {}        , 0, 0,              1,       0, {Bedingung: Fehlereintrag durch Tester für LBK}
 B_mnlbk         , {}                                  , 0x7F9C0A,  2, 0x0200,  {}        , 0, 0,              1,       0, {Bedingung: min-Fehler Ladungsbewegungsklappe}
 B_mxlbk         , {}                                  , 0x7F9C0A,  2, 0x0100,  {}        , 0, 0,              1,       0, {Bedingung: max-Fehler Ladungsbewegungsklappe}
@@ -4148,6 +4180,7 @@ TYP_lbk         , {}                                  , 0x7F9C0A,  2, 0x0F00,  {
 Z_lbk           , {}                                  , 0x7F9C0A,  2, 0x0002,  {}        , 0, 0,              1,       0, {Zyklusflag: Ladungsbewegungsklappe}
 B_belbke        , {}                                  , 0x7F9C0C,  2, 0x0020,  {}        , 0, 0,              1,       0, {Bedingung Bandende-Funktionsanforderung LBK Endstufe}
 B_bklbke        , {}                                  , 0x7F9C0C,  2, 0x0040,  {}        , 0, 0,              1,       0, {Bedingung Ersatzwert aktiv: LBK Endstufe}
+B_cllbke        , {}                                  , 0x7F9C0C,  2, 0x0080,  {}        , 0, 0,              1,       0, {Bedingung: Fehlerpfad "LBK-Fehler-Endstufe" löschen}
 B_ftlbke        , {}                                  , 0x7F9C0C,  2, 0x0010,  {}        , 0, 0,              1,       0, {Bedingung: Fehlereintrag durch Tester für LBK Endstufe}
 B_mnlbke        , {}                                  , 0x7F9C0C,  2, 0x0200,  {}        , 0, 0,              1,       0, {Bedingung: min-Fehler Ladungsbewegungsklappe Endstufe}
 B_mxlbke        , {}                                  , 0x7F9C0C,  2, 0x0100,  {}        , 0, 0,              1,       0, {Bedingung: max-Fehler Ladungsbewegungsklappe Endstufe}
@@ -4159,6 +4192,7 @@ TYP_lbke        , {}                                  , 0x7F9C0C,  2, 0x0F00,  {
 Z_lbke          , {}                                  , 0x7F9C0C,  2, 0x0002,  {}        , 0, 0,              1,       0, {Zyklusflag: Endstufe Ladungsbewegungsklappe}
 B_belbko        , {}                                  , 0x7F9C0E,  2, 0x0020,  {}        , 0, 0,              1,       0, {Bedingung Bandende-Funktionsanforderung LBK Offset-Adaption}
 B_bklbko        , {}                                  , 0x7F9C0E,  2, 0x0040,  {}        , 0, 0,              1,       0, {Bedingung Ersatzwert aktiv: LBK Offset-Adaption}
+B_cllbko        , {}                                  , 0x7F9C0E,  2, 0x0080,  {}        , 0, 0,              1,       0, {Bedingung: Fehlerpfad "LBK-Fehler Offset-Adaption" löschen}
 B_ftlbko        , {}                                  , 0x7F9C0E,  2, 0x0010,  {}        , 0, 0,              1,       0, {Bedingung: Fehlereintrag durch Tester für LBK Offset-Adaption}
 B_mnlbko        , {}                                  , 0x7F9C0E,  2, 0x0200,  {}        , 0, 0,              1,       0, {Bedingung: min-Fehler Ladungsbewegungsklappe Offset-Adaption}
 B_mxlbko        , {}                                  , 0x7F9C0E,  2, 0x0100,  {}        , 0, 0,              1,       0, {Bedingung: max-Fehler Ladungsbewegungsklappe Offset-Adaption}
@@ -4170,6 +4204,7 @@ TYP_lbko        , {}                                  , 0x7F9C0E,  2, 0x0F00,  {
 Z_lbko          , {}                                  , 0x7F9C0E,  2, 0x0002,  {}        , 0, 0,              1,       0, {Zyklusflag: Endstufe Ladungsbewegungsklappe Offset-Adaption}
 B_belbkp        , {}                                  , 0x7F9C10,  2, 0x0020,  {}        , 0, 0,              1,       0, {Bedingung Bandende-Funktionsanforderung LBK Potentiometer}
 B_bklbkp        , {}                                  , 0x7F9C10,  2, 0x0040,  {}        , 0, 0,              1,       0, {Bedingung Ersatzwert aktiv: LBK Potentiometer}
+B_cllbkp        , {}                                  , 0x7F9C10,  2, 0x0080,  {}        , 0, 0,              1,       0, {Bedingung: Fehlerpfad "LBK-Fehler Potentiometer" löschen}
 B_ftlbkp        , {}                                  , 0x7F9C10,  2, 0x0010,  {}        , 0, 0,              1,       0, {Bedingung: Fehlereintrag durch Tester für LBK Potentiometer}
 B_mnlbkp        , {}                                  , 0x7F9C10,  2, 0x0200,  {}        , 0, 0,              1,       0, {Bedingung: min-Fehler LBK Potentiometer}
 B_mxlbkp        , {}                                  , 0x7F9C10,  2, 0x0100,  {}        , 0, 0,              1,       0, {Bedingung: max-Fehler LBK Potentiometer}
@@ -4553,6 +4588,7 @@ TYP_mdfc        , {}                                  , 0x7F9C4E,  2, 0x0F00,  {
 Z_mdfc          , {}                                  , 0x7F9C4E,  2, 0x0002,  {}        , 0, 0,              1,       0, {Zyklusflag: aktive Zylinderabschaltung durch DMD}
 B_bemfa         , {}                                  , 0x7F9C50,  2, 0x0020,  {}        , 0, 0,              1,       0, {Bedingung Bandende-Funktionsanforderung: MIL-Fremdanforderung}
 B_bkmfa         , {}                                  , 0x7F9C50,  2, 0x0040,  {}        , 0, 0,              1,       0, {Bedingung: Ersatzwert aktiv MIL-Fremdanforderung}
+B_clmfa         , {}                                  , 0x7F9C50,  2, 0x0080,  {}        , 0, 0,              1,       0, {Bedingung Fehlerflag "MIL-Fremdanforderung" löschen}
 B_famfa         , {}                                  , 0x7F9C50,  2, 0x0010,  {}        , 0, 0,              1,       0, {}
 B_mnmfa         , {}                                  , 0x7F9C50,  2, 0x0200,  {}        , 0, 0,              1,       0, {Fehlertyp min.: MIL-fremdbestimmt}
 B_mxmfa         , {}                                  , 0x7F9C50,  2, 0x0100,  {}        , 0, 0,              1,       0, {Fehlertyp max.: MIL-fremdbestimmt}
@@ -4780,6 +4816,7 @@ TYP_phm         , {}                                  , 0x7F9C74,  2, 0x0F00,  {
 Z_phm           , {}                                  , 0x7F9C74,  2, 0x0002,  {}        , 0, 0,              1,       0, {Master-Zyklusflag für Phasensensoren}
 B_bepllsu       , {}                                  , 0x7F9C76,  2, 0x0020,  {}        , 0, 0,              1,       0, {Bedingung: Bandendefunktionanford. für DPLLSU}
 B_bkpllsu       , {}                                  , 0x7F9C76,  2, 0x0040,  {}        , 0, 0,              1,       0, {Bedingung Ersatzwert aktiv: Plausibilität der LSU}
+B_clpllsu       , {}                                  , 0x7F9C76,  2, 0x0080,  {}        , 0, 0,              1,       0, {Bedingung Fehlerflag "Plausibilitätsdiagnose LSU" löschen}
 B_ftpllsu       , {}                                  , 0x7F9C76,  2, 0x0010,  {}        , 0, 0,              1,       0, {Bedingung Fehlereintrag durch Tester für die Plausibilität der LSU}
 B_mnpllsu       , {}                                  , 0x7F9C76,  2, 0x0200,  {}        , 0, 0,              1,       0, {Bedingung: Min-Fehler Plausibilität LSU: I-Anteil der Führungsregelung kleiner a}
 B_mxpllsu       , {}                                  , 0x7F9C76,  2, 0x0100,  {}        , 0, 0,              1,       0, {Fehlerart:  Max-Fehler Plausibilität LSU: Offsetfehler}
@@ -5211,6 +5248,7 @@ TYP_tavdr       , {}                                  , 0x7F9CBC,  2, 0x0F00,  {
 Z_tavdr         , {}                                  , 0x7F9CBC,  2, 0x0002,  {}        , 0, 0,              1,       0, {Zyklusflag: Plausdiagnose Ansauglufttemperaturfühler VDK (vor Drosselklappe)}
 B_betes         , {}                                  , 0x7F9CBE,  2, 0x0020,  {}        , 0, 0,              1,       0, {Bedingung Bandende-Funktionsanforderung Tankentlüftungssystem}
 B_bktes         , {}                                  , 0x7F9CBE,  2, 0x0040,  {}        , 0, 0,              1,       0, {Bedingung Ersatzwert aktiv Tankdiagnose Tankentlüftungsventil offen}
+B_cltes         , {}                                  , 0x7F9CBE,  2, 0x0080,  {}        , 0, 0,              1,       0, {Bedingung Fehlerflag "Tankentlüftungssystem offen" löschen}
 B_fttes         , {}                                  , 0x7F9CBE,  2, 0x0010,  {}        , 0, 0,              1,       0, {Bedingung Fehlereintrag durch Tester für TEV}
 B_mntes         , {}                                  , 0x7F9CBE,  2, 0x0200,  {}        , 0, 0,              1,       0, {Fehlertyp 'Minimalwert' erkannt}
 B_mxtes         , {}                                  , 0x7F9CBE,  2, 0x0100,  {}        , 0, 0,              1,       0, {Fehlertyp 'Maximalwert' erkannt (Tankentlüftungsventil)}
@@ -5222,6 +5260,7 @@ TYP_tes         , {}                                  , 0x7F9CBE,  2, 0x0F00,  {
 Z_tes           , {}                                  , 0x7F9CBE,  2, 0x0002,  {}        , 0, 0,              1,       0, {Zyklusflag: Tankentlüftungssystem}
 B_betesf        , {}                                  , 0x7F9CC0,  2, 0x0020,  {}        , 0, 0,              1,       0, {Bedingung Bandende-Funktionsanforderung TESF}
 B_bktesf        , {}                                  , 0x7F9CC0,  2, 0x0040,  {}        , 0, 0,              1,       0, {Bedingung Ersatzwert aktiv Tankdiagnose Feinleck}
+B_cltesf        , {}                                  , 0x7F9CC0,  2, 0x0080,  {}        , 0, 0,              1,       0, {Bedingung Fehlerflag "Feinleck" löschen}
 B_fttesf        , {}                                  , 0x7F9CC0,  2, 0x0010,  {}        , 0, 0,              1,       0, {Bedingung Fehlereintrag durch Tester TESF}
 B_mntesf        , {}                                  , 0x7F9CC0,  2, 0x0200,  {}        , 0, 0,              1,       0, {Fehlertyp 'Minimalwert' erkannt (Feinleck)}
 B_mxtesf        , {}                                  , 0x7F9CC0,  2, 0x0100,  {}        , 0, 0,              1,       0, {Fehlertyp 'Maximalwert' erkannt (Feinleck)}
@@ -5233,6 +5272,7 @@ TYP_tesf        , {}                                  , 0x7F9CC0,  2, 0x0F00,  {
 Z_tesf          , {}                                  , 0x7F9CC0,  2, 0x0002,  {}        , 0, 0,              1,       0, {Zyklusflag: Tankentlüftungssystem Feinleck}
 B_betesg        , {}                                  , 0x7F9CC2,  2, 0x0020,  {}        , 0, 0,              1,       0, {Bedingung: Bandendetest für Groblecktest}
 B_bktesg        , {}                                  , 0x7F9CC2,  2, 0x0040,  {}        , 0, 0,              1,       0, {Bedingung Ersatzwert aktiv Tankdiagnose Grobleck}
+B_cltesg        , {}                                  , 0x7F9CC2,  2, 0x0080,  {}        , 0, 0,              1,       0, {Bedingung Fehlerflag "Grobleckfehler" löschen}
 B_fttesg        , {}                                  , 0x7F9CC2,  2, 0x0010,  {}        , 0, 0,              1,       0, {Bedingung: Fehlereintrag durch Tester für Grobleck}
 B_mntesg        , {}                                  , 0x7F9CC2,  2, 0x0200,  {}        , 0, 0,              1,       0, {Fehlertyp 'Minimalwert' erkannt (Grobleck)}
 B_mxtesg        , {}                                  , 0x7F9CC2,  2, 0x0100,  {}        , 0, 0,              1,       0, {Fehlertyp 'Maximalwert' erkannt (Grobleck)}
@@ -5244,6 +5284,7 @@ TYP_tesg        , {}                                  , 0x7F9CC2,  2, 0x0F00,  {
 Z_tesg          , {}                                  , 0x7F9CC2,  2, 0x0002,  {}        , 0, 0,              1,       0, {Zyklusflag: Tankentlüftungssystem Grobleck}
 B_betesxf       , {}                                  , 0x7F9CC4,  2, 0x0020,  {}        , 0, 0,              1,       0, {Bedingung Bandende-Funktionsanforderung TESXF}
 B_bktesxf       , {}                                  , 0x7F9CC4,  2, 0x0040,  {}        , 0, 0,              1,       0, {Bedingung Ersatzwert aktiv Tankdiagnose Feinstleck}
+B_cltesxf       , {}                                  , 0x7F9CC4,  2, 0x0080,  {}        , 0, 0,              1,       0, {Bedingung Fehlerflag "Feinstleck" löschen}
 B_fttesxf       , {}                                  , 0x7F9CC4,  2, 0x0010,  {}        , 0, 0,              1,       0, {Bedingung Fehlereintrag durch Tester TESXF}
 B_mntesxf       , {}                                  , 0x7F9CC4,  2, 0x0200,  {}        , 0, 0,              1,       0, {Fehlertyp 'Minimalwert' erkannt (Feinstleck, 0,5mm)}
 B_mxtesxf       , {}                                  , 0x7F9CC4,  2, 0x0100,  {}        , 0, 0,              1,       0, {Fehlertyp 'Maximalwert' erkannt (Feinstleck, 0,5mm)}
@@ -5365,7 +5406,7 @@ B_betukac       , {}                                  , 0x7F9CD8,  2, 0x0020,  {
 B_bktukac       , {}                                  , 0x7F9CD8,  2, 0x0040,  {}        , 0, 0,              1,       0, {Bedingung: CrossCheck Umgebungs- zu Kühleraustritts-Temperatursignal}
 B_cltukac       , {}                                  , 0x7F9CD8,  2, 0x0080,  {}        , 0, 0,              1,       0, {Bedingung Fehlerpfad CrossCheck Umgebungs- zu Kühleraustritts-Temperatursignal l}
 B_fttukac       , {}                                  , 0x7F9CD8,  2, 0x0010,  {}        , 0, 0,              1,       0, {Bedingung Fehlereintrag durch Tester für CrossCheck Umgebungs- zu Kühleraustritt}
-B_mntukac       , {}                                  , 0x7F9CD8,  2, 0x0200,  {}        , 0, 0,              1,       0, {Bedingung untere Plausibilitätsschwelle unterschritten CrossCheck Umgebungs- zu }
+B_mntukac       , {}                                  , 0x7F9CD8,  2, 0x0200,  {}        , 0, 0,              1,       0, {Bedingung untere Plausibilitätsschwelle unterschritten CrossCheck Umgebungs- zu}
 B_mxtukac       , {}                                  , 0x7F9CD8,  2, 0x0100,  {}        , 0, 0,              1,       0, {Bedingung obere Plausiblitätsschwelle überschritten CrossCheck Umgebungs- zu Küh}
 B_nptukac       , {}                                  , 0x7F9CD8,  2, 0x0800,  {}        , 0, 0,              1,       0, {Fehlertyp 'unplausibles Prüfresultat' erkannt CrossCheck Umgebungs- zu Kühleraus}
 B_situkac       , {}                                  , 0x7F9CD8,  2, 0x0400,  {}        , 0, 0,              1,       0, {Fehlerart: CrossCheck Umgebungs- zu Kühleraustritts-Temperatursignal}
@@ -5567,6 +5608,7 @@ TYP_ufspsc      , {}                                  , 0x7F9CF8,  2, 0x0F00,  {
 Z_ufspsc        , {}                                  , 0x7F9CF8,  2, 0x0002,  {}        , 0, 0,              1,       0, {Zyklusflag: Funktionsüberwachung: Pedalwertgeber-, Zuleitung- oder SG-Fehler}
 B_beulsu        , {}                                  , 0x7F9CFA,  2, 0x0020,  {}        , 0, 0,              1,       0, {Bedingung: Bandendefunktionanford. für DULSU}
 B_bkulsu        , {}                                  , 0x7F9CFA,  2, 0x0040,  {}        , 0, 0,              1,       0, {Bedingung Ersatzwert aktiv: Spannungssignal LSU}
+B_clulsu        , {}                                  , 0x7F9CFA,  2, 0x0080,  {}        , 0, 0,              1,       0, {Bedingung Fehlerflag "Spannungsüberwachung LSU" löschen}
 B_ftulsu        , {}                                  , 0x7F9CFA,  2, 0x0010,  {}        , 0, 0,              1,       0, {Bedingung Fehlereintrag durch Tester für Spannungssignal LSU}
 B_mnulsu        , {}                                  , 0x7F9CFA,  2, 0x0200,  {}        , 0, 0,              1,       0, {Fehlerart: Min-Fehler, Spannungsdiagnose LSU}
 B_mxulsu        , {}                                  , 0x7F9CFA,  2, 0x0100,  {}        , 0, 0,              1,       0, {Fehlerart: Max-Fehler, Spannungsdiagnose LSU,}
@@ -5655,6 +5697,7 @@ B_ftvfze        , {}                                  , 0x7F9D08,  2, 0x0010,  {
 B_mnvfze        , {}                                  , 0x7F9D08,  2, 0x0200,  {}        , 0, 0,              1,       0, {Fehlertyp min,:  elektrischer Fehler Fahrzeuggeschwindigkeit}
 B_mxvfze        , {}                                  , 0x7F9D08,  2, 0x0100,  {}        , 0, 0,              1,       0, {Fehlertyp max.:  elektrischer Fehler Fahrzeuggeschwindigkeit}
 B_npvfze        , {}                                  , 0x7F9D08,  2, 0x0800,  {}        , 0, 0,              1,       0, {Fehlerart: elektrischer Fehler der Fahrzeuggeschwindigkeit nicht plausibel}
+B_sivfze        , {}                                  , 0x7F9D08,  2, 0x0400,  {}        , 0, 0,              1,       0, {Bedingung fehlendes Signal "elektrischer Fehler Fahrzeuggeschwindigkeit"}
 E_vfze          , {}                                  , 0x7F9D08,  2, 0x0001,  {}        , 0, 0,              1,       0, {Errorflag: elektrischer Fehler Fahrzeug-Geschwindigkeit}
 sfpvfze         , {}                                  , 0x7F9D08,  2, 0x0000,  {}        , 0, 0,              1,       0, {Status Fehlerpfad: elektrischer Fehler Fahrzeuggeschwindigkeit}
 TYP_vfze        , {}                                  , 0x7F9D08,  2, 0x0F00,  {}        , 0, 0,              1,       0, {}
@@ -6615,6 +6658,10 @@ Esu_dvef        , {}                                  , 0x7FA5D6,  1, 0x0001,  {
 TYs_dvef        , {}                                  , 0x7FA5D6,  1, 0x00F0,  {}        , 0, 0,              1,       0, {Fehlertyp unabh. v. VAL-Status: DV-E Fehler bei Federprüfung}
 xsfpdvef        , {}                                  , 0x7FA5D6,  1, 0x0000,  {}        , 0, 0,              1,       0, {Erweit. DFP-Status: DV-E Fehler bei Federprüfung}
 Zsu_dvef        , {}                                  , 0x7FA5D6,  1, 0x0002,  {}        , 0, 0,              1,       0, {Zyklus-Flag unabh. v. VAL-Status: DV-E Fehler bei Federprüfung}
+Esu_dvefo       , {}                                  , 0x7FA5D7,  1, 0x0001,  {}        , 0, 0,              1,       0, {Error-Flag unabh. v. VAL-Status: DV-E-Fehler bei Federprüfung "Öffnen"}
+TYs_dvefo       , {}                                  , 0x7FA5D7,  1, 0x00F0,  {}        , 0, 0,              1,       0, {Fehlertyp unabh. v. VAL-Status: DV-E-Fehler bei Federprüfung "Öffnen"}
+xsfpdvefo       , {}                                  , 0x7FA5D7,  1, 0x0000,  {}        , 0, 0,              1,       0, {Erweit. DFP-Status: DV-E-Fehler bei Federprüfung "Öffnen"}
+Zsu_dvefo       , {}                                  , 0x7FA5D7,  1, 0x0002,  {}        , 0, 0,              1,       0, {Zyklus-Flag unabh. v. VAL-Status: DV-E-Fehler bei Federprüfung "Öffnen"}
 Esu_dvel        , {}                                  , 0x7FA5D8,  1, 0x0001,  {}        , 0, 0,              1,       0, {Error-Flag unabh. v. VAL-Status: DV-E Lageabweichung}
 TYs_dvel        , {}                                  , 0x7FA5D8,  1, 0x00F0,  {}        , 0, 0,              1,       0, {Fehlertyp unabh. v. VAL-Status: DV-E Lageabweichung}
 xsfpdvel        , {}                                  , 0x7FA5D8,  1, 0x0000,  {}        , 0, 0,              1,       0, {Erweit. DFP-Status: DV-E Lageabweichung}
@@ -7347,7 +7394,7 @@ Esu_ufmv        , {}                                  , 0x7FA68E,  1, 0x0001,  {
 TYs_ufmv        , {}                                  , 0x7FA68E,  1, 0x00F0,  {}        , 0, 0,              1,       0, {Fehlertyp unabh. v. VAL-Status: Funktionsüberwachung: Momentenvergleich}
 xsfpufmv        , {}                                  , 0x7FA68E,  1, 0x0000,  {}        , 0, 0,              1,       0, {Erweit. DFP-Status: Funktionsüberwachung: Momentenvergleich}
 Zsu_ufmv        , {}                                  , 0x7FA68E,  1, 0x0002,  {}        , 0, 0,              1,       0, {Zyklus-Flag unabh. v. VAL-Status: Funktionsüberwachung: Momentenvergleich}
-Esu_ufnc        , {}                                  , 0x7FA68F,  1, 0x0001,  {}        , 0, 0,              1,       0, {Error-Flag unabh. v. VAL-Status: Funktionsüberwachung:Drehzahlgeber-,Zuleitung- }
+Esu_ufnc        , {}                                  , 0x7FA68F,  1, 0x0001,  {}        , 0, 0,              1,       0, {Error-Flag unabh. v. VAL-Status: Funktionsüberwachung:Drehzahlgeber-,Zuleitung-}
 TYs_ufnc        , {}                                  , 0x7FA68F,  1, 0x00F0,  {}        , 0, 0,              1,       0, {Fehlertyp unabh. v. VAL-Status: Funktionsüberwachung:Drehzahlgeber-,Zuleitung- o}
 xsfpufnc        , {}                                  , 0x7FA68F,  1, 0x0000,  {}        , 0, 0,              1,       0, {Erweit. DFP-Status: Funktionsüberwachung:Drehzahlgeber-,Zuleitung- oder SG-Fehle}
 Zsu_ufnc        , {}                                  , 0x7FA68F,  1, 0x0002,  {}        , 0, 0,              1,       0, {Zyklus-Flag unabh. v. VAL-Status: Funktionsüberwachung:Drehzahlgeber-,Zuleitung-}
@@ -7957,16 +8004,22 @@ B_nl2rampe      , {}                                  , 0x7FB327,  1, 0x0002,  {
 B_nmotls        , {}                                  , 0x7FB327,  1, 0x0008,  {}        , 0, 0,              1,       0, {Bedingung Motor dreht sich, auch im NL aktualisiert, für Lüftersteuerung}
 B_tvnlrmp       , {}                                  , 0x7FB327,  1, 0x0010,  {}        , 0, 0,              1,       0, {Bedingung Lüfter- Auslauframpe starten}
 B_klihdv        , {}                                  , 0x7FB32D,  1, 0x0008,  {}        , 0, 0,              1,       0, {Bedingung schneller Lüfterhochlauf wegen Klima-Hochdruck}
+B_luenot        , {}                                  , 0x7FB32D,  1, 0x0010,  {}        , 0, 0,              1,       0, {Lüfter- "Notlauf" aufgrund hoher Systemtemperatur}
 B_toelkmtr      , {}                                  , 0x7FB32D,  1, 0x0002,  {}        , 0, 0,              1,       0, {Bedingung: Ausgewählte Motoröltemperatur in der KMTR verwendbar}
 B_tumkmtr       , {}                                  , 0x7FB32D,  1, 0x0004,  {}        , 0, 0,              1,       0, {Bedingung Umgebungstemperatur verfügbar}
 B_zluesw        , {}                                  , 0x7FB32D,  1, 0x0020,  {}        , 0, 0,              1,       0, {Bedingung: Zusatzlüfter im Nachlauf aktiviert}
 B_zwpchk        , {}                                  , 0x7FB32D,  1, 0x0040,  {}        , 0, 0,              1,       0, {Bedingung: Routinemäßiges Einschalten der ZWP nach Motorstart}
+BoostCtl_bAcv_VW, {}                                  , 0x7FB334,  1, 0x0001,  {}        , 0, 0,              1,       0, {"Bit" Ladedruckregelung Aktive}
 BoostCtl_bClrDiag_VW, {}                                  , 0x7FB334,  1, 0x0002,  {}        , 0, 0,              1,       0, {Bedingung: Fehlereintrag Laderegelungsfehler löschen}
+BoostCtl_bDiagLock_VW, {}                                  , 0x7FB334,  1, 0x0004,  {}        , 0, 0,              1,       0, {"Bit" Verriegelung der Diagnose Ladedruckregelung}
 DumpVlv_bClrDiag_VW, {}                                  , 0x7FB334,  1, 0x0008,  {}        , 0, 0,              1,       0, {Bedingung: Fehlereintrag SUV löschen}
+DumpVlv_bOp_VW  , {}                                  , 0x7FB334,  1, 0x0010,  {}        , 0, 0,              1,       0, {"Bit"Ventil Schubumluft offen}
 Eng_bClrDiagHsDfct_VW, {}                                  , 0x7FB334,  1, 0x0020,  {}        , 0, 0,              1,       0, {Bedingung Fehlerpfad Schlauchabfall vor Drosselklappe löschen}
 Eng_bMChGrdNeg_VW, {}                                  , 0x7FB334,  1, 0x0040,  {}        , 0, 0,              1,       0, {Bit -Negativer Last Gradient}
+Eng_bStEnd_VW   , {}                                  , 0x7FB334,  1, 0x0080,  {}        , 0, 0,              1,       0, {"Bit" Start Ende}
 BoostCtl_bInhDiag_VW, {}                                  , 0x7FB335,  1, 0x0001,  {}        , 0, 0,              1,       0, {Sperren der Ladedruckdiagnose aufgrund von Fehlern}
 DumpVlv_bInhDiag_VW, {}                                  , 0x7FB335,  1, 0x0002,  {}        , 0, 0,              1,       0, {Sperren der Diagnose des Schubumluftventils aufgrund von Fehlern}
+Eng_bInhDiagHsDfct_VW, {}                                  , 0x7FB335,  1, 0x0004,  {}        , 0, 0,              1,       0, {Sperren der Diagnose "abgefallener Schlauch" aufgrund von Fehlern}
 LnchCtl_bAcv_VW , {}                                  , 0x7FB335,  1, 0x0010,  {}        , 0, 0,              1,       0, {Bedingung: Launch Control aktiv}
 B_emxldr        , {}                                  , 0x7FB336,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung Setzen maximaler LDR-Fehler}
 B_ldra          , {}                                  , 0x7FB336,  1, 0x0002,  {}        , 0, 0,              1,       0, {Bedingung für Ersatzmaßnahme bei E_ldra bzw. E_LKVDK}
@@ -7979,16 +8032,28 @@ B_ldr           , {}                                  , 0x7FB337,  1, 0x0004,  {
 B_lds           , {}                                  , 0x7FB337,  1, 0x0008,  {}        , 0, 0,              1,       0, {Flag für Bedingung LDR Steuerung}
 B_rlsaug        , {}                                  , 0x7FB337,  1, 0x0010,  {}        , 0, 0,              1,       0, {Begrenzung maximale Füllung wie Saugmotor notwendig}
 B_vfrgldad      , {}                                  , 0x7FB337,  1, 0x0020,  {}        , 0, 0,              1,       0, {Vorbedingung für Freigabe Adaption der Ladedruckregelung}
+BoostCtl_bHeal_VW, {}                                  , 0x7FB338,  1, 0x0001,  {}        , 0, 0,              1,       0, {"Bit" Heilung Druckabweichung vor Drosselklappe}
+BoostCtl_bMax_VW, {}                                  , 0x7FB338,  1, 0x0002,  {}        , 0, 0,              1,       0, {"Bit" Error Überdruck vor Drosselklappe}
+BoostCtl_bMin_VW, {}                                  , 0x7FB338,  1, 0x0004,  {}        , 0, 0,              1,       0, {"Bit" Error Unterdruck vor Drosselklappe}
+Eng_bHealHsDfct_VW, {}                                  , 0x7FB338,  1, 0x0008,  {}        , 0, 0,              1,       0, {"Bit" Heilung Schlauchabfall vor Drosselklappe}
+Eng_bNotPlausHsDfct_VW, {}                                  , 0x7FB338,  1, 0x0010,  {}        , 0, 0,              1,       0, {"Bit" Error Schlauchabfall vor Drosselklappe}
+Eng_bTrbOpm_VW  , {}                                  , 0x7FB338,  1, 0x0020,  {}        , 0, 0,              1,       0, {"Bit" Turbobetrieb}
 BoostCtl_b_pDeviMax_VW, {}                                  , 0x7FB339,  1, 0x0001,  {}        , 0, 0,              1,       0, {}
+Eng_bCon_pThrPre_VW, {}                                  , 0x7FB339,  1, 0x0008,  {}        , 0, 0,              1,       0, {"Bit" Druck Luft vor Drosselklappe Konstant}
 Eng_bDiagEnaHsDfct_VW, {}                                  , 0x7FB339,  1, 0x0010,  {}        , 0, 0,              1,       0, {}
 Eng_bEnaHsDfct_VW, {}                                  , 0x7FB339,  1, 0x0020,  {}        , 0, 0,              1,       0, {}
 Eng_bNotPlausHsDdelin_VW, {}                                  , 0x7FB339,  1, 0x0040,  {}        , 0, 0,              1,       0, {}
 Eng_bNotPlausHsDdelout_VW, {}                                  , 0x7FB339,  1, 0x0080,  {}        , 0, 0,              1,       0, {}
+Eng_b_pThrPreEquAmb_VW, {}                                  , 0x7FB339,  1, 0x0004,  {}        , 0, 0,              1,       0, {"Bit" Druck Luft vor Drosselklappe gleich Druck Luft Umgebung}
 Eng_b_pThrPreNotEquAmb_VW, {}                                  , 0x7FB339,  1, 0x0002,  {}        , 0, 0,              1,       0, {}
 Eng_bNotPlausHsDfctdel_VW, {}                                  , 0x7FB33A,  1, 0x0001,  {}        , 0, 0,              1,       0, {}
 Eng_bRstCtHsdfct_VW, {}                                  , 0x7FB33A,  1, 0x0002,  {}        , 0, 0,              1,       0, {}
 Eng_bTrbOpmDly_VW, {}                                  , 0x7FB33A,  1, 0x0004,  {}        , 0, 0,              1,       0, {}
+DumpVlv_bHeal_VW, {}                                  , 0x7FB33B,  1, 0x0001,  {}        , 0, 0,              1,       0, {"Bit" Heilung Ladedruck Umluftventil}
+DumpVlv_bNotPlaus_VW, {}                                  , 0x7FB33B,  1, 0x0002,  {}        , 0, 0,              1,       0, {"Bit" Error Ladedruck Umluftventil}
+Eng_bBoostOpm_VW, {}                                  , 0x7FB33B,  1, 0x0004,  {}        , 0, 0,              1,       0, {"Bit" Umgebung Bedingungen Freigabe Diag SUV klemmt geschlossen}
 DumpVlv_bCtRst_VW, {}                                  , 0x7FB33C,  1, 0x0001,  {}        , 0, 0,              1,       0, {}
+DumpVlv_bDiagEna_VW, {}                                  , 0x7FB33C,  1, 0x0002,  {}        , 0, 0,              1,       0, {"Bit" Freigabe Diagnose Schubumluftventil klemmt geschlossen}
 DumpVlv_bHealEna_VW, {}                                  , 0x7FB33C,  1, 0x0004,  {}        , 0, 0,              1,       0, {}
 drlmaxo         , {}                                  , 0x7FB33D,  1, 0x0000,  {%}       , 0, 0,           0.75,       0, {Delta Maximalfuellung bei Overboost}
 B_fradpldr      , {}                                  , 0x7FB340,  1, 0x0040,  {}        , 0, 0,              1,       0, {Freigabe LDR Adaption nach Launch Control}
@@ -8039,7 +8104,7 @@ B_hepsrsg       , {}                                  , 0x7FB34A,  1, 0x0008,  {
 B_hepv2vsg      , {}                                  , 0x7FB34A,  1, 0x0010,  {}        , 0, 0,              1,       0, {Bedingung Heilung Fehler Druck vor zweitem Verdichter Masseabfall}
 B_hepvdsg       , {}                                  , 0x7FB34A,  1, 0x0020,  {}        , 0, 0,              1,       0, {Bedingung Heilung Fehler Ladedruck Masseabfall}
 B_adrkaio       , {}                                  , 0x7FB34B,  1, 0x0010,  {}        , 0, 0,              1,       0, {Bedingung rka-Werte für ps-pu-Abgleich in Ordnung}
-B_fapspuak      , {}                                  , 0x7FB34B,  1, 0x0020,  {}        , 0, 0,              1,       0, {Bedingung Anforderung ps-pu-Abgleich über Tester oder Applikationsschnittstelle }
+B_fapspuak      , {}                                  , 0x7FB34B,  1, 0x0020,  {}        , 0, 0,              1,       0, {Bedingung Anforderung ps-pu-Abgleich über Tester oder Applikationsschnittstelle}
 B_pspuadca      , {}                                  , 0x7FB34B,  1, 0x0040,  {}        , 0, 0,              1,       0, {Bedingung Applikationsschnittstelle für ps-pu-Abgleich aktiv}
 B_pspuroad      , {}                                  , 0x7FB34B,  1, 0x0080,  {}        , 0, 0,              1,       0, {Bedingung vorläufiger GA-Offsetwert für ps-pu-Adaption gültig}
 B_cwbgprg0      , {}                                  , 0x7FB34D,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bit 0 von CWPIRG}
@@ -8083,8 +8148,12 @@ B_zusropsg      , {}                                  , 0x7FB35D,  1, 0x0080,  {
 B_dplpsreb      , {}                                  , 0x7FB35E,  1, 0x0002,  {}        , 0, 0,              1,       0, {Einschaltbedingung der Diagnose in DPLPSR Pin Pointing}
 B_dpsdssh       , {}                                  , 0x7FB35E,  1, 0x0004,  {}        , 0, 0,              1,       0, {Bedingung Wert von Drucksensor zu groß}
 B_dpsdssn       , {}                                  , 0x7FB35E,  1, 0x0008,  {}        , 0, 0,              1,       0, {Bedingung Wert von Drucksensor zu klein}
+B_dpszhh        , {}                                  , 0x7FB35E,  1, 0x0010,  {}        , 0, 0,              1,       0, {Bedingung Heilung von "Wert von Drucksensor zu groß"}
+B_dpsznh        , {}                                  , 0x7FB35E,  1, 0x0020,  {}        , 0, 0,              1,       0, {Bedingung Heilung von "Wert von Drucksensor zu klein"}
 B_hlgdpspp      , {}                                  , 0x7FB35E,  1, 0x0040,  {}        , 0, 0,              1,       0, {Bedingung Heilung der Fehler DFP_PSRRPP}
 B_zhpsrpl       , {}                                  , 0x7FB35E,  1, 0x0080,  {}        , 0, 0,              1,       0, {Bedingung SR-Modelwert & Faktor Differenz mod. SR-Drücke  in Toleranz}
+B_lsrdpsh       , {}                                  , 0x7FB35F,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung Fehler "Verengung im Saugrohr"}
+B_lsrdpsn       , {}                                  , 0x7FB35F,  1, 0x0002,  {}        , 0, 0,              1,       0, {Bedingung Fehler "Leck im Saugrohr"}
 B_psrppact      , {}                                  , 0x7FB35F,  1, 0x0004,  {}        , 0, 0,              1,       0, {Bedingung: Pin Pointing Diagnose in DPLPSR aktiviert}
 B_zepsrpl       , {}                                  , 0x7FB35F,  1, 0x0010,  {}        , 0, 0,              1,       0, {Bedingung Saugrohrmodelwert im Toleranz}
 B_statas        , {}                                  , 0x7FB360,  1, 0x0001,  {}        , 0, 0,              1,       0, {Status Füllungserfassungssignale für CAN}
@@ -8335,6 +8404,7 @@ B_evalnga       , {}                                  , 0x7FB3DB,  1, 0x0002,  {
 B_evalpsa       , {}                                  , 0x7FB3DB,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bed. Auswertung bei positiver Differenz Sollwert minus Istwert (A-Bank1)}
 B_lcsianw       , {}                                  , 0x7FB3DB,  1, 0x0040,  {}        , 0, 0,              1,       0, {Lokales Bit für SI-Fehler der NWS (Auslaß, Bank1)}
 B_nwsokna       , {}                                  , 0x7FB3DB,  1, 0x0004,  {}        , 0, 0,              1,       0, {Bed. Auslassnockenwelle Bank1 bei negativer Soll-Istdifferenz i.O. geprüft}
+B_srvnwsa       , {}                                  , 0x7FB3DB,  1, 0x0080,  {}        , 0, 0,              1,       0, {Bed.:"Slow Response"-Verdacht Auslass1}
 B_evalaha       , {}                                  , 0x7FB3DF,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bed. Auswertung Alternative_Healing (Auslass Bank1)}
 B_tiwnwsa       , {}                                  , 0x7FB3E2,  1, 0x0040,  {}        , 0, 0,              1,       0, {Zeitintegration wenn Auslassnockenwelle über wnwsara_w}
 B_nowncta       , {}                                  , 0x7FB3E3,  1, 0x0080,  {}        , 0, 0,              1,       0, {Bed.: Keine Zeitintegration nach Schwelle wnwsara_w}
@@ -8355,6 +8425,7 @@ B_evalneg       , {}                                  , 0x7FB3EB,  1, 0x0002,  {
 B_evalpos       , {}                                  , 0x7FB3EB,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bed. Auswertung bei positiver Differenz Sollwert minus Istwert (Bank1)}
 B_lcsienw       , {}                                  , 0x7FB3EB,  1, 0x0040,  {}        , 0, 0,              1,       0, {Lokales Bit für SI-Fehler der NWS (Einlaß, Bank1)}
 B_nwsokne       , {}                                  , 0x7FB3EB,  1, 0x0004,  {}        , 0, 0,              1,       0, {Bed. Einlassnockenwelle Bank1 bei negativer Soll-Istdifferenz i.O. geprüft}
+B_srvnwse       , {}                                  , 0x7FB3EB,  1, 0x0080,  {}        , 0, 0,              1,       0, {Bed.:"Slow Response"-Verdacht Einlass1}
 B_ffnwvpe       , {}                                  , 0x7FB3EC,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bed. Freeze Frame für Fehlerpfad NWVPE}
 B_kfdwnwe       , {}                                  , 0x7FB3EF,  1, 0x0002,  {}        , 0, 0,              1,       0, {Kennfeld für Fehlerschwelle durchfahren Einlass}
 B_nodrcte       , {}                                  , 0x7FB3EF,  1, 0x0080,  {}        , 0, 0,              1,       0, {Bed.: Keine Zeitintegration im DELTA-Bereich Einlass erlaubt}
@@ -8583,6 +8654,8 @@ B_bzbr          , {}                                  , 0x7FB486,  1, 0x0004,  {
 B_healtobr      , {}                                  , 0x7FB486,  1, 0x0008,  {}        , 0, 0,              1,       0, {}
 B_terrbr        , {}                                  , 0x7FB486,  1, 0x0001,  {}        , 0, 0,              1,       0, {}
 cs_br8          , {}                                  , 0x7FB4A6,  1, 0x0000,  {}        , 0, 0,              1,       0, {Checksumme in der Botschaft Bremse 8}
+miasrl_can      , {}                                  , 0x7FB4A7,  1, 0x0000,  {%}       , 0, 0,       0.390625,       0, {Anforderung "langsamer ASR-Eingriff" über CAN}
+miasrs_can      , {}                                  , 0x7FB4A8,  1, 0x0000,  {%}       , 0, 0,       0.390625,       0, {Anforderung "schneller ASR-Eingriff" über CAN}
 mimsr_can       , {}                                  , 0x7FB4A9,  1, 0x0000,  {%}       , 0, 0,       0.390625,       0, {MSR-Wunsch über CAN}
 B_sacc          , {}                                  , 0x7FB4B3,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung Klima-Anforderung aktiv aus CAN-Botschaft Clima1}
 B_shactkla      , {}                                  , 0x7FB4B3,  1, 0x0020,  {}        , 0, 0,              1,       0, {Bedingung Standheizung eingeschaltet (aus Clima1)}
@@ -8921,6 +8994,7 @@ B_dylsuf        , {}                                  , 0x7FB5B0,  1, 0x0001,  {
 B_ncdlsu        , {}                                  , 0x7FB5B0,  1, 0x0002,  {}        , 0, 0,              1,       0, {Bedingung Nominator Complete für DDYLSU}
 B_dhrlsuc       , {}                                  , 0x7FB5B5,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bed. Heizer überprüft}
 B_ehlsu         , {}                                  , 0x7FB5B5,  1, 0x0002,  {}        , 0, 0,              1,       0, {Bedingung Fehler Heizung LSU}
+B_enmx          , {}                                  , 0x7FB5B5,  1, 0x0004,  {}        , 0, 0,              1,       0, {Bedingung Diagnose "schwacher Heizen" eingeschaltet}
 B_faff          , {}                                  , 0x7FB5B5,  1, 0x0020,  {}        , 0, 0,              1,       0, {Bedingung Funktionsanforderung allgemein, gespeichert}
 B_ricalf        , {}                                  , 0x7FB5B5,  1, 0x0008,  {}        , 0, 0,              1,       0, {Bedingung Kalibrierwiderstand nicht im Sollband}
 B_spdhrub       , {}                                  , 0x7FB5B5,  1, 0x0040,  {}        , 0, 0,              1,       0, {Bedingung Sperrung Diagnose DHRLSU wegen Spannungsversorgung}
@@ -8943,6 +9017,8 @@ B_spfok         , {}                                  , 0x7FB5B8,  1, 0x0008,  {
 B_vlsuftb       , {}                                  , 0x7FB5B8,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung: LSU hat Kennlinienverschiebung nach fett (zeigt zu fett an)}
 B_vlsumrb       , {}                                  , 0x7FB5B8,  1, 0x0004,  {}        , 0, 0,              1,       0, {Bedingung: LSU hat Kennlinienverschiebung nach mager (zeigt zu mager an)}
 B_vlsunp        , {}                                  , 0x7FB5B8,  1, 0x0010,  {}        , 0, 0,              1,       0, {Verdacht: Lambdasonde Signal ist unplausibel}
+B_zmodfp        , {}                                  , 0x7FB5B8,  1, 0x0020,  {}        , 0, 0,              1,       0, {Bedingung modellierte Rampe "Anfetten" in DPLLSU ist abgelaufen}
+B_zmodmp        , {}                                  , 0x7FB5B8,  1, 0x0080,  {}        , 0, 0,              1,       0, {Bedingung modellierte Rampe "Abmagern" in DPLLSU ist abgelaufen}
 B_zuschep       , {}                                  , 0x7FB5B9,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bed. Messung Sondenspg h. K. für Schubmessung nach mod. Mager-Rampe in DPLLSU er}
 B_elaftmn       , {}                                  , 0x7FB5BA,  1, 0x0040,  {}        , 0, 0,              1,       0, {Bed. Fehlerzustand MIN für Fueltrim}
 B_elaftmx       , {}                                  , 0x7FB5BA,  1, 0x0080,  {}        , 0, 0,              1,       0, {Bed. Fehlerzustand MAX für Fueltrim}
@@ -8955,9 +9031,12 @@ B_ftdlamn       , {}                                  , 0x7FB5BB,  1, 0x0008,  {
 B_ftdlamx       , {}                                  , 0x7FB5BB,  1, 0x0010,  {}        , 0, 0,              1,       0, {Bed. Fehlerschwelle SDLAFTMX ist überschritten und  System ist validiert}
 B_heftdla       , {}                                  , 0x7FB5BB,  1, 0x0020,  {}        , 0, 0,              1,       0, {Bedingung: Heilung Plausibilitätsdiagnose der LSU (Similar Condition)}
 B_ncplsu        , {}                                  , 0x7FB5BB,  1, 0x0040,  {}        , 0, 0,              1,       0, {Bed. numerator complete für FID_PLSU}
+B_nolsc         , {}                                  , 0x7FB5BB,  1, 0x0080,  {}        , 0, 0,              1,       0, {Bedingung Drehzahl im "Similar Condition"-Fenster im DPLLSU}
 B_oflssc        , {}                                  , 0x7FB5BC,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung Freeze Frame Werte vorhanden  im DPLLSU}
 B_pllsuok       , {}                                  , 0x7FB5BC,  1, 0x0002,  {}        , 0, 0,              1,       0, {Bed. LSU bzgl. Plausibilität als i.O. geprüft}
+B_rlolsc        , {}                                  , 0x7FB5BC,  1, 0x0008,  {}        , 0, 0,              1,       0, {Bedingung rel. Last im "Similar Condition"-Fenster im DPLLSU}
 B_scftdla       , {}                                  , 0x7FB5BC,  1, 0x0010,  {}        , 0, 0,              1,       0, {Bed.  Freigabe für FID_FTDLA gegeben}
+B_tmolsc        , {}                                  , 0x7FB5BC,  1, 0x0040,  {}        , 0, 0,              1,       0, {Bedingung Motor Temperatur im "Similar Condition"-Fenster im DPLLSU}
 B_dlatrd        , {}                                  , 0x7FB5BD,  1, 0x0008,  {}        , 0, 0,              1,       0, {Ausreichend viele Gemischeingriffe BGLSUOFFS}
 B_vdlatr        , {}                                  , 0x7FB5BD,  1, 0x0020,  {}        , 0, 0,              1,       0, {Verdacht große Abweichung bzgl. Regeldifferenz, keine schnelles Setzen des Zyklu}
 data_init2      , {}                                  , 0x7FB5C0,  1, 0x0000,  {}        , 0, 0,              1,       0, {Uebergabeparameter fuer Funktionsaufruf MCj125_SetMode}
@@ -9117,7 +9196,7 @@ B_fconlsh       , {}                                  , 0x7FB607,  1, 0x0080,  {
 B_nchshk        , {}                                  , 0x7FB607,  1, 0x0040,  {}        , 0, 0,              1,       0, {Bedingung für IUMPR: Heizleistungsfehler Lambdasonde hinter Kat wäre erkannt wor}
 B_npfhsh        , {}                                  , 0x7FB607,  1, 0x0008,  {}        , 0, 0,              1,       0, {kein Heizleistungsfehler der Sonde vor Kat}
 B_rierrh        , {}                                  , 0x7FB607,  1, 0x0020,  {}        , 0, 0,              1,       0, {Ri- Fehler Lambdasonde hinter Kat}
-B_faffhsh       , {}                                  , 0x7FB608,  1, 0x0080,  {}        , 0, 0,              1,       0, {Bedingung Funktionsanforderung allgemein gespeichert,Heizung Lambdasonde hinter }
+B_faffhsh       , {}                                  , 0x7FB608,  1, 0x0080,  {}        , 0, 0,              1,       0, {Bedingung Funktionsanforderung allgemein gespeichert,Heizung Lambdasonde hinter}
 B_apdkti        , {}                                  , 0x7FB60C,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung Anzahl interner Prüfungen der Katalysatordiagnose erreicht}
 B_dktep         , {}                                  , 0x7FB60C,  1, 0x0020,  {}        , 0, 0,              1,       0, {Bedingung Einzel-OSC-Messung des Katalyators durchgeführt}
 B_dktm          , {}                                  , 0x7FB60C,  1, 0x0002,  {}        , 0, 0,              1,       0, {Bedingung Messbeginn der Katalysatordiagnose}
@@ -9182,6 +9261,8 @@ B_maxlash       , {}                                  , 0x7FB61B,  1, 0x0001,  {
 B_sbbhkv        , {}                                  , 0x7FB61B,  1, 0x0002,  {}        , 0, 0,              1,       0, {Bedingung Sonde betriebsbereit hinter Kat verzögert}
 B_teslash       , {}                                  , 0x7FB61B,  1, 0x0004,  {}        , 0, 0,              1,       0, {Bedingung Test ausführen für Überprüfung Sonde hinter KAT}
 B_trfash        , {}                                  , 0x7FB61B,  1, 0x0008,  {}        , 0, 0,              1,       0, {Bedingung Kurztrip einleiten für Schwingungsprüfung Sonde hinter KAT}
+B_ushkf         , {}                                  , 0x7FB61B,  1, 0x0010,  {}        , 0, 0,              1,       0, {Bedingung Sondenspannung hinter Kat "Fett" (Sollwert überschritten)}
+B_ushkm         , {}                                  , 0x7FB61B,  1, 0x0020,  {}        , 0, 0,              1,       0, {Bedingung Sondenspannung hinter Kat "Mager" (Sollwert unterschritten)}
 B_ushkmf        , {}                                  , 0x7FB61B,  1, 0x0040,  {}        , 0, 0,              1,       0, {Bedingung, Bit B_ushkf und B_ushkm gesetzt, hinter Hauptkat}
 B_lsahksp       , {}                                  , 0x7FB61C,  1, 0x0004,  {}        , 0, 0,              1,       0, {allgemeine Stop-Bedingungen für die DLSAHK}
 B_mldyn         , {}                                  , 0x7FB61C,  1, 0x0002,  {}        , 0, 0,              1,       0, {Bedingung erforderliche Luftmasse im Schubbetrieb für Dynamikmessung erreicht}
@@ -9195,6 +9276,7 @@ B_uschfmh       , {}                                  , 0x7FB61D,  1, 0x0020,  {
 B_abgstg        , {}                                  , 0x7FB61E,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung Modelltemperatur (tkatm od. tanhkm_w) hinter KAT ist oberhalb Schwelle}
 B_dlams         , {}                                  , 0x7FB61E,  1, 0x0002,  {}        , 0, 0,              1,       0, {Bedingung Lambdaverstellung für Integrator hat max. Grenzwert erreicht.}
 B_dshksp        , {}                                  , 0x7FB61E,  1, 0x0004,  {}        , 0, 0,              1,       0, {Stopp-Bedingungen für die DLSAHK}
+B_enmaxla       , {}                                  , 0x7FB61E,  1, 0x0008,  {}        , 0, 0,              1,       0, {Bedingung enable B_maxlash "setzen" bei Fehler Lambdasonden hinter Kat}
 B_enmod         , {}                                  , 0x7FB61E,  1, 0x0010,  {}        , 0, 0,              1,       0, {Bedingung modellierte Wartezeit abgeschlossen für IUMPR-Rampentest}
 B_enrpdih       , {}                                  , 0x7FB61E,  1, 0x0020,  {}        , 0, 0,              1,       0, {Bedingung enable Rampentest für Diagnose für Sonde hinter KAT}
 B_hshtpk        , {}                                  , 0x7FB61E,  1, 0x0040,  {}        , 0, 0,              1,       0, {Bed. Taupuktende überschritten und Sonde ausreichend heiß hinter Kat}
@@ -9211,11 +9293,14 @@ B_sprprvh       , {}                                  , 0x7FB620,  1, 0x0001,  {
 B_trslash       , {}                                  , 0x7FB620,  1, 0x0004,  {}        , 0, 0,              1,       0, {Bedingung Rampen-Test ausführen bei Kabelbruchverdacht für Sonde hinter KAT}
 B_ushkrfm       , {}                                  , 0x7FB620,  1, 0x0008,  {}        , 0, 0,              1,       0, {Bedingung für Wiederholungsmessung Schwingungspr. h. KAT (Reset F/M -Flip-Flop)}
 B_vlsufm        , {}                                  , 0x7FB620,  1, 0x0010,  {}        , 0, 0,              1,       0, {Bed. Verdacht LSU-Fehler (Fett oder Mager). Vorbereitung zum Rampentest h. Kat}
+B_zmodf         , {}                                  , 0x7FB620,  1, 0x0040,  {}        , 0, 0,              1,       0, {Bedingung modellierte Rampe "Anfetten" ist abgelaufen}
 B_zmodh         , {}                                  , 0x7FB620,  1, 0x0020,  {}        , 0, 0,              1,       0, {Bedingung Fehler wäre erkannt worden hinter Kat}
+B_zmodm         , {}                                  , 0x7FB620,  1, 0x0080,  {}        , 0, 0,              1,       0, {Bedingung modellierte Rampe "Abmagern" ist abgelaufen}
 B_adslash       , {}                                  , 0x7FB621,  1, 0x0008,  {}        , 0, 0,              1,       0, {Bedingung Rampen-Test ausführen bei Adernschlußverdacht für Sonde hinter KAT}
 B_ramph         , {}                                  , 0x7FB621,  1, 0x0010,  {}        , 0, 0,              1,       0, {Bedingung Rampen-Test ausführen für Sonde hinter KAT}
 B_uscheh        , {}                                  , 0x7FB621,  1, 0x0004,  {}        , 0, 0,              1,       0, {Bedingung Schub erfolreich durchgeführt hinter Kat}
 B_uschehp       , {}                                  , 0x7FB621,  1, 0x0020,  {}        , 0, 0,              1,       0, {Bit Voraussetzungen für ausreichende Schubmessung erfüllt}
+B_zmodfmh       , {}                                  , 0x7FB621,  1, 0x0002,  {}        , 0, 0,              1,       0, {Bedingung modellierte Rampe  "Fett" und "Abmagern" ist abgelaufen}
 B_zuscheh       , {}                                  , 0x7FB621,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bed. Messung Sondenspg h. K. für Schubmessung nach mod. Mager-Rampe erfüllt}
 B_flamluh       , {}                                  , 0x7FB622,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung Gemisch gestört beim Überströmen (scavenging)  Sonde hinter Haupt KAT}
 B_lashen        , {}                                  , 0x7FB622,  1, 0x0002,  {}        , 0, 0,              1,       0, {Bedingung Freigabe Sondenalterungsdiagnose hinter KAT}
@@ -9230,6 +9315,7 @@ B_elshv         , {}                                  , 0x7FB628,  1, 0x0008,  {
 B_sbbhk         , {}                                  , 0x7FB628,  1, 0x0020,  {}        , 0, 0,              1,       0, {Bedingung Sonde betriebsbereit hinter Kat}
 B_zlshv         , {}                                  , 0x7FB628,  1, 0x0010,  {}        , 0, 0,              1,       0, {Hilfsbit zur Auswertung des Zyklusbits Z_lshv für Vertausch. Sonde h. Kat}
 B_adsh          , {}                                  , 0x7FB629,  1, 0x0002,  {}        , 0, 0,              1,       0, {Bedingung Adernschluß bei Lambdasonden hinter Kat}
+B_adshs         , {}                                  , 0x7FB629,  1, 0x0004,  {}        , 0, 0,              1,       0, {Bedingung Adernschluß "setzen" bei Lambdasonden hinter Kat}
 B_maxflsh       , {}                                  , 0x7FB629,  1, 0x0008,  {}        , 0, 0,              1,       0, {Kurzsschluß nach UBatt bei Sonde hinter KAT erkannt}
 B_minflsh       , {}                                  , 0x7FB629,  1, 0x0040,  {}        , 0, 0,              1,       0, {Adernschluß oder KS nach Masse bei Sonde  hinter KAT erkannt}
 B_nplflsh       , {}                                  , 0x7FB629,  1, 0x0010,  {}        , 0, 0,              1,       0, {Adernschluß bei Sonde hinter KAT erkannt}
@@ -9457,7 +9543,7 @@ wesabrgm        , {}                                  , 0x7FB6C0,  1, 0x0000,  {
 wesabrpb        , {}                                  , 0x7FB6C1,  1, 0x0000,  {Grad KW} , 0, 0,           0.75,       0, {Akt. Interpolationsergebnis KLWESABR}
 B_bevab         , {}                                  , 0x7FB6C2,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung EV-Abschaltung auf Bank/Bank1}
 B_evakt         , {}                                  , 0x7FB6C2,  1, 0x0004,  {}        , 0, 0,              1,       0, {Bedingung alle Einspritzventile aktiv/angesteuert}
-B_evloc         , {}                                  , 0x7FB6C2,  1, 0x0008,  {}        , 0, 0,              1,       0, {Bedingung alle lokalen Einspritzventile werden angesteuert, zwei NW-Umdrehungen }
+B_evloc         , {}                                  , 0x7FB6C2,  1, 0x0008,  {}        , 0, 0,              1,       0, {Bedingung alle lokalen Einspritzventile werden angesteuert, zwei NW-Umdrehungen}
 B_vab           , {}                                  , 0x7FB6C2,  1, 0x0010,  {}        , 0, 0,              1,       0, {Bedingung alle Einspritzventile sind ausgeblendet}
 evz_ausnew      , {}                                  , 0x7FB6C3,  1, 0x0000,  {}        , 0, 0,              1,       0, {Einspritzausblendmuster total zum Zeitpunkt t}
 evz_ausold      , {}                                  , 0x7FB6C4,  1, 0x0000,  {}        , 0, 0,              1,       0, {Einspritzausblendmuster total zum Zeitpunkt t-1}
@@ -9547,10 +9633,10 @@ B_ubphyfra      , {}                                  , 0x7FB6EE,  1, 0x0004,  {
 B_ubphyora      , {}                                  , 0x7FB6EE,  1, 0x0008,  {}        , 0, 0,              1,       0, {Betriebsartunabhängige phys. Laufbereitschaft für ORA Adaption}
 LV_CTR_MAX_TCO_MIN_INTER_1, {}                                  , 0x7FB6EF,  1, 0x0001,  {}        , 0, 0,              1,       0, {flag indicating that counter based criteria for transient phase has expired (ben}
 LV_CTR_MAX_TCO_MIN_INTER_1_old, {}                                  , 0x7FB6EF,  1, 0x0002,  {}        , 0, 0,              1,       0, {old value of flag indicating that counter based criteria for transient phase has}
-LV_FAC_LAM_ADJ_LAM_AD_WUP_1, {}                                  , 0x7FB6EF,  1, 0x0004,  {}        , 0, 0,              1,       0, {flag to request lambda controller shift from Lambda adaptation in warm-up phase }
+LV_FAC_LAM_ADJ_LAM_AD_WUP_1, {}                                  , 0x7FB6EF,  1, 0x0004,  {}        , 0, 0,              1,       0, {flag to request lambda controller shift from Lambda adaptation in warm-up phase}
 LV_FAC_LAM_ADJ_LAM_AD_WUP_1_old, {}                                  , 0x7FB6EF,  1, 0x0008,  {}        , 0, 0,              1,       0, {old value of flag to request lambda controller shift from Lambda adaptation in w}
 LV_LAM_AD_WUP_CHG_FQ_DET_1, {}                                  , 0x7FB6EF,  1, 0x0020,  {}        , 0, 0,              1,       0, {flag indicating that change in fuel quality was detected in this driving cycle (}
-LV_LAM_AD_WUP_CHG_FQ_DET_1_ER, {}                                  , 0x7FB6EF,  1, 0x0040,  {}        , 0, 0,              1,       0, {Edge rising of flag indicating that change in fuel quality was detected in this }
+LV_LAM_AD_WUP_CHG_FQ_DET_1_ER, {}                                  , 0x7FB6EF,  1, 0x0040,  {}        , 0, 0,              1,       0, {Edge rising of flag indicating that change in fuel quality was detected in this}
 LV_LAM_AD_WUP_CHG_FQ_DET_1_old, {}                                  , 0x7FB6EF,  1, 0x0080,  {}        , 0, 0,              1,       0, {old value of flag indicating that change in fuel quality was detected in this dr}
 LV_LAM_AD_WUP_FIRST_DC_1, {}                                  , 0x7FB6F0,  1, 0x0001,  {}        , 0, 0,              1,       0, {flag indicating that current driving cycle is first cycle after adaptation value}
 LV_LAM_AD_WUP_FIRST_DC_1_old, {}                                  , 0x7FB6F0,  1, 0x0002,  {}        , 0, 0,              1,       0, {old value of flag indicating that current driving cycle is first cycle after ada}
@@ -9569,7 +9655,7 @@ LV_TCO_D_LAM_AD_WUP_1, {}                                  , 0x7FB6F1,  1, 0x004
 LV_TCO_D_LAM_AD_WUP_1_old, {}                                  , 0x7FB6F1,  1, 0x0080,  {}        , 0, 0,              1,       0, {old value of flag indicating that Lambda adaptation value in warm-up phase at C_}
 LV_TCO_E_LAM_AD_WUP_1, {}                                  , 0x7FB6F2,  1, 0x0002,  {}        , 0, 0,              1,       0, {flag indicating that Lambda adaptation value in warm-up phase at C_TCO_E_LAM_AD_}
 LV_TCO_E_LAM_AD_WUP_1_old, {}                                  , 0x7FB6F2,  1, 0x0001,  {}        , 0, 0,              1,       0, {old value of flag indicating that Lambda adaptation value in warm-up phase at C_}
-LV_TCO_MIN_INTER_LAM_AD_WUP_1, {}                                  , 0x7FB6F2,  1, 0x0004,  {}        , 0, 0,              1,       0, {flag indicating that learning conditions for Lambda adaptation value in warm-up }
+LV_TCO_MIN_INTER_LAM_AD_WUP_1, {}                                  , 0x7FB6F2,  1, 0x0004,  {}        , 0, 0,              1,       0, {flag indicating that learning conditions for Lambda adaptation value in warm-up}
 LV_TCO_MIN_INTER_LAM_AD_WUP_1o, {}                                  , 0x7FB6F2,  1, 0x0008,  {}        , 0, 0,              1,       0, {old value of flag indicating that learning conditions for Lambda adaptation valu}
 LV_TCO_MIN_LAM_AD_WUP_1, {}                                  , 0x7FB6F2,  1, 0x0010,  {}        , 0, 0,              1,       0, {flag indicating that Lambda adaptation value in warm-up phase at TCO_MIN_LAM_AD_}
 LV_TCO_MIN_LAM_AD_WUP_1_old, {}                                  , 0x7FB6F2,  1, 0x0020,  {}        , 0, 0,              1,       0, {old value of flag indicating that Lambda adaptation value in warm-up phase at TC}
@@ -9584,7 +9670,7 @@ LV_TCO_E_LAM_AD_WUP_VLD_1, {}                                  , 0x7FB6F4,  1, 0
 LV_TCO_D_LAM_AD_WUP_2, {}                                  , 0x7FB6F5,  1, 0x0040,  {}        , 0, 0,              1,       0, {flag indicating that Lambda adaptation value in warm-up phase at C_TCO_D_LAM_AD_}
 LV_FAC_LAM_ADJ_LAM_AD_END_1, {}                                  , 0x7FB6F6,  1, 0x0001,  {}        , 0, 0,              1,       0, {lambda shift required by lambda adaptation was carried out (bench 1)}
 LV_LAM_AD_DEAC_ERR_1, {}                                  , 0x7FB6F6,  1, 0x0002,  {}        , 0, 0,              1,       0, {flag indicating that lambda adaptation is deactivated due to an error (bench 1)}
-LV_LAM_AD_WUP_ACT_1, {}                                  , 0x7FB6F6,  1, 0x0004,  {}        , 0, 0,              1,       0, {flag indicating that lambda adaptation in warm-up phase can be activated (bench }
+LV_LAM_AD_WUP_ACT_1, {}                                  , 0x7FB6F6,  1, 0x0004,  {}        , 0, 0,              1,       0, {flag indicating that lambda adaptation in warm-up phase can be activated (bench}
 LV_LAM_LSCL_1   , {}                                  , 0x7FB6F6,  1, 0x0008,  {}        , 0, 0,              1,       0, {activation flag of lambda control (bench 1)}
 LV_LAM_STOP_1   , {}                                  , 0x7FB6F6,  1, 0x0010,  {}        , 0, 0,              1,       0, {Activation signal for the lambda controller stop mode (bench 1)}
 LV_LAM_STOP_SHO_PER_1, {}                                  , 0x7FB6F6,  1, 0x0080,  {}        , 0, 0,              1,       0, {Lambda controller stopped; bench 1}
@@ -9766,6 +9852,8 @@ B_injerr        , {}                                  , 0x7FB739,  1, 0x0080,  {
 B_msvhg         , {}                                  , 0x7FB739,  1, 0x0004,  {}        , 0, 0,              1,       0, {Heilung des Fehlers MSV gültig}
 B_msvhog        , {}                                  , 0x7FB739,  1, 0x0002,  {}        , 0, 0,              1,       0, {Fehler MSV hängt offen gültig}
 B_msvhzgg       , {}                                  , 0x7FB739,  1, 0x0001,  {}        , 0, 0,              1,       0, {Fehler MSV hängt geschlossen gültig}
+B_frhmsvmn      , {}                                  , 0x7FB73A,  1, 0x0001,  {}        , 0, 0,              1,       0, {Freigabebed.: Gemisch Regler Eingriff im geforderten Bereich für Diagnose "MSV h}
+B_frhmsvmx      , {}                                  , 0x7FB73A,  1, 0x0002,  {}        , 0, 0,              1,       0, {Freigabebed.: Gemisch Regler Eingriff im geforderten Bereich für Diagnose "MSV h}
 B_hdsmnium      , {}                                  , 0x7FB73A,  1, 0x0004,  {}        , 0, 0,              1,       0, {Bedingung: MSV hängt gesch. Fehler HDS hätte gefunden werden können}
 B_hdsmxium      , {}                                  , 0x7FB73A,  1, 0x0008,  {}        , 0, 0,              1,       0, {Bedingung: MSV hängt offen Fehler HDS hätte gefunden werden können}
 B_hdszhv        , {}                                  , 0x7FB73A,  1, 0x0010,  {}        , 0, 0,              1,       0, {Vorläufiger Fehler HDS zeigt zu viel}
@@ -9776,6 +9864,8 @@ B_pdfhdsmx      , {}                                  , 0x7FB73B,  1, 0x0001,  {
 B_pdfmsvmx      , {}                                  , 0x7FB73B,  1, 0x0002,  {}        , 0, 0,              1,       0, {Bed.: prdiff_w Filter hätte nach Startende MSV max Fehlerschwelle erreichen könn}
 B_pdrhdsmx      , {}                                  , 0x7FB73B,  1, 0x0020,  {}        , 0, 0,              1,       0, {Bed.: prdr_w Filter hätte nach Startende HDS max Fehlerschwelle erreichen können}
 B_pdrmsvmx      , {}                                  , 0x7FB73B,  1, 0x0004,  {}        , 0, 0,              1,       0, {Bed.: prdr_w Filter hätte nach Startende MSV max Fehlerschwelle erreichen können}
+B_prdfhdmn      , {}                                  , 0x7FB73B,  1, 0x0008,  {}        , 0, 0,              1,       0, {Freigabebed.: prdiff_w im geforderten Bereich für Diagnose "HDS zeigt zu wenig"}
+B_prdfhdmx      , {}                                  , 0x7FB73B,  1, 0x0010,  {}        , 0, 0,              1,       0, {Freigabebed.: prdiff_w im geforderten Bereich für Diagnose "HDS zeigt zu viel"}
 B_reshdevk      , {}                                  , 0x7FB73B,  1, 0x0040,  {}        , 0, 0,              1,       0, {Bedingung Reset Diagnose HDEVKO}
 B_vrhdrmx       , {}                                  , 0x7FB73B,  1, 0x0080,  {}        , 0, 0,              1,       0, {Maximalwert vrhdr_w zur Erkennung offen hängender Injektoren erkannt}
 B_mdhdevko      , {}                                  , 0x7FB73C,  1, 0x0004,  {}        , 0, 0,              1,       0, {Summenfehler Aussetzer zur Erkennung offen hängender Injektoren vorhanden}
@@ -9802,6 +9892,7 @@ B_tenadhdr      , {}                                  , 0x7FB743,  1, 0x0080,  {
 B_dasahsol      , {}                                  , 0x7FB745,  1, 0x0004,  {}        , 0, 0,              1,       0, {Bed. Anforderung Druckabbau im HD Rail vor einer Schubabschaltung}
 B_idsdsa        , {}                                  , 0x7FB745,  1, 0x0002,  {}        , 0, 0,              1,       0, {Bed. prsoll_w gleich prist_w aufgrund von Schubabschalten}
 B_prsolgrb      , {}                                  , 0x7FB745,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung prsoll gradientenbegrenzt}
+B_msvidle       , {}                                  , 0x7FB747,  1, 0x0008,  {}        , 0, 0,              1,       0, {Bedingung UserTrigger im "STOP" Zustand (Testimpulspause)}
 B_msvmxctr      , {}                                  , 0x7FB747,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung MSV-Vollansteuerung}
 B_msvpat        , {}                                  , 0x7FB747,  1, 0x0004,  {}        , 0, 0,              1,       0, {Bedingung zur sicheren Abschaltung des UserTrigger Mode PA}
 temotr          , {}                                  , 0x7FB74A,  1, 0x0000,  {Grad C}  , 0, 0,           0.75,      48, {Temperatureintrag durch den Motor in HD-Rail}
@@ -10045,6 +10136,8 @@ B_pltab         , {}                                  , 0x7FB835,  1, 0x0002,  {
 B_tabmres       , {}                                  , 0x7FB835,  1, 0x0008,  {}        , 0, 0,              1,       0, {Bedingung: Abstellzeit tabmot_l wurde resetiert}
 B_tabkomnf      , {}                                  , 0x7FB836,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung: Abstellzeit vom Kombi ist plausibel}
 B_tabkomnr      , {}                                  , 0x7FB836,  1, 0x0002,  {}        , 0, 0,              1,       0, {Bedingung: kein Ergebnis für Diagnose Abstellzeit vom Kombi nach Motorstart}
+B_dishisrc      , {}                                  , 0x7FB837,  1, 0x0010,  {}        , 0, 0,              1,       0, {Bedingung: Ausblendung der oberen Prüfschwelle des "rationality check" bei Motor}
+B_disrctab      , {}                                  , 0x7FB837,  1, 0x0080,  {}        , 0, 0,              1,       0, {Ausblendung des "rationality check" nach Erkennung einer SG-Initialisierung währ}
 B_reskomnf      , {}                                  , 0x7FB837,  1, 0x0008,  {}        , 0, 0,              1,       0, {Bedingung: Resetüberwachung für Standzeit vom Kombi i.O.}
 B_tabkomhi      , {}                                  , 0x7FB837,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung: Abstellzeit vom Kombi ist unplausibel hoch}
 B_tabkomlo      , {}                                  , 0x7FB837,  1, 0x0002,  {}        , 0, 0,              1,       0, {Bedingung: Abstellzeit vom Kombi ist unplausibel niedrig}
@@ -10095,7 +10188,7 @@ B_imxtm         , {}                                  , 0x7FB843,  1, 0x0040,  {
 B_tmafz         , {}                                  , 0x7FB843,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung Anzahl Fahrzyklen für Stuck-check TMOT}
 B_sscmod0       , {}                                  , 0x7FB849,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung Konfiguration StuckSignalCheck TMOT Modus0 (aus)}
 B_sscmod1x      , {}                                  , 0x7FB849,  1, 0x0002,  {}        , 0, 0,              1,       0, {Bedingung Konfiguration StuckSignalCheck TMOT Modus1x (im Norm.-Betr., bei Start}
-B_sscmod2s      , {}                                  , 0x7FB849,  1, 0x0004,  {}        , 0, 0,              1,       0, {Bedingung Konfiguration StuckSignalCheck TMOT Modus2s (im Norm.-Betr., auch bei }
+B_sscmod2s      , {}                                  , 0x7FB849,  1, 0x0004,  {}        , 0, 0,              1,       0, {Bedingung Konfiguration StuckSignalCheck TMOT Modus2s (im Norm.-Betr., auch bei}
 B_sscmod3r      , {}                                  , 0x7FB849,  1, 0x0008,  {}        , 0, 0,              1,       0, {Bedingung Konfiguration StuckSignalCheck TMOT Modus3r (im Norm.-Betr., bei Start}
 B_sscmod3x      , {}                                  , 0x7FB849,  1, 0x0010,  {}        , 0, 0,              1,       0, {Bedingung Konfiguration StuckSignalCheck TMOT Modus3x (im Norm.-Betr., bei Start}
 B_sscmod4r      , {}                                  , 0x7FB849,  1, 0x0020,  {}        , 0, 0,              1,       0, {Bedingung Konfiguration StuckSignalCheck TMOT Modus4r (erst im NL., bei Start im}
@@ -10295,6 +10388,7 @@ B_cwagrs        , {}                                  , 0x7FB87A,  1, 0x0020,  {
 B_cwagrhap      , {}                                  , 0x7FB87B,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung Codewort AGR Homogenapplikation}
 B_gra6p         , {}                                  , 0x7FB87B,  1, 0x0010,  {}        , 0, 0,              1,       0, {Bedingung 6-Positionen-Lenkstockhebel für GRA-Bedienung}
 B_gracan        , {}                                  , 0x7FB87B,  1, 0x0008,  {}        , 0, 0,              1,       0, {Bedingung Empfang der GRA-Bediensignale über CAN}
+B_kmmilsct      , {}                                  , 0x7FB87B,  1, 0x0080,  {}        , 0, 0,              1,       0, {Ausgabe "km bei MIL on" für Scan Tool abschalten (0 = keine Ausgabe in PID $21)}
 B_mde8e         , {}                                  , 0x7FB87B,  1, 0x0020,  {}        , 0, 0,              1,       0, {Bedingung Mode $08 erlaubt}
 B_mde9e         , {}                                  , 0x7FB87B,  1, 0x0040,  {}        , 0, 0,              1,       0, {Bedingung Mode $09 erlaubt}
 B_rriesap       , {}                                  , 0x7FB87B,  1, 0x0004,  {}        , 0, 0,              1,       0, {Bedingung externe Intergas-Sollrate Applikationswert}
@@ -10406,6 +10500,7 @@ B_vradbew       , {}                                  , 0x7FB89E,  1, 0x0004,  {
 B_shsfg         , {}                                  , 0x7FB89F,  1, 0x0001,  {}        , 0, 0,              1,       0, {Freigabebedingung Sport-Hochschaltung}
 B_shsfgn        , {}                                  , 0x7FB89F,  1, 0x0004,  {}        , 0, 0,              1,       0, {Freigabebedingung Sport-Hochschaltung über Drehzahl}
 B_bbshs         , {}                                  , 0x7FB8A0,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bed. Aktivierung Sport-Hochschaltung}
+B_bbshsns       , {}                                  , 0x7FB8A0,  1, 0x0008,  {}        , 0, 0,              1,       0, {Bed. Aktivierung Sport-Hochschaltung bei "normalem Schaltvorgang"}
 B_bbshsvl       , {}                                  , 0x7FB8A0,  1, 0x0010,  {}        , 0, 0,              1,       0, {Bed. Aktivierung Sport-Hochschaltung bei Vollgas}
 B_shsabbr       , {}                                  , 0x7FB8A0,  1, 0x0020,  {}        , 0, 0,              1,       0, {Bed. Abbruch Sport-Hochschaltung}
 B_shsabbrv      , {}                                  , 0x7FB8A0,  1, 0x0040,  {}        , 0, 0,              1,       0, {Bed. Abbruch Sport-Hochschaltung (verzögert)}
@@ -10483,13 +10578,14 @@ B_ftrgoff       , {}                                  , 0x7FB8B8,  1, 0x0040,  {
 B_iacclim       , {}                                  , 0x7FB8B8,  1, 0x0010,  {}        , 0, 0,              1,       0, {Bedingung: Einfrieren des I-Anteils bei Erreichen der unteren Grenze nicht erlau}
 B_mnl           , {}                                  , 0x7FB8B8,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung: negative Begrenzung über Moment}
 B_tffzgini      , {}                                  , 0x7FB8B8,  1, 0x0008,  {}        , 0, 0,              1,       0, {Initialisierung des Delay-Blocks und des PT1-Filters auf applizierbaren Festwert}
-B_vgbroff       , {}                                  , 0x7FB8B8,  1, 0x0080,  {}        , 0, 0,              1,       0, {Bit zur Ausschaltung der Beschleunigungskoordination für Speedlimiter (variable }
+B_vgbroff       , {}                                  , 0x7FB8B8,  1, 0x0080,  {}        , 0, 0,              1,       0, {Bit zur Ausschaltung der Beschleunigungskoordination für Speedlimiter (variable}
 B_accinrmp      , {}                                  , 0x7FB8B9,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung ACC-Inaktiv Rampe}
 B_brsst         , {}                                  , 0x7FB8BA,  1, 0x0004,  {}        , 0, 0,              1,       0, {Soft-Stop Funktion aktiv}
 B_brssthld      , {}                                  , 0x7FB8BA,  1, 0x0008,  {}        , 0, 0,              1,       0, {Soft-Stop Funktion aktiv (verzögert)}
 B_efppdve       , {}                                  , 0x7FB8BA,  1, 0x0001,  {}        , 0, 0,              1,       0, {Fehler DK / PWG}
 B_mrfbeg        , {}                                  , 0x7FB8BA,  1, 0x0002,  {}        , 0, 0,              1,       0, {Bedingung: Begrenzung Motorfehler}
 B_trstopn       , {}                                  , 0x7FB8BA,  1, 0x0010,  {}        , 0, 0,              1,       0, {Triebstrang / Kupplung nicht zu}
+B_trstopnf      , {}                                  , 0x7FB8BA,  1, 0x0020,  {}        , 0, 0,              1,       0, {Bedingung: Verzögerter Zustand "Triebstrang nicht zu"}
 B_ueverr        , {}                                  , 0x7FB8BA,  1, 0x0040,  {}        , 0, 0,              1,       0, {Bedingung: Unzulässiger Triebstrangzustand}
 B_accenovr      , {}                                  , 0x7FB8BB,  1, 0x0001,  {}        , 0, 0,              1,       0, {Freigabe für ACC durch ausreichend positive Sollbeschleunigung Übertreten zu bee}
 B_brknormp      , {}                                  , 0x7FB8BB,  1, 0x0008,  {}        , 0, 0,              1,       0, {Bedingung:  Abschaltung  der  Rampe  mittels Fahrer bremst}
@@ -10659,6 +10755,7 @@ B_bremssa       , {}                                  , 0x7FB918,  1, 0x0004,  {
 B_hnpbrems      , {}                                  , 0x7FB919,  1, 0x0001,  {}        , 0, 0,              1,       0, {Error Bremse kann geheilt werden}
 B_brlok         , {}                                  , 0x7FB91A,  1, 0x0080,  {}        , 0, 0,              1,       0, {Bedingung Bremstestschalter betätigt - lokal}
 B_caneent       , {}                                  , 0x7FB91A,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung Enprellter CAN-Fehler vorliegt}
+B_fabregf       , {}                                  , 0x7FB91A,  1, 0x0002,  {}        , 0, 0,              1,       0, {Zuletzt korrekt empfangenen Wert "Fahrer bremst".}
 B_erbr          , {}                                  , 0x7FB91C,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung Bremsschaltersignale unplausibel}
 dwped           , {}                                  , 0x7FB920,  1, 0x0000,  {%}       , 1, 0,       0.390625,       0, {Gradient des normierten Fahrpedalwinkels}
 B_clrpwgde      , {}                                  , 0x7FB922,  1, 0x0080,  {}        , 0, 0,              1,       0, {Merkerinfo Fehlerspeicher Pedalwert Drifterkennung löschen}
@@ -12553,7 +12650,7 @@ Tra_bLockDetNotGear_VW, {}                                  , 0x7FD232,  1, 0x00
 Tra_bLockDetNotGear_aGrd_VW, {}                                  , 0x7FD233,  1, 0x0001,  {-}       , 0, 0,              1,       0, {condition lock of the the no gear detection, because of high acceleration gradient}
 Tra_bLockDetNotGear_a_VW, {}                                  , 0x7FD234,  1, 0x0001,  {-}       , 0, 0,              1,       0, {condition lock of the the no gear detection, because of high acceleration}
 Tra_bLockDetNotGear_tiDly2_VW, {}                                  , 0x7FD235,  1, 0x0001,  {-}       , 0, 0,              1,       0, {condition lock of the no gear detection after a gear is detected, 2}
-Tra_bLockDetNotGear_tiDlyGear_VW, {}                                  , 0x7FD236,  1, 0x0001,  {-}       , 0, 0,              1,       0, {condition lock of the no gear detection after a gear is detected }
+Tra_bLockDetNotGear_tiDlyGear_VW, {}                                  , 0x7FD236,  1, 0x0001,  {-}       , 0, 0,              1,       0, {condition lock of the no gear detection after a gear is detected}
 Tra_bLockDetNotGear_tqGrd_VW, {}                                  , 0x7FD237,  1, 0x0001,  {-}       , 0, 0,              1,       0, {condition lock of the the no gear detection, because of high torque gradient}
 Tra_tqReqCluFilGrd_VW, {}                                  , 0x7FD238,  2, 0x0000,  {Nm/s}    , 1, 0,             10,       0, {gradient of the driver torque request at clutch (filtred)}
 Veh_aGrd_VW     , {}                                  , 0x7FD23A,  2, 0x0000,  {m/s3}    , 1, 0,            0.1,       0, {vehicule acceleration gradient}
@@ -12644,7 +12741,11 @@ B_dpsppsg       , {}                                  , 0x7FE8E1,  1, 0x0001,  {
 B_dpsrgsyn      , {}                                  , 0x7FE8E2,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung Saugrohrdruck Signal elektrisch gültig (Ausgabe im Synchro)}
 B_dpsrsvmn      , {}                                  , 0x7FE8E3,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung, hängender Saugrohrdrucksensor}
 B_dssg          , {}                                  , 0x7FE8E4,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung  Saugrohrdrucksensor  gültig}
+B_edpspph       , {}                                  , 0x7FE8E5,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung Fehler "Wert von Drucksensor zu groß" entprellt}
+B_edpsppn       , {}                                  , 0x7FE8E6,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung Fehler "Wert von Drucksensor zu klein" entprellt}
 B_edss          , {}                                  , 0x7FE8E7,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung Fehler DSS (ohne Entprellung)}
+B_elsrzh        , {}                                  , 0x7FE8E8,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung Fehler "Verengung im Saugrohr" entprellt}
+B_elsrzn        , {}                                  , 0x7FE8E9,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung Fehler "Leck im Saugrohr" entprellt}
 B_epsr          , {}                                  , 0x7FE8EA,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung Saugrohrdruck ungültig}
 B_fpsrsv        , {}                                  , 0x7FE8EB,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung: Freigabe Vereisungserkennung Saugrohrdruck}
 B_inhdpl        , {}                                  , 0x7FE8EC,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung: Alle Teildiagnose in DPLPSR sperren}
@@ -12848,6 +12949,7 @@ B_ges           , {}                                  , 0x7FE9D3,  1, 0x0001,  {
 B_gsaf1         , {}                                  , 0x7FE9D4,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung Getriebe-Schalteingriff-Anforderung aus Getriebe 1- Bot.}
 B_gsch          , {}                                  , 0x7FE9D5,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung Getriebeschaltung aktiv}
 B_milfbg        , {}                                  , 0x7FE9D6,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung MIL-Ansteuerung vom Getriebe}
+B_motaus        , {}                                  , 0x7FE9D7,  1, 0x0001,  {}        , 0, 0,              1,       0, {CAN-Signal: "Motor AUS"-Anforderung vom F1-Getriebe (KUP)}
 B_sacvt         , {}                                  , 0x7FE9D8,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung Schubabschaltunterstützung für CVT-Getriebe}
 B_zges          , {}                                  , 0x7FE9D9,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung Zwischengasanforderung vom Getriebe-SG}
 B_bsg2old       , {}                                  , 0x7FE9DE,  1, 0x0001,  {}        , 0, 0,              1,       0, {CAN-Botschaft BSG2 veraltet}
@@ -12873,6 +12975,7 @@ B_ctummin       , {}                                  , 0x7FE9F7,  1, 0x0001,  {
 B_ctumnpl       , {}                                  , 0x7FE9F8,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung: Plausibilitäts-Fehler auf CAN-Signal ctum (Umgebungstemperatur)}
 B_ctumsig       , {}                                  , 0x7FE9F9,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung: Signal-Fehler auf CAN-Signal ctum (Umgebungstemperatur)}
 B_grahianz      , {}                                  , 0x7FE9FA,  1, 0x0001,  {}        , 0, 0,              1,       0, {GRA high Anzeige im Display wird unterstützt (Sollgeschwindigkeit)}
+B_kohl          , {}                                  , 0x7FE9FB,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung Kombi "HighLine"}
 B_kombi1kla     , {}                                  , 0x7FE9FC,  1, 0x0001,  {}        , 0, 0,              1,       0, {}
 B_kombi23       , {}                                  , 0x7FE9FD,  1, 0x0001,  {}        , 0, 0,              1,       0, {}
 B_tabcan        , {}                                  , 0x7FE9FE,  1, 0x0001,  {}        , 0, 0,              1,       0, {Fehlerstatus Standzeit}
@@ -12909,6 +13012,7 @@ B_mgbget        , {}                                  , 0x7FEA21,  1, 0x0001,  {
 B_miecges       , {}                                  , 0x7FEA22,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bed. Getriebeschutz bei fehlende Getriebe Botschaften aktiv}
 B_nmaxge        , {}                                  , 0x7FEA23,  1, 0x0001,  {}        , 0, 0,              1,       0, {Drehzahlbegrenzung durch Getriebe}
 B_noegs_fr      , {}                                  , 0x7FEA24,  1, 0x0001,  {}        , 0, 0,              1,       0, {EGS-Momentenvorgabe in der FU nicht übernommen}
+B_tippg         , {}                                  , 0x7FEA25,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung Wählhebel in Stellung "Tippgasse"}
 B_trqmin        , {}                                  , 0x7FEA26,  1, 0x0001,  {}        , 0, 0,              1,       0, {Zeitverzögerung (TMGESMN) für Momentenreduktion noch nicht abgelaufen}
 B_uefktgff      , {}                                  , 0x7FEA27,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung Übertragungsfunktion von Getriebe ungültig}
 B_vagsl         , {}                                  , 0x7FEA28,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung Vermeidung Ausgabe Getriebeschalten auf Luftpfad}
@@ -12925,6 +13029,7 @@ B_airbag        , {}                                  , 0x7FEA3D,  1, 0x0001,  {
 B_milsfr        , {}                                  , 0x7FEA45,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung: Request für MIL-Ansteuerung entsprechend Sonderfunktion}
 B_fcmeeprdy     , {}                                  , 0x7FEA46,  1, 0x0001,  {}        , 0, 0,              1,       0, {}
 B_nowuc         , {}                                  , 0x7FEA47,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung 'kein warm up cycle' erkannt}
+B_engrnleg      , {}                                  , 0x7FEA48,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung "Motor läuft entsprechend gesetzlicher Anforderungen"}
 B_dsmfause      , {}                                  , 0x7FEA49,  1, 0x0001,  {}        , 0, 0,              1,       0, {Kurztest laufbereit; Prioanhebung für DSM Betriebsart}
 B_hrlsaus       , {}                                  , 0x7FEA4A,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung Ausschalten der Heizungsregelung}
 B_lasostc       , {}                                  , 0x7FEA4B,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bit Sonden-Soll-Lambda gleich 1}
@@ -12968,7 +13073,7 @@ B_dyhimp        , {}                                  , 0x7FEA7A,  1, 0x0001,  {
 B_dylshfa       , {}                                  , 0x7FEA7B,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung Freigabe Funktionsanforderung Dynamikdiagnose LSF Hinter Kat}
 B_dylshgu       , {}                                  , 0x7FEA7C,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung dynamikmessung Lambdasonde Hinterkat gültig}
 B_dyohimp       , {}                                  , 0x7FEA7D,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung IUMPRLambdasonde Hinterkat freigegeben}
-B_dyrperh       , {}                                  , 0x7FEA7E,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bed. Fehlerschwelle und Anzahl für Responsetime Messung überschritten für Sonde }
+B_dyrperh       , {}                                  , 0x7FEA7E,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bed. Fehlerschwelle und Anzahl für Responsetime Messung überschritten für Sonde}
 B_dytrerh       , {}                                  , 0x7FEA7F,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bed. Fehlerschwelle und Anzahl für Transienttime Messung überschritten für Sonde}
 B_endylsh       , {}                                  , 0x7FEA80,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung dynamikmessung Lambdasonde Hinterkat freigegeben}
 B_ensofah       , {}                                  , 0x7FEA81,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung Ausreißererkennung Lambdasonde Hinterkat freigegeben}
@@ -12999,6 +13104,10 @@ B_umc2dsh       , {}                                  , 0x7FEA99,  1, 0x0001,  {
 B_umc3dsh       , {}                                  , 0x7FEA9A,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung Ausreißererkennung Lambdasonde Hinterkat step 3 freigegeben}
 B_usfdysh       , {}                                  , 0x7FEA9B,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung Sondenspannung Fett für die dynamikmessung Lambdasonde Hinterkat}
 B_ydylsh        , {}                                  , 0x7FEA9C,  1, 0x0001,  {}        , 0, 0,              1,       0, {xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxfür Sonde hinter Haupt-KAT}
+B_zdhreop       , {}                                  , 0x7FEA9D,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung Anzahl der Messungen "response Zeit" Lambdasonde Hinterkat erreicht}
+B_zdhtrop       , {}                                  , 0x7FEA9E,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung Anzahl der Messungen "transient Zeit" Lambdasonde Hinterkat erreicht}
+B_zdyhre        , {}                                  , 0x7FEA9F,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung Anzahl der Messungen "response Zeit" Lambdasonde Hinterkat erreicht}
+B_zdyhtr        , {}                                  , 0x7FEAA0,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung Anzahl der Messungen "transient Zeit" Lambdasonde Hinterkat erreicht}
 B_enhsh         , {}                                  , 0x7FEAA6,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung Freigabe Diagnose Sondenheizung hinter Kat}
 B_priph         , {}                                  , 0x7FEAA8,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung Port schalten für Pumpimpuls hinter KAT}
 B_riakh         , {}                                  , 0x7FEAA9,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung für Strom-Pumpen aktualisiert hinter KAT}
@@ -13139,6 +13248,7 @@ B_evzauss       , {}                                  , 0x7FEB3C,  1, 0x0001,  {
 B_gkprsyn       , {}                                  , 0x7FEB3D,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung Prozess syn in GK berechnen}
 B_stendrk       , {}                                  , 0x7FEB3E,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung Umschaltung Start / Nachstart-Warmlauf für rk}
 B_kvakbi        , {}                                  , 0x7FEB3F,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung aufsummierter Kraftstoffverbrauch ist übergelaufen}
+B_lalgf         , {}                                  , 0x7FEB40,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung Laufgrenze "Lambda fett" aktiv}
 B_lamsdef       , {}                                  , 0x7FEB41,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung : definierte Soll-Lambda}
 B_ldef          , {}                                  , 0x7FEB42,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung : definierte Soll-Lambda Bank1}
 B_lamnswl       , {}                                  , 0x7FEB43,  1, 0x0001,  {}        , 0, 0,              1,       0, {Lambda-Motor-Soll für Nachstart und Warmlauf aktiv}
@@ -13212,7 +13322,7 @@ B_krldyvz       , {}                                  , 0x7FEBAD,  1, 0x0001,  {
 B_krndyvz       , {}                                  , 0x7FEBAE,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung B_krndy ausschaltverzögert}
 B_krsyne        , {}                                  , 0x7FEBAF,  1, 0x0001,  {}        , 0, 0,              1,       0, {Klopfregelung Synchronisationsfehler bei Phasenfehler}
 B_ngwkr         , {}                                  , 0x7FEBB0,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung: Negativem Gangwechsel erfaßt für KR}
-B_ngwllob       , {}                                  , 0x7FEBB1,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung: Beobachtungszeit aktiv für Einfrieren der KR bei neg. Gangwechsel im }
+B_ngwllob       , {}                                  , 0x7FEBB1,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung: Beobachtungszeit aktiv für Einfrieren der KR bei neg. Gangwechsel im}
 B_tmkr          , {}                                  , 0x7FEBB2,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung Temperatur (tmot) fuer KR aktiv erreicht}
 B_zwkraa        , {}                                  , 0x7FEBB3,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung Zündwinkel der KR wird ausgegeben}
 B_zwkrum        , {}                                  , 0x7FEBB4,  1, 0x0001,  {}        , 0, 0,              1,       0, {Flag: schnelle Frühverstellung}
@@ -13436,6 +13546,7 @@ B_boost         , {}                                  , 0x7FECB2,  1, 0x0001,  {
 B_brlmx         , {}                                  , 0x7FECB3,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung LDR Begrenzung der Maximalfuellung}
 B_btwgc         , {}                                  , 0x7FECB4,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung Bauteileansteuerung; Wastegate}
 B_cfffra        , {}                                  , 0x7FECB5,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung: Vorläufigen FreezeFrame für DFP_FRA löschen}
+B_cgarage       , {}                                  , 0x7FECB6,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bit = True: Anzeige auf Kombiinstrumtent: "Motorsteuerung: Fahrzeug in die Werks}
 B_craevab       , {}                                  , 0x7FECB7,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung alle EV aufgrund Crash schließen}
 B_denox         , {}                                  , 0x7FECB8,  1, 0x0001,  {}        , 0, 0,              1,       0, {Anforderung NOx-Speicherkatregenerierung}
 B_desu          , {}                                  , 0x7FECB9,  1, 0x0001,  {}        , 0, 0,              1,       0, {Anforderung Schwefelregenerierung NOx-Katalysator}
@@ -13528,6 +13639,7 @@ B_vespio        , {}                                  , 0x7FED0F,  1, 0x0001,  {
 B_vvp           , {}                                  , 0x7FED10,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung Verdacht Verdicherpumpen}
 B_wgcet         , {}                                  , 0x7FED11,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung Ansteuerung Wastegate per Tester}
 B_ztafix        , {}                                  , 0x7FED12,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung Unplausibilitätsprüfung für fixiertes tans-Meßwert erfüllt}
+CrCtl_stErrHighLine, {}                                  , 0x7FED13,  1, 0x0001,  {}        , 0, 0,              1,       0, {Fehler in Erkennung "High-Line" Kombi}
 Dspl_bDrvDoorOpn, {}                                  , 0x7FED14,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bed. Türkontakt offen über CAN}
 S_ac            , {}                                  , 0x7FED18,  1, 0x0001,  {}        , 0, 0,              1,       0, {Klima-Anforderung aktiv}
 S_fgrat         , {}                                  , 0x7FED19,  1, 0x0001,  {}        , 0, 0,              1,       0, {Schalter Aus-Tip am FGR-Bedienhebelschalter}
@@ -13557,36 +13669,22 @@ Brk_errCluPed_VW, {}                                  , 0x7FED30,  1, 0x0001,  {
 Brk_errCluSwt_VW, {}                                  , 0x7FED31,  1, 0x0001,  {}        , 0, 0,              1,       0, {Fehlerkupplungsschalter}
 Brk_errInterLock_VW, {}                                  , 0x7FED32,  1, 0x0001,  {}        , 0, 0,              1,       0, {Fehler Kupplung Interlock Schalter}
 Eng_bAcvAcc_VW  , {}                                  , 0x7FED33,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung Beschleunigungs-Schnittstelle aktiv}
-Eng_bAcvAcc_VW  , {}                                  , 0x7FED33,  1, 0x0001,  {-}       , 0, 0,              1,       0, {ACC active}
 Eng_bBrk_VW     , {}                                  , 0x7FED34,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung Fahrer bremst}
-Eng_bBrk_VW     , {}                                  , 0x7FED34,  1, 0x0001,  {-}       , 0, 0,              1,       0, {Brake active}
 Eng_bCluOp_VW   , {}                                  , 0x7FED35,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung Kupplungsschalter}
-Eng_bCluOp_VW   , {}                                  , 0x7FED35,  1, 0x0001,  {-}       , 0, 0,              1,       0, {Clutch open}
-Eng_bCluOp_VW   , {}                                  , 0x7FED35,  1, 0x0001,  {-}       , 0, 0,              1,       0, {Clutch open}
 Eng_bESP_VW     , {}                                  , 0x7FED36,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung ASR/ESP Eingriff}
-Eng_bESP_VW     , {}                                  , 0x7FED36,  1, 0x0001,  {-}       , 0, 0,              1,       0, {ESP/ ASR intervention active}
 Eng_bGearRevs_VW, {}                                  , 0x7FED37,  1, 0x0001,  {}        , 0, 0,              1,       0, {Rückwärtsgang eingelegt}
-Eng_bGearRevs_VW, {}                                  , 0x7FED37,  1, 0x0001,  {-}       , 0, 0,              1,       0, {Reverse gear active}
 Eng_bIdl_VW     , {}                                  , 0x7FED38,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung Leerlaufregelung}
 Eng_bPu_VW      , {}                                  , 0x7FED39,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung Schubabschaltung}
-Eng_bPu_VW      , {}                                  , 0x7FED39,  1, 0x0001,  {-}       , 0, 0,              1,       0, {Condition fuel cut (with or without injection) fullfilled}
 Eng_bRegPmt_VW  , {}                                  , 0x7FED3A,  1, 0x0001,  {}        , 0, 0,              1,       0, {Partikelfilter Regeneration aktiv}
-Eng_bRegPmt_VW  , {}                                  , 0x7FED3A,  1, 0x0001,  {-}       , 0, 0,              1,       0, {PM-trap regeneration active}
 Epm_bEndAdpCmEdge_VW, {}                                  , 0x7FED3B,  1, 0x0001,  {}        , 0, 0,              1,       0, {Adaption Kurbel/Einlaßnockenwelle erfolgt}
 Epm_bReqAdpCmEdge_VW, {}                                  , 0x7FED3C,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung Flankenadaption Nockenwelle Einlaß angefordert}
 Epm_bReqShoTrpChaElgDiag_VW, {}                                  , 0x7FED3D,  1, 0x0001,  {}        , 0, 0,              1,       0, {Kurztrip Anforderung für Kettenlängungs Diagnose}
 Epm_errInhChaElgDiag_VW, {}                                  , 0x7FED3E,  1, 0x0001,  {}        , 0, 0,              1,       0, {Sperrbedingung für Kettenlängungsdiagnose, Anzahl:10}
 GearBx_b4wd_VW  , {}                                  , 0x7FED3F,  1, 0x0001,  {}        , 0, 0,              1,       0, {Information bezüglich Front / Quattro}
-GearBx_b4wd_VW  , {}                                  , 0x7FED3F,  1, 0x0001,  {-}       , 0, 0,              1,       0, {Condition 4wd pressent}
-GearBx_b4wd_VW  , {}                                  , 0x7FED3F,  1, 0x0001,  {-}       , 0, 0,              1,       0, {Condition 4wd pressent}
 GearBx_bNeutGearDetAcv_VW, {}                                  , 0x7FED40,  1, 0x0001,  {}        , 0, 0,              1,       0, {Getriebe Bit Leergangerkennung aktiv}
-GearBx_bNeutGearDetAcv_VW, {}                                  , 0x7FED40,  1, 0x0001,  {-}       , 0, 0,              1,       0, {Gearbox bit neutral gear detection active}
 GearBx_bNeutGear_VW, {}                                  , 0x7FED41,  1, 0x0001,  {}        , 0, 0,              1,       0, {Status Neutral-Position Getriebe}
-GearBx_bNeutGear_VW, {}                                  , 0x7FED41,  1, 0x0001,  {-}       , 0, 0,              1,       0, {no gear engaged (gearbox in neutral position)}
 Tra_bGearRvs_VW , {}                                  , 0x7FED42,  1, 0x0001,  {}        , 0, 0,              1,       0, {Rückwärtsgang eingelegt}
-Tra_bGearRvs_VW , {}                                  , 0x7FED42,  1, 0x0001,  {-}       , 0, 0,              1,       0, {reverse gear engaged}
 Tra_bMt_VW      , {}                                  , 0x7FED43,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung Handgangschaltung}
-Tra_bMt_VW      , {}                                  , 0x7FED43,  1, 0x0001,  {-}       , 0, 0,              1,       0, {condition manual transmission}
 Veh_bAllRoad_VW , {}                                  , 0x7FED44,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bit Allrad (Audi Fahrzeug Typ)}
 VvlLih_bLih_VW  , {}                                  , 0x7FED45,  1, 0x0001,  {}        , 0, 0,              1,       0, {Fehler oder Zustand, der Notlaufmaßnahme oder Sonderschaltung erfordert}
 B_gang0         , {}                                  , 0x7FED46,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung kein Gang eingelegt}
@@ -13614,6 +13712,8 @@ B_fgrbr         , {}                                  , 0x7FED65,  1, 0x0001,  {
 B_accab         , {}                                  , 0x7FED66,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung: ACC- Abschaltung aus Funktionsebene}
 B_noacc_fr      , {}                                  , 0x7FED67,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung: keine Übernahme des ACC-Momentes aus Funktionsebene}
 CrCtl_stDsplErrPat_CCAdp, {}                                  , 0x7FED68,  1, 0x0001,  {}        , 0, 0,              1,       0, {Fehlerwert der angezeigten Geschwindigkeit über CAN liegt vor}
+CrCtl_stDsplHighLine_CCAdp, {}                                  , 0x7FED69,  1, 0x0001,  {}        , 0, 0,              1,       0, {Status "High-Line"-Kombi erkannt}
+CrCtl_stErrHighLine_CCAdp, {}                                  , 0x7FED6A,  1, 0x0001,  {}        , 0, 0,              1,       0, {Fehler in Erkennung "High-Line" Kombi}
 CrCtl_stHighLineDetOcc_CCAdp, {}                                  , 0x7FED6B,  1, 0x0001,  {}        , 0, 0,              1,       0, {HighLine- Kombi Erkennung hat im Fahrzyklus stattgefunden}
 CrCtl_stHighLineEna, {}                                  , 0x7FED6C,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung HighLine Funktionalität freigegeben}
 CrCtl_stNoSetPoint, {}                                  , 0x7FED6D,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung Aktuell keine GRA-Zielgeschwindigkeit gespeichert}
@@ -13684,6 +13784,7 @@ B_dupw12        , {}                                  , 0x7FEDAF,  1, 0x0001,  {
 B_dupwgvpe      , {}                                  , 0x7FEDB0,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung: Steigungsrampe nach Verdacht auf PWG-Fehler aktiv}
 B_glf           , {}                                  , 0x7FEDB1,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung Gleichlauf zwischen Poti 1 und Poti 2 verletzt}
 B_mbvh          , {}                                  , 0x7FEDB2,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung Mißbrauchsverhinderung}
+B_pbpabr        , {}                                  , 0x7FEDB3,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung: Plausibilitätbegrenzung "Bremse/PWG" aktivieren über Bremse}
 B_pwglk         , {}                                  , 0x7FEDB4,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung Lebenderkennung PWG}
 B_pwgnoten      , {}                                  , 0x7FEDB5,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung: PWG-Notfahren aktiviert}
 B_pwgnotfr      , {}                                  , 0x7FEDB6,  1, 0x0001,  {}        , 0, 0,              1,       0, {FR-Fehlerreaktion PWG-Notfahren}
@@ -13937,6 +14038,8 @@ vsksmlf_w       , {}                                  , 0x800D92,  2, 0x0000,  {
 Eng_nHiResl_VW  , {}                                  , 0x800D96,  2, 0x0000,  {1/min}   , 0, 0,           0.25,       0, {Drehzahl (Word)}
 Eng_pAmbHiResl_VW, {}                                  , 0x800D98,  2, 0x0000,  {hPa}     , 0, 0,      0.0390625,       0, {Umgebungsdruck (Word)}
 Eng_pOfsThrPre_VW, {}                                  , 0x800D9A,  2, 0x0000,  {hPa}     , 1, 0,      0.0390625,       0, {Offset-Spannung Druck vor Drosselklappe(Audi-LDR)}
+Eng_pThrPreRaw_VW, {}                                  , 0x800D9C,  2, 0x0000,  {hPa}     , 0, 0,       0.078125,       0, {"pG" Druck Luft vor Drosselklappe Rohwert}
+Eng_pThrPreSp_VW, {}                                  , 0x800D9E,  2, 0x0000,  {hPa}     , 0, 0,      0.0390625,       0, {"Sollwert" Druck Luft vor Drosselklappe}
 dpvdpu_w        , {}                                  , 0x800DA0,  2, 0x0000,  {hPa}     , 1, 0,       0.078125,       0, {Druckdifferenz Ladedruck zu Umgebungsdruck}
 dpwgpu_w        , {}                                  , 0x800DA2,  2, 0x0000,  {hPa}     , 1, 0,       0.078125,       0, {Ist-Delta-Dosendruck Waste Gate Druckdose}
 hatlstr_w       , {}                                  , 0x800DA4,  2, 0x0000,  {-}       , 1, 0,   6.103516e-05,       0, {relativer Isthub ATL-Steller}
@@ -13945,14 +14048,24 @@ ldtvm_old       , {}                                  , 0x800DA7,  1, 0x0000,  {
 plgruo_w        , {}                                  , 0x800DA8,  2, 0x0000,  {hPa}     , 0, 0,      0.0390625,       0, {Grundladedruck Istwert ohne Temperaturkorrektur}
 plgrus_w        , {}                                  , 0x800DAA,  2, 0x0000,  {hPa}     , 0, 0,      0.0390625,       0, {Grundladedruck Sollwert}
 plgru_w         , {}                                  , 0x800DAC,  2, 0x0000,  {hPa}     , 0, 0,      0.0390625,       0, {Grundladedruck}
+BoostCtlDiag_pThrPre_VW, {}                                  , 0x800DAE,  2, 0x0000,  {hPa}     , 0, 0,       0.078125,       0, {"pG" Druck Luft vor Drosselklappe Rohwert (Audi-LDR)}
+BoostCtl_pDevi_VW, {}                                  , 0x800DB0,  2, 0x0000,  {hPa}     , 1, 0,      0.0390625,       0, {"pG" Abweichung Sollwert minums Istwert Druck Luft vor Drosselklappe}
+Eng_pDifThrPreSp_Amb_VW, {}                                  , 0x800DB2,  2, 0x0000,  {hPa}     , 1, 0,      0.0390625,       0, {"pG" Sollwert Druck Luft vor DK minus Druck Luft Umgebung}
+Eng_pDifThrPre_Amb_VW, {}                                  , 0x800DB4,  2, 0x0000,  {hPa}     , 1, 0,      0.0390625,       0, {"pG" Druck Luft vor Drosselklappe minus Druck Luft Umgebung}
+Eng_pGrdThrPre1_VW, {}                                  , 0x800DB6,  2, 0x0000,  {hPa/s}   , 1, 0,        0.15625,       0, {"pG" Druck Luft vor Drosselklappe Gradient Diagnose Schlauchabfall}
 Eng_pThrPreFil116_loc_VW, {}                                  , 0x800DB8,  2, 0x0000,  {hPa}     , 0, 0,       0.078125,       0, {}
 Eng_pThrPreFil116_VW, {}                                  , 0x800DBA,  2, 0x0000,  {hPa}     , 0, 0,       0.078125,       0, {}
 BoostCtl_pDevi_VW_Lok, {}                                  , 0x800DBC,  1, 0x0000,  {hPa}     , 0, 0,              5,       0, {}
+Eng_ctDiagEnaHsDfct_VW, {}                                  , 0x800DBD,  1, 0x0000,  {}        , 0, 0,              1,       0, {"Counter" Freigabe Error Schlauchabfall vor Drosselklappe}
+Eng_pGrdThrPre2_VW, {}                                  , 0x800DBE,  2, 0x0000,  {hPa/s}   , 1, 0,        0.15625,       0, {"pG" Druck Luft vor Drosselklappe Gradient Diag SUV klemmt geschlossen}
 Eng_pPlsThrPre2_loc, {}                                  , 0x800DC0,  2, 0x0000,  {hPa/s}   , 1, 0,        0.15625,       0, {Local variable for Difference quotient1}
+Eng_pPlsThrPre_VW, {}                                  , 0x800DC2,  2, 0x0000,  {hPa/s2}  , 1, 0,  1.52587890625,       0, {"pG" Pulsen Druck Luft vor Drosselklappe}
 Eng_pPreThrFil216_loc, {}                                  , 0x800DC4,  2, 0x0000,  {hPa}     , 0, 0,       0.078125,       0, {Local variable for Difference quotient2}
 Eng_pThrPreFil216_VW, {}                                  , 0x800DC6,  2, 0x0000,  {hPa}     , 0, 0,       0.078125,       0, {Filtered out put of Eng_pThr}
 Eng_ct_pPlsThrPreAmpHiMem_VW, {}                                  , 0x800DC8,  1, 0x0000,  {}        , 0, 0,              1,       0, {}
+Eng_ct_pPlsThrPreAmpHi_VW, {}                                  , 0x800DC9,  1, 0x0000,  {}        , 0, 0,              1,       0, {"Counter" Großen Pulsen Druck Luft vor Drosselklappe}
 Eng_ct_pPlsThrPreAmpLoMem_VW, {}                                  , 0x800DCA,  1, 0x0000,  {}        , 0, 0,              1,       0, {}
+Eng_ct_pPlsThrPreAmpLo_VW, {}                                  , 0x800DCB,  1, 0x0000,  {}        , 0, 0,              1,       0, {"Counter" Kleinen Pulsen Druck Luft vor Drosselklappe}
 irbgof_w        , {}                                  , 0x800DD6,  2, 0x0000,  {%}       , 1, 0,          0.005,       0, {Offset für I-Reglerbegrenzung LDRPID abhängig von Drehzahlgradient}
 ldimn_w         , {}                                  , 0x800DD8,  2, 0x0000,  {%}       , 1, 0,          0.005,       0, {Aktueller Wert zur Minimalwertbegrenzung I-Anteil LDR}
 ldimxak_w       , {}                                  , 0x800DDA,  2, 0x0000,  {%}       , 1, 0,          0.005,       0, {Aktueller korrigierter Begrenzungswert I-Anteil LDR}
@@ -14088,6 +14201,7 @@ pvdkds          , {}                                  , 0x800EEE,  1, 0x0000,  {
 rlmxsoe_w       , {}                                  , 0x800EF0,  2, 0x0000,  {%}       , 0, 0,      0.0234375,       0, {maximale Sollfüllung ohne Absenkungs-Eingriffe}
 rml             , {}                                  , 0x800EF2,  1, 0x0000,  {%}       , 0, 0,       0.390625,       0, {relative Luftmasse (calc. load value) nach SAE J1979}
 s1fl2p04        , {}                                  , 0x800EF3,  1, 0x0000,  {}        , 0, 0,              1,       0, {Schnittstelle für Mode $01+$02 rml Wert für PID $04}
+s1fl3p43        , {}                                  , 0x800EF5,  1, 0x0000,  {}        , 0, 0,              1,       0, {Berechnung von "Absolute Load Value"}
 dqdk_w          , {}                                  , 0x800EFA,  2, 0x0000,  {J/s}     , 1, 0,       0.078125,       0, {Wärmemengendifferenz, die auf Drosselklappe wirkt}
 dqfsr_w         , {}                                  , 0x800EFC,  2, 0x0000,  {J/s}     , 1, 0,       0.078125,       0, {Wärmemengendifferenz, die auf Füllung im Saugrohr wirkt}
 dqwsr_w         , {}                                  , 0x800EFE,  2, 0x0000,  {J/s}     , 1, 0,       0.078125,       0, {Wärmemengendifferenz, die auf die Saugrohrwand wirkt}
@@ -14142,9 +14256,9 @@ laedegfe_w      , {}                                  , 0x800F64,  2, 0x0000,  {
 dpspsrm_w       , {}                                  , 0x800F66,  2, 0x0000,  {hPa}     , 1, 0,       0.078125,       0, {Saugrohrdruckdifferenz zu Model}
 fdpsrm_w        , {}                                  , 0x800F68,  2, 0x0000,  {-}       , 0, 0,   3.051758e-05,       0, {Faktor Differenz modelierter Saugrohrdrücke}
 fradpspp_w      , {}                                  , 0x800F6A,  2, 0x0000,  {-}       , 0, 0,   3.051758e-05,       0, {Mittelwertsbildung für Gemisch-Adaptionsfaktoren bei 2-Bank Systemen}
-framdps_w       , {}                                  , 0x800F6C,  2, 0x0000,  {-}       , 0, 0,   3.051758e-05,       0, {Mittelwertsbildung für Gemisch-Adaptionsfaktoren Berücksichtigung von fra in fr }
+framdps_w       , {}                                  , 0x800F6C,  2, 0x0000,  {-}       , 0, 0,   3.051758e-05,       0, {Mittelwertsbildung für Gemisch-Adaptionsfaktoren Berücksichtigung von fra in fr}
 frdpspp_w       , {}                                  , 0x800F6E,  2, 0x0000,  {-}       , 0, 0,   2.441406e-04,       0, {Kenngröße Gemisch-Regler-Eingriff}
-frkamdps_w      , {}                                  , 0x800F70,  2, 0x0000,  {-}       , 0, 0,   6.103516e-05,       0, {Mittelwertsbildung für Gemisch-Adaptionsfaktoren fürBerücksichtigung von rka in }
+frkamdps_w      , {}                                  , 0x800F70,  2, 0x0000,  {-}       , 0, 0,   6.103516e-05,       0, {Mittelwertsbildung für Gemisch-Adaptionsfaktoren fürBerücksichtigung von rka in}
 frmdpspp_w      , {}                                  , 0x800F72,  2, 0x0000,  {-}       , 0, 0,   3.051758e-05,       0, {Mittelwertsbildung für Lambdaabweichungen bei 2-Bank Systemencalculation of mean}
 lamsodps_w      , {}                                  , 0x800F74,  2, 0x0000,  {-}       , 0, 0,   2.441406e-04,       0, {Lambda-Istwert gefiltert in DPLPSR}
 mwpsrm_w        , {}                                  , 0x800F76,  2, 0x0000,  {hPa}     , 0, 0,       0.078125,       0, {Mittelwert des Min/Max des modellierten SR-Drucks für Diagnose DSS Pin Pointing}
@@ -14342,6 +14456,10 @@ statenwe        , {}                                  , 0x8010B9,  1, 0x0000,  {
 B_inwfdia       , {}                                  , 0x8010BA,  1, 0x0001,  {}        , 0, 0,              1,       0, {IUMPR: Freigabe  Denominator Inkrementierung Auslassnockenwelle}
 B_inwfdie       , {}                                  , 0x8010BA,  1, 0x0002,  {}        , 0, 0,              1,       0, {IUMPR: Freigabe  Denominator Inkrementierung Einlassnockenwelle}
 dnwirLokBits    , {}                                  , 0x8010BA,  1, 0x0000,  {}        , 0, 0,              1,       0, {}
+nwfctrala       , {}                                  , 0x8010C3,  1, 0x0000,  {}        , 0, 0,              1,       0, {Zähler für Anzahl "alternativer Gutprüfungen" Auslass}
+nwfctroka       , {}                                  , 0x8010C4,  1, 0x0000,  {}        , 0, 0,              1,       0, {Zähler für Anzahl "Gutprüfungen" Auslassnockenwelle Bank1}
+nwfctrsra       , {}                                  , 0x8010C5,  1, 0x0000,  {}        , 0, 0,              1,       0, {Zähler für Anzahl "Detektierung SlowResponse" Auslassnockenwelle Bank1}
+nwfctrtea       , {}                                  , 0x8010C6,  1, 0x0000,  {}        , 0, 0,              1,       0, {Zähler für Anzahl "Detektierung TargetError" Auslassnockenwelle Bank1}
 dwnwdmxa_w      , {}                                  , 0x8010D6,  2, 0x0000,  {Grad KW} , 1, 0,      0.0078125,       0, {Maximale Abweichung Nockenwellenposition für Fehlereintrag Auslaß}
 dwnwfda_w       , {}                                  , 0x8010D8,  2, 0x0000,  {Grad KW} , 1, 0,      0.0078125,       0, {Differenz Ist - Sollwinkel Nockenwelle gefiltert für Diagnose Auslass}
 tddnwnpa_w      , {}                                  , 0x8010DA,  2, 0x0000,  {s}       , 0, 0,           0.05,       0, {Entprellzeit für Setzen des Fehler für unplausible Stellung  Auslaßnockenwelle}
@@ -14356,6 +14474,10 @@ wnwsad_w        , {}                                  , 0x8010EA,  2, 0x0000,  {
 wnwsan_w        , {}                                  , 0x8010EC,  2, 0x0000,  {Grad KW} , 1, 0,      0.0078125,       0, {Start-Sollwinkel Auslassnockenwelle Bank1 bei negativer Soll-Istdifferenz}
 wnwsap_w        , {}                                  , 0x8010EE,  2, 0x0000,  {Grad KW} , 1, 0,      0.0078125,       0, {Start-Sollwinkel Auslassnockenwelle Bank1 bei positiver Soll-Istdifferenz}
 wnwsara_w       , {}                                  , 0x8010F0,  2, 0x0000,  {Grad KW} , 1, 0,      0.0078125,       0, {Sollwertschwelle für alternative Gutprüfung Auslass}
+nwfctrale       , {}                                  , 0x8010FB,  1, 0x0000,  {}        , 0, 0,              1,       0, {Zähler für Anzahl "alternativer Gutprüfungen" Einlass}
+nwfctroke       , {}                                  , 0x8010FC,  1, 0x0000,  {}        , 0, 0,              1,       0, {Zähler für Anzahl "Gutprüfungen" Einlassnockenwelle Bank1}
+nwfctrsre       , {}                                  , 0x8010FD,  1, 0x0000,  {}        , 0, 0,              1,       0, {Zähler für Anzahl "Detektierung SlowResponse" Einlassnockenwelle Bank1}
+nwfctrtee       , {}                                  , 0x8010FE,  1, 0x0000,  {}        , 0, 0,              1,       0, {Zähler für Anzahl "Detektierung TargetError" Einlassnockenwelle Bank1}
 dwnwdmxe_w      , {}                                  , 0x80110E,  2, 0x0000,  {Grad KW} , 1, 0,      0.0078125,       0, {Maximale Abweichung Nockenwellenposition für Fehlereintrag Einlaß}
 dwnwfde_w       , {}                                  , 0x801110,  2, 0x0000,  {Grad KW} , 1, 0,      0.0078125,       0, {Differenz Ist - Sollwinkel Nockenwelle gefiltert für Diagnose Einlass}
 tddnwnpe_w      , {}                                  , 0x801112,  2, 0x0000,  {s}       , 0, 0,           0.05,       0, {Entprellzeit für Setzen des Fehler für unplausible Stellung  Einlaßnockenwelle}
@@ -14932,6 +15054,7 @@ B_lsuril        , {}                                  , 0x801557,  1, 0x0008,  {
 B_npsna         , {}                                  , 0x801557,  1, 0x0004,  {}        , 0, 0,              1,       0, {Bedingung nicht plaus.: Sonde nicht aktiv}
 B_rtahlsu       , {}                                  , 0x801557,  1, 0x0040,  {}        , 0, 0,              1,       0, {Bed. reduzierte Heizungleistungsanforderung aktiv}
 diclsuAusBits3  , {}                                  , 0x801557,  1, 0x0000,  {}        , 0, 0,              1,       0, {}
+B_lsumxtk       , {}                                  , 0x801558,  1, 0x0002,  {}        , 0, 0,              1,       0, {Bedingung Max-Fehler ist mit "Tank-Leer-Bedingung" entprellt}
 B_lsuocun       , {}                                  , 0x801558,  1, 0x0008,  {}        , 0, 0,              1,       0, {Bedingung Leitungsunterbrechung an der Sondenleitung UN}
 B_lsuumn        , {}                                  , 0x801558,  1, 0x0080,  {}        , 0, 0,              1,       0, {Bedingung Ausgangsspannung CJ120/125 im Schub zu klein}
 B_zlsuia        , {}                                  , 0x801558,  1, 0x0010,  {}        , 0, 0,              1,       0, {Bedingung kein Fehler bzgl. Sondenspannung während des Schubes / Leitung IA ok}
@@ -14946,6 +15069,7 @@ dlahipi_w       , {}                                  , 0x80155E,  2, 0x0000,  {
 nmotsc_w        , {}                                  , 0x801560,  2, 0x0000,  {}        , 0, 0,              1,       0, {Motordrehzahl mode1}
 nolssc_w        , {}                                  , 0x801562,  2, 0x0000,  {}        , 0, 0,              1,       0, {Drehzahlbezugswert für Similar Conditions in DPLLSU}
 tlsuofs_w       , {}                                  , 0x801564,  2, 0x0000,  {s}       , 0, 0,            0.1,       0, {Akkumulierte Aktivzeit mit freigegebener BGLSUOFFS und Lambdaregelung hinter Kat}
+tulashp_w       , {}                                  , 0x801566,  2, 0x0000,  {s}       , 0, 0,            0.1,       0, {Verzög.zeit für Erkenn. B_maxlasf nach "Tank leer" fahren für Sonde Hinter/Front}
 zmodpfs_w       , {}                                  , 0x801568,  2, 0x0000,  {s}       , 0, 0,            0.1,       0, {Fett-Schwelle von Zeitzähler modellierte Rampen- und Prüfzeit für IUMPR in DPLLS}
 zmodpms_w       , {}                                  , 0x80156A,  2, 0x0000,  {s}       , 0, 0,            0.1,       0, {Mager-Schwelle von Zeitzähler modellierte Rampen- und Prüfzeit für IUMPR in DPLL}
 zmodp_w         , {}                                  , 0x80156C,  2, 0x0000,  {s}       , 0, 0,            0.1,       0, {Zeitzähler modellierte Rampen- und Prüfzeit für IUMPR in DPLLSU}
@@ -15127,7 +15251,7 @@ dtlabts_w       , {}                                  , 0x801680,  2, 0x0000,  {
 etazwg_w        , {}                                  , 0x801682,  2, 0x0000,  {-}       , 0, 0,   3.051758e-05,       0, {Wirkungsgrad beim Grundzündwinkel}
 etazwim_w       , {}                                  , 0x801684,  2, 0x0000,  {-}       , 0, 0,   3.051758e-05,       0, {Wirkungsgrad beim gemittelten Ist-Zündwinkel}
 flbtatm_w       , {}                                  , 0x801686,  2, 0x0000,  {-}       , 0, 0,   3.051758e-05,       0, {Einschaltfaktor für Bauteileschutz abhängig vom modellierten Abgastemperaturen}
-frlmxbts_w      , {}                                  , 0x801688,  2, 0x0000,  {-}       , 0, 0,   3.051758e-05,       0, {Reduktionsfaktor der maximalen Luftfüllung bei Anschlag Bauteileschutz an Fett- }
+frlmxbts_w      , {}                                  , 0x801688,  2, 0x0000,  {-}       , 0, 0,   3.051758e-05,       0, {Reduktionsfaktor der maximalen Luftfüllung bei Anschlag Bauteileschutz an Fett-}
 fvegzanf_w      , {}                                  , 0x80168A,  2, 0x0000,  {-}       , 0, 0,   3.051758e-05,       0, {Faktor für Anfettung bei Vorentflammung bzw. Glühzündung}
 labtszw_w       , {}                                  , 0x80168C,  2, 0x0000,  {-}       , 0, 0,   2.441406e-04,       0, {Lambda für Bauteileschutz wegen Gefahr verschleppter Verbrennung bei später Zünd}
 lambs_w         , {}                                  , 0x80168E,  2, 0x0000,  {-}       , 0, 0,   2.441406e-04,       0, {Lambda für Bauteileschutz (Vorsteuerung)}
@@ -15371,6 +15495,19 @@ ushksaf         , {}                                  , 0x8018A2,  1, 0x0000,  {
 usmaxsa         , {}                                  , 0x8018A3,  1, 0x0000,  {V}       , 0, 0,          0.005,       0, {Schwelle für Sondenkurzschluß nach Ubat}
 usrhksa         , {}                                  , 0x8018A4,  1, 0x0000,  {V}       , 0, 0,          0.005,       0, {aktuelle Regelschwelle Lambdasignal hinter KAT (word)}
 usrsa           , {}                                  , 0x8018A5,  1, 0x0000,  {V}       , 0, 0,          0.005,       0, {Regelschwelle der Lambdaregelung, ohne Offset, DLSSA}
+salshheat       , {}                                  , 0x8018A6,  2, 0x0000,  {}        , 0, 0,              1,       0, {Array für values der LS-Diagnose B1 S3 "Heater Ri" in Service $06}
+salshlrt        , {}                                  , 0x8018AC,  2, 0x0000,  {}        , 0, 0,              1,       0, {Array für LS-Diagnose B1 S3  "Regelschw. lean to rich" in Service $06}
+salshmax        , {}                                  , 0x8018B2,  2, 0x0000,  {}        , 0, 0,              1,       0, {Array für values der LS-Diagnose B1 S3 "Maximum sensor voltage" in Service $06}
+salshmin        , {}                                  , 0x8018B8,  2, 0x0000,  {}        , 0, 0,              1,       0, {Array für values der LS-Diagnose B1 S3 "Minimum sensor voltage" in Service $06}
+salshocmn       , {}                                  , 0x8018BE,  2, 0x0000,  {}        , 0, 0,              1,       0, {Array für values der LS-Diagnose B1 S3 "Schwingungsprüfung" in Service $06}
+salshocmx       , {}                                  , 0x8018C4,  2, 0x0000,  {}        , 0, 0,              1,       0, {Array für values der LS-Diagnose B1 S3 "Schwingungsprüfung" in Service $06}
+salshres        , {}                                  , 0x8018CA,  2, 0x0000,  {}        , 0, 0,              1,       0, {Array für values der LS-Diagnose B1 S3 "Response time" in Service $06}
+salshrlt        , {}                                  , 0x8018D0,  2, 0x0000,  {}        , 0, 0,              1,       0, {Array für values der LS-Diagnose B1 S3 "Regelschw. rich to lean" in Service $06}
+salshtrd        , {}                                  , 0x8018D6,  2, 0x0000,  {}        , 0, 0,              1,       0, {Array für values der LS-Diagnose B1 S3 "Transient time" in Service $06}
+salshvfco       , {}                                  , 0x8018DC,  2, 0x0000,  {}        , 0, 0,              1,       0, {Array für values der LS-Diagnose B1 S3 "Schubprüfung" in Service $06}
+salsudyn        , {}                                  , 0x8018E2,  2, 0x0000,  {}        , 0, 0,              1,       0, {Array für values der LS-Diagnose B1 S1 "dynlsu" in Service $06}
+salsuheat       , {}                                  , 0x8018E8,  2, 0x0000,  {}        , 0, 0,              1,       0, {Array für values der LS-Diagnose B1 S1 TID 85 "Heater Power" in Service $06}
+salsuoffs       , {}                                  , 0x8018EE,  2, 0x0000,  {}        , 1, 0,              1,       0, {Array für values der LS-Diagnose B1 S1 "dlahi" in Service $06}
 B_ate           , {}                                  , 0x8018F4,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung Abgastemperatursensorfehler im System}
 B_eatkr         , {}                                  , 0x8018F4,  1, 0x0004,  {}        , 0, 0,              1,       0, {Bedingung Abgastemperatursensorfehler im Krümmer}
 B_eatnv         , {}                                  , 0x8018F4,  1, 0x0010,  {}        , 0, 0,              1,       0, {Bedingung Abgastemperatursensorfehler nach Vorkatalysator}
@@ -15462,6 +15599,8 @@ dmrlash_w       , {}                                  , 0x8019FC,  2, 0x0000,  {
 intlash_w       , {}                                  , 0x8019FE,  2, 0x0000,  {-}       , 0, 0,   2.441406e-04,       0, {Integrator (Rampe) für Lambdasoll Test Schwingungsprüfung h. KAT}
 lamlash_w       , {}                                  , 0x801A00,  2, 0x0000,  {-}       , 0, 0,   2.441406e-04,       0, {Lambdasoll für Test Schwingungsprüfung hinter KAT}
 mldyn_w         , {}                                  , 0x801A02,  2, 0x0000,  {g}       , 0, 0, 0.002777777777777778,       0, {Luftmassenintegral im Schubbetrieb für Sonde hinter Kat}
+timodf_w        , {}                                  , 0x801A04,  2, 0x0000,  {s}       , 0, 0,            0.1,       0, {Berechnete Rampenzeit für "anfetten"}
+timodm_w        , {}                                  , 0x801A06,  2, 0x0000,  {s}       , 0, 0,            0.1,       0, {Berechnete Rampenzeit für "abmagern"}
 zlashmo_w       , {}                                  , 0x801A08,  2, 0x0000,  {s}       , 0, 0,            0.1,       0, {Zeitzähler zlash_w modellieren für IUMPR}
 zlash_w         , {}                                  , 0x801A0A,  2, 0x0000,  {s}       , 0, 0,            0.1,       0, {Zeitzähler für Sondenspannung hinter KAT ober/unterhalb des Sollwertes}
 zmod_w          , {}                                  , 0x801A0C,  2, 0x0000,  {s}       , 0, 0,            0.1,       0, {Zeitzähler modellierte Rampen- und Prüfzeit für IUMPR}
@@ -15689,6 +15828,8 @@ bolim_w         , {}                                  , 0x801C02,  2, 0x0000,  {
 bo_w            , {}                                  , 0x801C04,  2, 0x0000,  {%}       , 1, 0,       0.046875,       0, {additive Gemischkorrektur (für Benzin im Öl) der Gemischadaption (Word)}
 dfrmbo_w        , {}                                  , 0x801C06,  2, 0x0000,  {-}       , 1, 0,   3.051758e-05,       0, {Abweichung schneller Mittelwert des Lambdareglers von 1.0 (Word)}
 framnla_w       , {}                                  , 0x801C08,  2, 0x0000,  {-}       , 0, 0,   3.051758e-05,       0, {Mager-Begrenzung der Gemischadaption bei Anfettung}
+framnlm_w       , {}                                  , 0x801C0A,  2, 0x0000,  {-}       , 0, 0,   3.051758e-05,       0, {fra_w-Begrenzung in Richtung "abmagern"}
+oramnlm_w       , {}                                  , 0x801C0C,  2, 0x0000,  {%}       , 1, 0,       0.046875,       0, {ora_w-Begrenzung in Richtung "abmagern"}
 frmfil_w        , {}                                  , 0x801C0E,  2, 0x0000,  {-}       , 0, 0,   3.051758e-05,       0, {gefiltertes frm-Signal}
 tfratst         , {}                                  , 0x801C15,  1, 0x0000,  {s}       , 0, 0,            0.2,       0, {Zeitzähler stabilitätszeit frat Bank1}
 toratst         , {}                                  , 0x801C16,  1, 0x0000,  {s}       , 0, 0,            0.2,       0, {Zeitzähler stabilitätszeit orat Bank1}
@@ -15760,10 +15901,10 @@ FAC_LAM_ADJ_LAM_AD_WUP_1, {}                                  , 0x801CAA,  2, 0x
 FAC_LAM_ADJ_LAM_AD_WUP_1_old, {}                                  , 0x801CAC,  2, 0x0000,  {-}       , 1, 0, 0.00152587890625,       0, {old value of output value from lambda adaptation in warm-up phase for the lambda}
 FAC_LAM_AD_WUP_1_old, {}                                  , 0x801CAE,  2, 0x0000,  {-}       , 1, 0, 0.00152587890625,       0, {old value of fuel mass set point factor of lambda adaptation in warm-up phase (b}
 FAC_LAM_AD_WUP_SHIFT_1, {}                                  , 0x801CB0,  2, 0x0000,  {-}       , 1, 0, 0.00152587890625,       0, {shift value of lambda adaptation in warm-up phase after 1st learning (bench 1)}
-FAC_LAM_AD_WUP_ST_1, {}                                  , 0x801CB2,  2, 0x0000,  {-}       , 1, 0, 0.00152587890625,       0, {value of fuel mass set point factor of lambda adaptation in warm-up phase based }
+FAC_LAM_AD_WUP_ST_1, {}                                  , 0x801CB2,  2, 0x0000,  {-}       , 1, 0, 0.00152587890625,       0, {value of fuel mass set point factor of lambda adaptation in warm-up phase based}
 FAC_LAM_AD_WUP_ST_1_old, {}                                  , 0x801CB4,  2, 0x0000,  {-}       , 1, 0, 0.00152587890625,       0, {old value of fuel mass set point factor of lambda adaptation in warm-up phase ba}
 FAC_LAM_DIF_LAM_AD_WUP_MV_1, {}                                  , 0x801CB6,  2, 0x0000,  {-}       , 1, 0, 0.00152587890625,       0, {average value of Lambda controller output for Lambda adaptation in warm-up phase}
-FAC_LAM_DIF_LAM_AD_WUP_MV_1_o, {}                                  , 0x801CB8,  2, 0x0000,  {-}       , 1, 0, 0.00152587890625,       0, {old value of average value of Lambda controller output for Lambda adaptation in }
+FAC_LAM_DIF_LAM_AD_WUP_MV_1_o, {}                                  , 0x801CB8,  2, 0x0000,  {-}       , 1, 0, 0.00152587890625,       0, {old value of average value of Lambda controller output for Lambda adaptation in}
 FAC_LAM_TCO_A_1_old, {}                                  , 0x801CBA,  2, 0x0000,  {-}       , 1, 0, 0.00152587890625,       0, {old value of Lambda controller output at C_TCO_A_LAM_AD_WUP (bench 1)}
 FAC_LAM_TCO_A_TMP_1, {}                                  , 0x801CBC,  2, 0x0000,  {-}       , 1, 0, 0.00152587890625,       0, {temporary variable; used to restore NVMY variable FAC_LAM_TCO_A during driving c}
 FAC_LAM_TCO_B_1_old, {}                                  , 0x801CBE,  2, 0x0000,  {-}       , 1, 0, 0.00152587890625,       0, {old value of Lambda controller output at C_TCO_B_LAM_AD_WUP (bench 1)}
@@ -15783,7 +15924,7 @@ FAC_TOL_VLD_RNG_TCO_C_1, {}                                  , 0x801CD8,  2, 0x0
 FAC_TOL_VLD_RNG_TCO_D_1, {}                                  , 0x801CDA,  2, 0x0000,  {-}       , 1, 0, 0.00152587890625,       0, {upper boundary for factor validity range at point D (bench 1)}
 FAC_TOL_VLD_RNG_TCO_E_1, {}                                  , 0x801CDC,  2, 0x0000,  {-}       , 1, 0, 0.00152587890625,       0, {upper boundary for factor validity range at point E (bench 1)}
 T_LAM_AD_WUP_LDC_1, {}                                  , 0x801CEE,  2, 0x0000,  {s}       , 0, 0,            0.1,       0, {timer to have valid limited dynamic phase for Lambda adaptation in warm-up phase}
-T_LAM_AD_WUP_LDC_1_old, {}                                  , 0x801CF0,  2, 0x0000,  {s}       , 0, 0,            0.1,       0, {old value of timer to have valid limited dynamic phase for Lambda adaptation in }
+T_LAM_AD_WUP_LDC_1_old, {}                                  , 0x801CF0,  2, 0x0000,  {s}       , 0, 0,            0.1,       0, {old value of timer to have valid limited dynamic phase for Lambda adaptation in}
 T_LAM_AD_WUP_TRA_PHA_1, {}                                  , 0x801CF2,  2, 0x0000,  {s}       , 0, 0,            0.1,       0, {timer indicating transient phase of Lambda adaptation in warm-up phase (bench 1)}
 T_LAM_AD_WUP_TRA_PHA_1_old, {}                                  , 0x801CF4,  2, 0x0000,  {s}       , 0, 0,            0.1,       0, {old value of timer indicating transient phase of Lambda adaptation in warm-up ph}
 CRLC_FAC_COR_TCO_A_1, {}                                  , 0x801CF6,  1, 0x0000,  {-}       , 0, 0,      0.0078125,       0, {Reliability factor for validation range of adaptation value at point A (bench 1)}
@@ -15795,7 +15936,7 @@ CRLC_FAC_LAM_TCO_X_1, {}                                  , 0x801CFB,  1, 0x0000
 CTR_TCO_MIN_INTER_1, {}                                  , 0x801CFC,  1, 0x0000,  {}        , 0, 0,              1,       0, {counter for detection of TCO_MIN_INTER_LAM_AD_WUP (bench 1)}
 CTR_TCO_MIN_INTER_1_old, {}                                  , 0x801CFD,  1, 0x0000,  {}        , 0, 0,              1,       0, {old value of counter for detection of TCO_MIN_INTER_LAM_AD_WUP (bench 1)}
 TCO_0_FAC_LAM_AD_WUP_1, {}                                  , 0x801CFE,  1, 0x0000,  {Grad C}  , 0, 0,           0.75,      48, {coolant temperature of next lower interpolation point for Lambda adaptation in w}
-TCO_1_FAC_LAM_AD_WUP_1, {}                                  , 0x801CFF,  1, 0x0000,  {Grad C}  , 0, 0,           0.75,      48, {coolant temperature of next higher interpolation point for Lambda adaptation in }
+TCO_1_FAC_LAM_AD_WUP_1, {}                                  , 0x801CFF,  1, 0x0000,  {Grad C}  , 0, 0,           0.75,      48, {coolant temperature of next higher interpolation point for Lambda adaptation in}
 TCO_A_LAM_AD_WUP_1_old, {}                                  , 0x801D00,  1, 0x0000,  {Grad C}  , 0, 0,           0.75,      48, {old value of actual coolant temperature in range around point A at which adaptat}
 TCO_A_LAM_AD_WUP_TMP_1, {}                                  , 0x801D01,  1, 0x0000,  {Grad C}  , 0, 0,           0.75,      48, {temporary variable; used to restore NVMY variable TCO_A_LAM_AD_WUP during drivin}
 TCO_B_LAM_AD_WUP_1_old, {}                                  , 0x801D02,  1, 0x0000,  {Grad C}  , 0, 0,           0.75,      48, {old value of actual coolant temperature in range around point B at which adaptat}
@@ -15854,6 +15995,7 @@ etazwif         , {}                                  , 0x801D49,  1, 0x0000,  {
 etazwkte        , {}                                  , 0x801D4A,  1, 0x0000,  {%}       , 0, 0,            0.5,       0, {korrigierter Zündwinkelwirkungsgrad für DTEV}
 etazwte         , {}                                  , 0x801D4B,  1, 0x0000,  {%}       , 0, 0,            0.5,       0, {Zündwinkelwirkungsgrad für DTEV}
 tadteazs        , {}                                  , 0x801D4C,  1, 0x0000,  {%}       , 0, 0,       0.390625,       0, {Letzter Tastverhältniswert aus Tankentlüftungsdiagnose}
+tadtevmw        , {}                                  , 0x801D4D,  1, 0x0000,  {%}       , 0, 0,       0.390625,       0, {TEV-Tastverhältnis aus Tankentlüftungsdiagnose vor Schalter "Mode-Wechsel"}
 tdtesta         , {}                                  , 0x801D4E,  1, 0x0000,  {s}       , 0, 0,            0.1,       0, {Zeit DTEV Aufsteuerprüfung aktiv}
 tdtetevo        , {}                                  , 0x801D4F,  1, 0x0000,  {s}       , 0, 0,            0.1,       0, {Zeit Tastverhälnis aus DTEV größer Schwelle}
 tikadte         , {}                                  , 0x801D50,  1, 0x0000,  {s}       , 0, 0,            0.1,       0, {Zeit seit Beginn DTEV jedoch bevor TEV aufsteuert}
@@ -16031,10 +16173,10 @@ B_uprmnpl       , {}                                  , 0x801EC8,  1, 0x0001,  {
 ddskvAusBits20ms, {}                                  , 0x801EC8,  1, 0x0000,  {}        , 0, 0,              1,       0, {}
 B_incdskvr      , {}                                  , 0x801EC9,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung Sperrung Diagnose Hochdrucksensor plausibel}
 ddskvLokBitsKoop, {}                                  , 0x801EC9,  1, 0x0000,  {}        , 0, 0,              1,       0, {}
-framhdr_w       , {}                                  , 0x801ECA,  2, 0x0000,  {-}       , 0, 0,   3.051758e-05,       0, {Mittelwertsbildung für Gemisch-Adaptionsfaktoren Berücksichtigung von fra in fr }
+framhdr_w       , {}                                  , 0x801ECA,  2, 0x0000,  {-}       , 0, 0,   3.051758e-05,       0, {Mittelwertsbildung für Gemisch-Adaptionsfaktoren Berücksichtigung von fra in fr}
 frgam_w         , {}                                  , 0x801ECC,  2, 0x0000,  {-}       , 0, 0,   3.051758e-05,       0, {Mittelwertsbildung für Gemisch-Adaptionsfaktoren bei 2-Bank Systemen}
 frhdrpp_w       , {}                                  , 0x801ECE,  2, 0x0000,  {-}       , 0, 0,   2.441406e-04,       0, {Kenngröße Gemisch-Regler-Eingriff}
-frkamhdr_w      , {}                                  , 0x801ED0,  2, 0x0000,  {-}       , 0, 0,   6.103516e-05,       0, {Mittelwertsbildung für Gemisch-Adaptionsfaktoren fürBerücksichtigung von rka in }
+frkamhdr_w      , {}                                  , 0x801ED0,  2, 0x0000,  {-}       , 0, 0,   6.103516e-05,       0, {Mittelwertsbildung für Gemisch-Adaptionsfaktoren fürBerücksichtigung von rka in}
 frlmm_w         , {}                                  , 0x801ED2,  2, 0x0000,  {-}       , 0, 0,   3.051758e-05,       0, {Mittelwertsbildung für Lambdaabweichungen bei 2-Bank Systemen}
 fzabdelt_w      , {}                                  , 0x801ED4,  2, 0x0000,  {}        , 0, 0,              1,       0, {Fehlerzähler Delta, zählt abgasrelevante Aussetzer über alle Zylinder in applizi}
 fzabold_w       , {}                                  , 0x801ED6,  2, 0x0000,  {}        , 0, 0,              1,       0, {Übergabewert des letzten Rechenzykluswertes von fzabgs}
@@ -16384,9 +16526,9 @@ B_elnptfa1      , {}                                  , 0x802120,  1, 0x0004,  {
 B_elnptfa2      , {}                                  , 0x802120,  1, 0x0040,  {}        , 0, 0,              1,       0, {elektrischer Fehler unplausibles Signal vom Ansauglufttemperatursensor tfa2 (SY_}
 ggtfaAusBitsKoop, {}                                  , 0x802120,  1, 0x0000,  {}        , 0, 0,              1,       0, {}
 B_pemntfa1      , {}                                  , 0x802121,  1, 0x0001,  {}        , 0, 0,              1,       0, {vorläufiger elektrischer MinFehler Ansauglufttemperatursensor tfa1}
-B_pemntfa2      , {}                                  , 0x802121,  1, 0x0008,  {}        , 0, 0,              1,       0, {vorläufiger elektrischer MinFehler Ansauglufttemperatursensor tfa2 (SY_TFAKON > }
+B_pemntfa2      , {}                                  , 0x802121,  1, 0x0008,  {}        , 0, 0,              1,       0, {vorläufiger elektrischer MinFehler Ansauglufttemperatursensor tfa2 (SY_TFAKON >}
 B_pemxtfa1      , {}                                  , 0x802121,  1, 0x0002,  {}        , 0, 0,              1,       0, {vorläufiger elektrischer MaxFehler Ansauglufttemperatursensor tfa1}
-B_pemxtfa2      , {}                                  , 0x802121,  1, 0x0010,  {}        , 0, 0,              1,       0, {vorläufiger elektrischer MaxFehler Ansauglufttemperatursensor tfa2 (SY_TFAKON > }
+B_pemxtfa2      , {}                                  , 0x802121,  1, 0x0010,  {}        , 0, 0,              1,       0, {vorläufiger elektrischer MaxFehler Ansauglufttemperatursensor tfa2 (SY_TFAKON >}
 B_tfaedena      , {}                                  , 0x802121,  1, 0x0040,  {}        , 0, 0,              1,       0, {Freigabe der elektrischen Diagnose des Ansauglufttemperatursensors}
 ggtfaLokBitsKoop, {}                                  , 0x802121,  1, 0x0000,  {}        , 0, 0,              1,       0, {}
 tfa1limf        , {}                                  , 0x802122,  1, 0x0000,  {Grad C}  , 0, 0,           0.75,      48, {physikalischer Temperaturwert, der sich nach Begrenzung von tfa1linf ergibt}
@@ -16555,36 +16697,23 @@ oem_gangcs      , {}                                  , 0x802277,  1, 0x0000,  {
 Air_agCmInOpSp1_VW, {}                                  , 0x802278,  2, 0x0000,  {Grad KW} , 1, 0,      0.0078125,       0, {Sollwinkel Nockenwelle Einlass öffnet}
 Air_agCmInOpSp2_VW, {}                                  , 0x80227A,  2, 0x0000,  {Grad KW} , 1, 0,      0.0078125,       0, {Sollwinkel Nockenwelle Einlass 2 Bank öffnet}
 Eng_agPwrStg_VW , {}                                  , 0x80227C,  2, 0x0000,  {°}       , 1, 0, 0.04376354258857997,       0, {Lenkwinkel, absolut}
-Eng_agPwrStg_VW , {}                                  , 0x80227C,  2, 0x0000,  {°}       , 1, 0,        0.04375,       0, {Angle power steer}
 Eng_nHiReslGrd_VW, {}                                  , 0x80227E,  2, 0x0000,  {U/min/s} , 1, 0,            0.5,       0, {Gradient Motordrehzahl (hohe Auflösung)}
-Eng_nHiReslGrd_VW, {}                                  , 0x80227E,  2, 0x0000,  {(U/min)/s}, 1, 0,            0.5,       0, {engine speed gradient (high resolution)}
 Eng_tiAstLoResl_VW, {}                                  , 0x802280,  2, 0x0000,  {s}       , 0, 0,            0.1,       0, {Zeitzähler ab Startende (16bit)}
 Eng_tqIdHiResl_VW, {}                                  , 0x802282,  2, 0x0000,  {Nm}      , 1, 0,            0.1,       0, {Angezeigtes Drehmoment (Hochauflösung)}
 Eng_tqReqClu_VW , {}                                  , 0x802284,  2, 0x0000,  {Nm}      , 1, 0,            0.1,       0, {Fahrer Drehmoment an Kupplung angefordert}
 Eng_v_VW        , {}                                  , 0x802286,  2, 0x0000,  {km/h}    , 0, 0,      0.0078125,       0, {Fahrzeuggeschwindigkeit}
-Eng_v_VW        , {}                                  , 0x802286,  2, 0x0000,  {km/h}    , 0, 0,      0.0078125,       0, {Vehicle speed}
-Eng_v_VW        , {}                                  , 0x802286,  2, 0x0000,  {km/h}    , 0, 0,      0.0078125,       0, {Vehicle speed}
 Veh_agRoad_VW   , {}                                  , 0x802288,  2, 0x0000,  {-}       , 1, 0,   6.103516e-05,       0, {Steigung}
-Veh_agRoad_VW   , {}                                  , 0x802288,  2, 0x0000,  {rad}     , 1, 0,   1.000000e-04,       0, {angle road}
 Veh_a_VW        , {}                                  , 0x80228A,  2, 0x0000,  {m/(s^2)} , 1, 0,          0.001,       0, {Fahrzeugbeschleunigung}
-Veh_a_VW        , {}                                  , 0x80228A,  2, 0x0000,  {m/s2}    , 1, 0,          0.001,       0, {vehicle acceleration }
 Veh_rEngSpdVehSpd_VW, {}                                  , 0x80228C,  2, 0x0000,  {(1/min)/(km/h)}, 0, 0,      0.0078125,       0, {Quotient Drehzahl / Fahrzeuggeschwindigkeit}
-Veh_rEngSpdVehSpd_VW, {}                                  , 0x80228C,  2, 0x0000,  {(U/min)/(km/h)}, 0, 0,      0.0078125,       0, {transmission ratio between engine speed and vehicle speed}
 Eng_nMinRegPmt_VW, {}                                  , 0x80228E,  1, 0x0000,  {1/min}   , 0, 0,             40,       0, {Mindest-Drehzahl während Partikelfilter Regeneration}
-Eng_nMinRegPmt_VW, {}                                  , 0x80228E,  1, 0x0000,  {U/min}   , 0, 0,             40,       0, {Minimum recomended engine speed during PM-trap regeneration}
 Eng_noGearAct_VW, {}                                  , 0x80228F,  1, 0x0000,  {}        , 0, 0,              1,       0, {Ist-Gang}
-Eng_noGearAct_VW, {}                                  , 0x80228F,  1, 0x0000,  {-}       , 0, 0,              1,       0, {Actual Gear}
-Eng_pAmb_VW     , {}                                  , 0x802290,  1, 0x0000,  {hPa}     , 0, 0,              5,       0, {Ambient pressure}
+Eng_pAmb_VW     , {}                                  , 0x802290,  1, 0x0000,  {hPa}     , 0, 0,              5,       0, {"pG" Druck Luft Umgebung}
 Eng_rAcePed_VW  , {}                                  , 0x802291,  1, 0x0000,  {%PED}    , 0, 0, 0.39215686274509803,       0, {Normierter Fahrpedalwinkel}
-Eng_rAcePed_VW  , {}                                  , 0x802291,  1, 0x0000,  {%}       , 0, 0,       0.390625,       0, {Ratio acceleration pedal}
-Eng_tAirIn_VW   , {}                                  , 0x802292,  1, 0x0000,  {°C}      , 0, 0,           0.75,      48, {Temperature of intake air}
+Eng_tAirIn_VW   , {}                                  , 0x802292,  1, 0x0000,  {Grad C}  , 0, 0,           0.75,      48, {"pG" Temperatur Luft Ansaugtrakt}
 Eng_tCo_VW      , {}                                  , 0x802293,  1, 0x0000,  {Grad C}  , 0, 0,           0.75,      48, {Motor-Temperatur}
-Eng_tCo_VW      , {}                                  , 0x802293,  1, 0x0000,  {°C}      , 0, 0,           0.75,      48, {Engine coolant temperature}
 Eng_tOil_VW     , {}                                  , 0x802294,  1, 0x0000,  {Grad C}  , 0, 0,              1,      60, {Öltemperatur}
 Eng_tqFric_VW   , {}                                  , 0x802295,  1, 0x0000,  {Nm}      , 0, 0,              5,       0, {absolutes Verlustmoment}
-Eng_tqFric_VW   , {}                                  , 0x802295,  1, 0x0000,  {Nm}      , 0, 0,              5,       0, {Friction torque}
 Eng_tqId_VW     , {}                                  , 0x802296,  1, 0x0000,  {Nm}      , 0, 0,              5,       0, {absolutes inneres Istmoment}
-Eng_tqId_VW     , {}                                  , 0x802296,  1, 0x0000,  {Nm}      , 0, 0,              5,       0, {Indicated torque}
 ddnmotlc_w      , {}                                  , 0x802298,  2, 0x0000,  {1/min}   , 1, 0,           0.25,       0, {Änderung der Soll-Ist-Abweichung des Launch Control-Drehzahlreglers}
 ddwhspin_w      , {}                                  , 0x80229A,  2, 0x0000,  {-}       , 1, 0,      0.0078125,       0, {Änderung der Soll-Ist-Abweichung des Launch Control-Radschlupfreglers}
 dmillcd1_w      , {}                                  , 0x80229C,  2, 0x0000,  {%}       , 1, 0, 0.0030517578125,       0, {D-Anteil des PID-Reglers (Luftpfad, Phase 1)}
@@ -16731,6 +16860,7 @@ mrmiimmn_w      , {}                                  , 0x8023EA,  2, 0x0000,  {
 mrmsa_w         , {}                                  , 0x8023EC,  2, 0x0000,  {Nm}      , 0, 0,            0.5,       0, {Motormomentschwelle zum Beenden der Schubabschaltung}
 mrmxma_w        , {}                                  , 0x8023EE,  2, 0x0000,  {Nm}      , 1, 0,            0.5,       0, {Schwelle zur Freigabe der Schubabschaltung}
 msacc_w         , {}                                  , 0x8023F0,  2, 0x0000,  {Nm}      , 1, 0,            0.5,       0, {Aktuell in Koordinator berücksichtigtes Schleppmoment}
+msroh_w         , {}                                  , 0x8023F2,  2, 0x0000,  {Nm}      , 1, 0,            0.5,       0, {Aktuell "verfügbares" Schleppmoment}
 aaccmn_w        , {}                                  , 0x8023F4,  2, 0x0000,  {m/s^2}   , 1, 0,   4.239000e-04,       0, {Minimale ACC-Sollbeschleunigung}
 aaccmx_w        , {}                                  , 0x8023F6,  2, 0x0000,  {m/s^2}   , 1, 0,   4.239000e-04,       0, {Maximale ACC-Sollbeschleunigung}
 aaccsb_w        , {}                                  , 0x8023F8,  2, 0x0000,  {m/s^2}   , 1, 0,   4.239000e-04,       0, {Sollbeschleunigung limitiert}
@@ -16923,6 +17053,7 @@ fgrablr         , {}                                  , 0x802535,  1, 0x0000,  {
 B_graabir       , {}                                  , 0x802536,  1, 0x0001,  {}        , 0, 0,              1,       0, {Bedingung irreversible GRA- Abschaltbedingung liegt an}
 B_graabr        , {}                                  , 0x802536,  1, 0x0002,  {}        , 0, 0,              1,       0, {Bedingung reversible GRA- Abschaltbedingung liegt an}
 B_grabfrg       , {}                                  , 0x802536,  1, 0x0004,  {}        , 0, 0,              1,       0, {Bedingung GRA Sollbeschleunigungsfreigabe}
+B_grahl         , {}                                  , 0x802536,  1, 0x0008,  {}        , 0, 0,              1,       0, {Bedingung "High-Line"-Kombi erkannt}
 B_grantr        , {}                                  , 0x802536,  1, 0x0010,  {}        , 0, 0,              1,       0, {Bedingung GRA Neutralwert}
 B_gras          , {}                                  , 0x802536,  1, 0x0020,  {}        , 0, 0,              1,       0, {Bedingung GRA Verzögerung auf Schub begrenzt}
 B_savgra        , {}                                  , 0x802536,  1, 0x0040,  {}        , 0, 0,              1,       0, {Bedingung: Schubabschalteverbot durch GRA}
@@ -16966,8 +17097,10 @@ CrCtl_stShutOffIrevPlus, {}                                  , 0x80256C,  1, 0x0
 FrmMng_stBrkAct , {}                                  , 0x80256D,  1, 0x0000,  {}        , 0, 0,              1,       0, {Status aktiver Eingriff durch Bremsensteuergerät (ABS, EDS, ESP)}
 FrmMng_stCrErr  , {}                                  , 0x80256E,  1, 0x0000,  {}        , 0, 0,              1,       0, {Status Fehler GRA-Bedienteil via CAN}
 FrmMng_stDsplAccNpl, {}                                  , 0x80256F,  1, 0x0000,  {}        , 0, 0,              1,       0, {Status ACC Botschaft(en) nicht konsistent}
+FrmMng_stDsplHighLine, {}                                  , 0x802570,  1, 0x0000,  {}        , 0, 0,              1,       0, {Status "High-Line" Kombi via CAN}
 FrmMng_stEngBrkDem, {}                                  , 0x802571,  1, 0x0000,  {}        , 0, 0,              1,       0, {Anforderung aktive Verzögerung an Bremse}
 FrmMng_stEPBAct , {}                                  , 0x802572,  1, 0x0000,  {}        , 0, 0,              1,       0, {Status elektrische Parkbremse aktiv}
+FrmMng_stMsgErrBRK1, {}                                  , 0x802573,  1, 0x0000,  {}        , 0, 0,              1,       0, {Status Fehler Botschaft "Bremse1"}
 FrmMng_stMsgErrCCTL, {}                                  , 0x802574,  1, 0x0000,  {}        , 0, 0,              1,       0, {Status Fehler Botschaft GRA}
 FrmMng_stVelDsplInMiles, {}                                  , 0x802575,  1, 0x0000,  {}        , 0, 0,              1,       0, {Bedingung Geschwindigkeitsanzeige im Kombi in Meilen pro Stunde}
 Gearbx_stGear   , {}                                  , 0x802576,  1, 0x0000,  {}        , 1, 0,              1,       0, {Status aktueller Gang}
@@ -17382,8 +17515,7 @@ ebCtrNewT       , {}                                  , 0x8028F2,  1, 0x0000,  {
 ebCtrNewY       , {}                                  , 0x8028F3,  1, 0x0000,  {}        , 0, 0,              1,       0, {ETK bypass counter new, channel Y}
 ebCtrOldT       , {}                                  , 0x8028F4,  1, 0x0000,  {}        , 0, 0,              1,       0, {ETK bypass counter old, channel T}
 ebCtrOldY       , {}                                  , 0x8028F5,  1, 0x0000,  {}        , 0, 0,              1,       0, {ETK bypass counter old, channel Y}
-Eng_n_VW        , {}                                  , 0x8028F6,  1, 0x0000,  {U/min}   , 0, 0,             40,       0, {Engine speed}
-Eng_n_VW        , {}                                  , 0x8028F6,  1, 0x0000,  {U/min}   , 0, 0,             40,       0, {Engine speed}
+Eng_n_VW        , {}                                  , 0x8028F6,  1, 0x0000,  {1/min}   , 0, 0,             40,       0, {"pG" Drehzahl}
 bitmuster       , {}                                  , 0x8028F7,  1, 0x0000,  {}        , 0, 0,              1,       0, {Bitleiste für Kraftschlusserkennung}
 B_wfscheck      , {}                                  , 0x80290C,  1, 0x0004,  {}        , 0, 0,              1,       0, {}
 B_wfsnplau      , {}                                  , 0x80290C,  1, 0x0008,  {}        , 0, 0,              1,       0, {}
