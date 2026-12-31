@@ -1,5 +1,7 @@
 package replay
 
+private typealias Clocked = IndexedValue<SteadyRequestOracle.Sample>
+
 /** Raw CSV evidence for KFLDIMX. Requests are in physical hPa and time is in seconds. */
 internal object SteadyRequestOracle {
     data class Sample(val pull: Int, val time: Double?, val request: Double, val tracking: Boolean)
@@ -12,22 +14,63 @@ internal object SteadyRequestOracle {
             }
             for ((from, until) in (starts + hits.size).zipWithNext()) {
                 val run = hits.subList(from, until)
-                addAll(run.filter { it.value.time == null }.map { it.index })
-                val timed = run.filter { it.value.time != null }
+                addAll(run.filterNot { it.value.time?.isFinite() == true }.map { it.index })
+                val timed = run.filter { it.value.time?.isFinite() == true }
                 if (timed.isEmpty()) continue
                 val context = if (timed.size == 1) {
                     val hit = timed.single()
-                    val clocked = pull.filter { it.value.time != null }
+                    val clocked = pull.filter { it.value.time?.isFinite() == true }
                     val at = clocked.indexOf(hit)
                     clocked.subList(maxOf(at - 1, 0), minOf(at + 2, clocked.size))
                 } else timed
-                val span = context.maxOf { it.value.request } - context.minOf { it.value.request }
-                val seconds = context.last().value.time!! - context.first().value.time!!
-                // One coarse plsol step plus ambient variation, or the fastest short hold in the public logs.
-                if (seconds <= 0.0 || span <= 21.250000001 || span / seconds <= 139.85000001) {
-                    addAll(timed.map { it.index })
+                val cuts = crossingEdges(timed)
+                if (cuts.isEmpty()) {
+                    if (holds(context)) addAll(timed.map { it.index })
+                } else {
+                    for ((start, end) in (listOf(0) + cuts.sorted() + timed.size).zipWithNext()) {
+                        val piece = timed.subList(start, end)
+                        if (piece.size >= 2 && holds(piece)) addAll(piece.map { it.index })
+                    }
                 }
             }
         }
+    }
+
+    private fun holds(rows: List<Clocked>): Boolean {
+        val span = rows.maxOf { it.value.request } - rows.minOf { it.value.request }
+        val seconds = rows.last().value.time!! - rows.first().value.time!!
+        return seconds <= 0.0 || span <= 21.250000001 || span / seconds <= 139.85000001
+    }
+
+    private fun crossingEdges(rows: List<Clocked>): Set<Int> {
+        // Even the shortest local window allows nearly 42 hPa. Most holds need no window search.
+        val pressures = rows.map { it.value.request }
+        if (pressures.max() - pressures.min() < 41.95) return emptySet()
+        val clocks = rows.map { it.value.time!! }
+        val firstEnds = buildList {
+            for (start in clocks.indices) {
+                var bounds = pressures[start]..pressures[start]
+                for (end in start + 1 until clocks.size) {
+                    val value = pressures[end]
+                    bounds = minOf(bounds.start, value)..maxOf(bounds.endInclusive, value)
+                    val elapsed = clocks[end] - clocks[start]
+                    if (elapsed >= 0.299999999 && (bounds.endInclusive - bounds.start) / elapsed > 139.85000001) {
+                        add(start..end)
+                        break
+                    }
+                }
+            }
+        }
+        // Remove windows containing another witness. An equal-pressure prefix or suffix is part of the hold.
+        var earliestEnd = rows.size
+        val minimal = firstEnds.asReversed().filter {
+            (it.last < earliestEnd).also { selected -> if (selected) earliestEnd = it.last }
+        }
+        return minimal.flatMap { window ->
+            val changes = (window.first + 1..window.last).filter {
+                kotlin.math.abs(pressures[it] - pressures[it - 1]) > 1e-9
+            }
+            changes.first()..changes.last()
+        }.toSet()
     }
 }

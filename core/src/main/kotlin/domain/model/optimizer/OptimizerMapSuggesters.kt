@@ -163,6 +163,9 @@ internal object OptimizerMapSuggesters {
     private const val STEADY_REQUEST_STEP_HPA = 21.25
     private const val STEADY_REQUEST_RATE_HPA_PER_SEC = 139.85
     private const val REQUEST_ROUNDOFF_HPA = 1e-9
+    // The first public log interval beyond the accepted 0.25 s stretch that moves 40 hPa.
+    private const val LOCAL_REQUEST_WINDOW_SEC = 0.30
+    private const val TIME_ROUNDOFF_SEC = 1e-9
     // Same RPM reset as PullSegmenter, including short or flat runs that it omits from pull analysis.
     private const val PULL_RPM_DROP = 400.0
 
@@ -282,10 +285,10 @@ internal object OptimizerMapSuggesters {
             fun finishRun() {
                 if (hits.isEmpty()) return
                 val timed = hits.filter { entries[it].loggedTime() != null }
-                val holds = holdsSteadyRequest(entries, timed, start, end, pressureUnit)
+                val held = heldTimedHits(entries, timed, start, end, pressureUnit).toHashSet()
                 for (index in hits) {
                     val entry = entries[index]
-                    if (holds || entry.loggedTime() == null) add(SteadyDutyRow(entry, pull))
+                    if (index in held || entry.loggedTime() == null) add(SteadyDutyRow(entry, pull))
                 }
                 hits.clear()
             }
@@ -303,6 +306,77 @@ internal object OptimizerMapSuggesters {
     }
 
     private fun WotLogEntry.loggedTime(): Double? = timestampSec?.takeIf { it.isFinite() }
+
+    private fun heldTimedHits(
+        entries: List<WotLogEntry>,
+        timed: List<Int>,
+        pullStart: Int,
+        pullEnd: Int,
+        pressureUnit: Double,
+    ): List<Int> {
+        val moving = movingRequestEdges(entries, timed, pressureUnit)
+        if (moving == null) {
+            return if (holdsSteadyRequest(entries, timed, pullStart, pullEnd, pressureUnit)) timed else emptyList()
+        }
+        return buildList {
+            var first = 0
+            for (last in timed.indices) {
+                if (last < moving.size && !moving[last]) continue
+                // A piece needs an uncut edge. A lone endpoint of a moving edge has no hold of its own.
+                if (last > first) {
+                    val piece = timed.subList(first, last + 1)
+                    if (holdsSteadyRequest(entries, piece, pullStart, pullEnd, pressureUnit)) addAll(piece)
+                }
+                first = last + 1
+            }
+        }
+    }
+
+    /** Mark edges of the shortest stretches that demonstrate fast movement, trimmed to the changing request. */
+    private fun movingRequestEdges(
+        entries: List<WotLogEntry>,
+        timed: List<Int>,
+        pressureUnit: Double,
+    ): BooleanArray? {
+        if (timed.size < 2) return null
+        val times = DoubleArray(timed.size) { entries[timed[it]].loggedTime()!! }
+        if (times.last() - times.first() < LOCAL_REQUEST_WINDOW_SEC - TIME_ROUNDOFF_SEC) return null
+        val requests = DoubleArray(timed.size) { entries[timed[it]].relativeRequestedMbar }
+        val span = requests.max() - requests.min()
+        if (span <= requestAllowance(LOCAL_REQUEST_WINDOW_SEC - TIME_ROUNDOFF_SEC, pressureUnit)) return null
+
+        val orderedTimes = (1 until times.size).all { times[it] >= times[it - 1] }
+        val moving = BooleanArray(timed.lastIndex)
+        var shortestEnd = timed.size
+        for (first in timed.lastIndex - 1 downTo 0) {
+            var low = requests[first]
+            var high = low
+            var firstChange = -1
+            var lastChange = -1
+            // A wider window enclosing a known crossing adds no evidence about its flat tails.
+            for (last in first + 1 until shortestEnd) {
+                val elapsed = times[last] - times[first]
+                val allowance = requestAllowance(elapsed, pressureUnit)
+                // Once there is room for the entire range, later windows cannot exceed the allowance.
+                if (orderedTimes && span <= allowance) break
+                val request = requests[last]
+                low = minOf(low, request)
+                high = maxOf(high, request)
+                if (kotlin.math.abs(request - requests[last - 1]) > REQUEST_ROUNDOFF_HPA) {
+                    if (firstChange < 0) firstChange = last - 1
+                    lastChange = last - 1
+                }
+                if (firstChange >= 0 && elapsed >= LOCAL_REQUEST_WINDOW_SEC - TIME_ROUNDOFF_SEC &&
+                    high - low > allowance
+                ) {
+                    moving.fill(true, firstChange, lastChange + 1)
+                    shortestEnd = last
+                    break
+                }
+            }
+        }
+        return moving.takeIf { shortestEnd < timed.size }
+    }
 
     private fun holdsSteadyRequest(
         entries: List<WotLogEntry>,
@@ -322,9 +396,11 @@ internal object OptimizerMapSuggesters {
         val elapsed = entries[basis.last()].loggedTime()!! - entries[basis.first()].loggedTime()!!
         if (elapsed <= 0.0) return true
         val span = basis.maxOf { entries[it].relativeRequestedMbar } - basis.minOf { entries[it].relativeRequestedMbar }
-        val allowance = maxOf(STEADY_REQUEST_STEP_HPA, STEADY_REQUEST_RATE_HPA_PER_SEC * elapsed) * pressureUnit
-        return span <= allowance + REQUEST_ROUNDOFF_HPA
+        return span <= requestAllowance(elapsed, pressureUnit)
     }
+
+    private fun requestAllowance(elapsed: Double, pressureUnit: Double): Double =
+        maxOf(STEADY_REQUEST_STEP_HPA, STEADY_REQUEST_RATE_HPA_PER_SEC * elapsed) * pressureUnit + REQUEST_ROUNDOFF_HPA
 
     private fun startsPullAfter(previous: WotLogEntry, entry: WotLogEntry): Boolean {
         val oldTime = previous.timestampSec

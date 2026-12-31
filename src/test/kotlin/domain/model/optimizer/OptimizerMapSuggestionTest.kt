@@ -385,6 +385,41 @@ class OptimizerMapSuggestionTest {
     }
 
     @Test
+    fun `a trailing ramp keeps the last held sample`() {
+        val hold = List(41) { timedRow(it * 0.05, 800.0, duty = 52.0) }
+        val ramp = (1..6).map { timedRow(2.0 + it * 0.05, 800.0 + it * 50, duty = 91.0) }
+        val delta = timedLimit(hold + ramp)
+        assertEquals(listOf(52.0, 64.0), delta.suggested.zAxis[1].toList())
+        assertEquals(listOf(41, 0), delta.sampleCounts[1].toList())
+    }
+
+    @Test
+    fun `an interior falling ramp keeps both edges of distinct holds and leaves the middle empty`() {
+        val upper = List(41) { timedRow(it * 0.05, 1200.0, duty = 77.0) }
+        val ramp = (1..5).map { timedRow(2.0 + it * 0.05, 1200.0 - it * 60, duty = 93.0) }
+        val lower = List(41) { timedRow(2.30 + it * 0.05, 840.0, duty = 52.0) }
+        val map = make4x4KfldrlMap(arrayOf(2000.0), arrayOf(840.0, 1000.0, 1200.0), 64.0)
+        val delta = OptimizerCalculator.suggestKfldimxDelta(upper + ramp + lower, null, map, overheadPercent = 0.0)
+        assertEquals(listOf(52.0, 64.0, 77.0), delta.suggested.zAxis.single().toList())
+        assertEquals(listOf(41, 0, 41), delta.sampleCounts.single().toList())
+    }
+
+    @Test
+    fun `nine held rows with a leading ramp cannot pass the ten row gate`() {
+        val ramp = List(6) { timedRow(it * 0.05, 500.0 + it * 50, duty = 92.0) }
+        val hold = List(10) { timedRow(0.30 + it * 0.25, 800.0, duty = 50.0) }
+        fun limit(count: Int) = OptimizerCalculator.suggestKfldimxDelta(
+            ramp + hold.take(count), null, steadyLimitMap(), overheadPercent = 0.0,
+        )
+        val nine = limit(9)
+        assertEquals(64.0, nine.suggested.zAxis[1][0])
+        assertEquals(0, nine.sampleCounts[1][0])
+        val ten = limit(10)
+        assertEquals(50.0, ten.suggested.zAxis[1][0], "the mixed bin uses only held duty")
+        assertEquals(10, ten.sampleCounts[1][0])
+    }
+
+    @Test
     fun `a single timed hit uses adjacent timed rows from its own pull`() {
         val hit = timedRow(0.10, 800.0)
         val flatBefore = timedRow(0.05, 800.0, tracking = false)
