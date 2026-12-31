@@ -1,6 +1,8 @@
 package data.parser.ecu
 
 import java.io.File
+import java.math.MathContext
+import java.math.RoundingMode
 import java.security.MessageDigest
 import java.util.HexFormat
 import kotlin.test.Test
@@ -39,23 +41,90 @@ class BundledLoggerMasksTest {
     }
 
     @Test
-    fun `both MED9 files retain their original bytes except for masks and approved floats`() {
-        // SHA-256 from git show 8908af19:FILE after removing the two approved FLOAT32 rows.
-        val originals = mapOf(
-            "MED9_8J0907404D.ecu" to (17_482 to "0706db308675319d267070d797a512c5c674a85ad6d1d42911992583eaf1849e"),
-            "MED9_0261S02469.ecu" to (14_893 to "de3c79ebcec3e9807ac33fe8e5d7245f110fe7c52d441527bc552a8878255d35"),
-        )
-        val mask = Regex(
-            """^([^,\n]+,[ \t]*\{[^}\n]*}[ \t]*,[ \t]*0x[0-9A-Fa-f]+,[ \t]*\d+,[ \t]*)0x[0-9A-Fa-f]+(?=,)""",
-            RegexOption.MULTILINE,
-        )
-        for ((filename, baseline) in originals) {
+    fun `MED9 bundles add the missing channels and preserve legacy logging fields`() {
+        val separator = Regex(",(?![^{}]*})")
+        for ((filename, expected) in med9Regenerations) {
             val text = File("example/med9", filename).readText(Charsets.ISO_8859_1).replace("\r\n", "\n")
-            assertEquals(baseline.first, mask.findAll(text).count(), filename)
-            val restored = mask.replace(text) { "${it.groupValues[1]}0x0000" }
-            assertEquals(baseline.second, digest(restored), filename)
+            val lines = text.split('\n')
+            val measurements = lines.indexOf("[Measurements]")
+            assertTrue(measurements >= 0, filename)
+            val firstRow = (measurements + 1 until lines.size).first {
+                lines[it].isNotBlank() && !lines[it].startsWith(';')
+            }
+            val header = lines.take(firstRow).joinToString("\n", postfix = "\n")
+            assertEquals(expected.header, digest(header), "$filename header")
+
+            val rows = lines.drop(firstRow).filter { it.isNotBlank() }.map { line ->
+                separator.split(line, limit = 11).map { it.trim() }
+            }
+            assertEquals(expected.legacyChannels + expected.addedPositions.size, rows.size, "$filename row count")
+            assertEquals(rows.size, EcuFileParser.parse(text).entries.size, "$filename unique readable channels")
+
+            val shared = rows.filterIndexed { index, _ -> index + 1 !in expected.addedPositions }.sortedBy { it[0] }
+            assertEquals(expected.legacyChannels, shared.size, filename)
+            val fields = shared.joinToString("\n", postfix = "\n") { row ->
+                val conversions = row.subList(8, 10).map {
+                    val value = it.toBigDecimal()
+                    // The old 02469 script rounded differently. Compare at nine decimal places
+                    // while keeping at least six significant digits for very small conversions.
+                    val canonical = if (expected.roundedConversions) {
+                        val precision = maxOf(6, value.precision() - value.scale() + 9)
+                        value.round(MathContext(precision, RoundingMode.HALF_EVEN))
+                    } else value
+                    canonical.stripTrailingZeros().toPlainString()
+                }
+                val address = row[2].removePrefix("0x").toLong(16)
+                val mask = row[4].removePrefix("0x").toInt(16)
+                (listOf(row[0], address, row[3].toInt(), mask, row[6], row[7]) + conversions).joinToString("|")
+            }
+            assertEquals(expected.legacyFields, digest(fields), "$filename legacy names, addresses, sizes, masks and conversions")
         }
     }
+
+    private data class Med9Regeneration(
+        val legacyChannels: Int,
+        val header: String,
+        val legacyFields: String,
+        val roundedConversions: Boolean,
+        val addedPositions: Set<Int>,
+    )
+
+    // Digests from the pre-fix public bundles at eb090fe5. The first 404D occurrence matches
+    // the converter for the three duplicates with different factors. All other repeats
+    // have identical logging fields. Added positions come from a name diff against that baseline.
+    private val med9Regenerations = mapOf(
+        "MED9_8J0907404D.ecu" to Med9Regeneration(
+            legacyChannels = 17_454,
+            header = "3a1caf0910275eb83ffd743594831423ad05531ab8b3869db251f2288b47dba9",
+            legacyFields = "b37056d4d976db3e1087d17a458f01b1c4d63c8e6627ea9f782cf6c273670f95",
+            roundedConversions = false,
+            addedPositions = setOf(
+                1, 2047, 2227, 2228, 2229, 2230, 2231, 2232, 2233, 2234, 2235, 2236, 2237, 2238, 2239, 2259,
+                2275, 2276, 2277, 2278, 3172, 3184, 3275, 3277, 3278, 3281, 3282, 3284, 3327, 3363, 3851, 4139,
+                4151, 4163, 4175, 4559, 4787, 5219, 5231, 5243, 5255, 5579, 5668, 6629, 6630, 6631, 6632, 7975,
+                7980, 7982, 7984, 7987, 7990, 8003, 8004, 8005, 8006, 8007, 8008, 8010, 8015, 8020, 8021, 8022,
+                8024, 8119, 8120, 8123, 8124, 8375, 8396, 8625, 8626, 8965, 8988, 8989, 9002, 9005, 9007, 9232,
+                9233, 9247, 9264, 9266, 9271, 9286, 9823, 9824, 9835, 9836, 9863, 10107, 10108, 10359, 10471, 10556,
+                10726, 12712, 12713, 12715, 12716, 12920, 12946, 12983, 13000, 13075, 13076, 13077, 13078, 13219, 13517, 13610,
+                13683, 13684, 13755, 14009, 14010, 14019, 14020, 14021, 14022, 14023, 14027, 14028, 14030, 14034, 14036, 14172,
+                14427, 14428, 14429, 14430, 14445, 14446, 14447, 14448, 15025, 15040, 15466, 15467, 15468, 15469, 15470, 15471,
+                15472, 15473, 15474, 15475, 15476, 15477, 15478, 15570, 15571, 15799, 15800, 15966, 16831, 17024, 17068, 17071,
+            ),
+        ),
+        "MED9_0261S02469.ecu" to Med9Regeneration(
+            legacyChannels = 14_893,
+            header = "8cfe69897e1312b932a44724d841b726918b6b94897035979c5b025d6855fe97",
+            legacyFields = "bef5022b677cb8a238e21042be09b0b51e694ce9e66f4896ee1b71c3038d6683",
+            roundedConversions = true,
+            addedPositions = setOf(
+                2023, 2222, 2223, 2224, 2225, 2226, 2227, 2228, 2229, 2230, 2231, 2247, 2248, 2249, 2250, 2507,
+                2958, 2970, 3049, 3051, 3052, 3055, 3056, 3058, 3101, 3137, 3565, 3829, 3841, 3865, 3877, 4213,
+                4381, 4609, 4621, 4633, 4645, 4765, 4885, 4974, 5692, 5693, 5694, 5695, 7421, 7669, 7670, 7733,
+                7890, 7891, 8021, 8022, 8035, 8052, 8054, 8059, 8072, 10245, 11033, 11148, 11231, 11248, 11426, 11745,
+                11903, 12064, 12286, 12522, 12726, 12727, 12728, 12729, 13180, 13223, 13237, 13825, 13826, 14182,
+            ),
+        ),
+    )
 
     private fun digest(text: String): String =
         HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.ISO_8859_1)))

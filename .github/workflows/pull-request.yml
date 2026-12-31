@@ -8,8 +8,10 @@ on:
   # what landed since its pull request's run reach: none when develop has not moved. The pull
   # request ran the rest on every system, and the push of the merge runs everything.
   merge_group:
-  # Merges on develop, one run at a time: every test once on each system. pre-release.yml runs the regression suite
-  # on Linux and Windows and the replay tests on Windows, so this runs what it does not.
+  # Merges on develop, one run at a time: the regression suite on every system, the whole replay suite on Linux and
+  # Windows, and the public and private fixtures. real-files.yml tunes the cars. What only a release needs (the
+  # installed app, the Windows BIN sweep, the past bugs, screenshots) runs once a night, in pre-release.yml, which
+  # publishes nothing unless this run passed.
   push:
     branches: [develop]
 
@@ -83,7 +85,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(github.event_name == 'merge_group' && '["ubuntu-latest"]' || github.event_name == 'push' && '["macos-latest"]' || '["ubuntu-latest", "macos-latest", "windows-latest"]') }}
+        os: ${{ fromJSON(github.event_name == 'merge_group' && '["ubuntu-latest"]' || github.event_name == 'push' && '["ubuntu-latest", "macos-latest"]' || '["ubuntu-latest", "macos-latest", "windows-latest"]') }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
@@ -262,6 +264,41 @@ jobs:
             build/reports/tests/replayTest/
             build/test-results/replayTest/
 
+  # Windows after a merge: its three jobs take their compiled code from here.
+  compile-windows:
+    name: Compile once for the Windows jobs
+    if: github.event_name == 'push'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+      - uses: ./.github/actions/shared-compile
+        with:
+          artifact: compiled-windows
+          save: "true"
+
+  windows-after-merge:
+    name: Windows
+    needs: compile-windows
+    uses: ./.github/workflows/windows-verification.yml
+    with:
+      tests: merge
+      sweep_scope: full
+      compiled_artifact: compiled-windows
+    secrets:
+      ME7_INTERNAL_DEPLOY_KEY: ${{ secrets.ME7_INTERNAL_DEPLOY_KEY }}
+
+  internal-fixture-test:
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/internal-fixture-regression.yml
+    secrets:
+      ME7_INTERNAL_DEPLOY_KEY: ${{ secrets.ME7_INTERNAL_DEPLOY_KEY }}
+
   # Only the tests tagged "replay-windows": the ones whose failure needs Windows
   # file sharing, such as writing a BIN while the app is still re-reading it.
   replay-windows:
@@ -336,8 +373,10 @@ jobs:
         run: python3 tools/fixtures/fetch_contributed.py
       - name: Verify-script self-test
         run: python3 scripts/test_verify_test_catches_bug.py
-      - name: Acceptance list self-test
-        run: python3 -m unittest discover -s tools/acceptance
+      - name: Self-tests of the acceptance list and of the beta's check
+        run: |
+          python3 -m unittest discover -s tools/acceptance
+          python3 -m unittest discover -s tools/release
       - name: Verify changed tests catch the reverted fix
         env:
           BASE_REF: ${{ github.base_ref }}
@@ -410,7 +449,7 @@ jobs:
   required-gate:
     name: Required PR Gate
     if: always()
-    needs: [plan, test, contributed-fixtures, fork-view, replay, replay-windows, verify-test-catches-bug]
+    needs: [plan, test, contributed-fixtures, fork-view, replay, replay-windows, windows-after-merge, internal-fixture-test, verify-test-catches-bug]
     runs-on: ubuntu-latest
     steps:
       - name: Require every platform suite to pass
@@ -422,6 +461,8 @@ jobs:
           REPLAY_RESULT: ${{ needs.replay.result }}
           REPLAY_WINDOWS_RESULT: ${{ needs.replay-windows.result }}
           VERIFY_RESULT: ${{ needs.verify-test-catches-bug.result }}
+          WINDOWS_RESULT: ${{ needs.windows-after-merge.result }}
+          INTERNAL_RESULT: ${{ needs.internal-fixture-test.result }}
           EVENT: ${{ github.event_name }}
         run: |
           test "$PLAN_RESULT" = "success"
@@ -436,6 +477,14 @@ jobs:
           for result in "$FIXTURE_RESULT" "$REPLAY_RESULT" "$REPLAY_WINDOWS_RESULT"; do
             test "$result" = "success" || test "$result" = "skipped"
           done
+          # Only a push to develop runs these two.
+          if [ "$EVENT" = "push" ]; then
+            test "$WINDOWS_RESULT" = "success"
+            test "$INTERNAL_RESULT" = "success"
+          else
+            test "$WINDOWS_RESULT" = "skipped"
+            test "$INTERNAL_RESULT" = "skipped"
+          fi
           # The verify job only runs on pull_request events; merge_group and push skip it.
           test "$VERIFY_RESULT" = "success" || test "$VERIFY_RESULT" = "skipped"
       # The next push of this pull request leaves out what passed and nothing has

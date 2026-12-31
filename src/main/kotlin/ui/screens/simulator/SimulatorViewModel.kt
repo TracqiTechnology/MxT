@@ -446,7 +446,10 @@ class SimulatorViewModel(
                 selectedMaps = selectedMaps,
                 logsCustomized = logsInput?.customised == true,
                 logSignature = logSignature,
-                history = logsInput?.takeIf { !it.customised }?.sameEcuLogsByRevision.orEmpty(),
+                history = logsInput?.sameEcuLogsByRevision?.let { byRev ->
+                    if (!logsInput.customised) byRev
+                    else byRev.mapValues { (_, list) -> list.filter { it.kind != LogKind.WIDEBAND_CSV } }.filterValues { it.isNotEmpty() }
+                }.orEmpty(),
                 revisionModes = ws.revisions.map { Triple(it.number, it.hack5120, it.hasOpenDefinition) },
                 baroText = nextBaroText,
                 iatText = nextIatText,
