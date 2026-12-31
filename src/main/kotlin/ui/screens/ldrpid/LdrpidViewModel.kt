@@ -38,6 +38,7 @@ import domain.model.optimizer.PidGainOptimizer
 import domain.model.simulator.plant.EcuCalibrationSnapshot
 import domain.port.AppProjectRepository
 import domain.port.BinWriteOutcome
+import domain.port.CalibrationState
 import domain.port.CarLogLibraryRepository.Companion.UNASSIGNED_REVISION
 import domain.port.ProjectWorkspaceState
 import domain.port.WorkspaceOpenDraft
@@ -61,9 +62,12 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -438,6 +442,14 @@ class LdrpidViewModel(
     private val _uiState: MutableStateFlow<LdrpidUiState>
     val uiState: StateFlow<LdrpidUiState>
 
+    // A commit can be visible before the calibration observer publishes its pending reread.
+    internal val sweepCalibrationPending = combine(session.calibration.state, session.binWriter.commitCount, ::sweepReadPending)
+        .stateIn(
+            viewModelScope,
+            SharingStarted.Eagerly,
+            sweepReadPending(session.calibration.state.value, session.binWriter.commitCount.value)
+        )
+
     init {
         val initialCal = computeCalibrationSnapshotLocked()
         val start = LdrpidUiState(absoluteBoost = session.ecuModule.workflow.capabilities.displaysAbsoluteBoostMbar)
@@ -481,6 +493,9 @@ class LdrpidViewModel(
     }
 
     fun setFeedForward(enabled: Boolean) {
+        if (enabled != session.settings.feedForward.value) {
+            _uiState.update { it.copy(writeOutcome = null) }
+        }
         try {
             session.settings.setFeedForward(enabled)
         } catch (e: Exception) {
@@ -721,17 +736,17 @@ class LdrpidViewModel(
     }
 
     fun setAllowExpandKfldimxAxis(enabled: Boolean) {
-        _uiState.update { it.copy(allowExpandKfldimxAxis = enabled) }
+        _uiState.update { it.copy(allowExpandKfldimxAxis = enabled, writeOutcome = null) }
         maybeTriggerLogLoad()
     }
 
     fun setFilterSpoolTransients(enabled: Boolean) {
-        _uiState.update { it.copy(filterSpoolTransients = enabled) }
+        _uiState.update { it.copy(filterSpoolTransients = enabled, writeOutcome = null) }
         maybeTriggerLogLoad()
     }
 
     fun updateWastegateSpringPsi(value: String) {
-        _uiState.update { it.copy(wastegateSpringPsiText = value) }
+        _uiState.update { it.copy(wastegateSpringPsiText = value, writeOutcome = null) }
         maybeTriggerLogLoad()
     }
 
@@ -741,9 +756,11 @@ class LdrpidViewModel(
         label: String?,
         hasLogs: Boolean,
         logsByRevision: Map<File, Int>? = null,
-        availableRevisions: Set<Int>? = null
+        availableRevisions: Set<Int>? = null,
+        userChangedLogs: Boolean = false
     ) {
         synchronized(stateLock) {
+            if (userChangedLogs) _uiState.update { it.copy(writeOutcome = null, faultWriteOutcome = null) }
             if (signature != activeLogSignature || files != activeLogFiles) {
                 chosenAtSweep = null
                 _uiState.update {
@@ -901,9 +918,10 @@ class LdrpidViewModel(
             is WriteTarget.ToNewDraft -> context?.revision == target.parent
             is WriteTarget.Refused -> false
         }
+        val commit = session.binWriter.commitCount.value
         val calibration = session.calibration.state.value
         check(matchesView && source.file != null && calibration.mapSource == source.file &&
-            !calibration.isReading && !calibration.isRereadPending && source.workspace == SweepWorkspace(session.workspace.state.value)
+            !sweepReadPending(calibration, commit) && source.workspace == SweepWorkspace(session.workspace.state.value)
         ) { reading }
         if (duty != 0) {
             val currentHistory = SweepRead(source).context().history
@@ -931,7 +949,7 @@ class LdrpidViewModel(
                 is FixedDutyRun.RunPlan.Write -> {
                     val fullBatch = mergeRestoreBatch(result.batch, oscillationRestoreExtras(state).map { it.second })
                     PendingSweepWrite(
-                        target, loadRun.get(), session.binWriter.commitCount.value, duty,
+                        target, loadRun.get(), commit, duty,
                         fullBatch.map { it.first.tableName }, fullBatch, null, emptyList()
                     )
                 }
@@ -954,8 +972,11 @@ class LdrpidViewModel(
         require(batch.isNotEmpty()) { state.nothingToWriteReason }
         validate(batch)
         val warnings = if (plan == null) emptyList() else axisWarnings(state)
-        return PendingSweepWrite(target, loadRun.get(), session.binWriter.commitCount.value, null, names, batch, plan, warnings)
+        return PendingSweepWrite(target, loadRun.get(), commit, null, names, batch, plan, warnings)
     }
+
+    private fun sweepReadPending(calibration: CalibrationState, commit: Long): Boolean =
+        calibration.isReading || calibration.isRereadPending || calibration.readCommit < commit
 
     private fun runCut(state: LdrpidUiState, duty: Int): FixedDutyRun.CutChange? {
         val context = state.fixedDuty ?: return null
@@ -1348,7 +1369,6 @@ class LdrpidViewModel(
                     setpointLine = back.setpointLine,
                     logDirName = back.logDirName,
                     pendingWrite = null,
-                    writeOutcome = null,
                     showProgress = false
                 )
             )
@@ -1648,7 +1668,6 @@ class LdrpidViewModel(
             _uiState.update {
                 clearStaleNothingToWriteRefusal(
                     clearDerivedState(it, keepTableEdits).copy(
-                        writeOutcome = it.writeOutcome.takeIf { firstDraftActive },
                         logDirName = activeLogLabel,
                         showProgress = true,
                         fixedDutyLoading = source != null,

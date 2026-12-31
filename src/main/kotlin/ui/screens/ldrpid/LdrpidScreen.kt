@@ -9,6 +9,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import data.project.draft.WriteTarget
+import di.rememberCarLogLibrary
 import di.rememberLdrpidViewModel
 import di.rememberPidGainsViewModel
 import domain.port.BinWriteOutcome
@@ -57,29 +58,35 @@ fun LdrpidScreen(viewModel: LdrpidViewModel? = null, pidGainsViewModel: PidGains
     val logsByRevision = remember(toolLogs?.logs, pidLogs?.logs) {
         (toolLogs?.logs.orEmpty() + pidLogs?.logs.orEmpty()).associate { it.file to it.revision }
     }
+    val logLibrary = rememberCarLogLibrary()
+    // Pooling can change the files while a write is being read back. The saved choice tracks the user's action.
+    val logChoice = toolLogs?.let { Triple(logLibrary.getChoice(it.car.id, it.choiceKey), it.reloads, it.car.logRange) }
+    var appliedLogChoice by remember(vm, toolLogs?.car?.id) { mutableStateOf(logChoice) }
     val nav = LocalNavigationState.current
     val openSetup: (() -> Unit)? = nav?.let { { it.openCarSection(CarSection.Setup) } }
 
     // The view model stays with the car; a question left open does not.
     DisposableEffect(vm) { onDispose { vm.dismissWrite(); vm.dismissSweepWrite(); vm.dismissFaultWrite() } }
 
-    LaunchedEffect(vm, toolLogs?.signature, toolLogs?.available, logsByRevision) {
+    LaunchedEffect(vm, toolLogs?.signature, toolLogs?.available, logsByRevision, logChoice) {
         vm.onToolLogsChanged(
             signature = toolLogs?.signature,
             files = toolLogs?.files.orEmpty(),
             label = toolLogs?.label,
             hasLogs = toolLogs != null && toolLogs.logs.isNotEmpty(),
             logsByRevision = logsByRevision,
-            availableRevisions = toolLogs?.available.orEmpty().filterValues { it.isNotEmpty() }.keys
+            availableRevisions = toolLogs?.available.orEmpty().filterValues { it.isNotEmpty() }.keys,
+            userChangedLogs = appliedLogChoice != logChoice
         )
+        appliedLogChoice = logChoice
     }
-    LaunchedEffect(state.writeOutcome) {
+    LaunchedEffect(vm, state.writeOutcome) {
         if (state.writeOutcome is BinWriteOutcome.Success) {
             delay(SUCCESS_SHOWN_MS)
             vm.clearWriteSuccessOutcome()
         }
     }
-    LaunchedEffect(state.faultWriteOutcome) {
+    LaunchedEffect(vm, state.faultWriteOutcome) {
         if (state.faultWriteOutcome is BinWriteOutcome.Success) {
             delay(SUCCESS_SHOWN_MS)
             vm.clearFaultWriteSuccess()
