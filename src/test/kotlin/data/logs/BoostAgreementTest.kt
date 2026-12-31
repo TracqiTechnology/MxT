@@ -1,16 +1,52 @@
 package data.logs
 
+import data.contract.Me7LogFileContract
+import data.contract.Med17LogFileContract
+import data.model.EcuPlatform
+import support.TestCarFixture
+
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class BoostAgreementTest {
 
     @TempDir
     lateinit var tempDir: File
+
+    @Test
+    fun `revision boost reads the MED17 car time name in an MxT export`() {
+        TestCarFixture(root = File(tempDir, "store")).use { fixture ->
+            fixture.openCar(family = EcuPlatform.MED17)
+            fixture.workspace.setLogHeader(Me7LogFileContract.Header.TIME_STAMP_COLUMN_HEADER, "OtherClock")
+            fixture.workspace.setMed17LogHeader(Med17LogFileContract.Header.TIME_STAMP_COLUMN_HEADER, "Elapsed")
+            val car = assertNotNull(fixture.openCar)
+            val revision = RevisionLogStore.UNASSIGNED_REVISION
+            val file = File(tempDir, "run.csv").apply {
+                writeText("; MxT Logger Export\nElapsed,nmot_w,wdkba,ldtvm_w,pvdks_w,pus_w\n0.25,2800,90,30,1600,1000\n")
+            }
+            val stored = assertIs<ImportResult.Imported>(fixture.logLibrary.import(car, revision, listOf(file)).single()).log
+            val request = RevisionLogAnalyzer.AnalysisRequest(
+                car = car,
+                referenceRevision = null,
+                logsByRevision = mapOf(revision to listOf(stored)),
+                headerConfig = LogChannelCheck.headerConfigFor(fixture.logLibrary.effectiveSettingsFor(car)),
+                fuelDefinitions = emptyList(),
+                revisionBins = emptyMap(),
+            )
+            val analyzer = RevisionLogAnalyzer()
+            assertTrue(analyzer.computeMissing(request))
+            val snapshot = analyzer.peekSnapshot(request)
+            assertTrue(snapshot.ready)
+            assertContentEquals(doubleArrayOf(600.0), snapshot.boostCells.getValue(stored.id).values.singleOrNull())
+        }
+    }
 
     private fun me7Log(name: String): File =
         File("example/me7/logs/me7/$name").also { assertTrue(it.isFile, "Missing fixture: ${it.path}") }

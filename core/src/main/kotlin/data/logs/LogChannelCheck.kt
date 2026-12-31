@@ -92,7 +92,7 @@ object LogChannelCheck {
         return missing + rowChannels.filterNot { it.presentIn(signals) }.map { it.displayName }
     }
 
-    private fun usesDs1Names(kind: LogKind, ds1Reader: Boolean): Boolean =
+    internal fun usesDs1Names(kind: LogKind, ds1Reader: Boolean): Boolean =
         kind == LogKind.DS1_CSV || (kind == LogKind.MXT_LOGGER_CSV && ds1Reader)
 
     fun ds1Reader(car: Car): Boolean = LogKind.DS1_CSV in EcuModules.forPlatform(car.family).logs.acceptedLogKinds
