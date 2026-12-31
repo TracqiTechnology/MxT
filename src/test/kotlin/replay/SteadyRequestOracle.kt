@@ -66,7 +66,7 @@ internal object SteadyRequestOracle {
         val minimal = firstEnds.asReversed().filter {
             (it.last < earliestEnd).also { selected -> if (selected) earliestEnd = it.last }
         }
-        return minimal.flatMap { window ->
+        val cores = minimal.flatMap { window ->
             fun span(from: Int, to: Int): Double {
                 val values = pressures.subList(from, to + 1)
                 return values.max() - values.min()
@@ -78,35 +78,29 @@ internal object SteadyRequestOracle {
                 left = right - 1
             }
 
-            fun movingPrefix(ordered: List<Int>): Int {
-                // Read outward from inside the crossing. A chord across two successive
-                // steps can establish motion even when the outer step alone is slow.
-                val rates = ordered.zipWithNext { a, b ->
-                    (pressures[b] - pressures[a]) / kotlin.math.abs(clocks[b] - clocks[a])
-                }
-                val direction = kotlin.math.sign(pressures[ordered[1]] - pressures[ordered[0]])
-                val speeds = rates.map { it * direction }
-                val limit = 139.85000001
-                return (1 until ordered.lastIndex).takeWhile { edge ->
-                    if (speeds[edge] <= 0.0 || !speeds[edge].isFinite()) return@takeWhile false
-                    val from = ordered[edge]
-                    val to = ordered[edge + 1]
-                    val outside = to + (to - from)
-                    if (outside in pressures.indices && direction * (pressures[outside] - pressures[from]) <= 0.0) {
-                        return@takeWhile false
-                    }
-                    if (speeds[edge] > limit) return@takeWhile true
-                    val outwardSpeed = if (outside in pressures.indices) {
-                        direction * (pressures[outside] - pressures[to]) / kotlin.math.abs(clocks[outside] - clocks[to])
-                    } else 0.0
-                    val inside = ordered[edge - 1]
-                    val chord = direction * (pressures[to] - pressures[inside]) / kotlin.math.abs(clocks[to] - clocks[inside])
-                    chord > limit && !(outwardSpeed > 0.0 && outwardSpeed <= limit)
-                }.count()
-            }
-            val leftCut = left - movingPrefix((left + 1 downTo window.first).toList())
-            val rightCut = right + movingPrefix((right - 1..window.last).toList())
-            (leftCut + 1)..rightCut
+            (left + 1)..right
         }.toSet()
+
+        val cuts = cores.toMutableSet()
+        fun extension(from: Int, step: Int): List<Int> {
+            val sign = kotlin.math.sign(pressures[from] - pressures[from - step])
+            fun speed(a: Int, b: Int) = sign * (pressures[b] - pressures[a]) / (step * (clocks[b] - clocks[a]))
+            fun outward(start: Int) = generateSequence(start) { (it + step).takeIf(pressures.indices::contains) }
+            return outward(from).zipWithNext().takeWhile { (a, b) ->
+                val next = b + step
+                val retraced = next in pressures.indices && sign * (pressures[next] - pressures[a]) <= 0.0
+                val edgeSpeed = speed(a, b)
+                if (maxOf(a, b) in cuts || retraced || edgeSpeed <= 0.0 || !edgeSpeed.isFinite()) return@takeWhile false
+                // A coherent trend can have short slow stretches. A full slow window
+                // of the same sign is steady drift in the pressure at this end.
+                outward(a).zipWithNext().takeWhile { (x, y) -> speed(x, y) in Double.MIN_VALUE..139.85000001 }
+                    .none { (_, y) -> step * (clocks[y] - clocks[a]) >= 0.299999999 }
+            }.map { (a, b) -> maxOf(a, b) }.toList()
+        }
+        for (core in cores.sorted()) {
+            cuts.addAll(extension(core - 1, -1))
+            cuts.addAll(extension(core, 1))
+        }
+        return cuts
     }
 }

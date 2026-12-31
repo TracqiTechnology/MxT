@@ -656,6 +656,11 @@ class BoostControlIlimitAndAxisTest {
         assertLeadingRampKeepsHold(List(41) { if (it % 2 == 0) 1050.0 else 1070.0 })
     }
 
+    @Test
+    fun `a leading ramp leaves every held row when the request drifts slowly`() {
+        assertLeadingRampKeepsHold(List(41) { 1050.0 + it })
+    }
+
     private fun assertLeadingRampKeepsHold(requests: List<Double>) {
         val ramp = List(6) { i ->
             val pressure = 750.0 + i * 50.0

@@ -361,19 +361,20 @@ internal object OptimizerMapSuggesters {
                 low = minOf(low, request)
                 high = maxOf(high, request)
                 if (elapsed >= LOCAL_REQUEST_WINDOW_SEC - TIME_ROUNDOFF_SEC && high - low > allowance) {
-                    val edges = crossingEdges(requests, times, first, last, pressureUnit)
+                    val edges = crossingEdges(requests, first, last, pressureUnit)
                     moving.fill(true, edges.first, edges.last + 1)
                     shortestEnd = last
                     break
                 }
             }
         }
-        return moving.takeIf { shortestEnd < timed.size }
+        if (shortestEnd == timed.size) return null
+        extendCrossingEdges(moving, requests, times, pressureUnit)
+        return moving
     }
 
     private fun crossingEdges(
         requests: DoubleArray,
-        times: DoubleArray,
         first: Int,
         last: Int,
         pressureUnit: Double,
@@ -394,14 +395,23 @@ internal object OptimizerMapSuggesters {
         }
 
         // A fast window can overlap a hold with a one-count jitter or slow drift.
-        var left = endOfNoiseBand(first, last, 1)
-        var right = endOfNoiseBand(last, first, -1)
+        val left = endOfNoiseBand(first, last, 1)
+        val right = endOfNoiseBand(last, first, -1)
         if (left >= right) {
             // The two noise bands can overlap when the witness barely exceeds the rate allowance.
-            left = (first until last).maxBy { kotlin.math.abs(requests[it + 1] - requests[it]) }
-            right = left + 1
+            val strongest = (first until last).maxBy { kotlin.math.abs(requests[it + 1] - requests[it]) }
+            return strongest..strongest
         }
+        return left until right
+    }
 
+    private fun extendCrossingEdges(
+        moving: BooleanArray,
+        requests: DoubleArray,
+        times: DoubleArray,
+        pressureUnit: Double,
+    ) {
+        val rate = STEADY_REQUEST_RATE_HPA_PER_SEC * pressureUnit
         fun continuesRamp(at: Int, step: Int): Boolean {
             val inside = at - step
             val next = at + step
@@ -414,23 +424,37 @@ internal object OptimizerMapSuggesters {
             // beyond that step can still be the first fluctuation in the hold.
             if (after in requests.indices && change * (requests[after] - requests[at]) <= 0.0) return false
 
-            fun fasterThanHold(delta: Double, elapsed: Double): Boolean =
-                kotlin.math.abs(delta) > STEADY_REQUEST_RATE_HPA_PER_SEC * elapsed * pressureUnit + REQUEST_ROUNDOFF_HPA
-
-            if (fasterThanHold(change, seconds)) return true
-            // Carry an uneven step with its neighbour using their combined elapsed time.
-            // Two slow edges leaving the crossing are consistent with drift in the hold.
-            if (after in requests.indices) {
-                val onward = requests[after] - requests[next]
-                if (change * onward > 0.0 && !fasterThanHold(onward, (times[after] - times[next]) * step)) return false
+            // A brief slowdown next to the witnessed movement can still belong to the ramp.
+            // Sustained movement at a hold's rate marks the start of a drifting hold.
+            var outer = at
+            while (outer + step in requests.indices) {
+                val tail = outer + step
+                val movement = requests[tail] - requests[outer]
+                val elapsed = (times[tail] - times[outer]) * step
+                if (elapsed <= 0.0 || change * movement <= 0.0 ||
+                    kotlin.math.abs(movement) > rate * elapsed + REQUEST_ROUNDOFF_HPA
+                ) break
+                if ((times[tail] - times[at]) * step >= LOCAL_REQUEST_WINDOW_SEC - TIME_ROUNDOFF_SEC) return false
+                outer = tail
             }
-            return fasterThanHold(requests[next] - requests[inside], (times[next] - times[inside]) * step)
+            return true
         }
 
-        // Follow the proven movement into the ends of its witness window.
-        while (left > first && continuesRamp(left, -1)) left--
-        while (right < last && continuesRamp(right, 1)) right++
-        return left until right
+        // The shortest witness can end before the ramp does. Join its moving edges across
+        // short slowdowns and extend to where the request begins to hold.
+        for (edge in moving.indices) {
+            if (!moving[edge]) continue
+            var left = edge
+            while (left > 0 && !moving[left - 1] && continuesRamp(left, -1)) {
+                left--
+                moving[left] = true
+            }
+            var right = edge + 1
+            while (right < moving.size && !moving[right] && continuesRamp(right, 1)) {
+                moving[right] = true
+                right++
+            }
+        }
     }
 
     private fun holdsSteadyRequest(

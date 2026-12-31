@@ -435,6 +435,15 @@ class OptimizerMapSuggestionTest {
     }
 
     @Test
+    fun `consecutive slow steps can belong to a fast ramp`() {
+        val ramp = List(40) {
+            timedRow(it * 0.05, 690.0 + it / 4 * 30.0 + listOf(0.0, 15.0, 20.0, 25.0)[it % 4], duty = 90.0)
+        }
+        val hold = List(41) { timedRow(2.0 + it * 0.05, 990.0, duty = 55.0) }
+        assertOnlyStaircaseHoldContributes(ramp, hold)
+    }
+
+    @Test
     fun `a ten hPa staircase leaves lower pressure cells empty and keeps the noisy hold`() {
         val ramp = List(30) { timedRow(it * 0.05, 720.0 + it * 10.0, duty = 90.0) }
         for (jitter in listOf(0.1, -0.1)) {
