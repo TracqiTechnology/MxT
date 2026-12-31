@@ -157,22 +157,36 @@ internal object OptimizerMapSuggesters {
         return suggestKfldrlDelta(wotEntries, kfldrlMap, toleranceMbar).suggested
     }
 
+    private const val THIN_STEADY_DUTY_ROWS = 4
+    private const val STEADY_DUTY_GAP_POINTS = 6.0
+    // Same RPM reset as PullSegmenter, including short or flat runs that it omits from pull analysis.
+    private const val PULL_RPM_DROP = 400.0
+
+    private class SteadyDutyBin {
+        var maximum = 0.0
+            private set
+        var samples = 0
+            private set
+        var pulls = 0
+            private set
+        private var lastPull = -1
+
+        fun add(duty: Double, pull: Int) {
+            if (duty > maximum) maximum = duty
+            samples++
+            if (pull != lastPull) {
+                pulls++
+                lastPull = pull
+            }
+        }
+    }
+
     /**
-     * Suggest KFLDIMX from steady-state (on-target) WGDC data.
-     *
-     * H3: FR reference (me7-raw.txt): "KFLDIMX: mit den stationären Tastverhältniswerten beschreiben"
-     * (populate with steady-state duty cycle values). On a WOT pull, I is maxed out due to
-     * integrator windup, so it simply follows IMX.
-     *
-     * Algorithm:
-     * 1. Filter WOT entries where boost is on-target (|actual - requested| < tolerance) — these
-     *    represent steady-state conditions where the PID I-term has converged to the WGDC needed.
-     * 2. For each (RPM, pressure) bin, the max observed WGDC IS the steady-state I-limiter value.
-     * 3. Add configurable overhead margin (default 5%, matching FR LDDIMXN typical range of 3-15%).
-     * 4. A bin without steady-state data takes the KFLDRL suggestion plus overhead; without a KFLDRL
-     *    suggestion it keeps its current value.
-     *
-     * M2 dependency: Uses spool vs tracking classification — only TRACKING samples inform KFLDIMX.
+     * Suggest the I limiter from the highest duty holding the boost request in each RPM and pressure bin.
+     * Keep the file limit where ECU corrections leave no positive duty, or where a thinly supported drop
+     * below the file also sits well below the nearest measured RPM cells on both sides. A bin with no
+     * tracking rows can still use the legacy KFLDRL fallback. With fewer than ten tracking rows globally,
+     * the entire suggestion uses that fallback.
      */
     fun suggestKfldimxDelta(
         wotEntries: List<WotLogEntry>,
@@ -184,72 +198,101 @@ internal object OptimizerMapSuggesters {
         currentKfldrl: Map3d? = null,
         invertThroughKfldrl: Boolean = false
     ): MapDelta {
-        val suggestedKfldrl = suggestedKfldrlDelta?.suggested
-        val sampleCounts = Array(kfldimxMap.yAxis.size) { IntArray(kfldimxMap.xAxis.size) }
+        val rpm = kfldimxMap.yAxis.toList()
+        val pressure = kfldimxMap.xAxis.toList()
+        val firstCol = pressure.indices.map { Index.equalBreakpoints(kfldimxMap.xAxis, it).first }
+        fun WotLogEntry.holdsBoost() = isTracking(trackingToleranceMbar) && relativeBoostPsi > 0.0
 
-        // Separate on-target (tracking) entries from spool-up entries
-        val trackingEntries = wotEntries.filter { it.isTracking(trackingToleranceMbar) && it.relativeBoostPsi > 0 }
-        val hasEnoughTrackingData = trackingEntries.size >= 10
+        val useTracking = wotEntries.count { it.holdsBoost() } >= 10
+        val bins = Array(rpm.size) { Array(pressure.size) { SteadyDutyBin() } }
+        if (useTracking) {
+            var pull = 0
+            var previous: WotLogEntry? = null
+            for (entry in wotEntries) {
+                if (entry.startsNewPull || previous?.let { startsPullAfter(it, entry) } == true) pull++
+                previous = entry
+                if (!entry.holdsBoost()) continue
 
-        val suggestedZ: Array<Array<Double>>
-
-        if (hasEnoughTrackingData) {
-            val steadyStateWgdc = Array(kfldimxMap.yAxis.size) { DoubleArray(kfldimxMap.xAxis.size) }
-            val steadyCounts = Array(kfldimxMap.yAxis.size) { IntArray(kfldimxMap.xAxis.size) }
-
-            for (entry in trackingEntries) {
-                val rpmIdx = Index.getInsertIndex(kfldimxMap.yAxis.toList(), entry.rpm)
-                val pressureIdx = Index.equalBreakpoints(
-                    kfldimxMap.xAxis, Index.getInsertIndex(kfldimxMap.xAxis.toList(), entry.relativeRequestedMbar)
-                ).first
+                val r = Index.getInsertIndex(rpm, entry.rpm)
+                val c = firstCol[Index.getInsertIndex(pressure, entry.relativeRequestedMbar)]
                 val controllerDuty = if (invertThroughKfldrl && currentKfldrl != null) {
                     invertKfldrlDuty(currentKfldrl, entry.rpm, entry.wgdc)
                 } else {
                     entry.wgdc
                 }
-                val dutyForImx = if (entry.ilimitOffsetPct != 0.0) {
+                val corrected = if (entry.ilimitOffsetPct != 0.0) {
                     (controllerDuty - entry.ilimitOffsetPct).coerceIn(0.0, 100.0)
                 } else {
                     controllerDuty
                 }
-                if (dutyForImx > steadyStateWgdc[rpmIdx][pressureIdx]) {
-                    steadyStateWgdc[rpmIdx][pressureIdx] = dutyForImx
-                }
-                steadyCounts[rpmIdx][pressureIdx]++
+                bins[r][c].add(corrected, pull)
             }
+        }
 
-            val margin = 1.0 + overheadPercent / 100.0
-            suggestedZ = Array(kfldimxMap.yAxis.size) { rpmIdx ->
-                Array(kfldimxMap.xAxis.size) { pIdx ->
-                    sampleCounts[rpmIdx][pIdx] = steadyCounts[rpmIdx][pIdx]
-                    if (steadyCounts[rpmIdx][pIdx] > 0) {
-                        (steadyStateWgdc[rpmIdx][pIdx] * margin).coerceIn(0.0, 100.0)
-                    } else {
-                        // No steady-state data for this bin — fall back to KFLDRL method
-                        val kfldrlVal = suggestedKfldrl
-                            ?.let { interpolateKfldrlValue(it, kfldimxMap, rpmIdx, pIdx) } ?: 0.0
-                        if (kfldrlVal > 0) (kfldrlVal * margin).coerceIn(0.0, 100.0) else kfldimxMap.zAxis[rpmIdx][pIdx]
+        val margin = 1.0 + overheadPercent / 100.0
+        val measured = Array(rpm.size) { r ->
+            DoubleArray(pressure.size) { c -> (bins[r][c].maximum * margin).coerceIn(0.0, 100.0) }
+        }
+        val holes = if (useTracking) steadyDutyHoles(bins, measured, kfldimxMap) else emptyArray()
+        val sampleCounts = Array(rpm.size) { IntArray(pressure.size) }
+        val suggestedZ = Array(rpm.size) { r ->
+            Array(pressure.size) { c ->
+                val first = firstCol[c]
+                val bin = bins[r][first]
+                val fileDuty = kfldimxMap.zAxis[r][c]
+                if (useTracking && bin.samples > 0) {
+                    when {
+                        bin.maximum <= 0.0 || holes[r][first] -> fileDuty
+                        c == first -> {
+                            sampleCounts[r][c] = bin.samples
+                            measured[r][c]
+                        }
+                        else -> fileDuty // copied from the accepted first column below
                     }
-                }
-            }
-        } else {
-            // Fallback: Legacy KFLDRL × overhead method (insufficient tracking data)
-            val multiplier = 1.0 + overheadPercent / 100.0
-            suggestedZ = Array(kfldimxMap.yAxis.size) { rpmIdx ->
-                Array(kfldimxMap.xAxis.size) { pIdx ->
-                    sampleCounts[rpmIdx][pIdx] = suggestedKfldrlDelta
-                        ?.let { interpolateKfldrlSamples(it, kfldimxMap, rpmIdx, pIdx) } ?: 0
-                    val kfldrlVal = suggestedKfldrl
-                        ?.let { interpolateKfldrlValue(it, kfldimxMap, rpmIdx, pIdx) } ?: 0.0
-                    if (kfldrlVal > 0) (kfldrlVal * multiplier).coerceIn(0.0, 100.0) else kfldimxMap.zAxis[rpmIdx][pIdx]
+                } else {
+                    if (!useTracking) {
+                        sampleCounts[r][c] = suggestedKfldrlDelta
+                            ?.let { interpolateKfldrlSamples(it, kfldimxMap, r, c) } ?: 0
+                    }
+                    val fallbackDuty = suggestedKfldrlDelta
+                        ?.let { interpolateKfldrlValue(it.suggested, kfldimxMap, r, c) } ?: 0.0
+                    if (fallbackDuty > 0.0) (fallbackDuty * margin).coerceIn(0.0, 100.0) else fileDuty
                 }
             }
         }
 
-        for (rpmIdx in suggestedZ.indices) copyToRepeatedBreakpoints(kfldimxMap.xAxis, suggestedZ[rpmIdx], sampleCounts[rpmIdx])
+        for (r in rpm.indices) copyToRepeatedBreakpoints(kfldimxMap.xAxis, suggestedZ[r], sampleCounts[r])
+        return MapDelta.build("KFLDIMX", kfldimxMap, Map3d(kfldimxMap.xAxis, kfldimxMap.yAxis, suggestedZ), sampleCounts)
+    }
 
-        val suggestedMap = Map3d(kfldimxMap.xAxis, kfldimxMap.yAxis, suggestedZ)
-        return MapDelta.build("KFLDIMX", kfldimxMap, suggestedMap, sampleCounts)
+    private fun startsPullAfter(previous: WotLogEntry, entry: WotLogEntry): Boolean {
+        val oldTime = previous.timestampSec
+        val time = entry.timestampSec
+        val oldGear = previous.gear
+        val gear = entry.gear
+        return previous.rpm - entry.rpm > PULL_RPM_DROP ||
+            (oldTime != null && time != null && time < oldTime) ||
+            (oldGear != null && oldGear > 0 && gear != null && gear > 0 && gear != oldGear)
+    }
+
+    private fun steadyDutyHoles(
+        bins: Array<Array<SteadyDutyBin>>,
+        measured: Array<DoubleArray>,
+        file: Map3d,
+    ): Array<BooleanArray> {
+        val holes = Array(bins.size) { BooleanArray(file.xAxis.size) }
+        for (c in file.xAxis.indices) {
+            val supported = bins.indices.filter { measured[it][c] > 0.0 }
+            // Take both neighbours from the original observations, even across unmeasured rows.
+            for ((left, r, right) in supported.windowed(3)) {
+                val bin = bins[r][c]
+                val duty = measured[r][c]
+                holes[r][c] = bin.samples <= THIN_STEADY_DUTY_ROWS && bin.pulls == 1 &&
+                    duty < file.zAxis[r][c] &&
+                    minOf(measured[left][c], measured[right][c]) - duty >= STEADY_DUTY_GAP_POINTS
+            }
+        }
+        return holes
     }
 
     /**

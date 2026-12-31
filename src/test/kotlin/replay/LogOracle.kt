@@ -22,10 +22,11 @@ class LogOracle(private val proof: TuneProof, private val logs: List<File>, priv
         val fineLoad: Double?, val askedPressure: Double?, val intake: Double?,
         /** ME7 only: the boost controller's own setpoint (plsol_w, else plsol) and plsolr_w where it is logged. */
         val setpoint: Double?, val loggedRequest: Double?,
-        /** MED17 only. */
+        /** Selected gear when the log records it. */
         val gear: Double?,
         /** What the ECU's corrections of KFLDIMX read: coolant, battery voltage, ldimxr_w and ldimxrk_w, and MED17's base boost plgru_w. */
-        val coolant: Double?, val battery: Double?, val limit: Double?, val learnedLimit: Double?, val baseBoost: Double?)
+        val coolant: Double?, val battery: Double?, val limit: Double?, val learnedLimit: Double?, val baseBoost: Double?,
+        val pull: Int)
 
     private val med17 = proof.pair.platform == "MED17"
     private val who = "${proof.pair} ${proof.tune.word}"
@@ -33,33 +34,53 @@ class LogOracle(private val proof: TuneProof, private val logs: List<File>, priv
     /** A BIN whose pressures are halved so that a sensor beyond 2560 hPa fits. */
     private val halved = "5120" in proof.pair.toString()
 
-    private val rows: List<Row> = logs.flatMap { log ->
-        val lines = log.readLines(Charsets.ISO_8859_1)
-        fun column(cells: List<String>, signal: String) = cells.indexOfFirst { it.trim() == signal || "($signal)" in it }
-        val throttle = "wdkba"
-        val header = lines.indexOfFirst { column(it.split(','), throttle) >= 0 && column(it.split(','), if (med17) "nmot_w" else "nmot") >= 0 }
-        if (header < 0) return@flatMap emptyList()
-        val at = (if (med17) listOf(throttle, "nmot_w", "pvdg1_w", "pu_w", "ldtvm_w", "tvldste_w", "pvds_w") else listOf(throttle, "nmot", "pvdks_w", "pus_w", "ldtvm", "ldtvm", "pssol_w"))
-            .map { column(lines[header].split(','), it) }
-        val more = listOf("rl", "rl_w", if (med17) "pvds_w" else "pssol_w", "tans").map { column(lines[header].split(','), it) }
-        val direct = if (med17) -1 else column(lines[header].split(','), "plsolr_w")
-        val plsol = listOf("plsol_w", "plsol").map { column(lines[header].split(','), it) }.firstOrNull { it >= 0 } ?: -1
-        // MED17 logs ldtvm_w and, one sample later, tvldste_w: the duty of both pages is ldtvm_w, and tvldste_w
-        // only for a log without the column. A row with a blank ldtvm_w has no duty.
-        val duties = if (at[4] < 0) listOf(5, 5) else listOf(4, 4)
-        val corrections = listOf(listOf("tmot"), listOf("ubsq", "wub", "ub"), listOf("ldimxr_w"), listOf("ldimxrk_w"), listOf("plgru_w", "plgru"))
-            .map { names -> names.map { column(lines[header].split(','), it) }.firstOrNull { it >= 0 } ?: -1 }
-        val gear = if (med17) column(lines[header].split(','), "gangi") else -1
-        lines.drop(header + 1).mapNotNull { line ->
-            val cells = line.split(',')
-            fun value(i: Int) = if (i < 0) null else cells.getOrNull(i)?.trim()?.toDoubleOrNull()
-            val v = at.map(::value)
-            if ((v[0] ?: 0.0) < 80 || v[1] == null || v[2] == null || v[3] == null) null
-            else Row(v[1]!!, v[2]!! * pressureUnit, v[3]!! * pressureUnit, v[duties[0]], v[duties[1]], (value(direct) ?: v[6]?.let { it - v[3]!! })?.let { it * pressureUnit },
-                value(more[1]) ?: value(more[0]), value(more[2])?.let { it * pressureUnit }, value(more[3]),
-                value(plsol)?.let { it * pressureUnit }, value(direct)?.let { it * pressureUnit },
-                value(gear),
-                value(corrections[0]), value(corrections[1]), value(corrections[2]), value(corrections[3]), value(corrections[4])?.let { it * pressureUnit })
+    private val rows: List<Row> = readRows()
+
+    private fun readRows(): List<Row> {
+        var nextPull = 0
+        return logs.flatMap { log ->
+            val lines = log.readLines(Charsets.ISO_8859_1)
+            fun column(cells: List<String>, signal: String) = cells.indexOfFirst { it.trim() == signal || "($signal)" in it }
+            val throttle = "wdkba"
+            val header = lines.indexOfFirst { column(it.split(','), throttle) >= 0 && column(it.split(','), if (med17) "nmot_w" else "nmot") >= 0 }
+            if (header < 0) return@flatMap emptyList()
+            val at = (if (med17) listOf(throttle, "nmot_w", "pvdg1_w", "pu_w", "ldtvm_w", "tvldste_w", "pvds_w") else listOf(throttle, "nmot", "pvdks_w", "pus_w", "ldtvm", "ldtvm", "pssol_w"))
+                .map { column(lines[header].split(','), it) }
+            val more = listOf("rl", "rl_w", if (med17) "pvds_w" else "pssol_w", "tans").map { column(lines[header].split(','), it) }
+            val direct = if (med17) -1 else column(lines[header].split(','), "plsolr_w")
+            val plsol = listOf("plsol_w", "plsol").map { column(lines[header].split(','), it) }.firstOrNull { it >= 0 } ?: -1
+            // MED17 logs ldtvm_w and, one sample later, tvldste_w: the duty of both pages is ldtvm_w, and tvldste_w
+            // only for a log without the column. A row with a blank ldtvm_w has no duty.
+            val duties = if (at[4] < 0) listOf(5, 5) else listOf(4, 4)
+            val corrections = listOf(listOf("tmot"), listOf("ubsq", "wub", "ub"), listOf("ldimxr_w"), listOf("ldimxrk_w"), listOf("plgru_w", "plgru"))
+                .map { names -> names.map { column(lines[header].split(','), it) }.firstOrNull { it >= 0 } ?: -1 }
+            val gear = column(lines[header].split(','), "gangi")
+            var pull = 0
+            var previousRpm: Double? = null
+            var previousGear: Double? = null
+            lines.drop(header + 1).mapNotNull { line ->
+                val cells = line.split(',')
+                fun value(i: Int) = if (i < 0) null else cells.getOrNull(i)?.trim()?.toDoubleOrNull()
+                val v = at.map(::value)
+                val speed = v[1]
+                if ((v[0] ?: 0.0) < 80 || speed == null || v[2] == null || v[3] == null) {
+                    previousRpm = null
+                    previousGear = null
+                    return@mapNotNull null
+                }
+                val selected = value(gear)?.takeIf { it > 0.0 }
+                val last = previousRpm
+                if (last == null || speed < last - 400 || (previousGear != null && selected != null && selected != previousGear)) {
+                    pull = ++nextPull
+                }
+                previousRpm = speed
+                previousGear = selected
+                Row(speed, v[2]!! * pressureUnit, v[3]!! * pressureUnit, v[duties[0]], v[duties[1]], (value(direct) ?: v[6]?.let { it - v[3]!! })?.let { it * pressureUnit },
+                    value(more[1]) ?: value(more[0]), value(more[2])?.let { it * pressureUnit }, value(more[3]),
+                    value(plsol)?.let { it * pressureUnit }, value(direct)?.let { it * pressureUnit },
+                    selected, value(corrections[0]), value(corrections[1]), value(corrections[2]), value(corrections[3]),
+                    value(corrections[4])?.let { it * pressureUnit }, pull)
+            }
         }
     }
 
@@ -241,39 +262,58 @@ class LogOracle(private val proof: TuneProof, private val logs: List<File>, priv
             rising(cells, r) && cells.filterKeys { it.first == r }.values.min() <= asked * pressureUnit
     }
 
-    /** The highest duty that held a request in each KFLDIMX cell of [bin], by row and column, less what the ECU adds: [steadyDuty] without its margin. */
-    fun steadyDuties(imx: RawXdf.Table, drl: RawXdf.Table, bin: ByteArray, stock: ByteArray, throughKfldrl: Boolean): Map<Pair<Int, Int>, Double> {
+    /** Each observed cell's highest corrected duty and the CSV rows that support it. */
+    private data class SteadyCell(val duty: Double, val samples: Int, val pulls: Int)
+
+    private fun steadyCells(imx: RawXdf.Table, drl: RawXdf.Table, bin: ByteArray, stock: ByteArray, throughKfldrl: Boolean): Map<Pair<Int, Int>, SteadyCell> {
         val map = Upright(imx, bin); val line = Upright(drl, bin)
-        return steady.groupBy { nearest(map.rpm, it.rpm) to nearest(map.x, boostAsked(it)!!) }.mapValues { (_, samples) ->
-            samples.maxOf { s ->
+        return steady.groupBy { nearest(map.rpm, it.rpm) to nearest(map.x, boostAsked(it)!!) }.mapNotNull { (cell, samples) ->
+            val maximum = samples.mapNotNull { s ->
                 val row = line.z[nearest(line.rpm, s.rpm)]
                 val terms = added(s, bin, stock, imx)
                 val duty = if (throughKfldrl) back(row, line.x, s.steadyDuty!!) - terms else less(row, line.x, s.steadyDuty!!, terms)
-                if (duty.isNaN()) duty else duty.coerceIn(0.0, 100.0)
-            }
-        }.filterValues { !it.isNaN() }
+                duty.takeUnless { it.isNaN() }?.coerceIn(0.0, 100.0)
+            }.maxOrNull() ?: return@mapNotNull null
+            cell to SteadyCell(maximum, samples.size, samples.map { it.pull }.distinct().size)
+        }.toMap()
     }
 
+    /** Highest corrected duty of each reached cell, before support filtering or overhead. */
+    fun steadyDuties(imx: RawXdf.Table, drl: RawXdf.Table, bin: ByteArray, stock: ByteArray, throughKfldrl: Boolean): Map<Pair<Int, Int>, Double> =
+        steadyCells(imx, drl, bin, stock, throughKfldrl).mapValues { (_, cell) -> cell.duty }
+
     /**
-     * the written KFLDIMX: where the logs held a boost request steadily, the highest duty that held it plus 8 %,
-     * its margin on screen. With [throughKfldrl] that is the controller's own duty, which KFLDRL turns into the logged
-     * one. What the ECU adds to KFLDIMX itself comes off each row first: [added]. It adds that in front of KFLDRL, so without [throughKfldrl] it
-     * comes off through KFLDRL's line ([less], #651). [stock] is the file the logs were recorded with. Returns how many cells the logs reach.
+     * Check the draft against the CSV maxima after corrections and margin, and against its pre-write words where
+     * the evidence cannot support a limit. [stock] is the file the logs were recorded with.
      */
     fun steadyDuty(imx: RawXdf.Table, drl: RawXdf.Table, before: ByteArray, after: ByteArray, stock: ByteArray, throughKfldrl: Boolean): Int {
+        val old = Upright(imx, before)
         val new = Upright(imx, after)
+        val cells = steadyCells(imx, drl, before, stock, throughKfldrl)
+        val positive = cells.filterValues { it.duty > 0.0 }.mapValues { (_, cell) -> minOf(cell.duty * 1.08, 100.0) }
+        val speedOnX = imx.speedAxis(before) === imx.x
         var checked = 0
-        for ((cell, duty) in steadyDuties(imx, drl, before, stock, throughKfldrl)) {
-            val (r, c) = cell
-            val want = minOf(duty * 1.08, 100.0)
-            // The ECU reads the first of equal breakpoints below them and the last above: the duty belongs in every one.
+        for ((coordinate, cell) in cells) {
+            val (r, c) = coordinate
+            val value = positive[coordinate]
+            val slower = (r - 1 downTo 0).firstNotNullOfOrNull { positive[it to c] }
+            val faster = (r + 1 until old.rpm.size).firstNotNullOfOrNull { positive[it to c] }
+            val keep = value == null || (cell.pulls == 1 && cell.samples < 5 && value < old.z[r][c] &&
+                slower != null && faster != null && slower >= value + 6.0 && faster >= value + 6.0)
+            // The ECU reads both sides of a repeated breakpoint.
             for (same in new.x.indices) if (new.x[same] == new.x[c]) {
-                assertEquals(want, new.z[r][same], 0.02 + new.count, "$who: the written KFLDIMX at ${new.rpm[r]} rpm and ${new.x[c]} hPa (column $same), from the steady rows")
+                val what = "$who: the written KFLDIMX at ${new.rpm[r]} rpm and ${new.x[c]} hPa (column $same)"
+                if (keep) {
+                    val (rawRow, rawCol) = if (speedOnX) same to r else r to same
+                    assertEquals(imx.z.raw(before, rawRow, rawCol), imx.z.raw(after, rawRow, rawCol), "$what keeps its pre-write word")
+                } else {
+                    assertEquals(value!!, new.z[r][same], 0.02 + new.count, "$what, from the steady rows")
+                }
             }
-            checked++
+            if (!keep) checked++
         }
         // MED9's logs name these signals differently.
-        assertTrue(checked > 0 || proof.pair.platform == "MED9", "$who: the logs reach no KFLDIMX cell, but the map changed")
+        assertTrue(checked > 0 || proof.pair.platform == "MED9", "$who: the logs support no KFLDIMX cell, but the map changed")
         return checked
     }
 
