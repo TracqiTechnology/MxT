@@ -20,7 +20,7 @@ class Med17LogParserFlagColumnsTest {
     @Test
     fun `contract flags are checked per file including remapped columns and dropped rows`() {
         // Enumerate the contract's bit names so this test also compiles with the fix reverted.
-        for (flag in H.entries.filter { it.defaultHeader.startsWith("B_") || it == H.VALVE_LIFT_STATE_HEADER }) {
+        for (flag in H.entries.filter { it.isOneBitFlag }) {
             val good = csv("masked", """
                 Time(s),nmot_w,rl_w,frm_w,CustomBit
                 0.0,2500,60,1.04,0

@@ -37,7 +37,7 @@ class Me7LogParserFlagColumnsTest {
     @Test
     fun `contract flags are checked per file including remapped columns and dropped rows`() {
         // Enumerate the contract's Bosch bit names so the test also compiles with the fix reverted.
-        for (flag in H.entries.filter { it.defaultHeader.startsWith("B_") }) {
+        for (flag in H.entries.filter { it.isOneBitFlag }) {
             val required = flag == H.LAMBDA_CONTROL_ACTIVE_HEADER
             for ((type, extraHeader, extraCells) in listOf(
                 Triple(Me7LogParser.LogType.CLOSED_LOOP, "", ""),
@@ -77,7 +77,7 @@ class Me7LogParserFlagColumnsTest {
 
     @Test
     fun `a blank optional flag cell keeps its row and a usable flag`() {
-        for (flag in H.entries.filter { it.defaultHeader.startsWith("B_") && it != H.LAMBDA_CONTROL_ACTIVE_HEADER }) {
+        for (flag in H.entries.filter { it.isOneBitFlag && it != H.LAMBDA_CONTROL_ACTIVE_HEADER }) {
             val file = me7File(
                 "blank.csv", "$olHeader,${flag.defaultHeader}",
                 """

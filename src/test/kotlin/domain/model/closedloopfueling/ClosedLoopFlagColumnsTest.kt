@@ -45,7 +45,7 @@ class ClosedLoopFlagColumnsTest {
     @Test
     fun `whole byte optional flags filter only the good file in pooled MAF and none on their own`() {
         val base = "TIME,nmot,fr_w,fra_w,uhfm_w,wdkba,B_lr,rl_w"
-        for (flag in H.entries.filter { it.defaultHeader.startsWith("B_") && it != H.LAMBDA_CONTROL_ACTIVE_HEADER && it != H.FUEL_CUT_ACTIVE_HEADER }) {
+        for (flag in H.entries.filter { it.isOneBitFlag && it != H.LAMBDA_CONTROL_ACTIVE_HEADER && it != H.FUEL_CUT_ACTIVE_HEADER }) {
             val label = flag.defaultHeader
             val good = csv(
                 "good.csv", "$base,$label",
