@@ -24,11 +24,6 @@ import kotlin.test.assertEquals
  * name that the definition lacks, and the step maps no slot holds.
  */
 class SetupRowCountTest {
-    private companion object {
-        const val RKW_DNWA = "Rel fuel mass fac inj type corr HO1"
-        const val IGNITION_DNWA = "Ignition GDI+-PFI ex cam control/std valve lift (MAIN)"
-    }
-
     @TempDir
     lateinit var root: File
 
@@ -182,38 +177,9 @@ class SetupRowCountTest {
         }
     }
 
-    /**
-     * A MED17 definition by the names of the bundled DNWA profile, which differ from the first MED17 profile's for
-     * ignition and for the fuel correction. Every map shares one engine-speed axis.
-     */
-    private fun dnwaDefinition(): Pair<File, File> {
-        val definition = Med17MadeUpDefinition()
-        val rpm = definition.axis(listOf(1000, 2000, 3000, 4000), "rpm")
-        val load = definition.axis(listOf(20, 60, 100, 140), "%")
-        fun map(title: String, unit: String, description: String) =
-            definition.map(title, load, rpm, unit, 0.1, description) { x, y -> 10.0 + x + y }
-        map(RKW_DNWA, "-", "InjSys_RelMCorHom1_MAP rl_w(%) vs nmot_w(1/min) = --")
-        for ((title, suffix) in listOf("" to "", " BDE op" to "GDI", " SRE op" to "PFI",
-            " BDE must be able to SRE" to "GDIPFI")) {
-            map(
-                "Opt model ref ignition$title", "°KW",
-                "ZWOPTL1_CL.TrqMod_agOpt.TrqMod_agOpt${suffix}_GM rlmdzs_w(%) vs nmot_w(1/min) = Grad KW",
-            )
-        }
-        for (fuel in listOf("Gasoline 0", "Ethanol 0")) {
-            map("$IGNITION_DNWA $fuel", "°KW", "IgCtl_agGDIPFIOut_GM_0_ $fuel rlzwgru_w(%) vs nmot_w(1/min)")
-        }
-        map("$IGNITION_DNWA Gasoline 1", "°KW", "$IGNITION_DNWA Gasoline 1")
-        val dir = Files.createTempDirectory(root.toPath(), "dnwa").toFile()
-        val bin = File(dir, "dnwa.bin")
-        val xdf = File(dir, "dnwa.xdf")
-        definition.write(bin, xdf)
-        return bin to xdf
-    }
-
     @Test
     fun `MED17 lists a variant profile's picker maps in their picker rows only`() {
-        val (bin, xdf) = dnwaDefinition()
+        val (bin, xdf) = med17DnwaDefinition(Files.createTempDirectory(root.toPath(), "dnwa").toFile())
         val reads = listOf(
             read(EcuPlatform.MED17, bin, xdf, Mode.PROFILE, profileHas = "DNWA"),
             read(EcuPlatform.MED17, bin, xdf, Mode.NONE),
@@ -236,7 +202,7 @@ class SetupRowCountTest {
 
     @Test
     fun `a MED17 row takes the ASAP2 name without its module or array index`() {
-        val (bin, xdf) = dnwaDefinition()
+        val (bin, xdf) = med17DnwaDefinition(Files.createTempDirectory(root.toPath(), "dnwa").toFile())
         val symbols = read(EcuPlatform.MED17, bin, xdf, Mode.NONE).entries.filter { it.slot == null }
             .associate { it.definition?.tableName to it.title }
         assertEquals("TrqMod_agOptGDI_GM", symbols["Opt model ref ignition BDE op"])

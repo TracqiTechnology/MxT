@@ -23,6 +23,8 @@ import data.profile.MapDefinitionRef
 import data.project.CarSetup
 import data.project.MapAssignment
 import domain.port.CalibrationMapSlot
+import domain.session.IGNITION_DNWA
+import domain.session.med17DnwaDefinition
 import org.junit.jupiter.api.io.TempDir
 import replay.AxisRescalerKfzwSession.tagText
 import support.TestCarFixture
@@ -206,6 +208,22 @@ class SetupMapInventoryReplayTest : ReplayTestBase() {
             onNode(inRow and hasText("LDXRN")).assertIsDisplayed()
             assertEquals(title, tagText("config-map-row-name-$title"))
             onNodeWithTag("config-map-select-$title").assertDoesNotExist()
+        }
+    }
+
+    @Test
+    fun `a MED17 row without a picker shows the ASAP2 name on the page`() {
+        val (bin, xdf) = med17DnwaDefinition(root)
+        openSetup(EcuPlatform.MED17, bin, xdf, profileName = Car.NO_PROFILE) {
+            for ((title, symbol) in listOf(
+                "Opt model ref ignition BDE op" to "TrqMod_agOptGDI_GM",
+                "$IGNITION_DNWA Ethanol 0" to "IgCtl_agGDIPFIOut_GM",
+            )) {
+                onNodeWithTag("config-map-row-$title").performScrollTo().assertIsDisplayed()
+                val inRow = hasAnyAncestor(hasTestTag("config-map-row-$title"))
+                onNode(inRow and hasText(symbol)).assertIsDisplayed()
+                assertEquals(title, tagText("config-map-row-name-$title"))
+            }
         }
     }
 
