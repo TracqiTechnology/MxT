@@ -363,10 +363,8 @@ class PlantSimulationGateway : SimulationGateway, ConditionChecksGateway {
         }
 
     private fun pedalScalingFor(request: SimulationRunRequest): PedalSensorScaling? {
-        val logs = (
-            request.effectiveLogs +
-                if (request.useCarHistory) request.sameEcuLogsByRevision.values.flatten() else emptyList()
-            ).filterNot { it.isWideband() }.distinctBy { it.file.absolutePath }
+        val logs = (request.effectiveLogs + request.sameEcuLogsByRevision.values.flatten())
+            .filterNot { it.isWideband() }.distinctBy { it.file.absolutePath }
         if (logs.isEmpty()) return null
         return PedalSensorScaling.fit(logs.map(::pedalSamplesIn))
     }
