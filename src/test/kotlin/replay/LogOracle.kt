@@ -56,8 +56,10 @@ class LogOracle(private val proof: TuneProof, private val logs: List<File>, priv
                 .map { names -> names.map { column(lines[header].split(','), it) }.firstOrNull { it >= 0 } ?: -1 }
             val gear = column(lines[header].split(','), "gangi")
             val clock = lines[header].split(',').indexOfFirst {
-                it.trim().trim('"').lowercase() in setOf("time", "timestamp", "time(s)")
+                val name = it.trim().trim('"').lowercase()
+                name == "time" || name == "timestamp" || name.startsWith("time(")
             }
+            val secondsPerTick = if (med17 && clock >= 0) ds1SecondsPerTick(lines.drop(header + 1), clock) else 1.0
             var pull = 0
             var previousRpm: Double? = null
             var previousGear: Double? = null
@@ -66,30 +68,51 @@ class LogOracle(private val proof: TuneProof, private val logs: List<File>, priv
                 val cells = line.split(',')
                 fun value(i: Int) = if (i < 0) null else cells.getOrNull(i)?.trim()?.toDoubleOrNull()
                 val v = at.map(::value)
-                val speed = v[1]
-                if ((v[0] ?: 0.0) < 80 || speed == null || v[2] == null || v[3] == null) {
-                    previousRpm = null
-                    previousGear = null
-                    previousTime = null
+                val angle = v[0] ?: return@mapNotNull null
+                val speed = v[1] ?: return@mapNotNull null
+                if (v[2] == null || v[3] == null) return@mapNotNull null
+                val time = value(clock)?.takeIf { it.isFinite() }?.times(secondsPerTick)
+                val readableDuty = v[duties[1]]?.isFinite() == true
+                if (angle < 80) {
+                    // Sparse DS1 ticks without a complete boost row are skipped before pull detection.
+                    if (readableDuty && (clock < 0 || time != null)) {
+                        previousRpm = null
+                        previousGear = null
+                        previousTime = null
+                    }
                     return@mapNotNull null
                 }
                 val selected = value(gear)?.takeIf { it > 0.0 }
-                val time = value(clock)?.takeIf { it.isFinite() }
                 val last = previousRpm
-                if (last == null || speed < last - 400 || (previousGear != null && selected != null && selected != previousGear) ||
-                    (previousTime?.let { time != null && time < it } == true)) {
-                    pull = ++nextPull
+                val request = if (med17) v[6] else value(plsol)
+                val boostRow = readableDuty && (request ?: 0.0) > 0.0 && (clock < 0 || time != null)
+                if (boostRow) {
+                    if (last == null || speed < last - 400 || (previousGear != null && selected != null && selected != previousGear) ||
+                        (previousTime?.let { time != null && time < it } == true)) {
+                        pull = ++nextPull
+                    }
+                    previousRpm = speed
+                    previousGear = selected
+                    previousTime = time
                 }
-                previousRpm = speed
-                previousGear = selected
-                previousTime = time
                 Row(speed, v[2]!! * pressureUnit, v[3]!! * pressureUnit, v[duties[0]], v[duties[1]], (value(direct) ?: v[6]?.let { it - v[3]!! })?.let { it * pressureUnit },
                     value(more[1]) ?: value(more[0]), value(more[2])?.let { it * pressureUnit }, value(more[3]),
                     value(plsol)?.let { it * pressureUnit }, value(direct)?.let { it * pressureUnit },
                     selected, value(corrections[0]), value(corrections[1]), value(corrections[2]), value(corrections[3]),
-                    value(corrections[4])?.let { it * pressureUnit }, pull, time)
+                    value(corrections[4])?.let { it * pressureUnit }, if (boostRow) pull else 0, time)
             }
         }
+    }
+
+    /** A DS1 export can label a millisecond clock Time(s). The spacing of its raw integer ticks gives it away. */
+    private fun ds1SecondsPerTick(lines: List<String>, clock: Int): Double {
+        val times = lines.asSequence().take(64).mapNotNull {
+            it.split(',').getOrNull(clock)?.trim()?.trim('"')?.toDoubleOrNull()?.takeIf(Double::isFinite)
+        }.toList()
+        val steps = times.zipWithNext { first, next -> next - first }.filter { it > 0.0 }.sorted()
+        val median = steps.getOrNull(steps.size / 2) ?: return 1.0
+        val integral = times.count { abs(it - kotlin.math.round(it)) < 0.0001 }
+        return if (steps.size >= 5 && median in 5.0..500.0 && integral >= 0.8 * times.size) 0.001 else 1.0
     }
 
     fun med17PullConditions(): List<Triple<Double, Int, Double?>> = rows
@@ -266,7 +289,7 @@ class LogOracle(private val proof: TuneProof, private val logs: List<File>, priv
 
     private val steady by lazy {
         val wot = rows.filter {
-            it.steadyDuty?.isFinite() == true && boostAsked(it)?.isFinite() == true && (setpoint(it) ?: 0.0) > 0.0
+            it.pull > 0 && boostAsked(it)?.isFinite() == true
         }
         val held = SteadyRequestOracle.heldIndices(wot.map {
             SteadyRequestOracle.Sample(it.pull, it.time, boostAsked(it)!! / pressureUnit, nearRequest(it))

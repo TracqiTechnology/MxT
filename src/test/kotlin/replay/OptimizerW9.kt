@@ -264,6 +264,7 @@ object OptimizerW9 {
      *   D line 407   4434      1632.3      53.165   (53.609)
      *     line 3739  4569      1644.3      51.305
      *
+     * These rows are inside the tracking tolerance. A and E belong to moving requests and give no steady duty.
      * Row E tracks only under pvdg1_w: line 417, 4649.5 rpm, pvds_w 2666.17,
      * pu_w 1007.30 (setpoint 1658.9 hPa), ldtvm_w 53.610 (tvldste_w 56.279), pvdg1_w 2623.91
      * (42.3 below the setpoint), psrg_w 2598.44 (67.7 below, over the 50 hPa
@@ -274,21 +275,21 @@ object OptimizerW9 {
     private fun reached(row: Int, col: Int, stockRaw: Int) = Cell(row, col, Double.NaN, stockRaw, -1, -1)
 
     private val STOCK_404E_CELLS = listOf(
-        reached(7, 7, 17043),     // A, 3800 rpm / 1600 hPa
+        unlogged(7, 7, 17043),    // A, 3800 rpm / 1600 hPa, crossed the request
         reached(8, 7, 15105),     // B, 4000 / 1600
         reached(9, 7, 17058),     // C, 4300 / 1600
         unlogged(3, 3, 9304)      // 2000 / 600
     )
     private val STAGE1_CELLS = listOf(
-        reached(7, 5, 10800),     // A, 3800 / 1500
+        unlogged(7, 5, 10800),    // A, 3800 / 1500, crossed the request
         reached(8, 5, 10000),     // B, 4000 / 1500
         reached(9, 5, 10400),     // C, 4300 / 1500
         reached(10, 5, 10400),    // D, 4500 / 1500
-        reached(10, 6, 12600),    // E, 4500 / 1800: pvdg1_w only
+        unlogged(10, 6, 12600),   // E, 4500 / 1800, crossed the request
         unlogged(3, 3, 9600)      // 2000 / 900
     )
     private val STAGE4_CELLS = listOf(
-        reached(7, 2, 3000),      // A, 3800 / 1600
+        unlogged(7, 2, 3000),     // A, 3800 / 1600, crossed the request
         reached(8, 2, 3000),      // B, 4000 / 1600
         reached(9, 2, 3000),      // C, 4300 / 1600
         unlogged(3, 3, 4000)      // 2000 / 1800
