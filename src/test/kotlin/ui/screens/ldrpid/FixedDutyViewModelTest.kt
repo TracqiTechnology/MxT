@@ -373,6 +373,34 @@ class FixedDutyViewModelTest {
         }
     }
 
+    @Test
+    fun `a setting or log pick the tuner changes clears the previous write result`(@TempDir dir: File) = runTest {
+        page(dir) { vm, _, _, writer, draft, _ ->
+            advanceUntilIdle()
+            val refusal = BinWriteOutcome.Error("Could not replace the draft BIN.")
+            val actions: List<Pair<String, () -> Unit>> = listOf(
+                "axis expansion" to { vm.setAllowExpandKfldimxAxis(!vm.uiState.value.allowExpandKfldimxAxis) },
+                "spool filter" to { vm.setFilterSpoolTransients(!vm.uiState.value.filterSpoolTransients) },
+                "wastegate spring" to { vm.updateWastegateSpringPsi("7") },
+                "picked logs" to {
+                    vm.onToolLogsChanged(null, emptyList(), null, hasLogs = false, userChangedLogs = true)
+                },
+            )
+            for ((name, act) in actions) {
+                vm.requestRunWrite(WriteTarget.ToDraft(draft), duty = 0)
+                assertNotNull(vm.uiState.value.pendingSweepWrite, "$name: ${vm.uiState.value.writeOutcome}")
+                writer.nextBatchOutcome = refusal
+                assertEquals(refusal, vm.confirmSweepWrite(), name)
+                assertEquals(refusal, vm.uiState.value.writeOutcome, name)
+                act()
+                assertNull(vm.uiState.value.writeOutcome, "$name left the earlier refusal on the band")
+                advanceUntilIdle()
+                assertNull(vm.uiState.value.writeOutcome, "$name: the refusal came back")
+            }
+            assertEquals(0L, writer.commitCount.value)
+        }
+    }
+
     // Verify-Guard: ui.screens.ldrpid.FixedDutyViewModelTest#writer failure leaves the draft and band intact and shows the gateway error - pins failed-write behavior while changing the gateway call
     @Test
     fun `writer failure leaves the draft and band intact and shows the gateway error`(@TempDir dir: File) = runTest {
