@@ -80,11 +80,13 @@ internal object AgentMed17Calibrators {
 
     fun calibrateMed17(engine: MxTAgentEngine, args: JsonObject): JsonObject {
         val calc = args.reqStr("calculator").lowercase(Locale.ROOT)
+        val takesMap = calc in setOf("krkate", "krkte", "kfmiop", "kfmirl", "kfzw", "kfzwop") ||
+            calc in setOf("dual_injection", "pfi_split") && args.str("sub_action").equals("scale_injector", ignoreCase = true)
         if (!args.str("address_hex").isNullOrBlank()) {
-            require(calc in setOf("krkate", "krkte", "kfmiop", "kfmirl", "kfzw", "kfzwop") ||
-                calc in setOf("dual_injection", "pfi_split") && args.str("sub_action").equals("scale_injector", ignoreCase = true)) {
-                "address_hex is not used by this calculator."
-            }
+            require(takesMap) { "address_hex is not used by this calculator." }
+        }
+        if (!args.str("map_name").isNullOrBlank()) {
+            require(takesMap) { "map_name is not used by this calculator." }
         }
         val apply = args.bool("apply_to_draft", default = false)
         val dryRun = args.bool("dry_run", default = false)

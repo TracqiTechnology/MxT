@@ -72,10 +72,13 @@ internal object AgentMe7Calibrators {
 
     fun calibrateMe7(engine: MxTAgentEngine, args: JsonObject): JsonObject {
         val calc = args.reqStr("calculator").lowercase(Locale.ROOT)
+        val takesMap = setOf("krkte", "mlhfm", "kfmiop", "kfmirl", "kfzw", "kfzwop", "kfvpdksd", "wdkugdn", "fkkvs")
         if (!args.str("address_hex").isNullOrBlank()) {
-            require(calc in setOf("krkte", "mlhfm", "kfmiop", "kfmirl", "kfzw", "kfzwop", "kfvpdksd", "wdkugdn")) {
-                "address_hex is not used by this calculator."
-            }
+            // FKKVS is looked up by name only.
+            require(calc in takesMap && calc != "fkkvs") { "address_hex is not used by this calculator." }
+        }
+        if (!args.str("map_name").isNullOrBlank()) {
+            require(calc in takesMap) { "map_name is not used by this calculator." }
         }
         val apply = args.bool("apply_to_draft", default = false)
         val dryRun = args.bool("dry_run", default = false)
