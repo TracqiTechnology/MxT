@@ -121,6 +121,33 @@ class FuelTrimFlagColumnsTest {
     }
 
     @Test
+    fun `whole byte B_lr and B_sa are detected when the second nonzero is on a row with blank timestamp`() {
+        // Row 0: t=0.0, B_lr=4, B_sa=4 (accepted).
+        // Row 1: blank timestamp (dropped by parser), B_lr=12, B_sa=12 (second nonzero marks both whole byte).
+        // Row 2: t=1.0, B_lr=0, B_sa=0 (accepted).
+        // Hand count: 2 accepted samples, neither closed-loop nor fuel-cut filter applied, both in missingChannels.
+        val file = ds1File(
+            "blank_ts_whole_flags.csv",
+            "Time(s),nmot_w,rl_w,frm_w,B_lr,B_sa",
+            """
+            0.0,2500,60,1.04,4,4
+            ,2500,60,1.04,12,12
+            1.0,2500,60,1.04,0,0
+            """
+        )
+
+        val result = analyze(listOf(file))
+        val clStat = result.filterStats.first { it.label == "Closed loop" }
+        val saStat = result.filterStats.first { it.label == "Fuel cut" }
+
+        assertFalse(clStat.channelPresent)
+        assertFalse(saStat.channelPresent)
+        assertEquals(2, result.diagnostics[0][0].sampleCount)
+        assertTrue(Med17LogFileContract.LAMBDA_CONTROL_ACTIVE_LABEL in result.missingChannels)
+        assertTrue(Med17LogFileContract.FUEL_CUT_LABEL in result.missingChannels)
+    }
+
+    @Test
     fun `zero and sixteen on B_lr treats sixteen as closed loop including bank imbalance`() {
         // 4 rows: B_lr = 16, 16, 0, 16 (at t=0, 1, 2, 5 — t=5 is rising edge so settle removes it? Wait:
         // let's put t=0 (16), t=1 (16), t=2 (16), t=3 (0) so rising edge doesn't complicate, and check bank imbalance too).

@@ -406,16 +406,20 @@ class Med17LogParser(
 
                     val rawTime = getOptionalDouble(record, H.TIME_STAMP_COLUMN_HEADER)
                     // The Logger writes a units row and an alias row between the names and the first sample.
-                    if (isLoggerExport && attemptedRows == 0 && rawTime.isNaN()) continue
+                    if (isLoggerExport && attemptedRows == 0 && rawTime.isNaN()) {
+                        val timeIdx = columnIndices[H.TIME_STAMP_COLUMN_HEADER]
+                        val timeToken = timeIdx?.takeIf { it < record.size() }
+                            ?.let { record.get(it).trim().removeSurrounding("\"").trim() }
+                            .orEmpty()
+                        if (timeToken.isNotEmpty()) continue
+                    }
                     rawTimes.add(rawTime)
                     // Before the row is chosen: a channel sampled on a tick that is dropped still counts.
                     takeRowChannels(record, rowValues)
                     rowValues[H.VALVE_LIFT_STATE_HEADER]?.let(liftFlag::sample)
-                    if (rawTime.isFinite()) {
-                        lambdaControlFlag.sample(getOptionalDouble(record, H.LAMBDA_CONTROL_ACTIVE_HEADER))
-                        lambdaContinuousFlag.sample(getOptionalDouble(record, H.LAMBDA_CONTROL_CONTINUOUS_HEADER))
-                        fuelCutFlag.sample(getOptionalDouble(record, H.FUEL_CUT_HEADER))
-                    }
+                    lambdaControlFlag.sample(getOptionalDouble(record, H.LAMBDA_CONTROL_ACTIVE_HEADER))
+                    lambdaContinuousFlag.sample(getOptionalDouble(record, H.LAMBDA_CONTROL_CONTINUOUS_HEADER))
+                    fuelCutFlag.sample(getOptionalDouble(record, H.FUEL_CUT_HEADER))
 
                     // Parse data rows
                     attemptedRows++

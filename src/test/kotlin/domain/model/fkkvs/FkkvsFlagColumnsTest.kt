@@ -41,6 +41,28 @@ class FkkvsFlagColumnsTest {
     }
 
     @Test
+    fun `blank timestamp row keeps usable sample and contributes whole byte evidence`() {
+        // Preamble rows (units + alias with 64) must not pollute B_lr, while a data row with blank
+        // timestamp and valid RPM/ti/stft must still be accepted AND contribute its B_lr=12 evidence.
+        // Hand count: 3 samples (2000, 2100, 2200 rpm), all with closedLoopActive = null.
+        val blankTime = me7File(
+            "blank_time_whole.csv",
+            """
+            sec.ms,rpm,ms,-,flag
+            TIME,EngineSpeed,InjectionTime,STFT,64
+            0.00,2000,3.0,1.02,4
+            ,2100,3.1,1.03,12
+            0.20,2200,3.2,1.04,0
+            """
+        )
+
+        val samples = FkkvsAnalyzer.loadMe7Files(listOf(blankTime))
+
+        assertEquals(listOf(2000.0, 2100.0, 2200.0), samples.map { it.rpm })
+        assertEquals(listOf(null, null, null), samples.map { it.closedLoopActive })
+    }
+
+    @Test
     fun `zero and a single nonzero value below or above half reads as false and true`() {
         // File A uses 0 and 16 -> false, true. File B uses 0 and 0.25 (< 0.5) -> false, true.
         // Hand count: 4 samples with closedLoopActive = [false, true, false, true].

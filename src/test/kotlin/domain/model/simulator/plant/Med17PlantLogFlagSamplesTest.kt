@@ -42,6 +42,26 @@ class Med17PlantLogFlagSamplesTest {
     }
 
     @Test
+    fun `whole byte B_lr is detected when the second nonzero is on a row with blank timestamp`() {
+        // Row 0: t=0.00, B_lr=4. Row 1: blank timestamp (dropped), B_lr=12 (second nonzero). Row 2: t=0.10, B_lr=0.
+        // Hand count: 2 samples (2500, 2700 rpm), closedLoopActive = [null, null].
+        val log = ds1Log(
+            "whole_blr_blank_ts",
+            "Time(s),nmot_w,wdkba,rl_w,B_lr",
+            """
+            0.00,2500,95,120,4
+            ,2600,95,130,12
+            0.10,2700,95,130,0
+            """
+        )
+
+        val samples = PlantLogLoader.loadFiles(listOf(log), EcuPlatform.MED17)
+
+        assertEquals(listOf(2500.0, 2700.0), samples.map { it.rpm })
+        assertEquals(listOf(null, null), samples.map { it.closedLoopActive })
+    }
+
+    @Test
     fun `whole byte B_lr falls back to a good B_lrs in the same file`() {
         // B_lr = 4, 12 (whole byte -> ignored); B_lrs = 0, 16 (good -> false, true).
         // Hand count: 2 samples with closedLoopActive = [false, true].

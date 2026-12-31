@@ -85,6 +85,77 @@ class Me7LogParserFlagColumnsTest {
     }
 
     @Test
+    fun `closed and open loop detect whole byte B_lr when second nonzero is on a row with blank timestamp`() {
+        // Preamble rows carry 32 in the alias line (must be ignored).
+        // Row 0: B_lr=4. Row 1: blank timestamp (dropped), B_lr=12 (second nonzero). Row 2: B_lr=0.
+        // Hand count: both closed loop and open loop leave out the file (0 rows, lacks B_lr).
+        val cl = me7File(
+            "cl_blank_ts.csv",
+            clHeader,
+            """
+            sec.ms,rpm,-,-,V,%,flag,%
+            TimeStamp,EngineSpeed,STFT,LTFT,MAF,TPS,32,Load
+            0.00,2500,1.02,1.00,2.5,25,4,50
+            ,2600,1.03,1.00,2.5,25,12,50
+            0.20,2700,1.02,1.00,2.5,25,0,50
+            """
+        )
+        val ol = me7File(
+            "ol_blank_ts.csv",
+            olHeader,
+            """
+            sec.ms,rpm,-,-,V,%,flag,%,g/s,-,ms
+            TimeStamp,EngineSpeed,STFT,LTFT,MAF,TPS,32,Load,MassFlow,Lambda,Ti
+            0.00,3000,1.00,1.00,3.2,95,4,150,120,0.85,8.0
+            ,3200,1.00,1.00,3.3,95,12,155,125,0.85,8.2
+            0.20,3400,1.00,1.00,3.4,95,0,160,130,0.85,8.4
+            """
+        )
+
+        val clParser = Me7LogParser()
+        val clParsed = clParser.parseLogFile(Me7LogParser.LogType.CLOSED_LOOP, cl)
+        assertEquals(0, clParsed.getValue(H.TIME_STAMP_COLUMN_HEADER).size)
+        assertEquals(mapOf("cl_blank_ts.csv" to listOf(H.LAMBDA_CONTROL_ACTIVE_HEADER)), clParser.filesWithoutColumns)
+
+        val olParser = Me7LogParser()
+        val olParsed = olParser.parseLogFile(Me7LogParser.LogType.OPEN_LOOP, ol)
+        assertEquals(0, olParsed.getValue(H.TIME_STAMP_COLUMN_HEADER).size)
+        assertEquals(mapOf("ol_blank_ts.csv" to listOf(H.LAMBDA_CONTROL_ACTIVE_HEADER)), olParser.filesWithoutColumns)
+    }
+
+    @Test
+    fun `closed and open loop keep rows with blank optional B_sa when B_sa is a whole byte`() {
+        // Valid required cells across 3 rows with B_sa = 4, blank, 12.
+        // Because B_sa is optional and whole byte (unknown), all 3 rows must survive just as when B_sa is absent.
+        val cl = me7File(
+            "cl_bsa_blank.csv",
+            "$clHeader,B_sa",
+            """
+            0.00,2500,1.02,1.00,2.5,25,1,50,4
+            0.10,2600,1.03,1.00,2.5,25,1,50,
+            0.20,2700,1.02,1.00,2.5,25,1,50,12
+            """
+        )
+        val ol = me7File(
+            "ol_bsa_blank.csv",
+            "$olHeader,B_sa",
+            """
+            0.00,3000,1.00,1.00,3.2,95,0,150,120,0.85,8.0,4
+            0.10,3200,1.00,1.00,3.3,95,0,155,125,0.85,8.2,
+            0.20,3400,1.00,1.00,3.4,95,0,160,130,0.85,8.4,12
+            """
+        )
+
+        val clParsed = Me7LogParser().parseLogFile(Me7LogParser.LogType.CLOSED_LOOP, cl)
+        assertEquals(listOf(2500.0, 2600.0, 2700.0), clParsed.getValue(H.RPM_COLUMN_HEADER))
+        assertEquals(emptyList(), clParsed.getValue(H.FUEL_CUT_ACTIVE_HEADER))
+
+        val olParsed = Me7LogParser().parseLogFile(Me7LogParser.LogType.OPEN_LOOP, ol)
+        assertEquals(listOf(3000.0, 3200.0, 3400.0), olParsed.getValue(H.RPM_COLUMN_HEADER))
+        assertEquals(emptyList(), olParsed.getValue(H.FUEL_CUT_ACTIVE_HEADER))
+    }
+
+    @Test
     fun `pooled closed loop keeps the good file rows and names only the whole byte B_lr file`() {
         // good.csv has 2 valid rows (B_lr = 0 and 16); bad.csv has 2 rows with B_lr = 2 and 6 (whole byte).
         // Hand count: 2 rows kept (all from good.csv, timestamps 0.00 and 0.10), skippedFilesNote names bad.csv.

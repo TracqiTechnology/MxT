@@ -77,6 +77,23 @@ class PlantLogFlagSamplesTest {
     }
 
     @Test
+    fun `the ME7 reader detects whole byte B_lr when the second nonzero is on a row with blank timestamp`() {
+        val log = me7Log("blank-ts-whole", """
+            sec.ms,rpm,%,,
+            TIME,Engine speed,Throttle,32,64
+            0.00,2500,95,4,0
+            ,2600,95,12,16
+            0.10,2700,95,0,16
+        """)
+
+        val samples = PlantLogLoader.loadFiles(listOf(log), EcuPlatform.ME7)
+
+        assertEquals(listOf(2500.0, 2700.0), samples.map { it.rpm })
+        assertEquals(listOf(null, null), samples.map { it.closedLoopActive })
+        assertEquals(listOf(false, true), samples.map { it.knockFallback })
+    }
+
+    @Test
     fun `the ME7 reader treats a single nonzero flag value below half as true`() {
         val log = me7Log("small-nonzero", """
             0.00,2500,95,0,0.25

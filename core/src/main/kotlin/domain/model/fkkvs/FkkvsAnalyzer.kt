@@ -87,6 +87,7 @@ object FkkvsAnalyzer {
                 file.bufferedReader(Charsets.ISO_8859_1).use { reader ->
                     val parser = CSVFormat.RFC4180.withDelimiter(delimiter).parse(reader)
                     var colMap: Map<String, Int>? = null
+                    var dataStarted = false
                     for (rec in parser) {
                         if (colMap == null) {
                             val first = if (rec.size() > 0) {
@@ -102,6 +103,7 @@ object FkkvsAnalyzer {
                             }
                             continue
                         }
+                        if (rec.size() == 0 || (0 until rec.size()).all { rec.get(it).isBlank() }) continue
                         val cm = colMap
                         fun col(vararg keys: String): Double {
                             for (k in keys) {
@@ -114,13 +116,21 @@ object FkkvsAnalyzer {
                             return Double.NaN
                         }
 
-                        if (!col("timestamp", "time").isFinite()) continue
-                        val blr = col("b_lr")
-                        closedLoopFlag.sample(blr)
-
+                        val time = col("timestamp", "time")
                         val rpm = col("nmot", "nmot_w")
                         val ti = col("ti_b1", "te_w", "ti_b2")
                         val stft = col("fr_w", "frm_w")
+                        if (!dataStarted && !time.isFinite() && !rpm.isFinite() && !ti.isFinite() && !stft.isFinite()) {
+                            val timeIdx = cm["timestamp"] ?: cm["time"]
+                            val timeToken = timeIdx?.takeIf { it < rec.size() }
+                                ?.let { rec.get(it).trim().removeSurrounding("\"").trim() }
+                                .orEmpty()
+                            if (timeToken.isNotEmpty()) continue
+                        }
+                        dataStarted = true
+                        val blr = col("b_lr")
+                        closedLoopFlag.sample(blr)
+
                         if (!rpm.isFinite() || !ti.isFinite() || !stft.isFinite()) continue
                         val ltft = col("fra_w").let { if (it.isFinite()) it else 1.0 }
                         val lam = col("lamsbg_w")

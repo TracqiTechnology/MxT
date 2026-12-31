@@ -178,6 +178,29 @@ class ClosedLoopFlagColumnsTest {
     }
 
     @Test
+    fun `whole byte B_sa with a blank cell keeps the middle row in closed loop correction`() {
+        // 4 rows with valid required cells and B_sa = 4, blank, 12, 0.
+        // idx=1 (2600 rpm, blank B_sa), idx=2 (2700 rpm, B_sa=12), idx=3 (2800 rpm, B_sa=0) must all be accepted.
+        val wholeBsa = csv(
+            "whole_bsa_blank_cell.csv",
+            "TIME,nmot,fr_w,fra_w,uhfm_w,wdkba,B_lr,rl_w,B_sa",
+            """
+            0.0,2500,1.02,1.00,2.0,25,1,55,4
+            0.5,2600,1.02,1.00,2.0,25,1,55,
+            1.0,2700,1.02,1.00,2.0,25,1,55,12
+            1.5,2800,1.02,1.00,2.0,25,1,55,0
+            """
+        )
+
+        val parsed = Me7LogParser().parseLogFile(Me7LogParser.LogType.CLOSED_LOOP, wholeBsa)
+        val result = runManager(parsed)
+
+        val fuelCutReport = result.sampleFilterReports.first { it.channel == Me7LogFileContract.FUEL_CUT_ACTIVE_LABEL }
+        assertFalse(fuelCutReport.applied)
+        assertEquals(listOf(2600.0, 2700.0, 2800.0), result.samples.map { it.rpm })
+    }
+
+    @Test
     fun `a NaN B_sa neighbour neither starts nor ends the settle window`() {
         // Hand-built map with monotonic timestamps:
         // idx 0 (t=0.0): NaN

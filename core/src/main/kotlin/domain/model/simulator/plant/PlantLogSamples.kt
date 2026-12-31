@@ -246,6 +246,7 @@ object PlantLogLoader {
                 var knockCols: List<Int> = emptyList()
                 var unitsParsed = false
                 var mshfmIsKgH = false
+                var dataStarted = false
 
                 for (rec in parser) {
                     if (colMap == null) {
@@ -270,24 +271,35 @@ object PlantLogLoader {
                         continue
                     }
 
+                    if (rec.size() == 0 || (0 until rec.size()).all { rec.get(it).isBlank() }) continue
                     val cm = colMap
                     val timeIdx = cm["timestamp"] ?: cm["time"] ?: 0
                     val time = rec.doubleAt(timeIdx, delimiter)
                     if (!time.isFinite()) {
-                        // ME7Logger units row sits right below headers (e.g. "sec.ms", "kg/h", "g/s")
-                        if (!unitsParsed) {
-                            val mshfmIdx = cm["mshfm_w"]
-                            if (mshfmIdx != null) {
-                                val unit = rec.getOrNull(mshfmIdx)?.trim()?.lowercase(Locale.ROOT).orEmpty()
-                                if (unit.contains("kg/h") || unit.contains("kg/hr")) {
-                                    mshfmIsKgH = true
+                        val timeToken = rec.getOrNull(timeIdx)?.trim()?.removeSurrounding("\"")?.trim().orEmpty()
+                        val hasCoreNumeric = rec.firstDouble(cm, delimiter, "nmot", "nmot_w").isFinite() ||
+                            rec.firstDouble(cm, delimiter, "wdkba", "wped_w").isFinite()
+                        if (!dataStarted && timeToken.isNotEmpty() && !hasCoreNumeric) {
+                            // ME7Logger units row sits right below headers (e.g. "sec.ms", "kg/h", "g/s")
+                            if (!unitsParsed) {
+                                val mshfmIdx = cm["mshfm_w"]
+                                if (mshfmIdx != null) {
+                                    val unit = rec.getOrNull(mshfmIdx)?.trim()?.lowercase(Locale.ROOT).orEmpty()
+                                    if (unit.contains("kg/h") || unit.contains("kg/hr")) {
+                                        mshfmIsKgH = true
+                                    }
                                 }
+                                unitsParsed = true
                             }
-                            unitsParsed = true
+                            continue
                         }
+                        dataStarted = true
+                        closedLoopFlag.sample(rec.firstDouble(cm, delimiter, "b_lr"))
+                        knockFallbackFlag.sample(rec.firstDouble(cm, delimiter, "b_kfzk"))
                         continue
                     }
-                    // Skip units and aliases above, but still take flags from ticks that lack RPM.
+                    dataStarted = true
+                    // Skip units and aliases above, but still take flags from ticks that lack RPM or timestamp.
                     val blr = rec.firstDouble(cm, delimiter, "b_lr")
                     val kfzk = rec.firstDouble(cm, delimiter, "b_kfzk")
                     closedLoopFlag.sample(blr)
@@ -428,6 +440,7 @@ object PlantLogLoader {
                 var rowChannelCols: Set<Int> = emptySet()
                 /** What turns mshfm_w into g/s; NaN where its header names no unit. */
                 var airflowToGs = Double.NaN
+                var dataStarted = false
 
                 for (rec in parser) {
                     if (colMap == null) {
@@ -479,9 +492,25 @@ object PlantLogLoader {
                         continue
                     }
 
+                    if (rec.size() == 0 || (0 until rec.size()).all { rec.get(it).isBlank() }) continue
                     val cm = colMap
                     val rawTime = rec.firstDouble(cm, delimiter, "time", "time(s)", "timestamp")
-                    if (!rawTime.isFinite()) continue
+                    if (!rawTime.isFinite()) {
+                        val timeIdx = cm["time"] ?: cm["time(s)"] ?: cm["timestamp"]
+                        val timeToken = timeIdx?.let { rec.getOrNull(it) }?.trim()?.removeSurrounding("\"")?.trim().orEmpty()
+                        val hasCoreNumeric = rec.firstDouble(cm, delimiter, "nmot_w", "nmot").isFinite() ||
+                            rec.firstDouble(cm, delimiter, "wdkba", "wped_w").isFinite() ||
+                            rec.firstDouble(cm, delimiter, "rl_w", "rl").isFinite()
+                        if (!dataStarted && timeToken.isNotEmpty() && !hasCoreNumeric) {
+                            continue
+                        }
+                        dataStarted = true
+                        liftFlag.sample(rec.firstDouble(cm, delimiter, "ign_bvlvlexnxtias"))
+                        closedLoopFlag.sample(rec.firstDouble(cm, delimiter, "b_lr"))
+                        continuousLoopFlag.sample(rec.firstDouble(cm, delimiter, "b_lrs"))
+                        continue
+                    }
+                    dataStarted = true
                     liftFlag.sample(rec.firstDouble(cm, delimiter, "ign_bvlvlexnxtias"))
                     closedLoopFlag.sample(rec.firstDouble(cm, delimiter, "b_lr"))
                     continuousLoopFlag.sample(rec.firstDouble(cm, delimiter, "b_lrs"))

@@ -203,19 +203,24 @@ class Me7LogParser(
         return map
     }
 
-    fun parseLogFile(logType: LogType, file: File): Map<Me7LogFileContract.Header, List<Double>> =
-        parseLogFile(logType, file) {}
+    fun parseLogFile(
+        logType: LogType,
+        file: File,
+        requireLambdaControl: Boolean = true,
+    ): Map<Me7LogFileContract.Header, List<Double>> =
+        parseLogFile(logType, file, requireLambdaControl) {}
 
     /** Report this file's missing columns before the basename-keyed summary can combine different files. */
     internal fun parseLogFile(
         logType: LogType,
         file: File,
+        requireLambdaControl: Boolean = true,
         onMissingColumns: (List<Me7LogFileContract.Header>) -> Unit,
     ): Map<Me7LogFileContract.Header, List<Double>> {
         val map = generateMap(logType)
         setpointSourceList.clear()
         clearIlimitChannels()
-        parse(file, logType, map, onMissingColumns)
+        parse(file, logType, map, requireLambdaControl, onMissingColumns)
         clearUnusableFuelCut(map)
         return map
     }
@@ -232,6 +237,7 @@ class Me7LogParser(
         file: File,
         logType: LogType,
         map: Map<Me7LogFileContract.Header, MutableList<Double>>,
+        requireLambdaControl: Boolean = true,
         onMissingColumns: (List<Me7LogFileContract.Header>) -> Unit = {},
     ) {
         resetIndices()
@@ -341,22 +347,25 @@ class Me7LogParser(
                     } else emptyMap()
                     val lambdaControlFlag = LoggedFlagColumn()
                     val fuelCutFlag = LoggedFlagColumn()
+                    var dataStarted = false
                     while (iterator.hasNext()) {
                         val record = iterator.next()
                         try {
                             when (logType) {
                                 LogType.CLOSED_LOOP, LogType.OPEN_LOOP -> {
-                                    val time = parseFiniteDouble(record, timeColumnIndex)
-                                    // Sample flag columns on every data row (after time parses, so units/alias
-                                    // preamble rows are skipped) before other cells can drop the row.
-                                    if (lambdaControlActiveIndex < record.size()) {
-                                        parseLogDouble(record.get(lambdaControlActiveIndex), currentDelimiter)
-                                            ?.let(lambdaControlFlag::sample)
+                                    if (record.size() == 0 || (0 until record.size()).all { record.get(it).isBlank() }) continue
+                                    val timeVal = parseOptionalFiniteDouble(record, timeColumnIndex)
+                                    if (!dataStarted && timeVal == null && isMe7PreambleRow(record)) {
+                                        continue
                                     }
-                                    if (fuelCutIndex != -1 && fuelCutIndex < record.size()) {
-                                        parseLogDouble(record.get(fuelCutIndex), currentDelimiter)
-                                            ?.let(fuelCutFlag::sample)
+                                    dataStarted = true
+                                    // Sample flag columns on every data row before any required cell
+                                    // (including timestamp) can drop the row.
+                                    parseOptionalFiniteDouble(record, lambdaControlActiveIndex)?.let(lambdaControlFlag::sample)
+                                    if (fuelCutIndex != -1) {
+                                        parseOptionalFiniteDouble(record, fuelCutIndex)?.let(fuelCutFlag::sample)
                                     }
+                                    val time = timeVal ?: throw NumberFormatException("Non-finite or invalid timestamp")
                                     val rpm = parseFiniteDouble(record, rpmColumnIndex)
                                     val stft = parseFiniteDouble(record, stftColumnIndex)
                                     val ltft = parseFiniteDouble(record, ltftColumnIndex)
@@ -367,13 +376,14 @@ class Me7LogParser(
                                     // Optional channels: if the column exists, a row whose value
                                     // does not parse is skipped whole (the throw lands in the
                                     // catch below) so these stay aligned with the required columns.
+                                    // B_sa is NaN-aligned instead, so blank/unusable cells never drop rows.
                                     val relFuelMass = if (relativeFuelMassIndex != -1) parseFiniteDouble(record, relativeFuelMassIndex) else null
                                     val additiveAdaptation = if (additiveAdaptationIndex != -1) parseFiniteDouble(record, additiveAdaptationIndex) else null
                                     val canisterPurge = if (canisterPurgeIndex != -1) parseFiniteDouble(record, canisterPurgeIndex) else null
                                     val fullLoadEnrichment = if (fullLoadEnrichmentIndex != -1) parseFiniteDouble(record, fullLoadEnrichmentIndex) else null
                                     val catalystHeating = if (catalystHeatingIndex != -1) parseFiniteDouble(record, catalystHeatingIndex) else null
                                     val transientCompensation = if (transientCompensationIndex != -1) parseFiniteDouble(record, transientCompensationIndex) else null
-                                    val fuelCut = if (fuelCutIndex != -1) parseFiniteDouble(record, fuelCutIndex) else null
+                                    val fuelCut = if (fuelCutIndex != -1) parseOptionalFiniteDouble(record, fuelCutIndex) else null
                                     // lamsbg_w is required for open loop (below) and optional for
                                     // closed loop, where it feeds the rk_w fuel-chain inversion.
                                     val closedLoopLambdaTarget = if (logType == LogType.CLOSED_LOOP && requestedLambdaIndex != -1) parseFiniteDouble(record, requestedLambdaIndex) else null
@@ -570,7 +580,7 @@ class Me7LogParser(
                         }
                     }
                     if (logType == LogType.CLOSED_LOOP || logType == LogType.OPEN_LOOP) {
-                        if (lambdaControlFlag.isWholeByte) {
+                        if (lambdaControlFlag.isWholeByte && requireLambdaControl) {
                             for ((header, before) in sizesBefore) {
                                 val list = map[header] ?: continue
                                 while (list.size > before) list.removeAt(list.lastIndex)
@@ -578,11 +588,20 @@ class Me7LogParser(
                             val missing = listOf(Me7LogFileContract.Header.LAMBDA_CONTROL_ACTIVE_HEADER)
                             onMissingColumns(missing)
                             unusableFiles[file.name] = missing
-                        } else if (fuelCutFlag.isWholeByte) {
-                            val fuelCutList = map[Me7LogFileContract.Header.FUEL_CUT_ACTIVE_HEADER]
-                            val fuelCutStart = sizesBefore[Me7LogFileContract.Header.FUEL_CUT_ACTIVE_HEADER] ?: firstRow
-                            if (fuelCutList != null) {
-                                for (i in fuelCutStart until fuelCutList.size) fuelCutList[i] = Double.NaN
+                        } else {
+                            if (lambdaControlFlag.isWholeByte) {
+                                val lambdaList = map[Me7LogFileContract.Header.LAMBDA_CONTROL_ACTIVE_HEADER]
+                                val lambdaStart = sizesBefore[Me7LogFileContract.Header.LAMBDA_CONTROL_ACTIVE_HEADER] ?: firstRow
+                                if (lambdaList != null) {
+                                    for (i in lambdaStart until lambdaList.size) lambdaList[i] = Double.NaN
+                                }
+                            }
+                            if (fuelCutFlag.isWholeByte) {
+                                val fuelCutList = map[Me7LogFileContract.Header.FUEL_CUT_ACTIVE_HEADER]
+                                val fuelCutStart = sizesBefore[Me7LogFileContract.Header.FUEL_CUT_ACTIVE_HEADER] ?: firstRow
+                                if (fuelCutList != null) {
+                                    for (i in fuelCutStart until fuelCutList.size) fuelCutList[i] = Double.NaN
+                                }
                             }
                         }
                     }
@@ -625,6 +644,24 @@ class Me7LogParser(
     private fun parseFiniteDouble(record: org.apache.commons.csv.CSVRecord, index: Int): Double {
         return parseLogDouble(record.get(index), currentDelimiter)
             ?: throw NumberFormatException("Non-finite or invalid number '${record.get(index)}'")
+    }
+
+    private fun parseOptionalFiniteDouble(record: org.apache.commons.csv.CSVRecord, index: Int): Double? {
+        if (index < 0 || index >= record.size()) return null
+        return parseLogDouble(record.get(index), currentDelimiter)?.takeIf { it.isFinite() }
+    }
+
+    private fun isMe7PreambleRow(record: org.apache.commons.csv.CSVRecord): Boolean {
+        val timeToken = if (timeColumnIndex in 0 until record.size()) {
+            record.get(timeColumnIndex).trim().removeSurrounding("\"").trim()
+        } else ""
+        if (timeToken.isEmpty()) return false
+        return parseOptionalFiniteDouble(record, rpmColumnIndex) == null &&
+            parseOptionalFiniteDouble(record, stftColumnIndex) == null &&
+            parseOptionalFiniteDouble(record, ltftColumnIndex) == null &&
+            parseOptionalFiniteDouble(record, mafVoltageIndex) == null &&
+            parseOptionalFiniteDouble(record, throttlePlateAngleIndex) == null &&
+            parseOptionalFiniteDouble(record, engineLoadIndex) == null
     }
 
     private fun resetIndices() {
