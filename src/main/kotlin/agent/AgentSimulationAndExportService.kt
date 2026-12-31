@@ -304,7 +304,7 @@ internal object AgentSimulationAndExportService {
             feedForward = car?.setup?.feedForward == true,
             dynoProfile = engine.dynoProfile,
             // As the page reads it: from the car's own log headers.
-            camAngleColumn = car?.setup?.settings?.logHeaders?.get(camHeader.name) ?: camHeader.defaultHeader
+            camAngleColumn = engine.effectiveSettings(car)?.logHeaders?.get(camHeader.name) ?: camHeader.defaultHeader
         )
     }
 
@@ -377,6 +377,7 @@ internal object AgentSimulationAndExportService {
                     car = car,
                     logsByRevision = mapOf(openRevision to sameEcu.getValue(openRevision)),
                     revision5120 = mapOf(openRevision to open.first().hack5120),
+                    headerConfig = engine.currentLogHeaderConfig(),
                 )
                 val excluded = automaticLogExclusions(warnings)
                 open.filterNot { it.id in excluded }

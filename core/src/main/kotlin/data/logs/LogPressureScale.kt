@@ -93,12 +93,13 @@ fun RevisionLogAnalyzer.readPlatformWarnings(
     car: Car,
     logsByRevision: Map<Int, List<StoredLog>>,
     revision5120: Map<Int, Boolean>,
+    headerConfig: data.contract.LogHeaderConfig,
 ): Map<String, LogPlatformWarning> {
     val request = RevisionLogAnalyzer.AnalysisRequest(
         car = car,
         referenceRevision = null,
         logsByRevision = logsByRevision,
-        headerConfig = LogChannelCheck.headerConfigFor(car),
+        headerConfig = headerConfig,
         fuelDefinitions = emptyList(),
         revisionBins = emptyMap(),
         revisionHack5120 = revision5120,

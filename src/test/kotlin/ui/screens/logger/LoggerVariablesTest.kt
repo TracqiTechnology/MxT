@@ -111,7 +111,7 @@ class LoggerVariablesTest : ReplayTestBase() {
         val openLoop = setOf("mshfm_w", "lamsbg_w", "ti_b1")
         val available = listOf("nmot", "wdkba", "fr_w", "fra_w", "uhfm_w", "B_lr", "rl_w") + openLoop
 
-        val selected = LoggerStepVariables.forCar(car, available, domain.port.CalibrationState()).selected
+        val selected = LoggerStepVariables.forCar(car, available, domain.port.CalibrationState(), data.contract.LogHeaderConfig.DEFAULT).selected
 
         assertEquals(emptySet(), openLoop - selected)
     }
@@ -122,10 +122,10 @@ class LoggerVariablesTest : ReplayTestBase() {
         // MED17's requested pressure before the throttle and requested load.
         val asked = setOf("pvds_w", "rlsol_w")
 
-        val both = LoggerStepVariables.forCar(car, listOf("nmot_w") + asked, domain.port.CalibrationState())
+        val both = LoggerStepVariables.forCar(car, listOf("nmot_w") + asked, domain.port.CalibrationState(), data.contract.LogHeaderConfig.DEFAULT)
         assertEquals(emptySet(), asked - both.selected)
 
-        val neither = LoggerStepVariables.forCar(car, listOf("nmot_w"), domain.port.CalibrationState())
+        val neither = LoggerStepVariables.forCar(car, listOf("nmot_w"), domain.port.CalibrationState(), data.contract.LogHeaderConfig.DEFAULT)
         assertTrue("Boost Control" to "pvds_w" in neither.missing, neither.missing.toString())
         assertTrue("Boost Control" to "rlsol_w" in neither.missing, neither.missing.toString())
     }
@@ -134,7 +134,7 @@ class LoggerVariablesTest : ReplayTestBase() {
     fun `ME7 step selection takes channel aliases and names the missing ones on their tabs`() {
         val car = data.project.Car("me7", "owner", "S4", EcuPlatform.ME7, createdAt = "2026-12-01T00:00:00Z")
         val available = listOf("nmot", "pvdks_w", "pus_w", "wdkba", "dwkrz_0", "dwkrz_1", "tmot")
-        val steps = LoggerStepVariables.forCar(car, available, domain.port.CalibrationState())
+        val steps = LoggerStepVariables.forCar(car, available, domain.port.CalibrationState(), data.contract.LogHeaderConfig.DEFAULT)
         assertEquals(available.toSet() - "tmot", steps.selected)
         assertTrue("Boost Control" to "ldtvm" in steps.missing)
         assertTrue(steps.missing.none { it.second == "dwkrz" })
@@ -144,11 +144,11 @@ class LoggerVariablesTest : ReplayTestBase() {
     fun `ME7 Logger includes the Wheels & Gears speed channel`() {
         val car = data.project.Car("me7", "owner", "S4", EcuPlatform.ME7, createdAt = "2026-12-01T00:00:00Z")
         val calibration = domain.port.CalibrationState()
-        val withSpeed = LoggerStepVariables.forCar(car, listOf("nmot_w", "vfil_w"), calibration)
+        val withSpeed = LoggerStepVariables.forCar(car, listOf("nmot_w", "vfil_w"), calibration, data.contract.LogHeaderConfig.DEFAULT)
         assertTrue("vfil_w" in withSpeed.selected)
         assertFalse("Wheels & Gears" to "vfzg_w" in withSpeed.missing)
 
-        val withoutSpeed = LoggerStepVariables.forCar(car, listOf("nmot_w"), calibration)
+        val withoutSpeed = LoggerStepVariables.forCar(car, listOf("nmot_w"), calibration, data.contract.LogHeaderConfig.DEFAULT)
         assertTrue("Wheels & Gears" to "vfzg_w" in withoutSpeed.missing)
     }
 
@@ -160,13 +160,13 @@ class LoggerVariablesTest : ReplayTestBase() {
         ))
         val factors = listOf("fwnwe", "fwnwa", "flb_w", "Ign_bVlvLExNxtIAs")
         val uds = listOf("nmot_w", "psrg_w", "psr2_w", "stft_pct", "stft_b2_pct", "ltft_pct", "ltft_b2_pct", "tmot")
-        val standard = LoggerStepVariables.forCar(car, uds, calibration, standardUds = true)
+        val standard = LoggerStepVariables.forCar(car, uds, calibration, data.contract.LogHeaderConfig.DEFAULT, standardUds = true)
         assertEquals(uds.toSet() - "tmot", standard.selected)
         assertTrue(standard.needsStockRowChannels)
         assertEquals(4, standard.missing.count { it.first == "Torque & Timing" && it.second in factors })
         assertTrue(standard.missing.none { it.second in listOf("mapswitch", "ethanolpercent", "blendfuel", "blendload", "blendignition", "stft_b2_pct") })
 
-        val ecu = LoggerStepVariables.forCar(car, factors + listOf("nmot_w", "rl_w", "frm_w", "fra_w", "longft1_w"), calibration)
+        val ecu = LoggerStepVariables.forCar(car, factors + listOf("nmot_w", "rl_w", "frm_w", "fra_w", "longft1_w"), calibration, data.contract.LogHeaderConfig.DEFAULT)
         assertTrue(ecu.selected.containsAll(factors + listOf("frm_w", "fra_w")))
         assertTrue(ecu.missing.none { it.second in factors })
     }
@@ -176,14 +176,14 @@ class LoggerVariablesTest : ReplayTestBase() {
         val car = data.project.Car("med17", "owner", "MED17", EcuPlatform.MED17, createdAt = "2026-12-01T00:00:00Z")
         val calibration = domain.port.CalibrationState()
         val registered = data.logger.uds.StandardUdsDids.ALL.map { it.name }
-        val standard = LoggerStepVariables.forCar(car, registered, calibration, standardUds = true)
+        val standard = LoggerStepVariables.forCar(car, registered, calibration, data.contract.LogHeaderConfig.DEFAULT, standardUds = true)
         assertTrue(standard.selected.containsAll(listOf(
             "frm_w", "stft_pct", "stft_b2_pct", "fra_w", "ltft_pct", "ltft_b2_pct",
             "pu_w", "pus_w", "tans", "tanslin",
         )))
         assertFalse("tmot" in standard.selected)
 
-        val ecu = LoggerStepVariables.forCar(car, listOf("frm_w", "stft_pct", "fra_w", "ltft_pct", "pu_w", "pus_w"), calibration)
+        val ecu = LoggerStepVariables.forCar(car, listOf("frm_w", "stft_pct", "fra_w", "ltft_pct", "pu_w", "pus_w"), calibration, data.contract.LogHeaderConfig.DEFAULT)
         assertEquals(setOf("frm_w", "fra_w", "pu_w"), ecu.selected)
     }
 

@@ -569,7 +569,7 @@ internal object AgentMed17Calibrators {
                     val policy = engine.ecuModule.writeTargetPolicy
                     val car = engine.activeCar()
                     val hardware = car?.setup?.hardware ?: CarHardware()
-                    val dualSettings = (car?.setup?.settings ?: ConfigurationProfile()).withHardware(hardware).dualInjection
+                    val dualSettings = (engine.effectiveSettings(car) ?: ConfigurationProfile()).withHardware(hardware).dualInjection
                     val detectedSwitch = logData?.let { PfiShareCalculator.extractLoggedMapSwitch(it) }
                     val switches = (catalog.warmGasoline + catalog.warmEthanol).map { it.mapSwitchIndex }.distinct().sorted()
                     val targetSwitches = hardware.fuelSwitchSelection.targetSwitches(
@@ -884,7 +884,7 @@ internal object AgentMed17Calibrators {
                     Med17InjectorCalculator.defaultTargetDiOnTimeMs(
                         binFileName = engine.activeBinFile?.name,
                         tables = engine.mapList,
-                        directInjectorFlowCcMin = (engine.activeCar()?.setup?.settings ?: ConfigurationProfile())
+                        directInjectorFlowCcMin = (engine.effectiveSettings() ?: ConfigurationProfile())
                             .withHardware(engine.activeCar()?.setup?.hardware ?: CarHardware())
                             .dualInjection.directInjectorFlowRateCcMin,
                         gdiKrkateMsPerPct = directKrkte,

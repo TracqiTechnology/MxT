@@ -456,12 +456,12 @@ class WheelsGearsTest {
             LogFacts(kind = kind, signals = signals.toList(), rows = 50),
         )
 
-        assertEquals(emptyList(), LogChannelCheck.missingChannels(me7Car, LogConsumer.GEARS, stored(LogKind.ME7LOGGER_CSV, "nmot", "vfil_w")))
-        assertEquals(emptyList(), LogChannelCheck.missingChannels(me7Car, LogConsumer.GEARS, stored(LogKind.ME7LOGGER_CSV, "nmot_w", "vfzg")))
-        assertEquals(listOf("vfzg_w"), LogChannelCheck.missingChannels(me7Car, LogConsumer.GEARS, stored(LogKind.ME7LOGGER_CSV, "nmot")))
-        assertEquals(listOf("nmot"), LogChannelCheck.missingChannels(me7Car, LogConsumer.GEARS, stored(LogKind.ME7LOGGER_CSV, "vfzg_w")))
+        assertEquals(emptyList(), LogChannelCheck.missingChannels(me7Car, LogConsumer.GEARS, stored(LogKind.ME7LOGGER_CSV, "nmot", "vfil_w"), LogChannelCheck.headerConfigFor(me7Car.setup.settings)))
+        assertEquals(emptyList(), LogChannelCheck.missingChannels(me7Car, LogConsumer.GEARS, stored(LogKind.ME7LOGGER_CSV, "nmot_w", "vfzg"), LogChannelCheck.headerConfigFor(me7Car.setup.settings)))
+        assertEquals(listOf("vfzg_w"), LogChannelCheck.missingChannels(me7Car, LogConsumer.GEARS, stored(LogKind.ME7LOGGER_CSV, "nmot"), LogChannelCheck.headerConfigFor(me7Car.setup.settings)))
+        assertEquals(listOf("nmot"), LogChannelCheck.missingChannels(me7Car, LogConsumer.GEARS, stored(LogKind.ME7LOGGER_CSV, "vfzg_w"), LogChannelCheck.headerConfigFor(me7Car.setup.settings)))
 
         val med17Car = me7Car.copy(family = EcuPlatform.MED17, setup = CarSetup(settings = ConfigurationProfile(name = "p", ecuPlatform = "MED17")))
-        assertEquals(emptyList(), LogChannelCheck.missingChannels(med17Car, LogConsumer.GEARS, stored(LogKind.DS1_CSV, "Time(s)")))
+        assertEquals(emptyList(), LogChannelCheck.missingChannels(med17Car, LogConsumer.GEARS, stored(LogKind.DS1_CSV, "Time(s)"), LogChannelCheck.headerConfigFor(med17Car.setup.settings)))
     }
 }

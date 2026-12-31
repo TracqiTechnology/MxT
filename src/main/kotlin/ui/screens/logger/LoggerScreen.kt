@@ -34,16 +34,16 @@ fun LoggerScreen(
     vm.bindContext(ecuPlatform, injectedLogger)
     val state by vm.uiState.collectAsState()
     val calibration by vm.calibrationState.collectAsState()
-    val stepVariables = remember(state.openCar, state.parsedEcuFile, state.usesStandardDids(), calibration, state.ecuLoading) {
+    val stepVariables = remember(state.openCar, state.parsedEcuFile, state.usesStandardDids(), calibration, state.ecuLoading, state.logHeaders) {
         if (state.usesStandardDids() || state.parsedEcuFile != null && !state.ecuLoading) state.stepVariables(calibration)
         else LoggerStepVariables()
     }
 
     val car = state.openCar
-    val loggerEcu = remember(car, state.parsedEcuFile) {
+    val loggerEcu = remember(car, state.parsedEcuFile, state.logHeaders) {
         val ecu = state.parsedEcuFile
         if (car == null || ecu == null) ecu else {
-            val ds1Only = LogChannelCheck.ds1OnlyNames(car)
+            val ds1Only = LogChannelCheck.ds1OnlyNames(car, state.logHeaders)
             ecu.copy(entries = ecu.entries.filterValues { it.name.lowercase(java.util.Locale.ROOT) !in ds1Only })
         }
     }

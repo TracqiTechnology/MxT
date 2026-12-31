@@ -1,5 +1,8 @@
 package ui.screens.logger
 
+import data.contract.LogHeaderConfig
+import data.logs.LogChannelCheck
+import data.profile.ProfileCatalog
 import data.logger.ConnectionType
 import data.logger.FtdiIdentifier
 import data.logger.LogSample
@@ -22,6 +25,7 @@ import data.model.EcuPlatform
 import data.parser.ecu.EcuFile
 import data.project.Car
 import domain.port.CalibrationState
+import domain.port.ProjectWorkspaceState
 import domain.port.RecordingCoordinator
 import domain.session.CarSession
 import ecu.registry.EcuModules
@@ -35,6 +39,8 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -70,6 +76,7 @@ data class LoggerUiState(
     val pcanChannel: String = PcanChannel.USB1.id,
     val udsLoggingMethod: UdsLoggingMethod = UdsLoggingMethod.STANDARD_DID,
     val openCar: Car? = null,
+    val logHeaders: LogHeaderConfig = LogHeaderConfig.DEFAULT,
     val canStartLogging: Boolean = true,
     val modeLogger: LoggerManager? = null,
     val activeLogger: LoggerManager? = null,
@@ -155,6 +162,7 @@ class LoggerViewModel(
             loggerMode = restored?.loggerMode?.takeIf { it in initialModes } ?: initialModes.first(),
             canAdapterType = initialAdapter,
             openCar = initialCar,
+            logHeaders = session.workspace.state.value.headersFor(initialCar),
             canStartLogging = session.loggerGateway.canStartLogging(initialCar),
             minThrottleAngle = session.settings.optimizerSettings.value.minThrottleAngle
         ).let { fresh -> restored?.let { fresh.restoring(it) } ?: fresh.withStepDefaults(calibrationState.value) }
@@ -196,6 +204,14 @@ class LoggerViewModel(
         vmScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
             session.settings.optimizerSettings.collect { settings ->
                 _uiState.update { it.copy(minThrottleAngle = settings.minThrottleAngle) }
+            }
+        }
+        vmScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
+            session.workspace.state.map { it.defaultProfiles to it.userProfiles }.distinctUntilChanged().collect {
+                _uiState.update { state ->
+                    state.copy(logHeaders = session.workspace.state.value.headersFor(state.openCar))
+                        .withStepDefaults(calibrationState.value)
+                }
             }
         }
         vmScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
@@ -323,6 +339,7 @@ class LoggerViewModel(
             _uiState.update { prev ->
                 prev.copy(
                     openCar = car,
+                    logHeaders = session.workspace.state.value.headersFor(car),
                     canStartLogging = canStart,
                     modeLogger = nextModeLogger,
                     activeLogger = nextActive
@@ -1338,6 +1355,9 @@ private fun LoggerUiState.restoring(form: LoggerForm) = copy(
     variablesPage = form.variablesPage,
 )
 
+private fun ProjectWorkspaceState.headersFor(car: Car?): LogHeaderConfig =
+    LogChannelCheck.headerConfigFor(car?.let { ProfileCatalog.effectiveSettingsFor(it, defaultProfiles, userProfiles) })
+
 internal fun LoggerUiState.stepVariables(
     calibration: CalibrationState,
     standardUds: Boolean = usesStandardDids(),
@@ -1345,7 +1365,7 @@ internal fun LoggerUiState.stepVariables(
     val car = openCar ?: return LoggerStepVariables()
     val available = if (standardUds) StandardUdsDids.ALL.map { it.name }
         else parsedEcuFile?.entries?.values?.map { it.name }.orEmpty()
-    return LoggerStepVariables.forCar(car, available, calibration, standardUds)
+    return LoggerStepVariables.forCar(car, available, calibration, logHeaders, standardUds)
 }
 
 private fun LoggerUiState.withStepDefaults(calibration: CalibrationState): LoggerUiState {

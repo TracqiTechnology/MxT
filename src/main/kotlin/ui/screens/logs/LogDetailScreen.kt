@@ -41,6 +41,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import data.logs.FlashVerdict
 import data.logs.LogChannelCheck
+import data.profile.ConfigurationProfile
+import data.profile.ProfileCatalog
 import data.logs.LogKind
 import data.logs.LogOrigin
 import data.logs.LogVerdicts
@@ -237,12 +239,12 @@ private fun companionSuffix(others: Int): String = when (others) {
  * The WOT rows of [log] as [tool]'s own page counts them: the same parser and the same filter. Null for a tool
  * whose page shows no such count, and for a file that parser cannot read.
  */
-internal fun wotRows(car: Car, tool: LogTool, log: StoredLog): Int? = runCatching {
+internal fun wotRows(car: Car, tool: LogTool, log: StoredLog, settings: ConfigurationProfile?): Int? = runCatching {
     val adapter = EcuModules.forPlatform(car.family).logs
-    val headers = LogChannelCheck.headerConfigFor(car)
+    val headers = LogChannelCheck.headerConfigFor(settings)
     when (tool) {
         LogTool.LDRPID -> {
-            val minThrottle = car.setup.settings?.optimizer?.minThrottleAngle ?: 80.0
+            val minThrottle = settings?.optimizer?.minThrottleAngle ?: 80.0
             val values = adapter.parseLdrpidLogs(
                 listOf(log.file), log.name, headers = headers, minThrottleAngle = minThrottle
             ).me7FormatValues
@@ -323,6 +325,9 @@ fun LogDetailScreen(car: Car, logId: String, nav: NavigationState) {
     val check = LocalCarCheck.current
     val hiddenSteps = check.missingSteps + check.failedSteps
     val customer by projectRepo.openCustomer.collectAsState()
+    val defaults by projectRepo.defaultProfiles.collectAsState()
+    val users by projectRepo.userProfiles.collectAsState()
+    val settings = remember(car, defaults, users) { ProfileCatalog.effectiveSettingsFor(car, defaults, users) }
     val changes by logLibrary.changes.collectAsState()
     val listing = remember(car, logId, changes) { logLibrary.listCarCached(car) }
     val log = listing.byRevision.values.firstNotNullOfOrNull { logs -> logs.firstOrNull { it.id == logId } }
@@ -500,10 +505,10 @@ fun LogDetailScreen(car: Car, logId: String, nav: NavigationState) {
             }
 
             // Parsing the file the way the pages do takes a moment: off the UI thread, once per file.
-            val counts by produceState(emptyMap<LogTool, Int>(), car.id, log.id, log.sha256) {
+            val counts by produceState(emptyMap<LogTool, Int>(), car, settings, log.id, log.sha256) {
                 value = withContext(dispatchers.io) {
                     LogTool.entries.filter { it.appliesTo(car.family) }
-                        .mapNotNull { tool -> wotRows(car, tool, log)?.let { tool to it } }
+                        .mapNotNull { tool -> wotRows(car, tool, log, settings)?.let { tool to it } }
                         .toMap()
                 }
             }

@@ -10,6 +10,9 @@ import data.parser.bin.BinParser
 import data.parser.xdf.TableDefinition
 import domain.math.storedAtOrBelow
 import domain.math.map.Map3d
+import data.profile.ConfigurationProfile
+import data.project.CarHardware
+import data.project.withHardware
 import domain.model.ldrpid.BoostControlProposal
 import domain.model.ldrpid.BoostRunMaps
 import domain.model.ldrpid.FileBoostRequest
@@ -117,7 +120,10 @@ internal object AgentOptimizerRunner {
         val requested = requestedBoostMode(args.str("boost_control_mode"))
 
         val ecuModule = engine.ecuModule
-        val setupOptimizer = engine.activeCar()?.setup?.settings?.optimizer
+        val car = engine.activeCar()
+        val hardware = car?.setup?.hardware
+        val settings = engine.effectiveSettings(car)
+        val setupOptimizer = settings?.optimizer
         val minThrottleAngle = args.dbl("min_throttle_pct") ?: setupOptimizer?.minThrottleAngle ?: 80.0
         val toleranceMbar = args.dbl("tolerance_mbar") ?: setupOptimizer?.mapToleranceMbar ?: 30.0
         val (parsedLogs, effectiveHack5120) = readOptimizerLogs(engine, minThrottleAngle)
@@ -248,7 +254,8 @@ internal object AgentOptimizerRunner {
                     invertThroughKfldrl = args.bool("invert_through_kfldrl"),
                     boost = boost,
                     boostUnreadable = boostUnreadable,
-                    directInjectorFlowCcMin = engine.activeCar()?.setup?.settings?.dualInjection?.directInjectorFlowRateCcMin,
+                    directInjectorFlowCcMin = (settings ?: ConfigurationProfile().takeIf { hardware != null && hardware != CarHardware() })
+                        ?.withHardware(hardware ?: CarHardware())?.dualInjection?.directInjectorFlowRateCcMin,
                     allTables = engine.mapList,
                 )
             )

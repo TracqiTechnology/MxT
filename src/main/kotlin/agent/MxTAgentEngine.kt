@@ -8,6 +8,7 @@ import data.adapter.FileBinWriteGateway
 import data.adapter.PlantSimulationGateway
 import data.contract.LogHeaderConfig
 import data.contract.Me7LogFileContract
+import data.logs.LogChannelCheck
 import data.logs.RevisionLogAnalyzer
 import data.logs.RevisionLogStore
 import data.model.EcuPlatform
@@ -15,6 +16,8 @@ import data.parser.csv.WithheldCsvMap
 import data.parser.me7log.Me7LogParser
 import data.parser.med17log.Med17LogParser
 import data.parser.xdf.TableDefinition
+import data.profile.ConfigurationProfile
+import data.profile.ProfileCatalog
 import data.project.Car
 import data.project.CarDefinitions
 import data.project.DefinitionEntry
@@ -407,16 +410,10 @@ class MxTAgentEngine(
         return IllegalArgumentException("Map not found: $what")
     }
 
-    internal fun currentLogHeaderConfig(): LogHeaderConfig {
-        val car = activeCar()
-        val settings = car?.setup?.settings
-        // A car with no profile recorded reads its logs under its own headers alone, as before.
-        val profile = car?.takeIf { it.profileName != null }?.profileFrom(bundledProfiles, store.loadUserProfiles())
-        return LogHeaderConfig.fromMaps(
-            me7Overrides = profile?.logHeaders.orEmpty() + settings?.logHeaders.orEmpty(),
-            med17Overrides = profile?.med17LogHeaders.orEmpty() + settings?.med17LogHeaders.orEmpty(),
-        )
-    }
+    internal fun effectiveSettings(car: Car? = activeCar()): ConfigurationProfile? =
+        car?.let { ProfileCatalog.effectiveSettingsFor(it, bundledProfiles, store.loadUserProfiles()) }
+
+    internal fun currentLogHeaderConfig(): LogHeaderConfig = LogChannelCheck.headerConfigFor(effectiveSettings())
 
     internal fun ensureMe7LogMap(type: Me7LogParser.LogType): Map<Me7LogFileContract.Header, List<Double>> {
         if (type == Me7LogParser.LogType.OPTIMIZER && cachedMe7LogMap != null) return cachedMe7LogMap!!
@@ -474,7 +471,7 @@ class MxTAgentEngine(
     }
 
     companion object {
-        internal val bundledProfiles by lazy { data.profile.ProfileCatalog.loadBundledProfiles() }
+        internal val bundledProfiles get() = ProfileCatalog.bundledProfiles
 
         private val DISPLAY_ALIAS_REGEX = Regex(
             """(?<![a-z])(psi|afr|bar|mbar|g/sec|g/s|cc/min)(?![a-z])""",

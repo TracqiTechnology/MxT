@@ -234,7 +234,7 @@ internal object AgentMe7Calibrators {
         // As on the page: where the definitions do not name PSPVDKUG, the value typed for the car (#293).
         val definitionPspvdkug = Kfvpdksd.readPspvdkug(engine.mapList)
         val pspvdkug = if (definitionPspvdkug is Kfvpdksd.Companion.Pspvdkug.Missing) {
-            Kfvpdksd.parseManualPspvdkug(engine.activeCar()?.setup?.settings?.kfvpdksd?.manualPspvdkug.orEmpty())
+            Kfvpdksd.parseManualPspvdkug(engine.effectiveSettings()?.kfvpdksd?.manualPspvdkug.orEmpty())
         } else definitionPspvdkug
         if (pspvdkug is Kfvpdksd.Companion.Pspvdkug.Unreadable) {
             return errorObj(pspvdkug.reason, code = "unreadable_pspvdkug")
@@ -395,7 +395,7 @@ internal object AgentMe7Calibrators {
         val imxPressureAxis = if (imxStoredRpmOnX) kfldimxPair.first.yAxis else kfldimxPair.first.xAxis
 
         val minThrottleAngle = args.dbl("min_throttle_pct")
-            ?: engine.activeCar()?.setup?.settings?.optimizer?.minThrottleAngle
+            ?: engine.effectiveSettings()?.optimizer?.minThrottleAngle
             ?: 80.0
         val kfldimxSlope = domain.model.me7.Hack5120Mode.linearSlope(imxPressureAxis)
         val log = ecuModule.logs.parseLdrpidLogs(
@@ -535,7 +535,7 @@ internal object AgentMe7Calibrators {
         val peak = args.dbl("peak_load_pct")
         require(peak == null || peak in 50.0..480.0) { "peak_load_pct must be a load in percent, 50 to 480." }
         val physics = ecu.registry.EcuModules.forPlatform(engine.platform).physics
-        val fueling = engine.activeCar()?.setup?.settings?.primaryFueling
+        val fueling = engine.effectiveSettings()?.primaryFueling
         val snapshot = EcuCalibrationSnapshot.fromMapList(
             mapList = engine.mapList,
             platform = engine.platform,
