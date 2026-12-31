@@ -15,6 +15,7 @@ import data.logs.LogVerdicts
 import data.logs.RevisionLogStore
 import data.logs.automaticLogExclusions
 import data.logs.readPlatformWarnings
+import domain.port.CalibrationMapSlot
 import data.model.EcuPlatform
 import data.project.Car
 import data.writer.XdfPatchWriter
@@ -168,16 +169,19 @@ internal object AgentSimulationAndExportService {
                     )
                 }
                 val ecuModule = engine.ecuModule
-                val kfldrlPair = engine.findMap("KFLDRL")
+                val kfldrlPair = engine.resolveMap(CalibrationMapSlot.KFLDRL, fallbackSymbols = arrayOf("KFLDRL"))
+                val kfldimxPair = engine.resolveMap(CalibrationMapSlot.KFLDIMX, fallbackSymbols = arrayOf("KFLDIMX"))
+                ecuModule.workflow.ldrpidWriteBlockedReason(kfldrlPair?.first, kfldimxPair?.first)
+                    ?.let { throw IllegalStateException(it) }
                 val norm = ecuModule.mapCatalog.normalizeOptimizerMaps(
                     mapList = engine.mapList,
-                    kfldimxPair = engine.findMap("KFLDIMX"),
+                    kfldimxPair = kfldimxPair,
                     kfurlPair = null,
-                    kfldrq0Pair = engine.findMap("KFLDRQ0"),
-                    kfldrq1Pair = engine.findMap("KFLDRQ1"),
-                    kfldrq2Pair = engine.findMap("KFLDRQ2"),
+                    kfldrq0Pair = engine.resolveMap(CalibrationMapSlot.KFLDRQ0, fallbackSymbols = arrayOf("KFLDRQ0")),
+                    kfldrq1Pair = engine.resolveMap(CalibrationMapSlot.KFLDRQ1, fallbackSymbols = arrayOf("KFLDRQ1")),
+                    kfldrq2Pair = engine.resolveMap(CalibrationMapSlot.KFLDRQ2, fallbackSymbols = arrayOf("KFLDRQ2")),
                     hack5120 = engine.hack5120,
-                    selectedMaps = engine.mapAssignments(),
+                    preferExplicitPairs = engine.activeCar() != null,
                     kfldrlPair = kfldrlPair,
                 )
                 val pidRes = PidSimulator.simulate(
@@ -304,7 +308,7 @@ internal object AgentSimulationAndExportService {
             feedForward = car?.setup?.feedForward == true,
             dynoProfile = engine.dynoProfile,
             // As the page reads it: from the car's own log headers.
-            camAngleColumn = car?.setup?.settings?.logHeaders?.get(camHeader.name) ?: camHeader.defaultHeader
+            camAngleColumn = engine.effectiveSettings(car)?.logHeaders?.get(camHeader.name) ?: camHeader.defaultHeader
         )
     }
 
@@ -377,6 +381,7 @@ internal object AgentSimulationAndExportService {
                     car = car,
                     logsByRevision = mapOf(openRevision to sameEcu.getValue(openRevision)),
                     revision5120 = mapOf(openRevision to open.first().hack5120),
+                    headerConfig = engine.currentLogHeaderConfig(),
                 )
                 val excluded = automaticLogExclusions(warnings)
                 open.filterNot { it.id in excluded }

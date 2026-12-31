@@ -17,11 +17,13 @@ import data.model.EcuPlatform
 import data.preferences.AppUiPreferences
 import data.preferences.InMemoryUiPreferencesStore
 import data.preferences.PickerIds
+import data.profile.ConfigurationProfile
 import data.project.Car
 import data.project.CarDefinitions
 import data.project.ProjectStore
 import data.project.Revision
 import data.project.draft.DraftCar
+import di.LogSettingsStub
 import domain.math.map.Map3d
 import domain.model.fueltrim.FuelTrimSettings
 import domain.port.BinWriteGateway
@@ -874,7 +876,8 @@ class AdversarialReviewCoreBugTddTest {
 
     private fun fakeLogLibrary(
         onSave: (Car, Int, LogSession, String) -> ImportResult,
-    ): CarLogLibraryRepository = object : CarLogLibraryRepository {
+    ): CarLogLibraryRepository = object : CarLogLibraryRepository, LogSettingsStub {
+        override fun effectiveSettingsFor(car: Car): ConfigurationProfile? = car.setup.settings
         override val changes: StateFlow<Long> = MutableStateFlow(0L)
         override fun list(carId: String, revision: Int): List<StoredLog> = emptyList()
         override fun listCar(car: Car): Map<Int, List<StoredLog>> = emptyMap()

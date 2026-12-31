@@ -157,7 +157,7 @@ class BoostControlMinThrottleTest {
             setup = CarSetup(settings = ConfigurationProfile(name = "c", optimizer = OptimizerConfig(minThrottleAngle = 80.0))),
         )
 
-        assertEquals(10, ui.screens.logs.wotRows(carAt60, LogTool.LDRPID, stored))
-        assertEquals(0, ui.screens.logs.wotRows(carAt80, LogTool.LDRPID, stored))
+        assertEquals(10, ui.screens.logs.wotRows(carAt60, LogTool.LDRPID, stored, carAt60.setup.settings))
+        assertEquals(0, ui.screens.logs.wotRows(carAt80, LogTool.LDRPID, stored, carAt80.setup.settings))
     }
 }

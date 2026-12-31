@@ -706,11 +706,8 @@ class AppProjectController(
      * The settings in force for [car]: its saved [CarSetup.settings] when present, else the settings of its
      * recorded profile when one is recorded and found, else null (app defaults).
      */
-    internal fun effectiveSettingsFor(car: Car): ConfigurationProfile? {
-        car.setup.settings?.let { return it }
-        val recorded = recordedProfileFor(car) ?: return null
-        return bringInitialSettings(car.family, car.setup, recorded).settings
-    }
+    internal fun effectiveSettingsFor(car: Car): ConfigurationProfile? =
+        ProfileCatalog.effectiveSettingsFor(car, defaultProfiles.value, userProfiles.value)
 
     private fun recordedProfileFor(car: Car): ConfigurationProfile? {
         val name = car.profileName

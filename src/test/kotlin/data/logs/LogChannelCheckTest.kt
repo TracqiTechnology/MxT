@@ -50,7 +50,7 @@ class LogChannelCheckTest {
     @Test
     fun `Logger percent trims satisfy the MED17 Fuel Trim step`() {
         val recording = stored(LogKind.MXT_LOGGER_CSV, listOf("Time", "nmot_w", "rl_w", "stft_pct", "ltft_pct"))
-        assertEquals(emptyList(), LogChannelCheck.missingChannels(car(EcuPlatform.MED17), LogConsumer.FUEL_TRIM, recording))
+        assertEquals(emptyList(), LogChannelCheck.missingChannels(car(EcuPlatform.MED17), LogConsumer.FUEL_TRIM, recording, config = LogHeaderConfig.DEFAULT))
     }
 
     @Test
@@ -61,16 +61,16 @@ class LogChannelCheckTest {
 
         assertEquals(
             listOf("fwnwe", "fwnwa", "flb_w", "Ign_bVlvLExNxtIAs"),
-            LogChannelCheck.missingChannels(med17, LogConsumer.KFZW_KNOCK, recording, domain.model.platform.CalibrationPlatform.STOCK),
+            LogChannelCheck.missingChannels(med17, LogConsumer.KFZW_KNOCK, recording, platform = domain.model.platform.CalibrationPlatform.STOCK, config = LogChannelCheck.headerConfigFor(med17.setup.settings)),
         )
         assertEquals(
             listOf("map switch of a DS1 log", "ethanol content of a DS1 log", "ignition blend of a DS1 log"),
-            LogChannelCheck.missingChannels(med17, LogConsumer.KFZW_KNOCK, recording, domain.model.platform.CalibrationPlatform.MED17_DS1),
+            LogChannelCheck.missingChannels(med17, LogConsumer.KFZW_KNOCK, recording, platform = domain.model.platform.CalibrationPlatform.MED17_DS1, config = LogChannelCheck.headerConfigFor(med17.setup.settings)),
         )
         val ds1 = stored(LogKind.DS1_CSV, signals + listOf("mapswitch", "ethanolpercent", "blendignition"))
         assertEquals(
             emptyList(),
-            LogChannelCheck.missingChannels(med17, LogConsumer.KFZW_KNOCK, ds1, domain.model.platform.CalibrationPlatform.MED17_DS1),
+            LogChannelCheck.missingChannels(med17, LogConsumer.KFZW_KNOCK, ds1, platform = domain.model.platform.CalibrationPlatform.MED17_DS1, config = LogChannelCheck.headerConfigFor(med17.setup.settings)),
         )
     }
 
@@ -98,7 +98,7 @@ class LogChannelCheckTest {
                 for ((consumer, type) in types) {
                     val refused = Me7LogParser().parseLogFile(type, file)[Me7LogFileContract.Header.TIME_STAMP_COLUMN_HEADER]
                         .isNullOrEmpty()
-                    val flagged = LogChannelCheck.missingChannels(me7Car, consumer, log)
+                    val flagged = LogChannelCheck.missingChannels(me7Car, consumer, log, config = LogChannelCheck.headerConfigFor(me7Car.setup.settings))
                     // tans is used by LDRPID and the Optimizer where logged; their parsers read a file without it.
                     val optionalTans = column == "tans" && (consumer == LogConsumer.LDRPID || consumer == LogConsumer.OPTIMIZER)
                     val expected = if (refused || optionalTans) listOf(column) else emptyList()
@@ -138,7 +138,7 @@ class LogChannelCheckTest {
                 val log = StoredLog("car-1", 0, file, LogOrigin.IMPORTED, file.name, null, "sha", LogDetector.inspect(file))
                 for ((consumer, type) in types) {
                     val refused = runCatching { Med17LogParser().parseLogFile(type, file) }.isFailure
-                    val flagged = LogChannelCheck.missingChannels(med17, consumer, log)
+                    val flagged = LogChannelCheck.missingChannels(med17, consumer, log, config = LogChannelCheck.headerConfigFor(med17.setup.settings))
                     val optionalTans = removed == "tans" && (consumer == LogConsumer.LDRPID || consumer == LogConsumer.OPTIMIZER)
                     val expected = if (refused || optionalTans) 1 else 0
                     assertEquals(expected, flagged.size, "$consumer without $removed: $flagged")
@@ -154,28 +154,28 @@ class LogChannelCheckTest {
         fun me7(vararg signals: String) = stored(LogKind.ME7LOGGER_CSV, signals.toList())
         val me7Car = car()
         // FKKVS reads nmot, an injection time and the short-term trim, and no load.
-        assertEquals(emptyList(), LogChannelCheck.missingChannels(me7Car, LogConsumer.FKKVS, me7("TimeStamp", "nmot", "te_w", "frm_w")))
+        assertEquals(emptyList(), LogChannelCheck.missingChannels(me7Car, LogConsumer.FKKVS, me7("TimeStamp", "nmot", "te_w", "frm_w"), config = LogChannelCheck.headerConfigFor(me7Car.setup.settings)))
         assertEquals(
             listOf("ti_b1"),
-            LogChannelCheck.missingChannels(me7Car, LogConsumer.FKKVS, me7("TimeStamp", "nmot", "rl_w", "fr_w")),
+            LogChannelCheck.missingChannels(me7Car, LogConsumer.FKKVS, me7("TimeStamp", "nmot", "rl_w", "fr_w"), config = LogChannelCheck.headerConfigFor(me7Car.setup.settings)),
         )
         // The knock overlay reads ME7Logger's dwkrz or wkrdya columns.
         assertEquals(
             emptyList(),
-            LogChannelCheck.missingChannels(me7Car, LogConsumer.KFZW_KNOCK, me7("TimeStamp", "nmot", "rl_w", "wkrdya_1")),
+            LogChannelCheck.missingChannels(me7Car, LogConsumer.KFZW_KNOCK, me7("TimeStamp", "nmot", "rl_w", "wkrdya_1"), config = LogChannelCheck.headerConfigFor(me7Car.setup.settings)),
         )
         // A MED17 car reads its MxT Logger recordings with the MED17 column names.
         val recording = stored(LogKind.MXT_LOGGER_CSV, listOf("TIME", "nmot_w", "rl_w", "frm_w", "fra_w"))
-        assertEquals(emptyList(), LogChannelCheck.missingChannels(car(EcuPlatform.MED17), LogConsumer.FUEL_TRIM, recording))
+        assertEquals(emptyList(), LogChannelCheck.missingChannels(car(EcuPlatform.MED17), LogConsumer.FUEL_TRIM, recording, config = LogHeaderConfig.DEFAULT))
     }
 
     @Test
     fun `flags missing tans on ME7 and DS1 logs for LDRPID, INTAKE_TEMP, and OPTIMIZER`() {
         val me7NoTans = stored(LogKind.ME7LOGGER_CSV, listOf("TIME", "nmot", "wdkba", "ldtvm", "pssol_w", "pvdks_w", "pus_w", "rlsol_w", "rl_w", "gangi"))
         val me7Car = car(EcuPlatform.ME7)
-        assertEquals(listOf("tans"), LogChannelCheck.missingChannels(me7Car, LogConsumer.LDRPID, me7NoTans))
-        assertEquals(listOf("tans"), LogChannelCheck.missingChannels(me7Car, LogConsumer.INTAKE_TEMP, me7NoTans))
-        assertEquals(listOf("tans"), LogChannelCheck.missingChannels(me7Car, LogConsumer.OPTIMIZER, me7NoTans))
+        assertEquals(listOf("tans"), LogChannelCheck.missingChannels(me7Car, LogConsumer.LDRPID, me7NoTans, config = LogChannelCheck.headerConfigFor(me7Car.setup.settings)))
+        assertEquals(listOf("tans"), LogChannelCheck.missingChannels(me7Car, LogConsumer.INTAKE_TEMP, me7NoTans, config = LogChannelCheck.headerConfigFor(me7Car.setup.settings)))
+        assertEquals(listOf("tans"), LogChannelCheck.missingChannels(me7Car, LogConsumer.OPTIMIZER, me7NoTans, config = LogChannelCheck.headerConfigFor(me7Car.setup.settings)))
 
         val ds1NoTans = stored(
             LogKind.DS1_CSV,
@@ -193,10 +193,10 @@ class LogChannelCheckTest {
             ),
         )
         val med17Car = car(EcuPlatform.MED17)
-        assertEquals(listOf("tans"), LogChannelCheck.missingChannels(med17Car, LogConsumer.LDRPID, ds1NoTans))
-        assertEquals(listOf("tans"), LogChannelCheck.missingChannels(med17Car, LogConsumer.INTAKE_TEMP, ds1NoTans))
-        assertEquals(listOf("tans"), LogChannelCheck.missingChannels(med17Car, LogConsumer.OPTIMIZER, ds1NoTans))
-        assertEquals(emptyList(), LogChannelCheck.missingChannels(med17Car, LogConsumer.PLSOL, ds1NoTans))
+        assertEquals(listOf("tans"), LogChannelCheck.missingChannels(med17Car, LogConsumer.LDRPID, ds1NoTans, config = LogChannelCheck.headerConfigFor(med17Car.setup.settings)))
+        assertEquals(listOf("tans"), LogChannelCheck.missingChannels(med17Car, LogConsumer.INTAKE_TEMP, ds1NoTans, config = LogChannelCheck.headerConfigFor(med17Car.setup.settings)))
+        assertEquals(listOf("tans"), LogChannelCheck.missingChannels(med17Car, LogConsumer.OPTIMIZER, ds1NoTans, config = LogChannelCheck.headerConfigFor(med17Car.setup.settings)))
+        assertEquals(emptyList(), LogChannelCheck.missingChannels(med17Car, LogConsumer.PLSOL, ds1NoTans, config = LogChannelCheck.headerConfigFor(med17Car.setup.settings)))
     }
 
     @Test
@@ -209,9 +209,9 @@ class LogChannelCheckTest {
                 "pvds_w", "rlsol_w", "pu_w", "rl_w", "tanslin",
             ),
         )
-        assertEquals(emptyList(), LogChannelCheck.missingChannels(med17Car, LogConsumer.LDRPID, udsLogWithTanslin))
-        assertEquals(emptyList(), LogChannelCheck.missingChannels(med17Car, LogConsumer.OPTIMIZER, udsLogWithTanslin))
-        assertEquals(emptyList(), LogChannelCheck.missingChannels(med17Car, LogConsumer.INTAKE_TEMP, udsLogWithTanslin))
+        assertEquals(emptyList(), LogChannelCheck.missingChannels(med17Car, LogConsumer.LDRPID, udsLogWithTanslin, config = LogChannelCheck.headerConfigFor(med17Car.setup.settings)))
+        assertEquals(emptyList(), LogChannelCheck.missingChannels(med17Car, LogConsumer.OPTIMIZER, udsLogWithTanslin, config = LogChannelCheck.headerConfigFor(med17Car.setup.settings)))
+        assertEquals(emptyList(), LogChannelCheck.missingChannels(med17Car, LogConsumer.INTAKE_TEMP, udsLogWithTanslin, config = LogChannelCheck.headerConfigFor(med17Car.setup.settings)))
 
         val csv = File.createTempFile("med17_tanslin_", ".csv")
         try {
@@ -240,16 +240,16 @@ class LogChannelCheckTest {
     fun `WDKUGDN respects custom INTAKE_CAM_ANGLE_HEADER override`() {
         val defaultCar = car(EcuPlatform.ME7)
         val logWithWnwi = stored(LogKind.ME7LOGGER_CSV, listOf("TIME", "nmot", "wdkba", "wnwi_w"))
-        assertEquals(listOf("wnwsrm_w"), LogChannelCheck.missingChannels(defaultCar, LogConsumer.WDKUGDN, logWithWnwi))
+        assertEquals(listOf("wnwsrm_w"), LogChannelCheck.missingChannels(defaultCar, LogConsumer.WDKUGDN, logWithWnwi, config = LogChannelCheck.headerConfigFor(defaultCar.setup.settings)))
 
         val customCar = car(
             EcuPlatform.ME7,
             me7Headers = mapOf(Me7LogFileContract.Header.INTAKE_CAM_ANGLE_HEADER.name to "wnwi_w"),
         )
-        assertEquals(emptyList(), LogChannelCheck.missingChannels(customCar, LogConsumer.WDKUGDN, logWithWnwi))
+        assertEquals(emptyList(), LogChannelCheck.missingChannels(customCar, LogConsumer.WDKUGDN, logWithWnwi, config = LogChannelCheck.headerConfigFor(customCar.setup.settings)))
 
         val logWithoutCam = stored(LogKind.ME7LOGGER_CSV, listOf("TIME", "nmot", "wdkba"))
-        assertEquals(listOf("wnwi_w"), LogChannelCheck.missingChannels(customCar, LogConsumer.WDKUGDN, logWithoutCam))
+        assertEquals(listOf("wnwi_w"), LogChannelCheck.missingChannels(customCar, LogConsumer.WDKUGDN, logWithoutCam, config = LogChannelCheck.headerConfigFor(customCar.setup.settings)))
     }
 
     @Test
@@ -263,10 +263,10 @@ class LogChannelCheckTest {
         )
         val log = StoredLog("car-1", 0, file, LogOrigin.IMPORTED, file.name, null, "sha", facts)
         for (consumer in listOf(LogConsumer.LDRPID, LogConsumer.PLSOL, LogConsumer.KFVPDKSD, LogConsumer.INTAKE_TEMP)) {
-            assertEquals(emptyList(), LogChannelCheck.missingChannels(med9Car, consumer, log), "Unexpected missing channel for $consumer")
+            assertEquals(emptyList(), LogChannelCheck.missingChannels(med9Car, consumer, log, config = LogChannelCheck.headerConfigFor(med9Car.setup.settings)), "Unexpected missing channel for $consumer")
         }
         // This log has plsol_w and no pssol_w, so the Optimizer's parser cannot read it.
-        assertEquals(listOf("pssol_w"), LogChannelCheck.missingChannels(med9Car, LogConsumer.OPTIMIZER, log))
+        assertEquals(listOf("pssol_w"), LogChannelCheck.missingChannels(med9Car, LogConsumer.OPTIMIZER, log, config = LogChannelCheck.headerConfigFor(med9Car.setup.settings)))
         // Without the profile the LDRPID parser looks for nmot and reads no row of this file.
         assertEquals(listOf("nmot"), LogChannelCheck.missingChannels(LogHeaderConfig.DEFAULT, LogConsumer.LDRPID, facts.kind, facts.signals))
         assertTrue(
@@ -283,9 +283,9 @@ class LogChannelCheckTest {
             listOf("TimeStamp", "nmot", "wdkba", "ldtvm", "plsol", "pvdks_w", "pus_w", "rl", "rl_w", "rlsol_w", "tans"),
         )
 
-        assertEquals(listOf("pssol_w"), LogChannelCheck.missingChannels(car(EcuPlatform.ME7), LogConsumer.OPTIMIZER, log))
+        assertEquals(listOf("pssol_w"), LogChannelCheck.missingChannels(car(EcuPlatform.ME7), LogConsumer.OPTIMIZER, log, config = LogHeaderConfig.DEFAULT))
 
         val bare = stored(LogKind.ME7LOGGER_CSV, listOf("TimeStamp", "nmot", "wdkba", "pssol_w", "pvdks_w", "pus_w", "rl_w", "tans"))
-        assertEquals(listOf("ldtvm", "rlsol_w"), LogChannelCheck.missingChannels(car(EcuPlatform.ME7), LogConsumer.OPTIMIZER, bare))
+        assertEquals(listOf("ldtvm", "rlsol_w"), LogChannelCheck.missingChannels(car(EcuPlatform.ME7), LogConsumer.OPTIMIZER, bare, config = LogHeaderConfig.DEFAULT))
     }
 }

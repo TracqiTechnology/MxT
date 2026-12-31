@@ -1,5 +1,6 @@
 package ui.screens.logger
 
+import data.contract.LogHeaderConfig
 import data.logger.uds.StandardUdsDids
 import data.logs.LogChannelCheck
 import data.project.Car
@@ -21,6 +22,7 @@ data class LoggerStepVariables(
             car: Car,
             available: List<String>,
             calibration: CalibrationState,
+            headers: LogHeaderConfig,
             standardUds: Boolean = false,
         ): LoggerStepVariables {
             val selected = linkedSetOf<String>()
@@ -28,7 +30,7 @@ data class LoggerStepVariables(
             val stock = calibration.platformPair.definition == CalibrationPlatform.STOCK
             val workflow = EcuModules.forPlatform(car.family).workflow
             val ds1Reader = LogChannelCheck.ds1Reader(car)
-            val ds1Only = LogChannelCheck.ds1OnlyNames(car)
+            val ds1Only = LogChannelCheck.ds1OnlyNames(car, headers)
             val supported = available.filterNot { it.lowercase(Locale.ROOT) in ds1Only }
             val byName = supported.associateBy { it.lowercase(Locale.ROOT) }
             var needsStockRows = false
@@ -44,7 +46,7 @@ data class LoggerStepVariables(
                 val consumers = listOfNotNull(
                     tool.consumer, LogConsumer.OPEN_LOOP.takeIf { tool == LogTool.MAF }, LogConsumer.OPTIMIZER.takeIf { analysed }
                 )
-                for (channel in consumers.flatMap { LogChannelCheck.stepChannels(car, it, ds1Reader, stock) }.distinct()) {
+                for (channel in consumers.flatMap { LogChannelCheck.stepChannels(headers, it, ds1Reader, stock) }.distinct()) {
                     if (stock && channel.displayName in Med17RowChannels.STOCK_LOGGER) needsStockRows = true
                     val exact = channel.aliases.mapNotNull { byName[it.lowercase(Locale.ROOT)] }
                     val aliases = if (standardUds) exact else exact.take(1)

@@ -9,6 +9,7 @@ import agent.AgentJson.okObj
 import data.parser.xdf.TableDefinition
 import domain.math.RescaleAxis
 import domain.math.map.Map3d
+import domain.port.CalibrationMapSlot
 import domain.math.AxisRescaler
 import domain.model.kfmiop.Kfmiop
 import domain.model.kfmirl.KfmirlInverse
@@ -111,7 +112,8 @@ internal object AgentMed17Torque {
             physics.denormalizeKfmiopForWrite(iopAfter, definition), definition, gateway::storedValue,
         )
         val normalizedIop = physics.normalizeKfmiop(storedIop, definition)
-        val originalInverse = engine.findMap("KFMIRL")
+        val originalInverse = engine.resolveMap(CalibrationMapSlot.KFMIRL, fallbackSymbols = arrayOf("KFMIRL"))
+            ?.takeUnless { definition.kpAddressNote || it.first.kpAddressNote }
         val normalizedInverse = originalInverse?.let { physics.normalizeKfmirl(it.second, it.first) }
         val newInverse = if (normalizedInverse != null && !scalar && (maxChanged || targetRpm != null)) {
             val sharedRpm = normalizedIop.yAxis.takeIf { it.size == normalizedInverse.yAxis.size }
@@ -137,7 +139,15 @@ internal object AgentMed17Torque {
                 monitor, monitorSource?.optimum, gateway,
             )
         }.onFailure { clearTorqueProposals() }.getOrThrow()
-        val rows = Med17TorqueAxes.rows(module.workflow.range, cal, listOfNotNull(engine.findMap("KFZW")))
+        val ignition = engine.defaultKfzwSwitchMaps(original) ?: run {
+            val slot = CalibrationMapSlot.KFZW
+            val selected = engine.resolveMap(slot, fallbackSymbols = arrayOf("KFZW"))
+            if (selected == null && engine.hasMapAssignment(slot) && (apply || dryRun) &&
+                args.bool("include_ignition", default = false)
+            ) throw engine.missingMap(slot)
+            listOfNotNull(selected)
+        }
+        val rows = Med17TorqueAxes.rows(module.workflow.range, cal, ignition)
         val axes = Med17TorqueAxes.plan(
             rows, cal, target, args.bool("include_ignition", default = rows.ignitionDefault(fileLoad, target)),
             args.bool("include_lambda_target", default = false), emptyMap(), gateway,

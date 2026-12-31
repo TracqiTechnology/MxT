@@ -36,6 +36,7 @@ import domain.model.logplotter.VehicleDynoProfile
 import domain.model.me7.Hack5120Mode
 import domain.model.range.RangeMapKind
 import domain.model.simulator.plant.EcuCalibrationSnapshot
+import domain.port.CalibrationMapSlot
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.add
@@ -664,7 +665,7 @@ internal object AgentProjectService {
             else defs.zip(InlineLayout.resolve(bytes, defs).definitions).filter { (own, _) -> own in hidden }.map { it.second }.toSet()
         engine.definitionTables = defs
         engine.tableDefs = InlineLayout.onEcuAxes(bytes, visible)
-        engine.mapList = parsed
+        engine.mapList = withoutRedundantPressureViews(engine, parsed)
         engine.loadedCarDefinitions = carDefs
         // [visible] has the tables of [library] after its own.
         engine.joinedDefinitions = if (binary != CalibrationPlatform.MED17_DS1) emptySet()
@@ -745,14 +746,46 @@ internal object AgentProjectService {
         } else {
             if (engine.tableDefs.isEmpty()) return
             val bytes = bin.readBytes()
-            engine.mapList = BinParser.parseToList(bytes.inputStream(), engine.tableDefs)
+            val parsed = BinParser.parseToList(bytes.inputStream(), engine.tableDefs)
             if (engine.platform == EcuPlatform.ME7) {
                 engine.binaryPlatform = CalibrationPlatformService.binary(engine.platform, bin, engine.tableDefs)
                 engine.hack5120 = CalibrationPlatformService.effectiveHack5120(engine.binaryPlatform, car = hack5120 ?: before)
             }
+            engine.mapList = withoutRedundantPressureViews(engine, parsed)
             readAxisFamilies(engine, bytes)
         }
         followHack5120(engine, before)
+    }
+
+    /** The Setup pick distinguishes named views; identical picks use the open BIN's pressure scale. */
+    private fun withoutRedundantPressureViews(
+        engine: MxTAgentEngine,
+        parsed: List<Pair<TableDefinition, Map3d>>,
+    ): List<Pair<TableDefinition, Map3d>> {
+        if (engine.platform != EcuPlatform.ME7 || engine.activeCar() == null) return parsed
+        val assignments = engine.mapAssignments()
+        val supported = if (engine.hack5120) CalibrationPlatform.ME7_5120 else CalibrationPlatform.STOCK
+        val groups = parsed.mapNotNull { (definition, _) ->
+            CalibrationPlatformService.me7Symbol(definition)?.let { it to definition }
+        }.groupBy({ (symbol, definition) -> symbol to definition.zAxis.address }, { it.second })
+        val redundant = groups.flatMap { (key, group) ->
+            val slot = if (key.first == "KFURL") CalibrationMapSlot.KFURL else CalibrationMapSlot.KFPRG
+            val assignment = assignments[slot.storageKey]
+            val picked = group.singleOrNull {
+                assignment?.assigned == true &&
+                    it.tableName == assignment.title.orEmpty() &&
+                    it.tableDescription == assignment.description.orEmpty() &&
+                    it.zAxis.unit == assignment.unit.orEmpty()
+            }
+            if (picked != null) group - picked
+            else {
+                val scales = group.groupBy(CalibrationPlatformService::me7View)
+                if (CalibrationPlatform.STOCK in scales && CalibrationPlatform.ME7_5120 in scales) {
+                    group - scales.getValue(supported).toSet()
+                } else emptyList()
+            }
+        }.toSet()
+        return if (redundant.isEmpty()) parsed else parsed.filterNot { it.first in redundant }
     }
 
     /** Loaded logs that belong to no revision follow the open BIN. */

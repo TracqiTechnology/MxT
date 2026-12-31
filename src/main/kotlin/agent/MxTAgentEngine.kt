@@ -8,6 +8,7 @@ import data.adapter.FileBinWriteGateway
 import data.adapter.PlantSimulationGateway
 import data.contract.LogHeaderConfig
 import data.contract.Me7LogFileContract
+import data.logs.LogChannelCheck
 import data.logs.RevisionLogAnalyzer
 import data.logs.RevisionLogStore
 import data.model.EcuPlatform
@@ -15,6 +16,8 @@ import data.parser.csv.WithheldCsvMap
 import data.parser.me7log.Me7LogParser
 import data.parser.med17log.Med17LogParser
 import data.parser.xdf.TableDefinition
+import data.profile.ConfigurationProfile
+import data.profile.ProfileCatalog
 import data.project.Car
 import data.project.CarDefinitions
 import data.project.DefinitionEntry
@@ -28,6 +31,8 @@ import domain.model.sharedaxis.AxisFamilies
 import domain.model.sharedaxis.CarAxisFamilies
 import domain.model.platform.CalibrationPlatform
 import domain.math.map.Map3d
+import domain.model.calibration.MapSlotResolver
+import domain.port.CalibrationMapSlot
 import domain.model.openloopfueling.align.OpenLoopMe7Log
 import domain.model.logplotter.EtRangeSpec
 import domain.model.logplotter.LogTable
@@ -395,6 +400,60 @@ class MxTAgentEngine(
             ?: pickPreferred(mapList.filter { it.first.tableName.equals(name, ignoreCase = true) })
     }
 
+    internal fun hasMapAssignment(slot: CalibrationMapSlot): Boolean =
+        mapAssignments()[slot.storageKey]?.assigned == true
+
+    internal fun resolveMap(
+        slot: CalibrationMapSlot?,
+        explicitName: String? = null,
+        addressHex: String? = null,
+        vararg fallbackSymbols: String,
+        reportUnavailable: Boolean = false,
+    ): Pair<TableDefinition, Map3d>? {
+        if (!explicitName.isNullOrBlank() || !addressHex.isNullOrBlank()) {
+            return findMap(explicitName.orEmpty(), addressHex)
+        }
+        val assignment = slot?.let { mapAssignments()[it.storageKey] }
+        if (assignment?.assigned != true) return fallbackSymbols.firstNotNullOfOrNull { findMap(it) }
+
+        MapSlotResolver.resolve(assignment, mapList)?.let { return it }
+        if (reportUnavailable) assignment.title?.let(::unavailableMap)?.let { throw it }
+        return null
+    }
+
+    private fun unavailableMap(name: String): RuntimeException? {
+        val excluded = excludedDefinitions.firstOrNull { name.equals(it.tableName, ignoreCase = true) }
+        if (excluded != null) {
+            val binary = resolvedPlatform?.effectiveMed17Binary ?: binaryPlatform
+            ecuModule.calibrationStrategies?.platformWriteRefusal(binary, definitionTables, listOf(excluded))
+                ?.let { return IllegalStateException(it) }
+        }
+        return withheldMap(name)?.let { mapNotFound(name) }
+    }
+
+    /** Null when the ignition page would open in single-map mode. */
+    internal fun defaultKfzwSwitchMaps(kfmiop: Map3d?): List<Pair<TableDefinition, Map3d>>? {
+        val caps = ecuModule.workflow.capabilities
+        val car = activeCar()
+        val refs = car?.let { otherRevisionDefinition(it)?.kfzwSwitchMaps ?: it.setup.kfzwSwitchMaps }.orEmpty()
+        val scalar = kfmiop != null && kfmiop.xAxis.isEmpty() && kfmiop.yAxis.isEmpty()
+        val useMultiSwitch = (caps.hasDs1FlexMapSwitch && scalar) ||
+            (caps.hasMultiSwitchKfzw && !scalar && refs.isNotEmpty() && caps.defaultForceMultiSwitchKfzw)
+        if (!useMultiSwitch) return null
+        return refs.mapNotNull { ref ->
+            MapSlotResolver.resolve(MapAssignment(ref.tableName, ref.tableDescription, ref.unit), mapList)
+        }
+    }
+
+    internal fun missingMap(slot: CalibrationMapSlot, explicitTarget: String? = null): RuntimeException {
+        val assignment = mapAssignments()[slot.storageKey]
+        val name = explicitTarget?.takeUnless { it.isBlank() }
+            ?: assignment?.title?.takeUnless { it.isBlank() }
+            ?: assignment?.description?.takeUnless { it.isBlank() }
+            ?: slot.name
+        return unavailableMap(name) ?: mapNotFound(name)
+    }
+
     /** Maps were read, or all of them were left out and a lookup can still say why. */
     internal val hasDefinitionsLoaded get() = mapList.isNotEmpty() || withheldMaps.isNotEmpty()
 
@@ -407,16 +466,10 @@ class MxTAgentEngine(
         return IllegalArgumentException("Map not found: $what")
     }
 
-    internal fun currentLogHeaderConfig(): LogHeaderConfig {
-        val car = activeCar()
-        val settings = car?.setup?.settings
-        // A car with no profile recorded reads its logs under its own headers alone, as before.
-        val profile = car?.takeIf { it.profileName != null }?.profileFrom(bundledProfiles, store.loadUserProfiles())
-        return LogHeaderConfig.fromMaps(
-            me7Overrides = profile?.logHeaders.orEmpty() + settings?.logHeaders.orEmpty(),
-            med17Overrides = profile?.med17LogHeaders.orEmpty() + settings?.med17LogHeaders.orEmpty(),
-        )
-    }
+    internal fun effectiveSettings(car: Car? = activeCar()): ConfigurationProfile? =
+        car?.let { ProfileCatalog.effectiveSettingsFor(it, bundledProfiles, store.loadUserProfiles()) }
+
+    internal fun currentLogHeaderConfig(): LogHeaderConfig = LogChannelCheck.headerConfigFor(effectiveSettings())
 
     internal fun ensureMe7LogMap(type: Me7LogParser.LogType): Map<Me7LogFileContract.Header, List<Double>> {
         if (type == Me7LogParser.LogType.OPTIMIZER && cachedMe7LogMap != null) return cachedMe7LogMap!!
@@ -474,7 +527,7 @@ class MxTAgentEngine(
     }
 
     companion object {
-        internal val bundledProfiles by lazy { data.profile.ProfileCatalog.loadBundledProfiles() }
+        internal val bundledProfiles get() = ProfileCatalog.bundledProfiles
 
         private val DISPLAY_ALIAS_REGEX = Regex(
             """(?<![a-z])(psi|afr|bar|mbar|g/sec|g/s|cc/min)(?![a-z])""",

@@ -11,6 +11,7 @@ import data.logs.LogRange
 import data.logs.RevisionLogAnalyzer
 import data.logs.RevisionLogStore
 import data.logs.StoredLog
+import data.profile.ConfigurationProfile
 import data.project.Car
 import data.project.MapAssignment
 import data.project.ProjectPlatforms
@@ -38,6 +39,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -104,12 +106,17 @@ class StoreCarLogLibraryRepository(
             }
         }
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            combine(controller.userProfiles, controller.profileVersion, ::Pair).drop(1).collect { bump() }
+        }
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
             controller.openCar.map { it?.id }.distinctUntilChanged().collect { open ->
                 retries.values.removeIf { (carId, job) -> (carId != open).also { left -> if (left) job.cancel() } }
                 analysisRetries.values.removeIf { (carId, job) -> (carId != open).also { left -> if (left) job.cancel() } }
             }
         }
     }
+
+    override fun effectiveSettingsFor(car: Car): ConfigurationProfile? = controller.effectiveSettingsFor(car)
 
     private fun key(carId: String, toolKey: String) = "$carId/$toolKey"
 
@@ -328,7 +335,7 @@ class StoreCarLogLibraryRepository(
         platforms: Map<Int, Boolean>,
     ): RevisionLogAnalyzer.AnalysisRequest {
         val refRev = onTheCar(car)?.number ?: defaultRevision(car)?.number
-        val headerConfig = LogChannelCheck.headerConfigFor(car)
+        val headerConfig = LogChannelCheck.headerConfigFor(effectiveSettingsFor(car))
         // Definitions still being read may be the last car's: say nothing about fuel until they are in.
         val calState = calibration?.value?.takeUnless { it.isReading }
         val assignments = car.definitionFor(refRev)?.maps?.ifEmpty { car.setup.maps } ?: car.setup.maps

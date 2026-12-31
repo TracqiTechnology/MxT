@@ -24,7 +24,7 @@ import java.io.File
  * `CurrentProject` dependencies.
  */
 class ProfileCatalog(
-    initialDefaults: List<ConfigurationProfile> = loadBundledProfiles(),
+    initialDefaults: List<ConfigurationProfile> = bundledProfiles,
 ) {
 
     data class ResolvedProfileMaps(
@@ -62,6 +62,19 @@ class ProfileCatalog(
     }
 
     companion object {
+        val bundledProfiles: List<ConfigurationProfile> by lazy { loadBundledProfiles() }
+
+        /** Resolve the settings a car reads without materializing them in Setup. */
+        fun effectiveSettingsFor(
+            car: Car,
+            defaults: List<ConfigurationProfile>,
+            users: List<ConfigurationProfile>,
+        ): ConfigurationProfile? {
+            car.setup.settings?.let { return it }
+            if (car.profileName == null || car.profileName == Car.NO_PROFILE) return null
+            return car.profileFrom(defaults, users)?.let { normalizeSettingsFromProfile(it, existing = null) }
+        }
+
         private val mapQualifier = Regex("""\(MAIN\)|\b(Gasoline|Ethanol)\s+\d+\b""", RegexOption.IGNORE_CASE)
         private val fuelSlotQualifier = Regex("""\b(Gasoline|Ethanol)\s+(\d+)\b""", RegexOption.IGNORE_CASE)
         private val parenthesizedBoschId = Regex("""\(([A-Z][A-Z0-9_]{2,})\)""")

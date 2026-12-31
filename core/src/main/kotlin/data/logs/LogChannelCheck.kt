@@ -4,6 +4,7 @@ import data.contract.LogHeaderConfig
 import data.contract.Me7LogFileContract
 import data.contract.Med17LogFileContract
 import data.parser.med17log.Med17LogParser
+import data.profile.ConfigurationProfile
 import data.project.Car
 import domain.model.med17.rows.Med17RowChannels
 import domain.model.platform.CalibrationPlatform
@@ -36,9 +37,9 @@ object LogChannelCheck {
         }
     }
 
-    fun headerConfigFor(car: Car): LogHeaderConfig = LogHeaderConfig.fromMaps(
-        me7Overrides = car.setup.settings?.logHeaders.orEmpty(),
-        med17Overrides = car.setup.settings?.med17LogHeaders.orEmpty(),
+    fun headerConfigFor(settings: ConfigurationProfile?): LogHeaderConfig = LogHeaderConfig.fromMaps(
+        me7Overrides = settings?.logHeaders.orEmpty(),
+        med17Overrides = settings?.med17LogHeaders.orEmpty(),
     )
 
     /** Normalizes a log's raw signal header list into a lowercase lookup set. */
@@ -64,14 +65,15 @@ object LogChannelCheck {
         car: Car,
         consumer: LogConsumer,
         log: StoredLog,
+        config: LogHeaderConfig,
         platform: CalibrationPlatform? = null,
     ): List<String> {
         val missing = missingChannels(
-            headerConfigFor(car), consumer, log.facts.kind, log.facts.signals, ds1Reader(car),
+            config, consumer, log.facts.kind, log.facts.signals, ds1Reader(car),
         )
         val rowChannels = when (platform) {
-            CalibrationPlatform.STOCK -> if (ds1Reader(car)) stockRowChannels(headerConfigFor(car).med17, consumer) else emptyList()
-            CalibrationPlatform.MED17_DS1 -> ds1RowChannels(headerConfigFor(car).med17, consumer)
+            CalibrationPlatform.STOCK -> if (ds1Reader(car)) stockRowChannels(config.med17, consumer) else emptyList()
+            CalibrationPlatform.MED17_DS1 -> ds1RowChannels(config.med17, consumer)
             else -> emptyList()
         }
         if (rowChannels.isEmpty()) return missing
@@ -83,12 +85,11 @@ object LogChannelCheck {
 
     /** The channels Logger can select from the current source, including both kinds of fuel trim. */
     fun stepChannels(
-        car: Car,
+        config: LogHeaderConfig,
         consumer: LogConsumer,
         ds1Reader: Boolean,
         stockDefinition: Boolean = false,
     ): List<StepChannel> {
-        val config = headerConfigFor(car)
         if (!ds1Reader) return me7Requirements(config.me7, consumer)
         val required = ds1Requirements(config.med17, consumer)
         val recordingChannels = if (consumer == LogConsumer.FUEL_TRIM) {
@@ -112,9 +113,9 @@ object LogChannelCheck {
     }
 
     /** These channels describe a Dyno Spectrum log, not a signal offered by the Logger. */
-    fun ds1OnlyNames(car: Car): Set<String> {
+    fun ds1OnlyNames(car: Car, config: LogHeaderConfig): Set<String> {
         if (!ds1Reader(car)) return emptySet()
-        val names = headerConfigFor(car).med17
+        val names = config.med17
         return listOf(
             Med17LogFileContract.Header.MAP_SWITCH_HEADER,
             Med17LogFileContract.Header.ETHANOL_CONTENT_HEADER,
@@ -173,10 +174,10 @@ object LogChannelCheck {
      * VE Model reads a log with the Optimizer's parser and, where that gives nothing, with the Alpha-N reader, so it
      * lacks a column only when neither can take the file; the Alpha-N reader's are named then, the shorter list.
      */
-    fun missingVeModelChannels(car: Car, log: StoredLog): List<String> {
-        val optimizer = missingChannels(car, LogConsumer.OPTIMIZER, log)
+    fun missingVeModelChannels(car: Car, log: StoredLog, config: LogHeaderConfig): List<String> {
+        val optimizer = missingChannels(car, LogConsumer.OPTIMIZER, log, config)
         if (optimizer.none { it != "tans" }) return optimizer
-        val names = headerConfigFor(car).me7
+        val names = config.me7
         val signals = normalizedSignals(log.facts.signals)
         return listOf(
             Me7LogFileContract.Header.RPM_COLUMN_HEADER,
