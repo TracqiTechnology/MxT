@@ -619,37 +619,27 @@ class DefaultEcuFileGeneratorTest {
             val result = gateway.parseA2lForEcu(PrivateTestData.file(source.path))
             gateway.writeEcuAndDefaultCfgs(result.entries, generated, source.partNumber, source.swNumber, source.engineId)
 
-            // Both ME7 files and MED17 take the complete output. MED9 retains the legacy
-            // entries and formatting because the converter changes more than approved.
-            if (family != "med9") {
-                val checkedIn = bundled.readText(Charsets.ISO_8859_1).replace("\r\n", "\n")
-                if (generated.readText(Charsets.ISO_8859_1) != checkedIn) {
-                    mismatches += "$filename differs from the complete converter output"
+            val checkedIn = bundled.readText(Charsets.ISO_8859_1).replace("\r\n", "\n")
+            val converted = generated.readText(Charsets.ISO_8859_1)
+            if (family == "med9") {
+                // The bundled MED9 communication and identification headers are intentional.
+                val checkedInRows = checkedIn.measurementRows()
+                val convertedRows = converted.measurementRows()
+                if (checkedInRows != convertedRows) {
+                    mismatches += "$filename differs from the converter's measurement rows " +
+                        "(bundled: ${checkedInRows.size}, converted: ${convertedRows.size})"
                 }
-                continue
-            }
-
-            val generatedMasks = measurementEntries(generated).associate { (it.name to it.address) to it.bitmask }
-            val bundledEntries = measurementEntries(bundled)
-            // Compare only entries present in both files at the same address. Retained legacy entries
-            // absent from today's converter have no source mask and keep 0x0000.
-            val shared = bundledEntries.filter { (it.name to it.address) in generatedMasks }
-            assertTrue(shared.isNotEmpty(), "$filename has no shared entries")
-            val different = shared.count { it.bitmask != generatedMasks.getValue(it.name to it.address) }
-            val unmatchedMasked = bundledEntries.count { (it.name to it.address) !in generatedMasks && it.bitmask != 0 }
-            if (different != 0 || unmatchedMasked != 0) {
-                mismatches += "$filename: $different shared mask differences, $unmatchedMasked masked legacy-only entries"
+            } else if (checkedIn != converted) {
+                mismatches += "$filename differs from the complete converter output"
             }
         }
         assertTrue(mismatches.isEmpty(), mismatches.joinToString("\n"))
     }
 
-    private fun measurementEntries(file: File): List<EcuEntry> = file.useLines(Charsets.ISO_8859_1) { lines ->
-        lines.dropWhile { it != "[Measurements]" }.drop(1)
+    private fun String.measurementRows(): List<String> =
+        lineSequence().dropWhile { it != "[Measurements]" }.drop(1)
             .filter { it.isNotBlank() && !it.startsWith(';') }
-            .mapNotNull(EcuFileParser::parseMeasurementLine)
             .toList()
-    }
 
     @Test
     fun `generate default ecu files from all available A2L sources`(@TempDir outDir: File) {
