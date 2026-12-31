@@ -139,8 +139,13 @@ internal object AgentMed17Torque {
                 monitor, monitorSource?.optimum, gateway,
             )
         }.onFailure { clearTorqueProposals() }.getOrThrow()
-        val ignition = engine.kfzwSwitchMaps().ifEmpty {
-            listOfNotNull(engine.resolveMap(CalibrationMapSlot.KFZW, fallbackSymbols = arrayOf("KFZW")))
+        val ignition = engine.defaultKfzwSwitchMaps(original) ?: run {
+            val slot = CalibrationMapSlot.KFZW
+            val selected = engine.resolveMap(slot, fallbackSymbols = arrayOf("KFZW"))
+            if (selected == null && engine.hasMapAssignment(slot) && (apply || dryRun) &&
+                args.bool("include_ignition", default = false)
+            ) throw engine.missingMap(slot)
+            listOfNotNull(selected)
         }
         val rows = Med17TorqueAxes.rows(module.workflow.range, cal, ignition)
         val axes = Med17TorqueAxes.plan(

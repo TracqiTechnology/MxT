@@ -125,6 +125,13 @@ class AgentPickedTableWritesTest {
         }
         fixture.open().use { engine ->
             val before = engine.draft().readBytes()
+            val override = engine.calibrate("kfmiop", false) {
+                put("map_name", "KFMIOP")
+                put("target_map_mbar", 3600.0)
+                put("target_boost_mbar", 3300.0)
+            }
+            assertTrue(override.getValue("ok").jsonPrimitive.boolean, "$override")
+            assertEquals("KFMIOP", override.getValue("map").jsonPrimitive.content)
             val answer = engine.calibrate("protection", true) {}
             assertTrue(answer.getValue("ok").jsonPrimitive.boolean, "$answer")
             val audit = answer.getValue("kfmizufil_audit").jsonObject

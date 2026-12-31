@@ -158,7 +158,7 @@ internal object AgentMed17Calibrators {
             return listOf(engine.resolveMap(slot, name, address) ?: throw engine.missingMap(slot, name ?: address))
         }
         if (engine.hasMapAssignment(slot)) {
-            return listOfNotNull(engine.resolveMap(slot) ?: nativeTables.firstOrNull())
+            return listOfNotNull(engine.resolveMap(slot, reportUnavailable = true) ?: nativeTables.firstOrNull())
         }
         if (!allowSymbolFallback) return nativeTables
         return nativeTables.ifEmpty {
@@ -246,7 +246,7 @@ internal object AgentMed17Calibrators {
         val nativeCurrent = when {
             includeNative -> nativeTargets.firstNotNullOfOrNull(::krkateValue)
             // A switch-only write can still report a readable native value.
-            hasNativePick -> engine.resolveMap(nativeSlot, reportUnavailable = false)?.let(::krkateValue)
+            hasNativePick -> engine.resolveMap(nativeSlot)?.let(::krkateValue)
             else -> catalog.nativeTables.firstNotNullOfOrNull(::krkateValue)
         }
 

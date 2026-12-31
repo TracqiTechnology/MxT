@@ -119,7 +119,7 @@ internal object AgentMe7Calibrators {
         val explicitName = args.str("map_name")?.takeUnless { it.isBlank() }
         val address = args.str("address_hex")?.takeUnless { it.isBlank() }
         val krktePair = engine.resolveMap(slot, explicitName, address, "KRKTE", "KRKATE")
-        if (krktePair == null && (explicitName != null || address != null || engine.hasMapAssignment(slot) || apply)) {
+        if (krktePair == null && (explicitName != null || address != null || engine.hasMapAssignment(slot) || apply || dryRun)) {
             throw engine.missingMap(slot, explicitName ?: address)
         }
         val currentVal = krktePair?.second?.zAxis?.firstOrNull()?.firstOrNull()
@@ -693,9 +693,13 @@ internal object AgentMe7Calibrators {
     }
 
     private fun me7ProtectionAudit(engine: MxTAgentEngine): JsonObject {
-        val iop = engine.pendingProposals["KFMIOP"]?.second
-            ?: engine.resolveMap(CalibrationMapSlot.KFMIOP, fallbackSymbols = arrayOf("KFMIOP"))
-                ?.also { require(!it.first.kpAddressNote) { AgentSharedCalibrators.KFMIOP_KP_REFUSAL } }?.second
+        val slot = CalibrationMapSlot.KFMIOP
+        val selected = engine.resolveMap(slot, fallbackSymbols = arrayOf("KFMIOP"))
+        val staged = engine.pendingProposals["KFMIOP"]?.takeIf {
+            !engine.hasMapAssignment(slot) || it.first == selected?.first
+        }
+        val iop = (staged ?: selected)
+            ?.also { require(!it.first.kpAddressNote) { AgentSharedCalibrators.KFMIOP_KP_REFUSAL } }?.second
         val kfmizufil = engine.findMap("KFMIZUFIL")?.second
         val audit = if (iop != null && kfmizufil != null) Me7ProtectionMaps.checkKfmizufil(iop, kfmizufil) else null
         return okObj {

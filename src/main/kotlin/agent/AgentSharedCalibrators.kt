@@ -266,9 +266,11 @@ internal object AgentSharedCalibrators {
         }
         val (iopDef, iopMap) = staged ?: rawKfmiopPair?.let { (def, map) ->
             def to ecuModule.physics.normalizeKfmiop(map, def)
-        } ?: throw IllegalArgumentException(
-            "${engine.missingMap(CalibrationMapSlot.KFMIOP).message} (run kfmiop first or ensure KFMIOP is in definitions)"
-        )
+        } ?: run {
+            val missing = engine.missingMap(CalibrationMapSlot.KFMIOP)
+            if (missing is IllegalStateException) throw missing
+            throw IllegalArgumentException("${missing.message} (run kfmiop first or ensure KFMIOP is in definitions)")
+        }
         ecuModule.workflow.kfmiopWriteBlockedReason(iopDef)?.let { throw IllegalStateException(it) }
 
         val baseWorking = ecuModule.physics.normalizeKfmirl(irlPair.second, irlPair.first)
@@ -394,7 +396,10 @@ internal object AgentSharedCalibrators {
 
         val configured = if (useFamilyTargets && explicitMapName == null && !applyKnock &&
             args.int("map_switch") == null && args.str("fuel_type") == null && args.dbl("ethanol_pct") == null
-        ) engine.kfzwSwitchMaps() else emptyList()
+        ) {
+            val kfmiop = engine.resolveMap(CalibrationMapSlot.KFMIOP, fallbackSymbols = arrayOf("KFMIOP"))
+            engine.defaultKfzwSwitchMaps(kfmiop?.second).orEmpty()
+        } else emptyList()
         fun selectedMap() = engine.resolveMap(
             slot, explicitMapName.takeUnless { hasDs1Switches }, address, defaultName,
         )

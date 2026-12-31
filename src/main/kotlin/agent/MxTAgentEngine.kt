@@ -408,7 +408,7 @@ class MxTAgentEngine(
         explicitName: String? = null,
         addressHex: String? = null,
         vararg fallbackSymbols: String,
-        reportUnavailable: Boolean = true,
+        reportUnavailable: Boolean = false,
     ): Pair<TableDefinition, Map3d>? {
         if (!explicitName.isNullOrBlank() || !addressHex.isNullOrBlank()) {
             return findMap(explicitName.orEmpty(), addressHex)
@@ -417,33 +417,41 @@ class MxTAgentEngine(
         if (assignment?.assigned != true) return fallbackSymbols.firstNotNullOfOrNull { findMap(it) }
 
         MapSlotResolver.resolve(assignment, mapList)?.let { return it }
-        // An optional readout can omit an unavailable pick.
-        if (!reportUnavailable) return null
-        val excluded = excludedDefinitions.firstOrNull { table ->
-            assignment.title.equals(table.tableName, ignoreCase = true)
-        }
-        if (excluded != null) {
-            val binary = resolvedPlatform?.effectiveMed17Binary ?: binaryPlatform
-            ecuModule.calibrationStrategies?.platformWriteRefusal(binary, definitionTables, listOf(excluded))
-                ?.let { throw IllegalStateException(it) }
-        }
-        assignment.title?.takeIf { withheldMap(it) != null }?.let { throw mapNotFound(it) }
+        if (reportUnavailable) assignment.title?.let(::unavailableMap)?.let { throw it }
         return null
     }
 
-    internal fun kfzwSwitchMaps(): List<Pair<TableDefinition, Map3d>> {
-        if (!ecuModule.workflow.capabilities.hasMultiSwitchKfzw) return emptyList()
-        val car = activeCar() ?: return emptyList()
-        val refs = otherRevisionDefinition(car)?.kfzwSwitchMaps ?: car.setup.kfzwSwitchMaps
+    private fun unavailableMap(name: String): RuntimeException? {
+        val excluded = excludedDefinitions.firstOrNull { name.equals(it.tableName, ignoreCase = true) }
+        if (excluded != null) {
+            val binary = resolvedPlatform?.effectiveMed17Binary ?: binaryPlatform
+            ecuModule.calibrationStrategies?.platformWriteRefusal(binary, definitionTables, listOf(excluded))
+                ?.let { return IllegalStateException(it) }
+        }
+        return withheldMap(name)?.let { mapNotFound(name) }
+    }
+
+    /** Null when the ignition page would open in single-map mode. */
+    internal fun defaultKfzwSwitchMaps(kfmiop: Map3d?): List<Pair<TableDefinition, Map3d>>? {
+        val caps = ecuModule.workflow.capabilities
+        val car = activeCar()
+        val refs = car?.let { otherRevisionDefinition(it)?.kfzwSwitchMaps ?: it.setup.kfzwSwitchMaps }.orEmpty()
+        val scalar = kfmiop != null && kfmiop.xAxis.isEmpty() && kfmiop.yAxis.isEmpty()
+        val useMultiSwitch = (caps.hasDs1FlexMapSwitch && scalar) ||
+            (caps.hasMultiSwitchKfzw && !scalar && refs.isNotEmpty() && caps.defaultForceMultiSwitchKfzw)
+        if (!useMultiSwitch) return null
         return refs.mapNotNull { ref ->
             MapSlotResolver.resolve(MapAssignment(ref.tableName, ref.tableDescription, ref.unit), mapList)
         }
     }
 
-    internal fun missingMap(slot: CalibrationMapSlot, explicitTarget: String? = null): IllegalArgumentException {
+    internal fun missingMap(slot: CalibrationMapSlot, explicitTarget: String? = null): RuntimeException {
         val assignment = mapAssignments()[slot.storageKey]
-        return mapNotFound(explicitTarget ?: assignment?.title?.takeUnless { it.isBlank() }
-            ?: assignment?.description?.takeUnless { it.isBlank() } ?: slot.name)
+        val name = explicitTarget?.takeUnless { it.isBlank() }
+            ?: assignment?.title?.takeUnless { it.isBlank() }
+            ?: assignment?.description?.takeUnless { it.isBlank() }
+            ?: slot.name
+        return unavailableMap(name) ?: mapNotFound(name)
     }
 
     /** Maps were read, or all of them were left out and a lookup can still say why. */
