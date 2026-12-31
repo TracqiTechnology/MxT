@@ -374,7 +374,7 @@ class FixedDutyViewModelTest {
     }
 
     @Test
-    fun `a setting or log pick the tuner changes clears the previous write result`(@TempDir dir: File) = runTest {
+    fun `a setting the tuner changes clears the previous write result`(@TempDir dir: File) = runTest {
         page(dir) { vm, _, _, writer, draft, _ ->
             advanceUntilIdle()
             val refusal = BinWriteOutcome.Error("Could not replace the draft BIN.")
@@ -382,9 +382,6 @@ class FixedDutyViewModelTest {
                 "axis expansion" to { vm.setAllowExpandKfldimxAxis(!vm.uiState.value.allowExpandKfldimxAxis) },
                 "spool filter" to { vm.setFilterSpoolTransients(!vm.uiState.value.filterSpoolTransients) },
                 "wastegate spring" to { vm.updateWastegateSpringPsi("7") },
-                "picked logs" to {
-                    vm.onToolLogsChanged(null, emptyList(), null, hasLogs = false, userChangedLogs = true)
-                },
             )
             for ((name, act) in actions) {
                 vm.requestRunWrite(WriteTarget.ToDraft(draft), duty = 0)
@@ -729,7 +726,7 @@ class FixedDutyViewModelTest {
         )
     }
 
-    private fun TestScope.page(
+    internal fun TestScope.page(
         dir: File,
         heldDraft: Boolean = false,
         firstWrite: Boolean = false,
