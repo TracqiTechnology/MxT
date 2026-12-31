@@ -254,17 +254,13 @@ BASELINE → ANALYZING → DIAGNOSING → SIMULATING → VALIDATING → WRITING 
     └──────────── (if not converged, loop back to ANALYZING) ────────────────┘
 ```
 
-## Calibration Order
+## Desktop rail and agent phases
 
-Maps must be calibrated in this order to avoid cascading errors:
+Use the [ME7 Calibration Guide](me7-calibration-guide.md) for desktop steps. The rail orders **Fueling** (Injectors, MAF, Lambda Target), **Air Model** (MAP Sensor, VE Model, Alpha-N, Displacement), **Torque & Timing** (with Pedal and Knock views), **Boost** (Boost Request, Throttle Handoff, Boost Control, Intake Temp), **Engine Speed** (Rev Limit, Idle) and **Drivetrain** (Speed Limit, Wheels & Gears, Traction). The open definition determines which steps appear.
 
-1. **KRKTE** — Primary fueling constant (sets injector baseline)
-2. **MLHFM** — MAF sensor linearization (corrects airflow measurement)
-3. **KFMIOP/KFMIRL** — Torque/load model (sets up the torque structure)
-4. **KFZWOP** — Optimal ignition timing (before boost control)
-5. **KFLAMKRL** — Full-load enrichment (coupled with KFZWOP)
-6. **KFLDRL/KFLDIMX** — Boost control (feedforward + I-term limit)
-7. **KFPBRK** — VE model correction (fine-tuning after boost stabilizes)
+The phases in this protocol organize agent work. The MCP `mxt_optimize` action analyzes the selected logs, proposes changes and uses the requested write options. In the desktop app, review boost-control changes in **Boost Control**, filling changes in **VE Model**, and torque or timing in **Torque & Timing**. **Simulate** reviews the draft against the base revision.
+
+Start with the injector constant before correcting MAF. Review the torque model and available ignition followers together. After changing wastegate control, finish, flash and collect fresh logs so the VE fit can use pulls where pressure tracks its request. Use the write band to review each step's atomic draft batch.
 
 ## Hardware Awareness
 

@@ -14,4 +14,6 @@ The full-page prototype screenshots are not in the repository. Use these files t
 
 Start with the [design system README](design-system/README.md). Each component includes a `preview.html` that opens in a regular browser. The design files include [tokens](design-system/tokens.json), [Compose tokens](design-system/compose/MxtTokens.kt) and [brand assets](design-system/assets/files/README.md).
 
-The [companion documents](docs/) cover the simulator, Throttle Handoff and the documentation refresh. The [documentation snapshot](docs/docs-refresh-2/README.md) records proposed changes. The repository's [doc map](/docs/doc-map.md) points to the maintained guides and the Compose design system in use.
+The December 27 design uses one action in the write band. Rail dots show which steps have work waiting. Finishing a draft and importing its logs belong to the same revision workflow.
+
+The [companion documents](docs/) cover the simulator, Throttle Handoff and the documentation refresh. The [documentation snapshot](docs/docs-refresh-2/README.md) records proposals from an earlier version of the app. Use the repository's [doc map](/docs/doc-map.md) for the maintained guides, current workflow and Compose design system.

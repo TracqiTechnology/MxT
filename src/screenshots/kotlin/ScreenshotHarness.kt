@@ -36,12 +36,13 @@ import data.logger.MockLoggerProcess
 import data.model.EcuPlatform
 import data.parser.xdf.SharedAxisQuery
 import data.preferences.InMemoryUiPreferencesStore
+import data.profile.ConfigurationProfile
+import data.profile.PrimaryFuelingConfig
 import data.profile.ProfileCatalog
 import data.project.Car
 import data.project.CarDefinitions
 import data.project.CarHardware
 import data.project.CarSetup
-import data.project.MapAssignment
 import data.project.ProjectMigration
 import data.project.ProjectStore
 import data.project.draft.DraftCar
@@ -126,8 +127,27 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.thread
 import kotlin.coroutines.CoroutineContext
 
-/** Output root; `./gradlew screenshots -Pscreenshots.out=<dir>` (default: documentation/images). */
-private val outputRoot = File(System.getProperty("screenshots.out") ?: "documentation/images")
+/** A custom root keeps both documentation and diagnostic images together for an audit run. */
+private val customOutput = System.getProperty("screenshots.out")?.let(::File)
+private val outputRoot = customOutput ?: File("documentation/images")
+private val diagnosticRoot = File(customOutput ?: ProjectStore.appDataDir().parentFile, "screenshot-diagnostics")
+private val diagnosticFolders = setOf("narrow", "wide", "components", "logs", "draft", "boost", "injectors", "setup-layout", "simulate-layout")
+private val publishedLogScreens = setOf(
+    "logs/logger_step_channels_1440x900.png",
+    "logs/platform_revision_1440x900.png",
+    "logs/pool_date_picker_1440x900.png",
+)
+private val diagnosticScreens = setOf(
+    "configuration_required.png",
+    "dialogs/eula.png",
+    "dialogs/map_picker.png",
+    "dialogs/write_confirmation_plain.png",
+    "dialogs/write_status.png",
+    "maf_wideband.png",
+    "maf_window_1440x900.png",
+    "ve_model.png",
+    "workflow/me7-simulate-plotter.png",
+)
 
 /** `-Pscreenshots.theme=dark|light` (default dark). */
 private val darkTheme = (System.getProperty("screenshots.theme") ?: "dark").lowercase() != "light"
@@ -205,7 +225,9 @@ private class Scene(width: Int, height: Int, density: Density, content: @Composa
 
 private fun writeImage(filename: String, bytes: ByteArray) {
     lastImageAt.set(System.nanoTime())
-    val target = File(outputRoot, filename)
+    val diagnostic = filename in diagnosticScreens ||
+        filename.substringBefore('/') in diagnosticFolders && filename !in publishedLogScreens
+    val target = File(if (diagnostic) diagnosticRoot else outputRoot, filename)
     target.parentFile.mkdirs()
     target.writeBytes(bytes)
 }
@@ -307,11 +329,7 @@ fun main() {
     if (System.getenv("MXT_SCREENSHOTS_MED17_TORQUE") == "1") {
         initProjectStore(File(ProjectStore.appDataDir(), "torque-timing-med17"))
         try {
-            captureMed17Documentation(
-                File("example/med17/404E/MED17_1_62_STOCK.bin"),
-                File("example/med17/404E/404E_normal.xdf"),
-                onlyTorqueTiming = true,
-            )
+            captureMed17Documentation(onlyTorqueTiming = true)
         } finally {
             harnessController.closeCar()
             harnessKoinApp.close()
@@ -322,11 +340,7 @@ fun main() {
     if (System.getenv("MXT_SCREENSHOTS_FUEL_TRIM") == "1") {
         initProjectStore(File(ProjectStore.appDataDir(), "fuel-trim-med17"))
         try {
-            captureMed17Documentation(
-                File("example/med17/404E/MED17_1_62_STOCK.bin"),
-                File("example/med17/404E/404E_normal.xdf"),
-                onlyFuelTrim = true,
-            )
+            captureMed17Documentation(onlyFuelTrim = true)
         } finally {
             harnessController.closeCar()
             harnessKoinApp.close()
@@ -352,6 +366,17 @@ fun main() {
                 .map { File("example/me7/logs/me7/$it") }
             useLogs(logs)
             captureLogRefresh(logs, revision)
+        } finally {
+            harnessController.closeCar()
+            harnessKoinApp.close()
+        }
+        return
+    }
+
+    if (System.getenv("MXT_SCREENSHOTS_MED17") == "1") {
+        initProjectStore(File(ProjectStore.appDataDir(), "readme-med17"))
+        try {
+            captureMed17Documentation()
         } finally {
             harnessController.closeCar()
             harnessKoinApp.close()
@@ -388,7 +413,7 @@ fun main() {
     captureMe7Documentation()
     harnessController.closeCar()
     harnessKoinApp.close()
-    captureSimulatorDocumentation()
+    captureSimulatorDocumentation(layoutEvidence = true)
 
     // --- ME7 Drivetrain Wheels & Gears (20170411 definition with NVQUOT1O..6U + real ME7 log) ---
     initProjectStore(File(ProjectStore.appDataDir(), "drivetrain-me7"))
@@ -414,8 +439,13 @@ fun main() {
         calibrationSteps = listOf(
             Triple("fueling", CalibrationStepId.INJECTORS, null),
             Triple("kfmiop", CalibrationStepId.TORQUE_TIMING, "KFMIOP"),
+            Triple("wdkugdn", CalibrationStepId.ALPHA_N, null),
             Triple("kfzw", CalibrationStepId.TORQUE_TIMING, "KFZW"),
+            Triple("knock", CalibrationStepId.TORQUE_TIMING, "Knock"),
+            Triple("plsol", CalibrationStepId.BOOST_REQUEST, null),
+            Triple("kfvpdkld", CalibrationStepId.THROTTLE_HANDOFF, null),
             Triple("ldrpid", CalibrationStepId.BOOST_CONTROL, null),
+            Triple("ldrpid_pid_gains", CalibrationStepId.BOOST_CONTROL, "PID gains"),
         ),
         toolsTabs = listOf(ToolsTab.XDF_GENERATOR),
     )
@@ -430,88 +460,23 @@ fun main() {
         xdf = File("example/motronic/06A906018CG.xdf"),
         bin = File("example/motronic/06A906018CG.bin"),
         profileName = "VW/Audi 1.8T AGU — Motronic 3.8.3",
-        calibrationSteps = listOf(
-            Triple("fueling", CalibrationStepId.INJECTORS, null),
-            Triple("maf", CalibrationStepId.MAF, null),
-            Triple("wdkugdn", CalibrationStepId.ALPHA_N, null),
-        ),
+        // This public definition contains only MLHFM. Setup shows the missing FGAT0 and KFTLWS inputs.
+        calibrationSteps = listOf(Triple("maf", CalibrationStepId.MAF, null)),
         toolsTabs = emptyList(),
     )
     harnessController.closeCar()
     harnessKoinApp.close()
 
-    // --- Unified MED17 documentation & test screenshots (MED17 404E under You) ---
-    val med17Xdf = File("example/med17/404E/404E_normal.xdf")
-    val med17Bin = File("example/med17/404E/MED17_1_62_STOCK.bin")
-    check(med17Xdf.isFile && med17Bin.isFile) {
-        "MED17 screenshots need the private test data in example/med17. Clone " +
-            "TracqiTechnology/me7-internal next to mxt and run ./gradlew screenshots."
-    }
     initProjectStore(File(ProjectStore.appDataDir(), "readme-med17"))
-    captureMed17Documentation(med17Bin, med17Xdf)
-    harnessController.closeCar()
-    harnessKoinApp.close()
-    captureMed17BoostRequestCharts(med17Bin, med17Xdf)
-
-    println("All screenshots generated in $outputRoot/")
-}
-
-/**
- * The MED17 guide's Boost Request pictures: the chart alone, from a definition without the boost limit and what lifts
- * it, so that no map value of the private file is in view (#488).
- */
-private fun captureMed17BoostRequestCharts(bin: File, xdf: File) {
-    initProjectStore(File(ProjectStore.appDataDir(), "med17-request-charts"))
-    val folder = File(ProjectStore.appDataDir(), "med17-request-definition").also { it.mkdirs() }
-    val limits = Regex("<description>(KFVNTUXS|KFRLXTSRN|KFVVTVATU|PVDSRXABS)\\b")
-    val charts = File(folder, xdf.name)
-    charts.writeText(
-        Regex("<XDFTABLE.*?</XDFTABLE>", RegexOption.DOT_MATCHES_ALL)
-            .replace(xdf.readText(Charsets.ISO_8859_1)) { if (limits.containsMatchIn(it.value)) "" else it.value },
-        Charsets.ISO_8859_1,
-    )
     try {
-        openCarWithFiles(ProjectMigration.CUSTOMER_NAME, "MED17 404E", EcuPlatform.MED17, bin, charts)
-        useLogs(logFiles("example/med17/logs/aggressive-tune"))
-        openDraft()
-        for ((tab, name) in listOf("plsol_med17", "plsol_airflow_med17", "plsol_power_med17").withIndex()) {
-            captureTagged("med17/$name.png", "plsol-load-chart", height = 1600) {
-                val navState = carNavState()
-                navState.plsolTab = tab
-                navState.openStep(CalibrationStepId.BOOST_REQUEST)
-                MxTApp(navState)
-            }
-        }
-        harnessController.closeCar()
+        captureMed17Documentation()
     } finally {
+        harnessController.closeCar()
         harnessKoinApp.close()
     }
-}
 
-/** A picture of the one node tagged [tag], once it is there. */
-private fun captureTagged(filename: String, tag: String, height: Int, content: @Composable () -> Unit) {
-    print("Capturing $filename ($tag alone)...")
-    val scene = Scene(1480, height, density = Density(1f)) {
-        CompositionLocalProvider(LocalMxTKoin provides harnessKoinApp.koin) {
-            MxTTheme(darkTheme = darkTheme) { content() }
-        }
-    }
-    var frame = 0
-    check(waitFor(timeoutMs = 30_000) {
-        scene.render((frame++) * 16_000_000L)
-        tag in scene.taggedNodes().keys
-    }) { "$filename is missing $tag" }
-    renderFor(scene, 4500) { frame++ }
-    val image = scene.render(800_000_000L + frame * 16_000_000L)
-    val bounds = scene.taggedNodes().getValue(tag).boundsInRoot
-    check(bounds.width > 0f && bounds.height > 0f) { "$tag is outside the capture" }
-    val cut = org.jetbrains.skia.Surface.makeRasterN32Premul(bounds.width.toInt(), bounds.height.toInt())
-    cut.canvas.drawImage(image, -bounds.left, -bounds.top)
-    val data = cut.makeImageSnapshot().encodeToData(EncodedImageFormat.PNG)
-        ?: error("Failed to encode $filename to PNG")
-    writeImage(filename, data.bytes)
-    scene.close()
-    println(" done")
+    println("Documentation captures: $outputRoot")
+    println("Diagnostic captures: $diagnosticRoot")
 }
 
 /** Quick start: choose the stock 551M BIN from the start screen -> Unfiled car open on Calibration draft R1. */
@@ -552,26 +517,10 @@ private fun captureQuickCar() {
 private fun captureSetupCheckDocumentation() {
     data class SetupCar(val family: EcuPlatform, val bin: File, val xdf: File, val image: String)
 
-    // Keep private MED17 definition metadata out of the public guide image.
-    val exampleDirectory = File(ProjectStore.appDataDir(), "docs-setup-med17-fixture").also { it.mkdirs() }
-    val med17Bin = File(exampleDirectory, "med17-example.bin").apply { writeBytes(ByteArray(4096)) }
-    val med17Xdf = File(exampleDirectory, "med17-example.xdf").apply {
-        val maps = listOf("KRKATEPFI", "KRKATE").mapIndexed { index, name ->
-            """
-            <XDFTABLE>
-                <title>$name</title>
-                <XDFAXIS id="z">
-                    <EMBEDDEDDATA mmedaddress="0x10${index * 2}" mmedelementsizebits="16" mmedrowcount="1" mmedcolcount="1"/>
-                    <MATH equation="X"><VAR id="X"/></MATH>
-                </XDFAXIS>
-            </XDFTABLE>
-            """.trimIndent()
-        }
-        writeText("<XDFFORMAT version=\"1.60\">\n${maps.joinToString("\n")}\n</XDFFORMAT>")
-    }
+    val med17 = med17ScreenshotExample()
     val cars = listOf(
         SetupCar(EcuPlatform.ME7, File("binaries/me7/8D0907551M-0002.bin"), File("binaries/me7/8D0907551M-0002.xdf"), "configuration.png"),
-        SetupCar(EcuPlatform.MED17, med17Bin, med17Xdf, "med17/configuration_med17.png"),
+        SetupCar(EcuPlatform.MED17, med17.bin, med17.xdf, "med17/configuration_med17.png"),
         SetupCar(EcuPlatform.MED9, File("example/med9/MED9_STOCK.bin"), File("example/med9/1K090711S.xdf"), "med9/configuration_med9.png"),
         SetupCar(EcuPlatform.MOTRONIC, File("example/motronic/06A906018CG.bin"), File("example/motronic/06A906018CG.xdf"), "motronic/configuration_motronic.png"),
     )
@@ -579,18 +528,17 @@ private fun captureSetupCheckDocumentation() {
         initProjectStore(File(ProjectStore.appDataDir(), "docs-setup-check-${family.name.lowercase()}"))
         try {
             val syntheticMed17 = family == EcuPlatform.MED17
-            val setup = if (syntheticMed17) {
-                CarSetup(maps = mapOf(
-                    CalibrationMapSlot.KRKTE_PFI.storageKey to MapAssignment("KRKATEPFI", null, "-"),
-                    CalibrationMapSlot.KRKTE_GDI.storageKey to MapAssignment("KRKATE", null, "-"),
-                ))
-            } else CarSetup()
-            openCarWithFiles(
-                ProjectMigration.CUSTOMER_NAME, "${family.displayName.substringBefore(' ')} example", family,
-                bin, xdf,
-                setup = setup,
-                profileName = Car.NO_PROFILE.takeIf { syntheticMed17 },
-            )
+            if (syntheticMed17) {
+                openMed17ScreenshotCar(med17)
+            } else {
+                val name = when (family) {
+                    EcuPlatform.ME7 -> "2000 Audi S4 551M"
+                    EcuPlatform.MED9 -> "Golf V GTI 2.0 TFSI"
+                    EcuPlatform.MOTRONIC -> "1.8T AGU"
+                    else -> error("Unexpected screenshot family: $family")
+                }
+                openCarWithFiles(ProjectMigration.CUSTOMER_NAME, name, family, bin, xdf)
+            }
             awaitParsed()
             fun capture(name: String, width: Int, height: Int, focused: Boolean, scrollToMaps: Boolean = false) {
                 captureInteractive(
@@ -603,13 +551,8 @@ private fun captureSetupCheckDocumentation() {
                             scene.render((frame[0]++) * 16_000_000L)
                             val nodes = scene.taggedNodes()
                             val count = nodes["config-map-count"]?.nodeTexts().orEmpty()
-                            if (syntheticMed17) {
-                                count.any { it.startsWith("2 of ") && it.endsWith("read and written back") } &&
-                                    "KRKATEPFI" in nodes["config-map-row-name-KRKATE (Port)"]?.nodeTexts().orEmpty() &&
-                                    "KRKATE" in nodes["config-map-row-name-KRKATE (Direct)"]?.nodeTexts().orEmpty()
-                            } else {
-                                count.any { it.endsWith("read and written back") } || "config-map-check-unavailable" in nodes
-                            }
+                            count.any { it.endsWith("read and written back") } ||
+                                "config-map-check-unavailable" in nodes
                         }) { "Setup did not show the BIN check result for $family" }
                         if (focused) scene.requestFocus("setup-car-name", frame)
                         if (scrollToMaps) {
@@ -666,19 +609,15 @@ private fun capturePlatformDocumentation() {
         harnessKoinApp.close()
     }
 
-    val bin = File("example/med17/404E/MED17_1_62_STOCK.bin")
-    val xdf = File("example/med17/404E/404E_normal.xdf")
-    check(bin.isFile && xdf.isFile) { "The MED17 guide screenshots need the private test fixtures." }
     initProjectStore(File(ProjectStore.appDataDir(), "platform-docs-med17"))
     try {
-        captureMed17NewCar("med17/new_car_med17.png", bin, xdf, "MED17 404E")
-        openCarWithFiles(
-            ProjectMigration.CUSTOMER_NAME, "MED17 404E", EcuPlatform.MED17, bin, xdf,
-            setup = CarSetup(hardware = CarHardware(portCcMinAt3Bar = 145.0, directCcMinAt100Bar = 1077.0)),
-        )
+        val example = med17ScreenshotExample()
+        captureMed17NewCar("med17/new_car_med17.png", example)
+        openMed17ScreenshotCar(example)
         awaitSetupFiles()
         captureScreen("med17/configuration_med17.png", width = 1440, height = 960) { MxTApp(setup()) }
     } finally {
+        harnessController.closeCar()
         harnessKoinApp.close()
     }
 }
@@ -839,9 +778,7 @@ private fun captureMe7Documentation(
     captureWorkflowLogger(car.id, workflowLogs)
 
     // Setup and Tools screens on 2000 Audi S4 551M
-    captureScreen("configuration.png") {
-        MxTApp(NavigationState().also { it.navigateToCar(CarSection.Setup) })
-    }
+    captureSetup("configuration.png")
     captureLoggerTab("tools/logger_connection.png", "logger-open-connection")
     captureLoggerTab("tools/a2l_generator.png", "logger-edit-signals", "logger-ecu-from-a2l")
     captureLoggerTab("tools/ram_sniffer.png", "logger-edit-signals", "logger-ecu-from-bin")
@@ -885,28 +822,7 @@ private fun captureMe7Documentation(
     }
 
     // ME7 Lambda Target (LAMFA)
-    captureScreenWithLogData(
-        filename = "me7_lambda_target.png",
-        readyTags = setOf("lambda-target-page", "lambda-target-write-band"),
-    ) {
-        AppBehindDialog(CalibrationStepId.LAMBDA_TARGET)
-    }
-    captureScreenWithLogData(
-        filename = "narrow/me7_lambda_target_1100.png",
-        width = 1100,
-        height = 800,
-        readyTags = setOf("lambda-target-page", "lambda-target-write-band"),
-    ) {
-        AppBehindDialog(CalibrationStepId.LAMBDA_TARGET)
-    }
-    captureScreenWithLogData(
-        filename = "narrow/me7_lambda_target_2000.png",
-        width = 2000,
-        height = 1100,
-        readyTags = setOf("lambda-target-page", "lambda-target-write-band"),
-    ) {
-        AppBehindDialog(CalibrationStepId.LAMBDA_TARGET)
-    }
+    captureLambdaTarget("me7_lambda_target.png", "me7")
     captureScreenWithLogData("maf.png", 1440, 1900) { MxTApp(maf()) }
     captureScreenWithLogData("narrow/maf_1100x1900.png", 1100, 1900) { MxTApp(maf()) }
     captureScreenWithLogData("wide/maf_2000x1900.png", 2000, 1900) { MxTApp(maf()) }
@@ -960,7 +876,7 @@ private fun captureMe7Documentation(
         MxTApp(navState)
     }
 
-    captureTorqueTimingTables()
+    captureTorqueTimingTables(layoutEvidence = true)
     captureInteractive(
         filename = "kfzw_knock.png",
         waitMs = 3500,
@@ -988,7 +904,7 @@ private fun captureMe7Documentation(
     captureVeModelAndAlphaN()
 
     // Boost Control (Linearization, PID gains, Faults — all with R0's logs)
-    captureMe7BoostControl(includeViewports = false)
+    captureMe7BoostControl(includeViewports = true)
 
     captureIntakeTemp()
 
@@ -1050,10 +966,9 @@ private fun captureMe7Documentation(
     }
     captureInteractive(
         filename = "drivetrain/traction.png",
-        readyTags = setOf("asr-IGNITION_ONLY", "msr-switch", "lfb-switch"),
+        readyTags = setOf("asr-OFF", "msr-switch", "lfb-switch"),
         interact = { scene, frame ->
-            scene.clickTag("asr-IGNITION_ONLY", frame)
-            scene.clickTag("msr-switch", frame)
+            scene.clickTag("asr-OFF", frame)
             renderFor(scene, 1500) { frame[0]++ }
         },
     ) {
@@ -1080,17 +995,24 @@ private fun captureMe7Documentation(
         readyTags = setOf("torque-timing-pill-torque_monitor"),
         interact = { scene, frame ->
             scene.clickTag("torque-timing-pill-torque_monitor", frame)
-            renderFor(scene, 600) { frame[0]++ }
+            scene.awaitCondition(frame, "Torque Monitor did not stay selected") { nodes ->
+                nodes["torque-timing-pill-torque_monitor"]?.config?.getOrNull(SemanticsProperties.Selected) == true
+            }
         },
     ) {
-        AppBehindDialog(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
+        AppBehindDialog(CalibrationStepId.TORQUE_TIMING, "Torque Monitor")
     }
     write(stock)
     write(edited)
-    captureScreen("workflow/me7-finish.png") {
-        AppBehindDialog(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
-        FinishDraftDialog(draft, onFinished = {}, onDismiss = {})
-    }
+    captureInteractive(
+        "workflow/me7-finish.png",
+        readyTags = setOf("draft-finish"),
+        interact = { scene, frame ->
+            scene.clickTag("draft-finish", frame)
+            scene.awaitTag("draft-finish-name", frame)
+            scene.setTagText("draft-finish-name", "Example calibration", frame)
+        },
+    ) { AppBehindDialog(CalibrationStepId.TORQUE_TIMING, "KFMIOP") }
     val finished = harnessDrafts.finish(draft, "Example calibration")
     check(finished.number == 1)
     captureScreen("workflow/me7-revisions.png") {
@@ -1206,6 +1128,7 @@ private fun captureMe7DrivetrainWheelsGears() {
     harnessController.markRevisionOnTheCar(0)
     awaitWorkflowBin(projectStore.revisionBin(gearsCar.id, 0))
     useLogs(listOf(log))
+    openDraft()
     captureInteractive(
         filename = "drivetrain/wheels-gears.png",
         readyTags = setOf("wheels-file-tyre", "wheels-fitted-tyre", "nvquot-y-2"),
@@ -1326,7 +1249,7 @@ private fun captureMe7TestSuite() {
 
     openCarWithFiles(
         customerName = ProjectMigration.CUSTOMER_NAME,
-        carName = "Test car 551M",
+        carName = "2000 Audi S4 551M",
         family = EcuPlatform.ME7,
         bin = File("example/me7/bin/8D0907551M-0002 (16Bit KFZW).bin"),
         xdf = File("example/me7/xdf/8D0907551M-20170411-16bit-kfzw.xdf"),
@@ -1400,53 +1323,78 @@ private fun captureMe7TestSuite() {
     }
 }
 
-/**
- * Every MED17 documentation screenshot uses the single MED17 example car ("MED17 404E" under "You"),
- * with DS1 detected and draft R1 open for every Calibration capture.
- */
+/** Every synthetic MED17 scene uses this car under You. */
+private const val MED17_EXAMPLE_NAME = "MED17 example"
+
+private fun med17ScreenshotExample() =
+    Med17ScreenshotExample(File(ProjectStore.appDataDir(), "made-up-med17"))
+
+private fun openMed17ScreenshotCar(example: Med17ScreenshotExample) {
+    openCarWithFiles(
+        customerName = ProjectMigration.CUSTOMER_NAME,
+        carName = MED17_EXAMPLE_NAME,
+        family = EcuPlatform.MED17,
+        bin = example.bin,
+        xdf = example.xdf,
+        profileName = Car.NO_PROFILE,
+        setup = CarSetup(
+            calibrationStrategy = CalibrationStrategy.DS1,
+            settings = ConfigurationProfile(
+                name = MED17_EXAMPLE_NAME,
+                ecuPlatform = EcuPlatform.MED17.name,
+                primaryFueling = PrimaryFuelingConfig(displacement = 2.15, numCylinders = 4, e0Density = 0.72),
+            ),
+            hardware = CarHardware(portCcMinAt3Bar = 180.0, directCcMinAt100Bar = 920.0),
+        ),
+    )
+    val definition = runBlocking {
+        withTimeout(20_000) {
+            harnessCalibration.state.first { state -> state.tables.any { it.first.tableName == "KFMIOP" } }
+        }
+    }
+    val exampleSlots = mapOf(
+        CalibrationMapSlot.KRKTE_GDI to "KRKATE",
+        CalibrationMapSlot.KRKTE_PFI to "KRKATEPFI",
+        CalibrationMapSlot.TVUB_PFI to "TVUB_PFI",
+        CalibrationMapSlot.KFMIOP to "KFMIOP",
+        CalibrationMapSlot.KFMIRL to "KFMIRL",
+        CalibrationMapSlot.KFZWOP to "KFZWOP",
+        CalibrationMapSlot.KFZW to "KFZW",
+        CalibrationMapSlot.KFLDRL to "KFLDRL",
+        CalibrationMapSlot.KFLDIMX to "KFLDIMX",
+        CalibrationMapSlot.KFLDIOPU to "KFLDIOPU",
+        CalibrationMapSlot.KFLDRQ0 to "KFLDRQ0",
+        CalibrationMapSlot.KFLDRQ1 to "KFLDRQ1",
+        CalibrationMapSlot.KFLDRQ2 to "KFLDRQ2",
+        CalibrationMapSlot.RKW to "InjSys_RelMCorHom1_MAP Gasoline 0",
+    )
+    for ((slot, name) in exampleSlots) {
+        val selected = definition.tables.single { it.first.tableName == name }.first
+        harnessCalibration.selectMap(slot, selected)
+        check(harnessCalibration.findMap(slot)?.first == selected) { "Example could not assign $name" }
+    }
+}
+
 private fun captureMed17Documentation(
-    med17Bin: File,
-    med17Xdf: File,
     onlyFuelTrim: Boolean = false,
     onlyTorqueTiming: Boolean = false,
     onlyBoostControl: Boolean = false,
 ) {
-    println("\n--- MED17 Screenshots ---")
-    File(outputRoot, "med17").mkdirs()
-
+    println("\n--- MED17 example screenshots ---")
+    val example = med17ScreenshotExample()
     if (!onlyFuelTrim && !onlyTorqueTiming && !onlyBoostControl) {
-        captureMed17NewCar("med17/new_car_med17.png", med17Bin, med17Xdf, "MED17 404E")
+        captureMed17NewCar("med17/new_car_med17.png", example)
     }
-
-    openCarWithFiles(
-        customerName = ProjectMigration.CUSTOMER_NAME,
-        carName = "MED17 404E",
-        family = EcuPlatform.MED17,
-        bin = med17Bin,
-        xdf = med17Xdf,
-        setup = CarSetup(
-            calibrationStrategy = CalibrationStrategy.DS1,
-            hardware = CarHardware(portCcMinAt3Bar = 145.0, directCcMinAt100Bar = 1077.0),
-        ),
-    )
-    runBlocking {
-        withTimeout(20_000) {
-            harnessCalibration.state.first { s -> s.tables.any { it.first.tableName == "Opt eng tq" } }
-        }
-    }
-    println("MED17 BIN parsed: ${harnessCalibration.state.value.tables.size} maps loaded")
-
-    applyProfile("Audi RS3 / TTRS 2.5T DAZA — MED17.1.62 (DS1)")
-
+    openMed17ScreenshotCar(example)
     if (onlyBoostControl) {
         openDraft()
-        useLogs(Ldrpid.med17Logs)
+        useLogs(example.logs)
         captureMed17BoostControl(includeViewports = System.getenv("MXT_BOOST_CONTROL_VIEWPORTS") == "1")
         return
     }
     if (onlyFuelTrim) {
         openDraft()
-        captureFuelTrimAxes()
+        captureFuelTrimAxes(example.logs)
         return
     }
 
@@ -1456,79 +1404,93 @@ private fun captureMed17Documentation(
         return
     }
 
-    captureScreen("med17/configuration_med17.png") {
-        MxTApp(NavigationState().also { it.navigateToCar(CarSection.Setup) })
+    captureSetup("med17/configuration_med17.png")
+
+    openDraft()
+    useLogs(example.logs)
+
+    captureMed17TorqueTiming(layoutEvidence = true)
+    captureInteractive("med17/fueling_med17.png", readyTags = setOf("med17-direct-write-band")) {
+        AppBehindDialog(CalibrationStepId.INJECTORS)
     }
 
-    // Draft R1 open with NO logs imported yet: workflow/med17-calibration.png + static MED17 screens
-    val car = checkNotNull(harnessController.openCar.value)
-    check(harnessLogs.list(car.id, 0).isEmpty())
-    openDraft()
-
-    captureMed17TorqueTiming(layoutEvidence = false)
-    captureScreen("med17/fueling_med17.png") { AppBehindDialog(CalibrationStepId.INJECTORS) }
-
     // Injectors: the port injector view (tab 1; tab 0 is Direct Injector)
-    captureScreen("med17/dual_injection_port.png") {
+    captureInteractive("med17/dual_injection_port.png", readyTags = setOf("med17-port-write-band")) {
         val navState = carNavState()
         navState.dualInjectionTab = 1
         navState.openStep(CalibrationStepId.INJECTORS)
         MxTApp(navState)
     }
 
-    // WOT DS1 logs: PFI Share + PLSOL (Load, Airflow, Power)
-    val med17LogDir = File("example/med17/logs/aggressive-tune")
-    val med17WotLogs = logFiles(med17LogDir.path)
-    useLogs(med17WotLogs)
-    captureScreenWithLogData("med17/dual_injection.png", height = 1400) {
-        val navState = carNavState()
-        navState.dualInjectionKrktePfi = "0.066"
-        navState.dualInjectionKrkteGdi = "0.045"
-        navState.openStep(CalibrationStepId.PFI_SHARE)
-        MxTApp(navState)
+    val car = checkNotNull(harnessController.openCar.value)
+    val revision = checkNotNull(harnessLogs.defaultRevision(car)).number
+    val shareLog = harnessLogs.list(car.id, revision).single { it.name == example.logs.first().name }
+    captureInteractive(
+        "med17/dual_injection.png",
+        height = 1220,
+        readyTags = setOf("pfi-di-ontime-chart", "tool-logs-change"),
+        interact = { scene, frame ->
+            // This page takes one log. Use its picker so the bar and the plotted on-time refer to the same file.
+            scene.clickTag("tool-logs-change", frame)
+            scene.awaitTag("change-logs-check-${shareLog.id}", frame)
+            scene.clickTag("change-logs-check-${shareLog.id}", frame)
+            scene.clickTag("change-logs-apply", frame)
+            scene.awaitCondition(frame, "PFI Share did not show the selected example log's on-time") { nodes ->
+                "pfi-share-progress" !in nodes && "pfi-empty-log-notice" !in nodes &&
+                    "pfi-log-error" !in nodes && "pfi-share-suggested-root" in nodes &&
+                    scene.allNodes().any { "Logged" in it.nodeTexts() }
+            }
+        },
+    ) { AppBehindDialog(CalibrationStepId.PFI_SHARE) }
+    captureScreenWithLogData("med17/intake_temp_med17.png", readyTags = setOf("iat-boost-chart")) {
+        AppBehindDialog(CalibrationStepId.INTAKE_TEMP)
     }
-    // Just the header and the chart: below them are maps of the private file.
-    captureScreenWithLogData("med17/intake_temp_med17.png", height = 662) {
-        val navState = carNavState()
-        navState.openStep(CalibrationStepId.INTAKE_TEMP)
-        MxTApp(navState)
-    }
+    captureMed17BoostControl(includeViewports = true)
+    captureLdrpidPid("draft/ldrpid_pid_med17_example.png", example.logs)
 
-    // LDRPID with MED17 WOT logs (Linearization + PID gains)
-    useLogs(Ldrpid.med17Logs)
-    captureMed17BoostControl(includeViewports = false)
-    captureLdrpidPid("draft/ldrpid_pid_404e.png", Ldrpid.med17Logs)
-
-    // Fuel Trim with DS1 fuel trim logs (doc shot + layout test captures under narrow/ and draft/)
-    val fuelTrimLogs = File("example/med17/logs").listFiles()
-        ?.filter { it.isFile && it.name.endsWith(".csv", ignoreCase = true) }
-        ?.sortedBy { it.name }
-        ?.take(3)
-        ?: emptyList()
-    useLogs(fuelTrimLogs)
-    captureScreenWithLogData("med17/fuel_trim_med17.png") { AppBehindDialog(CalibrationStepId.FUEL_TRIM) }
     captureScreenWithLogData(
-        filename = "med17/lambda_target_med17.png",
-        readyTags = setOf("lambda-target-page", "lambda-target-write-band"),
-    ) {
-        AppBehindDialog(CalibrationStepId.LAMBDA_TARGET)
+        "med17/fuel_trim_med17.png",
+        readyTags = setOf("fuel-trim-grid", "fuel-trim-status"),
+    ) { AppBehindDialog(CalibrationStepId.FUEL_TRIM) }
+    captureInteractive("med17/pressure_sensors_med17.png", readyTags = setOf("pressure-sensors-write-band")) {
+        AppBehindDialog(CalibrationStepId.PRESSURE_SENSORS)
     }
-    captureScreenWithLogData(
-        filename = "narrow/med17_lambda_target_1100.png",
-        width = 1100,
-        height = 800,
-        readyTags = setOf("lambda-target-page", "lambda-target-write-band"),
-    ) {
-        AppBehindDialog(CalibrationStepId.LAMBDA_TARGET)
+    captureScreenWithLogData("med17/knock_med17.png", readyTags = setOf("kfzw-knock-summary")) {
+        AppBehindDialog(CalibrationStepId.TORQUE_TIMING, "Knock")
     }
-    captureScreenWithLogData(
-        filename = "narrow/med17_lambda_target_2000.png",
-        width = 2000,
-        height = 1100,
-        readyTags = setOf("lambda-target-page", "lambda-target-write-band"),
-    ) {
-        AppBehindDialog(CalibrationStepId.LAMBDA_TARGET)
+    val chartTitles = listOf(
+        "" to "Boost limit",
+        "_airflow" to "Airflow of the limit",
+        "_power" to "Power of the limit",
+    )
+    for ((tab, entry) in chartTitles.withIndex()) {
+        val (suffix, title) = entry
+        val chart = "plsol-limit-chart"
+        captureInteractive(
+            "med17/plsol${suffix}_med17.png",
+            readyTags = setOf(chart, "plsol-view-pills"),
+            interact = { scene, frame ->
+                scene.awaitCondition(frame, "MED17 Boost Request did not load $title") {
+                    scene.allNodes().any { title in it.nodeTexts() } &&
+                        scene.allNodes().any { "Logged (WOT)" in it.nodeTexts() }
+                }
+                val node = scene.taggedNodes().getValue(chart)
+                val scroll = generateSequence(node.parent) { it.parent }
+                    .firstNotNullOf { it.config.getOrNull(SemanticsActions.ScrollBy)?.action }
+                val offset = node.positionInRoot.y - 160f
+                if (offset > 0f) check(scroll(0f, offset))
+                scene.awaitCondition(frame, "$title did not scroll into view") { nodes ->
+                    (nodes[chart]?.boundsInRoot?.height ?: 0f) >= 330f
+                }
+            },
+        ) {
+            MxTApp(carNavState().also {
+                it.plsolTab = tab
+                it.openStep(CalibrationStepId.BOOST_REQUEST)
+            })
+        }
     }
+    captureLambdaTarget("med17/lambda_target_med17.png", "med17")
     captureScreenWithLogData("draft/fuel_trim_med17_draft.png", height = 1800) {
         AppBehindDialog(CalibrationStepId.FUEL_TRIM)
     }
@@ -1546,18 +1508,39 @@ private fun captureMed17Documentation(
             AppBehindDialog(CalibrationStepId.FUEL_TRIM)
         }
     }
-    captureFuelTrimGrid()
-    captureDs1LogDetail(med17LogDir)
+    captureFuelTrimGrid(example.logs.first())
+    captureDs1LogDetail(example.logs.first())
 }
 
-/** New car on MED17 with a matched definition and profile. */
-private fun captureMed17NewCar(filename: String, med17Bin: File, med17Xdf: File, carName: String) {
+private fun captureLambdaTarget(filename: String, family: String) {
+    val field = "lambda-target-input"
+    val populatedSeries = if (family == "med17") "Logged" else "Proposed"
+    for ((width, height) in listOf(1480 to 1080, 1100 to 800, 1440 to 1000, 2000 to 1100)) {
+        captureInteractive(
+            filename = if (width == 1480) filename else "narrow/${family}_lambda_target_$width.png",
+            width = width,
+            height = height,
+            readyTags = setOf("lambda-target-page", "lambda-target-chart", "lambda-target-write-band", field),
+            interact = { scene, frame ->
+                scene.setTagText(field, "0.86", frame)
+                scene.awaitCondition(frame, "Lambda Target did not show the populated $family chart") {
+                    val labels = scene.allNodes().flatMap { it.nodeTexts() }
+                    "Reading logs…" !in labels && populatedSeries in labels
+                }
+                if (width != 1480) scene.requestFocus(field, frame)
+            },
+        ) { AppBehindDialog(CalibrationStepId.LAMBDA_TARGET) }
+    }
+}
+
+/** Select the made-up input in the real New car flow. */
+private fun captureMed17NewCar(filename: String, example: Med17ScreenshotExample) {
     print("Capturing $filename (New car)...")
     val customer = projectStore.customers.value.first { it.name == ProjectMigration.CUSTOMER_NAME }
     harnessController.openCustomer(customer.id)
     val folder = File(ProjectStore.appDataDir(), "med17-user-folder").also { it.mkdirs() }
-    val binCopy = med17Bin.copyTo(File(folder, med17Bin.name), overwrite = true)
-    med17Xdf.copyTo(File(folder, med17Xdf.name), overwrite = true)
+    val binCopy = example.bin.copyTo(File(folder, example.bin.name), overwrite = true)
+    example.xdf.copyTo(File(folder, example.xdf.name), overwrite = true)
     val chooser = object : FileChooser {
         override fun open(title: String, filter: ((name: String) -> Boolean)?): File? = binCopy
         override fun save(title: String, suggestedName: String?): File? = null
@@ -1575,11 +1558,14 @@ private fun captureMed17NewCar(filename: String, med17Bin: File, med17Xdf: File,
     scene.clickTag("new-car-choose-bin", frame)
     check(waitFor(timeoutMs = 15_000) {
         scene.render((frame[0]++) * 16_000_000L)
-        "new-car-detection" in scene.taggedNodes() && "new-car-name" in scene.taggedNodes()
-    }) { "$filename did not finish MED17 BIN detection" }
-    renderFor(scene, 1200) { frame[0]++ }
-    scene.setTagText("new-car-name", carName, frame)
-    if ("new-car-profile-option-0" in scene.taggedNodes()) scene.clickTag("new-car-profile-option-0", frame)
+        "new-car-detection" in scene.taggedNodes()
+    }) { "$filename did not finish scanning the example BIN" }
+    scene.clickTag("new-car-change", frame)
+    scene.clickTag("new-car-family-MED17", frame)
+    scene.clickTag("new-car-profile-none", frame)
+    scene.clickTag("new-car-change", frame)
+    scene.setTagText("new-car-name", MED17_EXAMPLE_NAME, frame)
+    check(example.xdf.name in scene.taggedNodes().getValue("new-car-definitions-line").nodeTexts().joinToString())
     renderFor(scene, 400) { frame[0]++ }
     val image = scene.render(800_000_000L + frame[0] * 16_000_000L)
     val data = image.encodeToData(EncodedImageFormat.PNG) ?: error("Failed to encode $filename")
@@ -1839,11 +1825,13 @@ private fun captureAfterClicks(
     println(" done")
 }
 
-/** The stock example with a pending Max Load, before writing or importing any logs. */
+/** The MED17 example draft with a pending Max Load proposal. */
 private fun captureMed17TorqueTiming(layoutEvidence: Boolean) {
     val step = CalibrationStepId.TORQUE_TIMING
     val calibration = harnessCalibration.state.value
-    val iop = checkNotNull(harnessCalibration.findMap(domain.port.CalibrationMapSlot.KFMIOP))
+    val iop = checkNotNull(harnessCalibration.findMap(CalibrationMapSlot.KFMIOP)) {
+        "The MED17 example's KFMIOP assignment did not survive opening its draft"
+    }
     val source = ecu.registry.EcuModules.forPlatform(EcuPlatform.MED17).physics.normalizeKfmiop(iop.second, iop.first)
     val norms = domain.model.kfmiop.Kfmiop.findAllMdnormMaps(calibration.tables)
     val (definition, norm) = norms.first()
@@ -1863,6 +1851,9 @@ private fun captureMed17TorqueTiming(layoutEvidence: Boolean) {
                 scene.awaitTag("med17-monitor-tick", frame)
                 val pill = "torque-timing-pill-${view.lowercase()}"
                 scene.clickTag(pill, frame)
+                check(scene.taggedNodes()[pill]?.config?.getOrNull(SemanticsProperties.Selected) == true) {
+                    "$filename did not select $view"
+                }
                 if (view == "KFZW") {
                     check(waitFor(timeoutMs = 15_000) {
                         scene.render((frame[0]++) * 16_000_000L)
@@ -1893,13 +1884,13 @@ private fun captureMed17TorqueTiming(layoutEvidence: Boolean) {
     }
 }
 
-private fun captureFuelTrimAxes() {
+private fun captureFuelTrimAxes(logs: List<File>) {
     captureScreenWithLogData(
-        "med17/fuel_trim_axes_no_logs.png", width = 1440, height = 1000,
+        "narrow/med17_fuel_trim_axes_no_logs.png", width = 1440, height = 1000,
         readyTags = setOf("fuel-trim-axes", "fuel-trim-view-write-tables"),
     ) { AppBehindDialog(CalibrationStepId.FUEL_TRIM) }
 
-    useLogs(listOf(File("example/med17/logs/2024-10-25_17.50.39_log.csv")))
+    useLogs(logs)
     val ready = setOf("fuel-trim-axes", "fuel-trim-grid", "fuel-trim-status", "fuel-trim-changed-cells")
     for ((width, height) in listOf(1100 to 850, 1440 to 1000, 2000 to 1100)) {
         val name = if (width == 1440) "med17/fuel_trim_med17.png" else "narrow/med17_fuel_trim_$width.png"
@@ -1924,10 +1915,9 @@ private fun captureFuelTrimAxes() {
 
 }
 
-/** The 404E car with a draft open: Fuel trim grid test captures filed under narrow/. */
-private fun captureFuelTrimGrid() {
+/** Fuel Trim grid evidence for the MED17 example draft. */
+private fun captureFuelTrimGrid(log: File) {
     println("\n--- Fuel trim grid (narrow/ test captures) ---")
-    val log = File("example/med17/logs/2024-10-25_17.50.39_log.csv")
     fun scene(name: String, width: Int, height: Int, fontScale: Float, view: String, cell: Pair<Int, Int>? = null) =
         captureAfterClicks(
             filename = "narrow/med17_fuel_trim_$name.png",
@@ -1957,10 +1947,7 @@ private object Ldrpid {
         File("example/me7/logs/me7/log_typical_20180722_131032.csv"),
         File("example/me7/logs/me7/log_typical_20200922_105012.csv"),
     )
-    val med17Logs = listOf(
-        File("example/med17/logs/2023-05-19_21.31.12_log.csv"),
-        File("example/med17/logs/2024-10-25_17.50.39_log.csv"),
-    )
+
 }
 
 /** LDRPID on the open car's draft with [logs]: clicks "PID gains". */
@@ -2019,13 +2006,15 @@ private fun captureMe7BoostControl(includeViewports: Boolean) {
 }
 
 private fun captureMed17BoostControl(includeViewports: Boolean) {
-    captureScreenWithLogData("med17/ldrpid_med17.png") { AppBehindDialog(CalibrationStepId.BOOST_CONTROL) }
+    captureScreenWithLogData("med17/ldrpid_med17.png", readyTags = setOf("ldrpid-chart")) {
+        AppBehindDialog(CalibrationStepId.BOOST_CONTROL)
+    }
     captureInteractive(
         filename = "med17/ldrpid_pid_gains_med17.png",
         waitMs = 4500,
         interact = { scene, frame ->
             scene.clickTextInTag("ldrpid-views", "PID gains", frame)
-            renderFor(scene, 600) { frame[0]++ }
+            scene.awaitTag("ldrpid-pid-chart", frame)
         },
     ) {
         AppBehindDialog(CalibrationStepId.BOOST_CONTROL)
@@ -2080,16 +2069,12 @@ private fun captureBoostControlOnly() {
         }
 
     }
-    val med17Xdf = File("example/med17/404E/404E_normal.xdf")
-    val med17Bin = File("example/med17/404E/MED17_1_62_STOCK.bin")
-    if (med17Xdf.isFile && med17Bin.isFile) {
-        initProjectStore(File(ProjectStore.appDataDir(), "boost-med17"))
-        try {
-            captureMed17Documentation(med17Bin, med17Xdf, onlyBoostControl = true)
-        } finally {
-            harnessController.closeCar()
-            harnessKoinApp.close()
-        }
+    initProjectStore(File(ProjectStore.appDataDir(), "boost-med17"))
+    try {
+        captureMed17Documentation(onlyBoostControl = true)
+    } finally {
+        harnessController.closeCar()
+        harnessKoinApp.close()
     }
 }
 
@@ -2109,7 +2094,6 @@ private fun captureLogsAndLogger() {
     println("\n--- Logs and Logger Screenshots (logs/ test captures) ---")
     val car = harnessController.openCar.value ?: error("A car must be open")
     val revision = harnessLogs.defaultRevision(car)?.number ?: error("The car has no revision")
-    File(outputRoot, "logs").mkdirs()
     projectStore.setOnTheCar(car.id, revision)
     check(waitFor { harnessController.openCar.value?.let { harnessLogs.onTheCar(it) } != null })
     useLogs(emptyList())
@@ -2248,13 +2232,12 @@ private fun pullsLog(log: File): File {
     return File.createTempFile("pulls", ".csv").also { it.deleteOnExit(); it.writeText(out.joinToString("\n") + "\n", Charsets.ISO_8859_1) }
 }
 
-private fun captureDs1LogDetail(dir: File) {
+private fun captureDs1LogDetail(ds1: File) {
     println("\n--- DS1 Log detail (logs/ test captures) ---")
     val car = harnessController.openCar.value ?: error("A car must be open")
     val revision = harnessLogs.defaultRevision(car)?.number ?: error("The car has no revision")
     projectStore.setOnTheCar(car.id, revision)
     check(waitFor { harnessController.openCar.value?.let { harnessLogs.onTheCar(it) } != null })
-    val ds1 = logFiles(dir.path).firstOrNull() ?: error("No DS1 log in ${dir.path}")
     useLogs(listOf(ds1))
     val log = harnessLogs.list(car.id, revision).single()
     val fields = ds1.readLines(Charsets.ISO_8859_1).first().split(",")
@@ -2592,12 +2575,35 @@ private fun captureOtherPlatform(
     println("${platform.name} BIN parsed: ${harnessCalibration.state.value.tables.size} maps loaded")
     applyProfile(profileName)
 
-    captureScreen("$dir/configuration_$dir.png") {
-        MxTApp(NavigationState().also { it.navigateToCar(CarSection.Setup) })
+    captureSetup("$dir/configuration_$dir.png")
+    val logs = when (platform) {
+        EcuPlatform.MED9 -> logFiles("example/med9/logs").also { check(it.isNotEmpty()) }
+        EcuPlatform.MOTRONIC -> listOf(writeMotronicIllustrativeLog())
+        else -> error("No public log inputs for $platform")
     }
     openDraft()
+    useLogs(logs)
+    if (platform == EcuPlatform.MED9 && calibrationSteps.any { it.second == CalibrationStepId.ALPHA_N }) {
+        // The public definition has neither KFURL nor KFPRG. Setup shows what is needed for the VE step.
+        captureSetup("med9/ve_model_med9.png", showInventory = true)
+    }
     calibrationSteps.forEach { (name, step, view) ->
-        captureScreen("$dir/${name}_$dir.png") { AppBehindDialog(step, view) }
+        val filename = "$dir/${name}_$dir.png"
+        if (step == CalibrationStepId.BOOST_CONTROL && view == "PID gains") {
+            captureInteractive(filename, readyTags = setOf("ldrpid-views"), interact = { scene, frame ->
+                scene.clickTextInTag("ldrpid-views", view, frame)
+                scene.awaitTag("ldrpid-pid-chart", frame)
+            }) { AppBehindDialog(step) }
+        } else if (platform == EcuPlatform.MOTRONIC && step == CalibrationStepId.MAF) {
+            captureScreenWithLogData(filename) {
+                MxTApp(carNavState().also {
+                    it.mafTab = 1
+                    it.openStep(CalibrationStepId.MAF)
+                })
+            }
+        } else {
+            captureScreenWithLogData(filename) { AppBehindDialog(step, view) }
+        }
     }
     toolsTabs.forEach { tab ->
         captureScreen("$dir/tools_${tab.name.lowercase()}_$dir.png") {
@@ -2605,6 +2611,43 @@ private fun captureOtherPlatform(
         }
     }
 }
+
+private fun captureSetup(filename: String, showInventory: Boolean = false) {
+    captureInteractive(
+        filename,
+        readyTags = setOf("config-map-count", "setup-car-name"),
+        interact = { scene, frame ->
+            scene.awaitCondition(frame, "Setup did not show its BIN check") { nodes ->
+                nodes["config-map-count"]?.nodeTexts().orEmpty().any { it.endsWith("read and written back") } ||
+                    "config-map-check-unavailable" in nodes
+            }
+            if (showInventory) {
+                val plate = scene.taggedNodes().getValue("config-maps-in-definition")
+                val scroll = generateSequence(plate.parent) { it.parent }
+                    .firstNotNullOf { it.config.getOrNull(SemanticsActions.ScrollBy)?.action }
+                check(scroll(0f, (plate.positionInRoot.y - 40f).coerceAtLeast(0f)))
+            }
+        },
+    ) { MxTApp(NavigationState().also { it.navigateToCar(CarSection.Setup) }) }
+}
+
+/** The public AGU example has no paired logs. These rows illustrate the closed-loop and airflow views. */
+private fun writeMotronicIllustrativeLog(): File =
+    File(ProjectStore.appDataDir(), "motronic-illustrative.csv").apply {
+        bufferedWriter().use { csv ->
+            csv.appendLine("Logfile created by ME7-Logger format (MxT illustrative example)")
+            csv.appendLine("TIME,nmot,fr_w,fra_w,uhfm_w,mshfm_w,msdk_w,wdkba,B_lr,lamsbg_w,ti_w,rl_w")
+            for (i in 0 until 360) {
+                val band = i / 60
+                val maf = 12.0 + band * 7.0 + i % 60 * 0.01
+                csv.appendLine(
+                    listOf(i / 20.0, 1650 + band * 390 + i % 60, 1.035, 1.009, 1.2 + band * 0.28,
+                        maf, maf * 0.96, 12 + band * 3, 1, 1.0, 2.2 + band * 0.4, 2.9 + band * 0.4)
+                        .joinToString(","),
+                )
+            }
+        }
+    }
 
 /** Dialogs and status-line test captures (dialogs/write_confirmation.png is captured live from KFMIOP on draft R1). */
 private fun captureTestDialogs() {
@@ -2814,6 +2857,17 @@ private fun Scene.awaitTag(tag: String, frame: IntArray) {
         render((frame[0]++) * 16_000_000L)
         tag in taggedNodes()
     }) { "Missing $tag" }
+}
+
+private fun Scene.awaitCondition(
+    frame: IntArray,
+    problem: String,
+    condition: (Map<String, SemanticsNode>) -> Boolean,
+) {
+    check(waitFor(timeoutMs = 15_000) {
+        render((frame[0]++) * 16_000_000L)
+        condition(taggedNodes())
+    }) { problem }
 }
 
 private fun Scene.requestFocus(tag: String, frame: IntArray) {
