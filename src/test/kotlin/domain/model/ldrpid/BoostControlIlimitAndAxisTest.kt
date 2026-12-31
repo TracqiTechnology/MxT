@@ -648,11 +648,20 @@ class BoostControlIlimitAndAxisTest {
 
     @Test
     fun `a leading ramp gives the same KFLDIMX as deleting its six rows`() {
+        assertLeadingRampKeepsHold(List(41) { 1050.0 })
+    }
+
+    @Test
+    fun `a leading ramp leaves every held row when the request jitters one count`() {
+        assertLeadingRampKeepsHold(List(41) { if (it % 2 == 0) 1050.0 else 1070.0 })
+    }
+
+    private fun assertLeadingRampKeepsHold(requests: List<Double>) {
         val ramp = List(6) { i ->
             val pressure = 750.0 + i * 50.0
             Row(3000.0, 90.0, pressure, pressure)
         }
-        val hold = List(41) { Row(3000.0, 60.0, 1050.0, 1050.0) }
+        val hold = requests.map { Row(3000.0, 60.0, it, it) }
         fun propose(from: Int) = BoostControlProposal.propose(
             BoostControlProposal.Inputs(
                 values = buildLog((ramp + hold).drop(from)) + mapOf(

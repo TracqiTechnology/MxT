@@ -394,6 +394,50 @@ class OptimizerMapSuggestionTest {
     }
 
     @Test
+    fun `a short leading ramp leaves a short hold with request jitter`() {
+        val ramp = listOf(timedRow(0.0, 900.0, duty = 91.0), timedRow(0.05, 975.0, duty = 91.0))
+        val hold = List(6) { timedRow(0.10 + it * 0.05, 1050.0 + it % 2 * 0.1, duty = 55.0) }
+        val delta = timedLimit(ramp + hold)
+        assertEquals(listOf(0, 6), delta.sampleCounts[1].toList())
+        assertEquals(listOf(64.0, 55.0), delta.suggested.zAxis[1].toList())
+    }
+
+    @Test
+    fun `a short trailing ramp leaves a short hold with request jitter`() {
+        val hold = List(6) { timedRow(it * 0.05, 1050.0 + it % 2 * 0.1, duty = 55.0) }
+        val ramp = listOf(timedRow(0.30, 975.0, duty = 91.0), timedRow(0.35, 900.0, duty = 91.0))
+        val delta = timedLimit(hold + ramp)
+        assertEquals(listOf(0, 6), delta.sampleCounts[1].toList())
+        assertEquals(listOf(64.0, 55.0), delta.suggested.zAxis[1].toList())
+    }
+
+    @Test
+    fun `a half-scale short ramp leaves a hold that jitters one logged count`() {
+        val ramp = listOf(timedRow(0.0, 450.0, duty = 91.0), timedRow(0.05, 487.5, duty = 91.0))
+        val hold = List(6) { timedRow(0.10 + it * 0.05, 525.0 + it % 2 * 10.0, duty = 55.0) }
+        val map = make4x4KfldrlMap(arrayOf(1000.0, 2000.0), arrayOf(400.0, 600.0), 64.0)
+        val support = List(10) { steadyLimitRow(1000.0, 45.0) }
+        val delta = OptimizerCalculator.suggestKfldimxDelta(
+            support + ramp + hold, null, map, overheadPercent = 0.0, pressureUnit = 0.5,
+        )
+        assertEquals(listOf(0, 6), delta.sampleCounts[1].toList())
+        assertEquals(listOf(64.0, 55.0), delta.suggested.zAxis[1].toList())
+    }
+
+    @Test
+    fun `a ten hPa staircase leaves lower pressure cells empty and keeps the noisy hold`() {
+        val ramp = List(30) { timedRow(it * 0.05, 720.0 + it * 10.0, duty = 90.0) }
+        val hold = List(41) { timedRow(1.50 + it * 0.05, 1020.0 + it % 2 * 0.1, duty = 55.0) }
+        val map = make4x4KfldrlMap(arrayOf(2000.0), arrayOf(750.0, 820.0, 920.0, 1020.0), 64.0)
+        val delta = OptimizerCalculator.suggestKfldimxDelta(ramp + hold, null, map, overheadPercent = 0.0)
+        assertEquals(listOf(64.0, 64.0, 64.0), delta.suggested.zAxis.single().take(3))
+        assertEquals(listOf(0, 0, 0), delta.sampleCounts.single().take(3))
+        // The 41 held rows and at most two adjacent 10 hPa ramp steps can reach the last bin.
+        val supported = delta.sampleCounts.single().last()
+        assertTrue(supported in 41..43, "the hold's pressure bin has $supported samples")
+    }
+
+    @Test
     fun `an interior falling ramp keeps both edges of distinct holds and leaves the middle empty`() {
         val upper = List(41) { timedRow(it * 0.05, 1200.0, duty = 77.0) }
         val ramp = (1..5).map { timedRow(2.0 + it * 0.05, 1200.0 - it * 60, duty = 93.0) }

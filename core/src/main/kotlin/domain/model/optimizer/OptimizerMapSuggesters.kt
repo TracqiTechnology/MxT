@@ -351,8 +351,6 @@ internal object OptimizerMapSuggesters {
         for (first in timed.lastIndex - 1 downTo 0) {
             var low = requests[first]
             var high = low
-            var firstChange = -1
-            var lastChange = -1
             // A wider window enclosing a known crossing adds no evidence about its flat tails.
             for (last in first + 1 until shortestEnd) {
                 val elapsed = times[last] - times[first]
@@ -362,20 +360,65 @@ internal object OptimizerMapSuggesters {
                 val request = requests[last]
                 low = minOf(low, request)
                 high = maxOf(high, request)
-                if (kotlin.math.abs(request - requests[last - 1]) > REQUEST_ROUNDOFF_HPA) {
-                    if (firstChange < 0) firstChange = last - 1
-                    lastChange = last - 1
-                }
-                if (firstChange >= 0 && elapsed >= LOCAL_REQUEST_WINDOW_SEC - TIME_ROUNDOFF_SEC &&
-                    high - low > allowance
-                ) {
-                    moving.fill(true, firstChange, lastChange + 1)
+                if (elapsed >= LOCAL_REQUEST_WINDOW_SEC - TIME_ROUNDOFF_SEC && high - low > allowance) {
+                    val edges = crossingEdges(requests, times, first, last, pressureUnit)
+                    moving.fill(true, edges.first, edges.last + 1)
                     shortestEnd = last
                     break
                 }
             }
         }
         return moving.takeIf { shortestEnd < timed.size }
+    }
+
+    private fun crossingEdges(
+        requests: DoubleArray,
+        times: DoubleArray,
+        first: Int,
+        last: Int,
+        pressureUnit: Double,
+    ): IntRange {
+        val noise = STEADY_REQUEST_STEP_HPA * pressureUnit + REQUEST_ROUNDOFF_HPA
+        fun endOfNoiseBand(from: Int, to: Int, step: Int): Int {
+            var low = requests[from]
+            var high = low
+            var at = from
+            while (at != to) {
+                val next = at + step
+                low = minOf(low, requests[next])
+                high = maxOf(high, requests[next])
+                if (high - low > noise) break
+                at = next
+            }
+            return at
+        }
+
+        // A fast window can overlap a hold with a one-count jitter or slow drift.
+        var left = endOfNoiseBand(first, last, 1)
+        var right = endOfNoiseBand(last, first, -1)
+        if (left >= right) {
+            // The two noise bands can overlap when the witness barely exceeds the rate allowance.
+            left = (first until last).maxBy { kotlin.math.abs(requests[it + 1] - requests[it]) }
+            right = left + 1
+        }
+
+        fun continuesRamp(at: Int, step: Int): Boolean {
+            val next = at + step
+            val change = requests[next] - requests[at]
+            val seconds = (times[next] - times[at]) * step
+            val previousChange = requests[at] - requests[at - step]
+            if (seconds <= 0.0 || change * previousChange <= 0.0 ||
+                kotlin.math.abs(change) <= STEADY_REQUEST_RATE_HPA_PER_SEC * seconds * pressureUnit + REQUEST_ROUNDOFF_HPA
+            ) return false
+            val after = next + step
+            return after !in requests.indices || change * (requests[after] - requests[next]) >= 0.0
+        }
+
+        // A small step can still be part of the proven ramp when it continues rapidly in the same direction.
+        // Stop at steady edges and at reversals into the noise band.
+        while (left > first && continuesRamp(left, -1)) left--
+        while (right < last && continuesRamp(right, 1)) right++
+        return left until right
     }
 
     private fun holdsSteadyRequest(

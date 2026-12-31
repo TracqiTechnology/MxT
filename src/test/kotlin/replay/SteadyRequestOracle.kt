@@ -61,16 +61,38 @@ internal object SteadyRequestOracle {
                 }
             }
         }
-        // Remove windows containing another witness. An equal-pressure prefix or suffix is part of the hold.
+        // Remove windows containing another witness. Allow one count of noise at either side.
         var earliestEnd = rows.size
         val minimal = firstEnds.asReversed().filter {
             (it.last < earliestEnd).also { selected -> if (selected) earliestEnd = it.last }
         }
         return minimal.flatMap { window ->
-            val changes = (window.first + 1..window.last).filter {
-                kotlin.math.abs(pressures[it] - pressures[it - 1]) > 1e-9
+            fun span(from: Int, to: Int): Double {
+                val values = pressures.subList(from, to + 1)
+                return values.max() - values.min()
             }
-            changes.first()..changes.last()
+            var left = window.last { span(window.first, it) <= 21.250000001 }
+            var right = window.first { span(it, window.last) <= 21.250000001 }
+            if (right <= left) {
+                right = (window.first + 1..window.last).maxBy { span(it - 1, it) }
+                left = right - 1
+            }
+
+            fun rampwardEdges(from: Int, to: Int, direction: Int): Int {
+                val candidates = IntProgression.fromClosedRange(from, to - direction, direction)
+                return candidates.takeWhile { at ->
+                    val outer = at + direction
+                    val inner = at - direction
+                    val elapsed = direction * (clocks[outer] - clocks[at])
+                    val change = pressures[outer] - pressures[at]
+                    val sign = kotlin.math.sign(change)
+                    val next = pressures.getOrNull(outer + direction) ?: pressures[outer]
+                    elapsed > 0.0 && kotlin.math.abs(change) / elapsed > 139.85000001 &&
+                        kotlin.math.sign(pressures[at] - pressures[inner]) == sign &&
+                        sign * (next - pressures[outer]) >= 0.0
+                }.count()
+            }
+            (left - rampwardEdges(left, window.first, -1) + 1)..(right + rampwardEdges(right, window.last, 1))
         }.toSet()
     }
 }
