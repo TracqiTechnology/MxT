@@ -93,6 +93,7 @@ class ClosedLoopFuelingCorrectionManager(
         val lambdaTarget = me7LogMap[Me7LogFileContract.Header.REQUESTED_LAMBDA_HEADER].orEmpty()
         val n = me7Voltages.size
         val hasAdditive = relFuelMass.size == n && additiveAdaptation.size == n
+        val hasFuelCut = fuelCut.size == n && fuelCut.any { it.isFinite() }
         additiveAdaptationCorrected = hasAdditive
 
         var removedPurge = 0
@@ -110,10 +111,15 @@ class ClosedLoopFuelingCorrectionManager(
                 lastFuelCutEnd = Double.NEGATIVE_INFINITY
             }
             // Fuel-cut state must advance for every sample, before any filter skips it.
-            if (fuelCut.size == n && idx > 0 && fuelCut[idx] == 0.0 && fuelCut[idx - 1] != 0.0) {
+            // A NaN neighbour (whole-byte or absent B_sa in one file) neither starts nor ends the settle window.
+            if (hasFuelCut && idx > 0 && fuelCut[idx] == 0.0 &&
+                fuelCut[idx - 1].isFinite() && fuelCut[idx - 1] != 0.0
+            ) {
                 lastFuelCutEnd = me7Timestamps[idx]
             }
-            if (lambdaControl[idx] == LAMBDA_CONTROL_ENABLED && throttleAngle[idx] > minThrottleAngle && rpm[idx] > minRpm && me7voltageDt[i] < maxDerivative) {
+            if (lambdaControl[idx].isFinite() && lambdaControl[idx] != 0.0 &&
+                throttleAngle[idx] > minThrottleAngle && rpm[idx] > minRpm && me7voltageDt[i] < maxDerivative
+            ) {
                 // Sample-quality filters (scope addition): canister purge shut, no
                 // full-load enrichment, no catalyst heating, no transient fuelling
                 // compensation, settle time after fuel cut.
@@ -121,7 +127,7 @@ class ClosedLoopFuelingCorrectionManager(
                 if (fullLoad.size == n && fullLoad[idx] != 0.0) { removedFullLoad++; continue }
                 if (catHeating.size == n && catHeating[idx] != 0.0) { removedCatHeating++; continue }
                 if (transient.size == n && transient[idx] != 0.0) { removedTransient++; continue }
-                if (fuelCut.size == n && (fuelCut[idx] != 0.0 ||
+                if (hasFuelCut && fuelCut[idx].isFinite() && (fuelCut[idx] != 0.0 ||
                         me7Timestamps[idx] - lastFuelCutEnd < FUEL_CUT_SETTLE_SECONDS)) {
                     removedFuelCut++; continue
                 }
@@ -173,7 +179,7 @@ class ClosedLoopFuelingCorrectionManager(
             SampleFilterReport("No full-load enrichment", Me7LogFileContract.FULL_LOAD_ENRICHMENT_LABEL, fullLoad.size == n, removedFullLoad),
             SampleFilterReport("No catalyst heating", Me7LogFileContract.CATALYST_HEATING_LABEL, catHeating.size == n, removedCatHeating),
             SampleFilterReport("No transient fuelling compensation", Me7LogFileContract.TRANSIENT_COMPENSATION_LABEL, transient.size == n, removedTransient),
-            SampleFilterReport("Settled after fuel cut", Me7LogFileContract.FUEL_CUT_ACTIVE_LABEL, fuelCut.size == n, removedFuelCut)
+            SampleFilterReport("Settled after fuel cut", Me7LogFileContract.FUEL_CUT_ACTIVE_LABEL, hasFuelCut, removedFuelCut)
         )
         additiveNotSeparatedSamples = additiveNotSeparated
     }
@@ -278,7 +284,6 @@ class ClosedLoopFuelingCorrectionManager(
     companion object {
         /** A voltage with no more samples than this takes no correction of its own. */
         internal const val MIN_SAMPLES_THRESHOLD = 5
-        private const val LAMBDA_CONTROL_ENABLED = 1.0
 
         /**
          * Seconds the mixture must settle after a fuel cut (B_sa 1→0) before samples

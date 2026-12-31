@@ -36,10 +36,12 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.add
+import org.junit.jupiter.api.assertAll
 import org.junit.jupiter.api.io.TempDir
 import org.koin.core.parameter.parametersOf
 import org.koin.dsl.module
 import support.PrivateTestData
+import support.publicSteadyDutyMe7Logs
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.PrintStream
@@ -96,6 +98,37 @@ class BoostControlOneProposalTest {
     @Test
     fun `the tick on the page and kfldimx_from_steady_duty give the same KFLDIMX`(@TempDir tmp: File) =
         assertOneProposal(s4, tmp, steady = true)
+
+    @Test
+    fun `steady duty keeps the file limit at 4000 rpm on the twelve public ME7 logs`(@TempDir tmp: File) {
+        val car = Car(s4.family, s4.partNumber, s4.xdf, s4.bin, publicSteadyDutyMe7Logs)
+        assertOneProposal(car, tmp, steady = true) { proposal, valuesByRoute ->
+            // Raw CSV: throttle >= 80, pvdks_w above pus_w and within 30 of plsol_w (else plsol),
+            // then nearest rpm and plsolr_w (else request minus pus_w). The ten rows in [3750,4250)
+            // at 1000 hPa are 1658-59, 1661-62 and 6582-87 of log_typical_20190120_150427.csv.
+            // 10.1563 actuator duty inverts to 3.23449 controller duty on KFLDRL's 0-31.40 span.
+            // BIN tables at 0x19709 and 0x1978E give 6.08-6.40 points of KFLDIOPU + signed LDIATA.
+            // Every remainder is negative. The file word at 0x1D70A is LE 18 31: 12568 * 0.005 = 62.84.
+            // The 3500/5500 maxima come from me7logger.csv:850 and log_typical_20200922_105012.csv:8235
+            // after subtracting the terms in controller space, mapping forward and adding 8%.
+            val imx = proposal.kfldimx
+            val pressure = imx.xAxis.indexOfFirst { kotlin.math.abs(it - 1000.0) < 0.1 }
+            assertTrue(pressure >= 0, "stock KFLDIMX has a 1000 hPa column")
+            data class Expected(val rpm: Double, val duty: String, val samples: Int)
+            val expected = listOf(Expected(3500.0, "96.68", 2), Expected(4000.0, "62.84", 0), Expected(5500.0, "81.47", 7))
+            assertAll(expected.flatMap { (rpm, duty, count) ->
+                val row = imx.yAxis.indexOf(rpm)
+                assertTrue(row >= 0, "stock KFLDIMX has a $rpm rpm row")
+                val samples = proposal.kfldimxSampleCounts[row][pressure]
+                (valuesByRoute + ("Boost Control" to imx.zAxis.rows())).map { (route, values) ->
+                    {
+                        assertEquals(duty, String.format(Locale.ROOT, "%.2f", values[row][pressure]),
+                            "$route, $rpm rpm at 1000 hPa (page samples: $samples)")
+                    }
+                } + listOf({ assertEquals(count, samples, "$rpm rpm at 1000 hPa samples") })
+            })
+        }
+    }
 
     @Test
     fun `the argument gives KFLDIMX where the logs linearize no rpm row`(@TempDir tmp: File) =
@@ -231,7 +264,13 @@ class BoostControlOneProposalTest {
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    private fun assertOneProposal(car: Car, tmp: File, steady: Boolean = false, invert: Boolean = false) {
+    private fun assertOneProposal(
+        car: Car,
+        tmp: File,
+        steady: Boolean = false,
+        invert: Boolean = false,
+        checkKfldimx: ((domain.model.ldrpid.BoostControlProposal.Proposal, Map<String, List<List<Double>>>) -> Unit)? = null,
+    ) {
         // Either tick keeps the file's KFLDRL and works out KFLDIMX alone.
         val kfldimxAlone = steady || invert
         val files = copies(car, tmp)
@@ -319,6 +358,7 @@ class BoostControlOneProposalTest {
 
             assertEquals(BoostControlMode.BOSCH_LINEARIZED_PID, shown.proposal?.strategy)
 
+            val kfldimxByRoute = mutableMapOf<String, List<List<Double>>>()
             for ((route, headless) in results) {
                 assertEquals("BOSCH_LINEARIZED_PID", headless["boost_control_mode"]!!.jsonPrimitive.content, route)
                 assertEquals("default", headless["boost_control_mode_source"]!!.jsonPrimitive.content, route)
@@ -334,8 +374,11 @@ class BoostControlOneProposalTest {
                 }
                 assertTrue(maps.keys.containsAll(offered), "$route offers ${maps.keys}")
                 assertSame("$route KFLDRL", pageDrl, maps["KFLDRL"] ?: drl.second.zAxis.rows())
-                assertSame("$route KFLDIMX", pageImx, maps["KFLDIMX"] ?: imx.second.zAxis.rows())
+                val headlessImx = maps["KFLDIMX"] ?: imx.second.zAxis.rows()
+                assertSame("$route KFLDIMX", pageImx, headlessImx)
+                kfldimxByRoute[route] = headlessImx
             }
+            checkKfldimx?.invoke(assertNotNull(shown.proposal), kfldimxByRoute)
             scope.close()
         } finally {
             app.close()

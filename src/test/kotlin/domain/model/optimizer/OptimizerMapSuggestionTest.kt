@@ -261,6 +261,123 @@ class OptimizerMapSuggestionTest {
     // ═══════════════════════════════════════════════════════════════════
 
     @Test
+    fun `a thin positive KFLDIMX hole keeps its file value even with a fallback`() {
+        val imx = steadyLimitMap()
+        val held = List(5) { steadyLimitRow(2000.0, 80.0) } +
+            steadyLimitRow(3000.0, 25.0) + List(5) { steadyLimitRow(5000.0, 75.0) }
+        // The 4000 rpm row and second pressure are unmeasured. Neither fallback is a measured neighbour.
+        val fallback = Map3d(imx.xAxis, imx.yAxis, Array(5) { arrayOf(24.0, 40.0) })
+        val fallbackDelta = MapDelta.build("KFLDRL", fallback, fallback, Array(5) { intArrayOf(3, 3) })
+        val delta = OptimizerCalculator.suggestKfldimxDelta(held, fallbackDelta, imx)
+
+        assertEquals(64.0, delta.suggested.zAxis[2][0], 1e-9)
+        assertEquals(0, delta.sampleCounts[2][0])
+        assertEquals(0.0, delta.delta.zAxis[2][0], 1e-9)
+        assertEquals(MapDelta.Confidence.NONE, delta.cellConfidence(2, 0))
+        assertEquals(2, delta.cellsWithData)
+        assertEquals(0.2, delta.coverage)
+        assertEquals(25.92, delta.suggested.zAxis[3][0], 1e-9)
+        assertEquals(0, delta.sampleCounts[3][0])
+    }
+
+    @Test
+    fun `steady KFLDIMX requires four or fewer samples and a six point gap on both sides`() {
+        val imx = steadyLimitMap()
+        val lower = List(5) { steadyLimitRow(2000.0, 75.0) }
+        fun limit(rowCount: Int, upperDuty: Double): MapDelta = OptimizerCalculator.suggestKfldimxDelta(
+            lower + List(rowCount) { steadyLimitRow(3000.0, 60.0) } + steadyLimitRow(4000.0, upperDuty),
+            null, imx, overheadPercent = 0.0,
+        )
+
+        val rejected = limit(4, 66.0)
+        assertEquals(64.0, rejected.suggested.zAxis[2][0])
+        assertEquals(0, rejected.sampleCounts[2][0])
+        val enoughRows = limit(5, 66.0)
+        assertEquals(60.0, enoughRows.suggested.zAxis[2][0])
+        assertEquals(5, enoughRows.sampleCounts[2][0])
+        val smallerGap = limit(4, 65.99)
+        assertEquals(60.0, smallerGap.suggested.zAxis[2][0])
+        assertEquals(4, smallerGap.sampleCounts[2][0])
+    }
+
+    // The RPM reset is off target. Detect it before selecting the tracking rows.
+    @Test
+    fun `two separate pulls preserve a deep KFLDIMX dip`() {
+        val low = steadyLimitRow(3000.0, 25.0)
+        val reset = steadyLimitRow(2200.0, 65.0).copy(actualMap = 1400.0)
+        val first = List(5) { steadyLimitRow(2000.0, 80.0) } + low
+        val end = List(5) { steadyLimitRow(5000.0, 75.0) }
+        val repeated = OptimizerCalculator.suggestKfldimxDelta(first + reset + low + end, null, steadyLimitMap())
+        assertEquals(27.0, repeated.suggested.zAxis[2][0])
+        assertEquals(2, repeated.sampleCounts[2][0])
+        val wellMeasured = OptimizerCalculator.suggestKfldimxDelta(first + List(6) { low } + reset + List(7) { low } + end,
+            null, steadyLimitMap())
+        assertEquals(27.0, wellMeasured.suggested.zAxis[2][0])
+        assertEquals(14, wellMeasured.sampleCounts[2][0])
+    }
+
+    @Test
+    fun `one-sided and edge results stay measured`() {
+        val high = List(5) { steadyLimitRow(4000.0, 85.0) }
+        val delta = OptimizerCalculator.suggestKfldimxDelta(
+            listOf(steadyLimitRow(1000.0, 30.0), steadyLimitRow(2000.0, 34.0)) +
+                List(2) { steadyLimitRow(3000.0, 35.0) } + high + steadyLimitRow(5000.0, 25.0),
+            null, steadyLimitMap(), overheadPercent = 0.0,
+        )
+        assertEquals(listOf(30.0, 34.0, 35.0, 85.0, 25.0), delta.suggested.zAxis.map { it[0] })
+        assertEquals(listOf(1, 1, 2, 5, 1), delta.sampleCounts.map { it[0] })
+    }
+
+    @Test
+    fun `an unmeasured fallback cannot supply a missing high neighbour`() {
+        val imx = steadyLimitMap()
+        val fallback = Map3d(imx.xAxis, imx.yAxis, Array(5) { arrayOf(90.0, 90.0) })
+        val fallbackDelta = MapDelta.build("KFLDRL", fallback, fallback, Array(5) { intArrayOf(5, 5) })
+        val rows = listOf(steadyLimitRow(2000.0, 25.0)) + List(10) { steadyLimitRow(4000.0, 85.0) }
+
+        val delta = OptimizerCalculator.suggestKfldimxDelta(rows, fallbackDelta, imx)
+        assertEquals(27.0, delta.suggested.zAxis[1][0])
+        assertEquals(1, delta.sampleCounts[1][0])
+        assertEquals(97.2, delta.suggested.zAxis[0][0], 1e-9)
+        assertEquals(0, delta.sampleCounts[0][0])
+    }
+
+    @Test
+    fun `a positive KFLDIMX dip at or above the file value stays measured`() {
+        for (dip in listOf(64.0, 65.0)) {
+            val rows = List(5) { steadyLimitRow(2000.0, 85.0) } +
+                steadyLimitRow(3000.0, dip) + List(5) { steadyLimitRow(4000.0, 90.0) }
+            val delta = OptimizerCalculator.suggestKfldimxDelta(rows, null, steadyLimitMap(), overheadPercent = 0.0)
+            assertEquals(dip, delta.suggested.zAxis[2][0])
+            assertEquals(1, delta.sampleCounts[2][0])
+        }
+    }
+
+    @Test
+    fun `steady duty compares the gaps after overhead and requires ten tracking rows`() {
+        val imx = steadyLimitMap()
+        val rows = List(4) { steadyLimitRow(2000.0, 55.6) } +
+            steadyLimitRow(3000.0, 50.0) + List(5) { steadyLimitRow(4000.0, 56.0) }
+        val baseline = OptimizerCalculator.suggestKfldimxDelta(rows.dropLast(1), null, imx)
+        assertEquals(listOf(64.0, 64.0, 64.0, 64.0, 64.0), baseline.suggested.zAxis.map { it[0] })
+        assertEquals(0, baseline.cellsWithData)
+
+        // 55.6 * 1.08 = 60.048. The smaller gap over the 54% proposal is 6.048 points.
+        val delta = OptimizerCalculator.suggestKfldimxDelta(rows, null, imx)
+        assertEquals(60.048, delta.suggested.zAxis[1][0], 1e-9)
+        assertEquals(64.0, delta.suggested.zAxis[2][0])
+        assertEquals(0, delta.sampleCounts[2][0])
+    }
+
+    private fun steadyLimitMap() =
+        make4x4KfldrlMap(Array(5) { 1000.0 * (it + 1) }, arrayOf(800.0, 1200.0), 64.0)
+
+    private fun steadyLimitRow(rpm: Double, duty: Double) = OptimizerCalculator.WotLogEntry(
+        rpm = rpm, requestedLoad = 180.0, actualLoad = 180.0, requestedMap = 1800.0, actualMap = 1800.0,
+        barometricPressure = 1000.0, wgdc = duty, throttleAngle = 90.0,
+    )
+
+    @Test
     fun `suggestKfldimxDelta applies default 8 percent overhead to KFLDRL`() {
         val kfldrlMap = make4x4KfldrlMap()
         val kfldimxMap = make4x4KfldrlMap(fillValue = 10.0) // same axes

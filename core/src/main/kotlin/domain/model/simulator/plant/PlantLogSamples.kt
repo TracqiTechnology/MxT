@@ -246,6 +246,7 @@ object PlantLogLoader {
                 var knockCols: List<Int> = emptyList()
                 var unitsParsed = false
                 var mshfmIsKgH = false
+                var dataStarted = false
 
                 for (rec in parser) {
                     if (colMap == null) {
@@ -270,24 +271,35 @@ object PlantLogLoader {
                         continue
                     }
 
+                    if (rec.size() == 0 || (0 until rec.size()).all { rec.get(it).isBlank() }) continue
                     val cm = colMap
                     val timeIdx = cm["timestamp"] ?: cm["time"] ?: 0
                     val time = rec.doubleAt(timeIdx, delimiter)
                     if (!time.isFinite()) {
-                        // ME7Logger units row sits right below headers (e.g. "sec.ms", "kg/h", "g/s")
-                        if (!unitsParsed) {
-                            val mshfmIdx = cm["mshfm_w"]
-                            if (mshfmIdx != null) {
-                                val unit = rec.getOrNull(mshfmIdx)?.trim()?.lowercase(Locale.ROOT).orEmpty()
-                                if (unit.contains("kg/h") || unit.contains("kg/hr")) {
-                                    mshfmIsKgH = true
+                        val timeToken = rec.getOrNull(timeIdx)?.trim()?.removeSurrounding("\"")?.trim().orEmpty()
+                        val hasCoreNumeric = rec.firstDouble(cm, delimiter, "nmot", "nmot_w").isFinite() ||
+                            rec.firstDouble(cm, delimiter, "wdkba", "wped_w").isFinite()
+                        if (!dataStarted && timeToken.isNotEmpty() && !hasCoreNumeric) {
+                            // ME7Logger units row sits right below headers (e.g. "sec.ms", "kg/h", "g/s")
+                            if (!unitsParsed) {
+                                val mshfmIdx = cm["mshfm_w"]
+                                if (mshfmIdx != null) {
+                                    val unit = rec.getOrNull(mshfmIdx)?.trim()?.lowercase(Locale.ROOT).orEmpty()
+                                    if (unit.contains("kg/h") || unit.contains("kg/hr")) {
+                                        mshfmIsKgH = true
+                                    }
                                 }
+                                unitsParsed = true
                             }
-                            unitsParsed = true
+                            continue
                         }
+                        dataStarted = true
+                        closedLoopFlag.sample(rec.firstDouble(cm, delimiter, "b_lr"))
+                        knockFallbackFlag.sample(rec.firstDouble(cm, delimiter, "b_kfzk"))
                         continue
                     }
-                    // Skip units and aliases above, but still take flags from ticks that lack RPM.
+                    dataStarted = true
+                    // Skip units and aliases above, but still take flags from ticks that lack RPM or timestamp.
                     val blr = rec.firstDouble(cm, delimiter, "b_lr")
                     val kfzk = rec.firstDouble(cm, delimiter, "b_kfzk")
                     closedLoopFlag.sample(blr)
@@ -358,7 +370,7 @@ object PlantLogLoader {
                         wgdcPct = wgdc,
                         stftFactor = stft,
                         ltftFactor = ltft,
-                        closedLoopActive = if (blr.isFinite()) blr >= 0.5 else null,
+                        closedLoopActive = if (blr.isFinite()) blr != 0.0 else null,
                         targetLambda = targetLam,
                         actualLambda = actualLam,
                         mafVoltage = mafV,
@@ -373,7 +385,7 @@ object PlantLogLoader {
                         egtC = egt,
                         camFactor = rec.firstDouble(cm, delimiter, "fnwue", "fnwue_w"),
                         camAngleDeg = rec.firstDouble(cm, delimiter, *camColumns),
-                        knockFallback = kfzk.takeIf { it.isFinite() }?.let { it >= 0.5 },
+                        knockFallback = kfzk.takeIf { it.isFinite() }?.let { it != 0.0 },
                         manifoldMbar = if (cm.containsKey("pvdks_w")) rec.firstDouble(cm, delimiter, "ps_w") * pScale else Double.NaN,
                         observed = RawObservations(
                             prePressureMbar = rec.firstDouble(cm, delimiter, "pvdks_w", "pvdk_w") * pScale,
@@ -408,6 +420,10 @@ object PlantLogLoader {
     private fun parseDs1Csv(file: File): List<EngineLogSample> {
         val result = mutableListOf<EngineLogSample>()
         val liftFlag = LoggedFlagColumn()
+        val closedLoopFlag = LoggedFlagColumn()
+        val continuousLoopFlag = LoggedFlagColumn()
+        val blrHeld = mutableListOf<Boolean?>()
+        val blrsHeld = mutableListOf<Boolean?>()
         try {
             val delimiter = detectCsvDelimiter(file)
             val timeScale = detectDs1TimeScale(file, delimiter)
@@ -424,6 +440,7 @@ object PlantLogLoader {
                 var rowChannelCols: Set<Int> = emptySet()
                 /** What turns mshfm_w into g/s; NaN where its header names no unit. */
                 var airflowToGs = Double.NaN
+                var dataStarted = false
 
                 for (rec in parser) {
                     if (colMap == null) {
@@ -475,10 +492,28 @@ object PlantLogLoader {
                         continue
                     }
 
+                    if (rec.size() == 0 || (0 until rec.size()).all { rec.get(it).isBlank() }) continue
                     val cm = colMap
                     val rawTime = rec.firstDouble(cm, delimiter, "time", "time(s)", "timestamp")
-                    if (!rawTime.isFinite()) continue
+                    if (!rawTime.isFinite()) {
+                        val timeIdx = cm["time"] ?: cm["time(s)"] ?: cm["timestamp"]
+                        val timeToken = timeIdx?.let { rec.getOrNull(it) }?.trim()?.removeSurrounding("\"")?.trim().orEmpty()
+                        val hasCoreNumeric = rec.firstDouble(cm, delimiter, "nmot_w", "nmot").isFinite() ||
+                            rec.firstDouble(cm, delimiter, "wdkba", "wped_w").isFinite() ||
+                            rec.firstDouble(cm, delimiter, "rl_w", "rl").isFinite()
+                        if (!dataStarted && timeToken.isNotEmpty() && !hasCoreNumeric) {
+                            continue
+                        }
+                        dataStarted = true
+                        liftFlag.sample(rec.firstDouble(cm, delimiter, "ign_bvlvlexnxtias"))
+                        closedLoopFlag.sample(rec.firstDouble(cm, delimiter, "b_lr"))
+                        continuousLoopFlag.sample(rec.firstDouble(cm, delimiter, "b_lrs"))
+                        continue
+                    }
+                    dataStarted = true
                     liftFlag.sample(rec.firstDouble(cm, delimiter, "ign_bvlvlexnxtias"))
+                    closedLoopFlag.sample(rec.firstDouble(cm, delimiter, "b_lr"))
+                    continuousLoopFlag.sample(rec.firstDouble(cm, delimiter, "b_lrs"))
                     val time = rawTime * timeScale
 
                     // Update sample-and-hold buffer for every populated cell in this tick
@@ -521,7 +556,10 @@ object PlantLogLoader {
                         .let { if (it.isFinite()) it else 1.0 + held(0.75, "stft_pct") / 100.0 }
                     val ltft = held(30.0, "longft1_w", "fra_w")
                         .let { if (it.isFinite()) it else 1.0 + held(30.0, "ltft_pct") / 100.0 }
-                    val blr = held(1.0, "b_lr", "b_lrs")
+                    val blr = held(1.0, "b_lr").takeIf { it.isFinite() }?.let { it != 0.0 }
+                    val blrs = held(1.0, "b_lrs").takeIf { it.isFinite() }?.let { it != 0.0 }
+                    blrHeld += blr
+                    blrsHeld += blrs
                     val targetLam = held(0.75, "lamsbg_w")
                     val actualLam = held(0.75, "lamsoni_w")
                     val timing = held(0.50, "zwist", "zwcalcar", "zwout")
@@ -555,7 +593,7 @@ object PlantLogLoader {
                         wgdcPct = wgdc,
                         stftFactor = stft,
                         ltftFactor = ltft,
-                        closedLoopActive = if (blr.isFinite()) blr >= 0.5 else null,
+                        closedLoopActive = blr ?: blrs,
                         targetLambda = targetLam,
                         actualLambda = actualLam,
                         timingDeg = timing,
@@ -599,9 +637,14 @@ object PlantLogLoader {
         } catch (_: Exception) {
             // Skip corrupt/unreadable logs safely
         }
-        if (liftFlag.isWholeByte) {
+        if (liftFlag.isWholeByte || closedLoopFlag.isWholeByte || continuousLoopFlag.isWholeByte) {
             for ((index, sample) in result.withIndex()) {
-                result[index] = sample.copy(valveLiftState = -1)
+                val activeBlr = blrHeld[index].takeUnless { closedLoopFlag.isWholeByte }
+                val activeBlrs = blrsHeld[index].takeUnless { continuousLoopFlag.isWholeByte }
+                result[index] = sample.copy(
+                    valveLiftState = if (liftFlag.isWholeByte) -1 else sample.valveLiftState,
+                    closedLoopActive = activeBlr ?: activeBlrs,
+                )
             }
         }
         return result

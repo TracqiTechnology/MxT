@@ -4,13 +4,13 @@ import data.contract.Med17LogFileContract.Header
 import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
 import domain.model.krkte.KrkteCalculator
+import domain.model.krkte.krkateValue
 import domain.model.med17.rows.BlendCurve
 import domain.model.med17.rows.BlendKind
 import domain.model.med17.rows.FuelWeights
 import domain.model.med17.rows.Med17LogRow
 import domain.model.med17.rows.Med17RowWeights
 import domain.model.med17.switches.Med17FuelBank
-import domain.session.krkateValue
 import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -27,7 +27,7 @@ internal object PfiLogRefiner {
      * Extract actual PFI share from MED17 log data and return a smoothed RPM→PFI curve.
      *
      * Reads [Header.RPM_COLUMN_HEADER] and [Header.PFI_SPLIT_FACTOR_HEADER] from the
-     * log map. Overrun fuel-cut frames (`B_sa > 0.5` or both `ti_l`/`te_l <= 0.05 ms`)
+     * log map. Overrun fuel-cut frames (`B_sa != 0` or both `ti_l`/`te_l <= 0.05 ms`)
      * are excluded. When [Header.THROTTLE_PLATE_ANGLE_HEADER] (`wdkba`) is present and
      * the log contains WOT rows (`wdkba >= minThrottlePercent`), only WOT rows are averaged
      * so cruise/lift-off rows do not pull high-RPM PFI share down into artificial dips;
@@ -94,10 +94,10 @@ internal object PfiLogRefiner {
         )
     }
 
-    /** True when the log frame is in overrun fuel cut (`B_sa == 1`) or zero fuel delivery (`ti_l` and `te_l` both <= 0.05 ms). */
+    /** True when the log frame is in overrun fuel cut (`B_sa != 0`) or zero fuel delivery (`ti_l` and `te_l` both <= 0.05 ms). */
     fun isFuelCutRow(logData: Map<Header, List<Double>>, index: Int): Boolean {
         val bSa = logData[Header.FUEL_CUT_HEADER]?.getOrNull(index)
-        if (bSa != null && bSa.isFinite() && bSa > 0.5) return true
+        if (bSa != null && bSa.isFinite() && bSa != 0.0) return true
         val diTime = logData[Header.FUEL_INJECTOR_ON_TIME_HEADER]?.getOrNull(index)
         val pfiTime = logData[Header.PFI_INJECTION_TIME_HEADER]?.getOrNull(index)
         if (diTime != null && pfiTime != null && diTime.isFinite() && pfiTime.isFinite() &&

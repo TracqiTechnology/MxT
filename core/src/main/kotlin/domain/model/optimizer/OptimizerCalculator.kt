@@ -98,7 +98,9 @@ object OptimizerCalculator {
         /** Controller-domain additive ECU I-limit offset (%) to subtract before solving KFLDIMX. */
         val ilimitOffsetPct: Double = 0.0,
         /** Effective controller-domain I-limit (%) on this row (`ldimx_w`, or `KFLDIMX + terms`); NaN falls back to `KFLDIMX`. */
-        val effectiveIlimitPct: Double = Double.NaN
+        val effectiveIlimitPct: Double = Double.NaN,
+        /** Lift-off occurred since the previous WOT sample, where the source has the unfiltered rows. */
+        val startsNewPull: Boolean = false,
     ) {
         /** plsolr_w, the relative boost setpoint (hPa): the logged value, else pssol_w - pus_w. */
         val relativeRequestedMbar: Double get() = loggedRelativeRequest ?: (requestedMap - barometricPressure)

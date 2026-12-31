@@ -46,6 +46,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
 import support.runReplayUiTest
+import support.publicSteadyDutyMe7Logs
 
 /**
  * #173: the 551M XDFs define 0x12B26 twice, as KFLDIMX's load axis (0.039063 * X) and as the table SPL08LDUW
@@ -299,6 +300,27 @@ class LdrpidKfldimxScaleReplayTest {
     @Test
     fun `scale chosen while the logs reload is the scale of the inverted KFLDIMX`() {
         steadyDutyOnTheChosenScale(option = "ldrpid-invert-kfldrl", throughKfldrl = true)
+    }
+
+    @Test
+    fun `a typed low KFLDIMX value replaces the file value kept by steady duty`() {
+        val pair = LdrpidW4.me7Pairs().first { it.expected.label == "551M stock" }
+        withSession(pair, logPaths = publicSteadyDutyMe7Logs) { open ->
+            openView("KFLDIMX")
+            clickBoostOption("ldrpid-kfldimx-steady-duty")
+            waitUntil(timeoutMillis = 120_000) { exists("ldrpid-kfldimx-calculated-cell-10-7") }
+            waitForIdle()
+
+            val tag = "ldrpid-kfldimx-calculated-cell-10-7"
+            val at = 0x1D70A // 4000 rpm, 1000 hPa; initial LE word 18 31, scale 0.005%.
+            assertEquals(listOf(12568), words(open.bytes(), at, 1))
+            assertEquals("62.84", textUnder(tag), "automatic steady-duty limit")
+            editCell(tag, "7.25")
+            assertEquals("7.25", textUnder(tag), "typed limit takes precedence")
+
+            assertEquals("Written", with(LdrpidW4Interactions) { write("KFLDIMX") })
+            assertEquals(listOf(1450), words(open.bytes(), at, 1), "typed limit was written to the draft")
+        }
     }
 
     private fun steadyDutyOnTheChosenScale(option: String, throughKfldrl: Boolean) {
@@ -576,6 +598,7 @@ class LdrpidKfldimxScaleReplayTest {
         dispatchers: DispatcherProvider = AppDispatchers,
         carIs5120: Boolean = false,
         extraModules: List<Module> = emptyList(),
+        logPaths: List<String> = pair.platform.logs,
         body: ComposeUiTest.(ReplaySession) -> Unit
     ) {
         var logs: File? = null
@@ -587,7 +610,7 @@ class LdrpidKfldimxScaleReplayTest {
             assertTrue(session.xdfLoaded, "the app must load ${xdf.name}")
             applyProfile(pair)
             if (carIs5120) session.fixture.settings.setHack5120(true)
-            val directory = LdrpidW4Interactions.logDirectory(pair.platform.logs.map(file)).also { logs = it }
+            val directory = LdrpidW4Interactions.logDirectory(logPaths.map(file)).also { logs = it }
             val chooser = FakeFileChooser()
             runReplayUiTest(size = WINDOW, testTimeout = 15.minutes) {
                 showApp(chooser, mutableStateOf(0))
