@@ -2,12 +2,21 @@
 
 ## Beta
 
-A push to `develop` builds a beta, one at a time: merges that land during a build
-go into the next beta together. The previous beta stays in place until the
-regression suite, private MED17 corpus, three platform builds and Windows
-Verification pass on the pushed commit. Windows replay shard 2 requires
-results for the ME7 and MED17 workflows, customer feedback and fuel trim
-replays. Missing reports, missing cases or skipped tests block publication.
+Our release checks start `pre-release.yml` once a night, on the newest commit of
+`develop`. To publish a beta at another time, run
+`gh workflow run pre-release.yml --ref develop`. The previous beta stays in place
+until all of this has passed on that commit:
+
+- the tests that `develop` runs after a merge (`pull-request.yml` and
+  `real-files.yml`). The beta waits for them. When one failed there is no beta:
+  fix `develop` first. Windows replay shard 2 requires results for the ME7 and
+  MED17 workflows, customer feedback and fuel trim replays. Missing reports,
+  missing cases or skipped tests fail it;
+- the release part of Windows Verification: the installed app, the installer,
+  the BIN sweep, the Swedish unit suite and the screenshots;
+- the past bugs whose replays can have changed since the last beta;
+- the three platform builds.
+
 The publisher takes packages only from the three platform builds.
 
 ## Stable

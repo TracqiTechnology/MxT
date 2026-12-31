@@ -2,10 +2,29 @@ name: Bug Zoo
 
 # Proves the replay tests catch real past regressions: each zoo test must FAIL
 # on the commit before its fix and PASS on the fix commit.
+#
+# A pull request replays the bugs its change can affect. The nightly beta (pre-release.yml) replays
+# those for which something changed since the last beta.
 on:
-  push:
-    branches: [develop]
-    paths: &zoo
+  workflow_call:
+    inputs:
+      since:
+        description: Commit or tag at which every replay passed. Empty replays every bug
+        required: false
+        default: ""
+        type: string
+      nightly:
+        description: Leaves out the replay tests on the branch itself, which develop has run
+        required: false
+        default: true
+        type: boolean
+    secrets:
+      ME7_INTERNAL_DEPLOY_KEY:
+        required: true
+  pull_request:
+    branches: [develop, master]
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
       - "tools/bug-zoo/**"
       - "src/test/kotlin/zoo/**"
       - "example/med17/**"
@@ -13,17 +32,11 @@ on:
       - "tools/private-test-data/**"
       - ".github/actions/private-test-data/**"
       - ".github/workflows/bug-zoo.yml"
-  pull_request:
-    branches: [develop, master]
-    types: [opened, synchronize, reopened, ready_for_review]
-    paths: *zoo
   workflow_dispatch:
 
 concurrency:
-  # One run at a time on develop. Merges that land during a run are tested together in the next
-  # one, so the run of a merge that a newer one overtook in the queue shows as cancelled.
-  # A run that is started again goes by itself: in the queue it could take the newest merge's place.
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref_name == 'develop' && github.run_attempt == 1 && 'develop') || github.sha }}
+  # Not github.workflow: in a called workflow that is the caller's name, and so its caller's group.
+  group: bug-zoo-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -42,21 +55,22 @@ jobs:
         with:
           fetch-depth: 0
       # A replay is its own test file on an old commit, driven by tools/bug-zoo and
-      # ZooSupport, with today's example files. A pull request, and develop, replay the bugs
-      # for which one of these changed since the last run that passed there. Anything else
-      # can't change the outcome.
+      # ZooSupport, with today's example files. A pull request replays the bugs for which one of
+      # these changed since its last run that passed, and the nightly beta those for which one
+      # changed since the last beta. Anything else can't change the outcome.
       - id: read
         env:
           GH_TOKEN: ${{ github.token }}
-          BRANCH: ${{ github.event_name == 'pull_request' && github.head_ref || github.event_name == 'push' && github.ref_name || '' }}
+          BRANCH: ${{ github.event_name == 'pull_request' && github.head_ref || '' }}
+          LAST_BETA: ${{ inputs.since }}
         run: |
-          since=
+          since=$LAST_BETA
           if [ -n "$BRANCH" ]; then
             since=$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/bug-zoo.yml/runs" -f branch="$BRANCH" -f event="$GITHUB_EVENT_NAME" -f status=success \
               --jq "[.workflow_runs[] | select(.head_repository.full_name == \"$GITHUB_REPOSITORY\")][0].head_sha // empty") || since=
             if [ -z "$since" ] || ! git fetch --quiet origin "$since"; then
-              # No run to compare with: a pull request's whole change, and on develop every bug.
-              if [ "$GITHUB_EVENT_NAME" = pull_request ]; then since=HEAD^1; else since=; fi
+              # No run to compare with: the pull request's whole change.
+              since=HEAD^1
             fi
           fi
           export SINCE=$since
@@ -142,7 +156,7 @@ jobs:
   head:
     name: Zoo and replay invariants on this branch
     # Pull requests and pushes to develop run these with the other replay tests, in pull-request.yml.
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && !inputs.nightly
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:

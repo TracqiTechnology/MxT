@@ -16,21 +16,25 @@ especially a bug-fix test — must satisfy.
 | `./gradlew contributedFixtureTest` | Hash-pinned public contributor fixtures | Fetch first: `python3 tools/fixtures/fetch_contributed.py`. |
 | `./gradlew pitest -Ppitest.classes=... -Ppitest.tests=...` | PIT mutation testing of the fast suite, scoped to named classes | On demand only; see [Mutation testing](#mutation-testing). |
 
-`develop` runs all of them at full scope, and each test once on each system it runs on. Each workflow runs once at a
+After a merge `develop` runs every suite at full scope, once on each system it runs on. Each workflow runs once at a
 time: merges that land during a run are tested together in the next one. The run of a merge that a newer one overtook
 while it waited shows as cancelled. That is not a failure: the next run has its code.
 
-| Workflow | Linux | macOS | Windows |
+| Workflow on `develop` | Linux | macOS | Windows |
 |---|---|---|---|
-| `pull-request.yml` | the whole `replayTest`, `contributedFixtureTest` | `test` | |
-| `pre-release.yml` | `test`, `internalFixtureTest` | | `test` in two locales, the whole `replayTest`, `binSweepTest` |
+| `pull-request.yml` | `test`, the whole `replayTest`, `contributedFixtureTest`, `internalFixtureTest` | `test` | `test`, the whole `replayTest` |
 | `real-files.yml` | `binSweepTest`, `realTuneTest` with the corpus cars, `privateA2lTest` | | |
-| `bug-zoo.yml` | each past bug, before and after its fix, when the zoo or the example files changed | | |
+
+What only a release needs runs once a night in `pre-release.yml`, which then publishes the beta (see
+[release.md](release.md)): the [installed app](#installed-customer-workflows), the installer, `binSweepTest` and the
+Swedish `test` on Windows, the screenshots, and each past bug before and after its fix when the zoo or the example files
+changed since the last beta. To run that on a branch: `gh workflow run pre-release.yml --ref <branch>`. It publishes
+nothing there.
 
 So don't add a job that runs some classes of a suite by themselves: the suite has them already. Its report and its
 summary show them. Pull requests run one BIN per platform.
 Main and test code is compiled once per system for the jobs of `real-files.yml` (all but the A2L one, which uses no
-cache) and for the Windows jobs of `pre-release.yml` (`.github/actions/shared-compile`). A new job there `needs` the one
+cache) and for the Windows jobs of the other two (`.github/actions/shared-compile`). A new job there `needs` the one
 that compiles and uses that action after `setup-gradle`. To run a suite again whatever the cache holds, write `./gradlew replayTest --rerun`:
 `--rerun-tasks` compiles everything again too.
 `real-files.yml` also runs `privateA2lTest` on same-repository pull requests and pushes to `develop` and `master`.
