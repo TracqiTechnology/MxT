@@ -23,6 +23,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -1018,6 +1019,7 @@ private fun MapsInDefinitionPlate(
         }
 
         val entries = inventory?.entries ?: pendingEntries()
+        val symbolWidth = symbolColumnWidth(entries.map { it.title })
         val pickerTitles = entries.filter { it.slot != null }.mapTo(HashSet()) { it.title }
         entries.forEachIndexed { index, entry ->
             if (index > 0) TqTableRowDivider()
@@ -1032,6 +1034,7 @@ private fun MapsInDefinitionPlate(
             val definition = entry.definition
             MapDefinitionRow(
                 title = entry.title,
+                symbolWidth = symbolWidth,
                 // A row without a picker is told apart by its map's own title, which no other map has.
                 tag = when {
                     entry.slot != null || definition == null -> entry.title
@@ -1081,9 +1084,22 @@ private fun MapsInDefinitionPlate(
     }
 }
 
+/** One width for every row's symbol: the widest one's, within limits. A symbol past the limit wraps. */
+@Composable
+private fun symbolColumnWidth(symbols: List<String>): Dp {
+    val measurer = rememberTextMeasurer()
+    val style = TqTheme.typography.labelMedium
+    val density = LocalDensity.current
+    return remember(symbols, style, density, measurer) {
+        val widest = symbols.maxOfOrNull { measurer.measure(it, style, maxLines = 1).size.width } ?: 0
+        with(density) { widest.toDp() }.coerceIn(136.dp, 240.dp)
+    }
+}
+
 @Composable
 private fun MapDefinitionRow(
     title: String,
+    symbolWidth: Dp,
     tag: String,
     isConfigured: Boolean,
     selectedName: String,
@@ -1109,9 +1125,7 @@ private fun MapDefinitionRow(
                 text = title,
                 style = type.labelMedium,
                 color = colors.text,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.width(136.dp),
+                modifier = Modifier.width(symbolWidth).testTag("config-map-row-symbol-$tag"),
             )
             Row(
                 modifier = Modifier.weight(1f),
