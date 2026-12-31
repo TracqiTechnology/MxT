@@ -9,6 +9,7 @@ import domain.model.simulator.Me7Simulator
 import java.io.File
 import kotlin.math.abs
 import kotlin.test.*
+import replay.SteadyRequestOracle
 import support.PrivateTestData
 
 /**
@@ -382,6 +383,183 @@ class OptimizerMapSuggestionTest {
         assertEquals(0, observe(timedRow(0.0, 850.0), timedRow(0.20, 800.0)))
         // Both ends agree, but the request moved within the run.
         assertEquals(0, observe(timedRow(0.0, 800.0), timedRow(0.05, 850.0), timedRow(0.10, 800.0)))
+    }
+
+    @Test
+    fun `a trailing ramp keeps the last held sample`() {
+        val hold = List(41) { timedRow(it * 0.05, 800.0, duty = 52.0) }
+        val ramp = (1..6).map { timedRow(2.0 + it * 0.05, 800.0 + it * 50, duty = 91.0) }
+        val delta = timedLimit(hold + ramp)
+        assertEquals(listOf(52.0, 64.0), delta.suggested.zAxis[1].toList())
+        assertEquals(listOf(41, 0), delta.sampleCounts[1].toList())
+    }
+
+    @Test
+    fun `a short leading ramp leaves a short hold with request jitter`() {
+        val ramp = listOf(timedRow(0.0, 900.0, duty = 91.0), timedRow(0.05, 975.0, duty = 91.0))
+        val hold = List(6) { timedRow(0.10 + it * 0.05, 1050.0 + it % 2 * 0.1, duty = 55.0) }
+        val delta = timedLimit(ramp + hold)
+        assertEquals(listOf(0, 6), delta.sampleCounts[1].toList())
+        assertEquals(listOf(64.0, 55.0), delta.suggested.zAxis[1].toList())
+    }
+
+    @Test
+    fun `a short trailing ramp leaves a short hold with request jitter`() {
+        val hold = List(6) { timedRow(it * 0.05, 1050.0 + it % 2 * 0.1, duty = 55.0) }
+        val ramp = listOf(timedRow(0.30, 975.0, duty = 91.0), timedRow(0.35, 900.0, duty = 91.0))
+        val delta = timedLimit(hold + ramp)
+        assertEquals(listOf(0, 6), delta.sampleCounts[1].toList())
+        assertEquals(listOf(64.0, 55.0), delta.suggested.zAxis[1].toList())
+    }
+
+    @Test
+    fun `a half-scale short ramp leaves a hold that jitters one logged count`() {
+        val ramp = listOf(timedRow(0.0, 450.0, duty = 91.0), timedRow(0.05, 487.5, duty = 91.0))
+        val hold = List(6) { timedRow(0.10 + it * 0.05, 525.0 + it % 2 * 10.0, duty = 55.0) }
+        val map = make4x4KfldrlMap(arrayOf(1000.0, 2000.0), arrayOf(400.0, 600.0), 64.0)
+        val support = List(10) { steadyLimitRow(1000.0, 45.0) }
+        val delta = OptimizerCalculator.suggestKfldimxDelta(
+            support + ramp + hold, null, map, overheadPercent = 0.0, pressureUnit = 0.5,
+        )
+        assertEquals(listOf(0, 6), delta.sampleCounts[1].toList())
+        assertEquals(listOf(64.0, 55.0), delta.suggested.zAxis[1].toList())
+    }
+
+    @Test
+    fun `an uneven small-step ramp leaves only steady duty`() {
+        val ramp = List(40) {
+            timedRow(it * 0.05, 720.0 + it / 2 * 15.0 + it % 2 * 10.0, duty = 90.0)
+        }
+        val hold = List(41) { timedRow(2.0 + it * 0.05, 1020.0, duty = 55.0) }
+        assertOnlyStaircaseHoldContributes(ramp, hold)
+    }
+
+    @Test
+    fun `consecutive slow steps can belong to a fast ramp`() {
+        val ramp = List(40) {
+            timedRow(it * 0.05, 690.0 + it / 4 * 30.0 + listOf(0.0, 15.0, 20.0, 25.0)[it % 4], duty = 90.0)
+        }
+        val hold = List(41) { timedRow(2.0 + it * 0.05, 990.0, duty = 55.0) }
+        assertOnlyStaircaseHoldContributes(ramp, hold)
+    }
+
+    @Test
+    fun `a ten hPa staircase leaves lower pressure cells empty and keeps the noisy hold`() {
+        val ramp = List(30) { timedRow(it * 0.05, 720.0 + it * 10.0, duty = 90.0) }
+        for (jitter in listOf(0.1, -0.1)) {
+            val hold = List(41) { timedRow(1.50 + it * 0.05, 1020.0 + it % 2 * jitter, duty = 55.0) }
+            assertOnlyStaircaseHoldContributes(ramp, hold)
+        }
+    }
+
+    @Test
+    fun `a repeated request during a fast twenty hPa staircase contributes no duty`() {
+        val ramp = List(30) { timedRow(it * 0.05, 720.0 + it / 2 * 20.0, duty = 90.0) }
+        val hold = List(41) { timedRow(1.50 + it * 0.05, 1020.0, duty = 55.0) }
+        assertOnlyStaircaseHoldContributes(ramp, hold)
+    }
+
+    @Test
+    fun `a repeated request every fourth sample in a fast ramp contributes no duty`() {
+        val ramp = List(40) {
+            timedRow(it * 0.05, 710.0 + it / 4 * 30.0 + it % 4 * 10.0, duty = 90.0)
+        }
+        val hold = List(41) { timedRow(2.0 + it * 0.05, 1020.0, duty = 55.0) }
+        assertOnlyStaircaseHoldContributes(ramp, hold)
+    }
+
+    @Test
+    fun `a repeated request with jitter during a fast staircase contributes no duty`() {
+        val ramp = List(30) { timedRow(it * 0.05, 720.0 + it / 2 * 20.0 - it % 2 * 0.1, duty = 90.0) }
+        val hold = List(41) { timedRow(1.50 + it * 0.05, 1020.0 - it % 2 * 0.1, duty = 55.0) }
+        assertOnlyStaircaseHoldContributes(ramp, hold)
+    }
+
+    @Test
+    fun `a staircase keeps the first held row one barometer step low`() {
+        val ramp = List(30) { timedRow(it * 0.05, 720.0 + it * 10.0, duty = 90.0) }
+        val requests = listOf(1018.8, 1020.0, 1020.5) + List(38) { 1020.0 }
+        val hold = requests.mapIndexed { i, request -> timedRow(1.50 + i * 0.05, request, duty = 55.0) }
+        assertOnlyStaircaseHoldContributes(ramp, hold)
+    }
+
+    @Test
+    fun `a staircase keeps the last held row one barometer step low`() {
+        val requests = List(38) { 1020.0 } + listOf(1020.5, 1020.0, 1018.8)
+        val hold = requests.mapIndexed { i, request -> timedRow(i * 0.05, request, duty = 55.0) }
+        val ramp = List(30) { timedRow(2.05 + it * 0.05, 1010.0 - it * 10.0, duty = 90.0) }
+        assertOnlyStaircaseHoldContributes(ramp, hold, rampFirst = false)
+    }
+
+    @Test
+    fun `a drifting hold behind a fast ramp keeps all rows at a hundred hPa per second`() {
+        val ramp = List(6) { timedRow(it * 0.05, 720.0 + it * 50.0, duty = 90.0) }
+        val hold = List(31) { timedRow(0.30 + it * 0.05, 1020.0 + it * 5.0, duty = 55.0) }
+        assertOnlyStaircaseHoldContributes(ramp, hold)
+    }
+
+    @Test
+    fun `a drifting hold behind a fast ramp keeps all rows across a coarse step in four tenths`() {
+        val ramp = List(6) { timedRow(it * 0.05, 720.0 + it * 50.0, duty = 90.0) }
+        // 26 hPa over 0.40 s is 65 hPa/s, and no interval within one step proves this hold.
+        val pressures = listOf(1020.0, 1023.0, 1035.0, 1043.0, 1046.0)
+        val hold = pressures.mapIndexed { i, pressure -> timedRow(0.30 + i * 0.10, pressure, duty = 55.0) }
+        val delta = timedLimit(ramp + hold)
+        assertEquals(listOf(64.0, 55.0), delta.suggested.zAxis[1].toList())
+        assertEquals(listOf(0, 5), delta.sampleCounts[1].toList())
+        val holdOnly = timedLimit(hold)
+        assertEquals(holdOnly.suggested.zAxis.map { it.toList() }, delta.suggested.zAxis.map { it.toList() })
+        assertEquals(holdOnly.sampleCounts.map { it.toList() }, delta.sampleCounts.map { it.toList() })
+        val samples = (ramp + hold).map {
+            SteadyRequestOracle.Sample(0, it.timestampSec, it.relativeRequestedMbar, tracking = true)
+        }
+        assertEquals(setOf(6, 7, 8, 9, 10), SteadyRequestOracle.heldIndices(samples))
+    }
+
+    private fun assertOnlyStaircaseHoldContributes(
+        ramp: List<OptimizerCalculator.WotLogEntry>,
+        hold: List<OptimizerCalculator.WotLogEntry>,
+        rampFirst: Boolean = true,
+    ) {
+        val map = make4x4KfldrlMap(arrayOf(2000.0), arrayOf(750.0, 820.0, 920.0, 1020.0), 64.0)
+        val rows = if (rampFirst) ramp + hold else hold + ramp
+        val delta = OptimizerCalculator.suggestKfldimxDelta(rows, null, map, overheadPercent = 0.0)
+        assertEquals(listOf(64.0, 64.0, 64.0, 55.0), delta.suggested.zAxis.single().toList())
+        assertEquals(listOf(0, 0, 0, hold.size), delta.sampleCounts.single().toList())
+        val holdOnly = OptimizerCalculator.suggestKfldimxDelta(hold, null, map, overheadPercent = 0.0)
+        assertEquals(holdOnly.suggested.zAxis.single().toList(), delta.suggested.zAxis.single().toList())
+        assertEquals(holdOnly.sampleCounts.single().toList(), delta.sampleCounts.single().toList())
+        val samples = rows.map {
+            SteadyRequestOracle.Sample(0, it.timestampSec, it.relativeRequestedMbar, tracking = true)
+        }
+        val heldIndices = if (rampFirst) ramp.size until rows.size else hold.indices
+        assertEquals(heldIndices.toSet(), SteadyRequestOracle.heldIndices(samples))
+    }
+
+    @Test
+    fun `an interior falling ramp keeps both edges of distinct holds and leaves the middle empty`() {
+        val upper = List(41) { timedRow(it * 0.05, 1200.0, duty = 77.0) }
+        val ramp = (1..5).map { timedRow(2.0 + it * 0.05, 1200.0 - it * 60, duty = 93.0) }
+        val lower = List(41) { timedRow(2.30 + it * 0.05, 840.0, duty = 52.0) }
+        val map = make4x4KfldrlMap(arrayOf(2000.0), arrayOf(840.0, 1000.0, 1200.0), 64.0)
+        val delta = OptimizerCalculator.suggestKfldimxDelta(upper + ramp + lower, null, map, overheadPercent = 0.0)
+        assertEquals(listOf(52.0, 64.0, 77.0), delta.suggested.zAxis.single().toList())
+        assertEquals(listOf(41, 0, 41), delta.sampleCounts.single().toList())
+    }
+
+    @Test
+    fun `nine held rows with a leading ramp cannot pass the ten row gate`() {
+        val ramp = List(6) { timedRow(it * 0.05, 500.0 + it * 50, duty = 92.0) }
+        val hold = List(10) { timedRow(0.30 + it * 0.25, 800.0, duty = 50.0) }
+        fun limit(count: Int) = OptimizerCalculator.suggestKfldimxDelta(
+            ramp + hold.take(count), null, steadyLimitMap(), overheadPercent = 0.0,
+        )
+        val nine = limit(9)
+        assertEquals(64.0, nine.suggested.zAxis[1][0])
+        assertEquals(0, nine.sampleCounts[1][0])
+        val ten = limit(10)
+        assertEquals(50.0, ten.suggested.zAxis[1][0], "the mixed bin uses only held duty")
+        assertEquals(10, ten.sampleCounts[1][0])
     }
 
     @Test

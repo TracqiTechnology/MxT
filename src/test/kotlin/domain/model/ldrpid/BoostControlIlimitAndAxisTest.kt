@@ -647,6 +647,53 @@ class BoostControlIlimitAndAxisTest {
     }
 
     @Test
+    fun `a leading ramp gives the same KFLDIMX as deleting its six rows`() {
+        assertLeadingRampKeepsHold(List(41) { 1050.0 })
+    }
+
+    @Test
+    fun `a leading ramp leaves every held row when the request jitters one count`() {
+        assertLeadingRampKeepsHold(List(41) { if (it % 2 == 0) 1050.0 else 1070.0 })
+    }
+
+    @Test
+    fun `a leading ramp leaves every held row when the request drifts slowly`() {
+        assertLeadingRampKeepsHold(List(41) { 1050.0 + it })
+    }
+
+    private fun assertLeadingRampKeepsHold(requests: List<Double>) {
+        val ramp = List(6) { i ->
+            val pressure = 750.0 + i * 50.0
+            Row(3000.0, 90.0, pressure, pressure)
+        }
+        val hold = requests.map { Row(3000.0, 60.0, it, it) }
+        fun propose(from: Int) = BoostControlProposal.propose(
+            BoostControlProposal.Inputs(
+                values = buildLog((ramp + hold).drop(from)) + mapOf(
+                    Header.TIME_STAMP_COLUMN_HEADER to (from until 47).map { it * 0.05 },
+                    Header.SELECTED_GEAR_HEADER to List(47 - from) { 3.0 },
+                ),
+                kfldrl = identityKfldrl,
+                kfldimx = pidKfldimx,
+                options = BoostControlProposal.Options(
+                    mode = BoostControlMode.BOSCH_LINEARIZED_PID,
+                    kfldimxFromSteadyDuty = true,
+                    overheadPercent = 0.0,
+                ),
+            ),
+        )
+
+        val withRamp = propose(0)
+        val holdOnly = propose(6)
+        assertEquals(49.0, withRamp.kfldimx.zAxis[1][3], "800 hPa keeps the file value")
+        assertEquals(0, withRamp.kfldimxSampleCounts[1][3])
+        assertEquals(60.0, withRamp.kfldimx.zAxis[1][4], "1000 hPa uses only held duty")
+        assertEquals(41, withRamp.kfldimxSampleCounts[1][4])
+        assertEquals(holdOnly.kfldimx.zAxis.map { it.toList() }, withRamp.kfldimx.zAxis.map { it.toList() })
+        assertEquals(holdOnly.kfldimxSampleCounts.map { it.toList() }, withRamp.kfldimxSampleCounts.map { it.toList() })
+    }
+
+    @Test
     fun `steady duty rejects a crossing and retains the holds on either side of a lift`() {
         val values = buildLog(
             List(10) { Row(2000.0, 50.0, 800.0, 800.0) } +

@@ -156,6 +156,43 @@ class BoostControlOneProposalTest {
     }
 
     @Test
+    fun `5120 page CLI and agent keep only the hold after a cumulative ramp`(@TempDir tmp: File) {
+        val car = Car(s4.family, s4.partNumber, s4.xdf,
+            "example/me7/bin/8D0907551M-0002 (stock MAP 5120).bin", s4.logs)
+        assertOneProposal(car, tmp, steady = true, carIs5120 = true, prepareLogs = { logs ->
+            logs.single().writeText(buildString {
+                appendLine("TIME,nmot,wdkba,pus_w,ldtvm,pvdks_w,gangi,plsol_w,plsolr_w,pssol_w,rlsol_w,rl_w,tans")
+                fun row(time: Double, relative: Int, duty: Int, actualOffset: Int = 0) {
+                    val absolute = 500 + relative
+                    appendLine("$time,4000,95,500,$duty,${absolute + actualOffset},3,$absolute,$relative,$absolute,180,180,39.75")
+                }
+                // Six small steps total 30 logged hPa in 0.30 s. The scaled rate allowance is 20.9775 hPa.
+                row(100.00, 470, 98)
+                row(100.04, 475, 98)
+                row(100.09, 480, 98)
+                row(100.13, 485, 98, actualOffset = -30) // one missed tracking row
+                row(100.18, 490, 98)
+                row(100.24, 495, 98)
+                row(100.30, 500, 80)
+                // By the next held sample the elapsed-time allowance exceeds 30 logged hPa.
+                repeat(40) { row(100.45 + it * 0.05, 500, 80) }
+            })
+        }) { proposal, valuesByRoute ->
+            assertEquals(0.5, proposal.pressureUnit)
+            val imx = proposal.kfldimx
+            val row = imx.yAxis.indexOf(4000.0)
+            val column = imx.xAxis.indexOfFirst { kotlin.math.abs(it - 500.0) < 0.1 }
+            assertTrue(row >= 0 && column >= 0, "half-scale KFLDIMX has the 4000 rpm / 500 hPa cell")
+            assertEquals(41, proposal.kfldimxSampleCounts.sumOf { it.sum() }, "only the 41 hold rows count")
+            assertEquals(41, proposal.kfldimxSampleCounts[row][column], "count the first row at the held request")
+            // The stock KFLDIOPU is zero at sea level and LDIATA is zero at 39.75 C: 80% * 1.08.
+            for ((route, values) in valuesByRoute + ("Boost Control" to imx.zAxis.rows())) {
+                assertEquals(86.4, values[row][column], 0.005, route)
+            }
+        }
+    }
+
+    @Test
     fun `5120 steady duty judges half-scale requests on the page and headless`(@TempDir tmp: File) {
         val car = Car(s4.family, s4.partNumber, s4.xdf,
             "example/me7/bin/8D0907551M-0002 (stock MAP 5120).bin", s4.logs)
