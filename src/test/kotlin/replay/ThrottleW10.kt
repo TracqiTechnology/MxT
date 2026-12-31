@@ -311,8 +311,7 @@ object ThrottleW10 {
     fun noColumnsReason(source: String, file: String, lacks: String) =
         "No usable log data in $source. $NEEDS $file lacks $lacks."
 
-    const val MED9_REFUSAL = "'Max Permissible Pressure Ratio (KFVPDKLD)' is not a KFVPDKSD layout: it stores 8-bit values, " +
-        "KFVPDKSD stores unsigned 16-bit pressure ratios. No suggestion is calculated and nothing is written."
+    const val MED9_REFUSAL = "KFVPDKLD is read-only on MED9"
 
     // ── helpers ──────────────────────────────────────────────────────────────────────────
 
