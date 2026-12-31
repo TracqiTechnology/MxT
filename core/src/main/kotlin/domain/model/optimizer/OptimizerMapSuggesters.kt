@@ -403,19 +403,31 @@ internal object OptimizerMapSuggesters {
         }
 
         fun continuesRamp(at: Int, step: Int): Boolean {
+            val inside = at - step
             val next = at + step
             val change = requests[next] - requests[at]
             val seconds = (times[next] - times[at]) * step
-            val previousChange = requests[at] - requests[at - step]
-            if (seconds <= 0.0 || change * previousChange <= 0.0 ||
-                kotlin.math.abs(change) <= STEADY_REQUEST_RATE_HPA_PER_SEC * seconds * pressureUnit + REQUEST_ROUNDOFF_HPA
-            ) return false
+            if (seconds <= 0.0 || change * (requests[at] - requests[inside]) <= 0.0) return false
+
             val after = next + step
-            return after !in requests.indices || change * (requests[after] - requests[next]) >= 0.0
+            // A step that returns to its starting pressure is jitter. A small reversal
+            // beyond that step can still be the first fluctuation in the hold.
+            if (after in requests.indices && change * (requests[after] - requests[at]) <= 0.0) return false
+
+            fun fasterThanHold(delta: Double, elapsed: Double): Boolean =
+                kotlin.math.abs(delta) > STEADY_REQUEST_RATE_HPA_PER_SEC * elapsed * pressureUnit + REQUEST_ROUNDOFF_HPA
+
+            if (fasterThanHold(change, seconds)) return true
+            // Carry an uneven step with its neighbour using their combined elapsed time.
+            // Two slow edges leaving the crossing are consistent with drift in the hold.
+            if (after in requests.indices) {
+                val onward = requests[after] - requests[next]
+                if (change * onward > 0.0 && !fasterThanHold(onward, (times[after] - times[next]) * step)) return false
+            }
+            return fasterThanHold(requests[next] - requests[inside], (times[next] - times[inside]) * step)
         }
 
-        // A small step can still be part of the proven ramp when it continues rapidly in the same direction.
-        // Stop at steady edges and at reversals into the noise band.
+        // Follow the proven movement into the ends of its witness window.
         while (left > first && continuesRamp(left, -1)) left--
         while (right < last && continuesRamp(right, 1)) right++
         return left until right

@@ -9,6 +9,7 @@ import domain.model.simulator.Me7Simulator
 import java.io.File
 import kotlin.math.abs
 import kotlin.test.*
+import replay.SteadyRequestOracle
 import support.PrivateTestData
 
 /**
@@ -425,16 +426,38 @@ class OptimizerMapSuggestionTest {
     }
 
     @Test
+    fun `an uneven small-step ramp leaves only steady duty`() {
+        val ramp = List(40) {
+            timedRow(it * 0.05, 720.0 + it / 2 * 15.0 + it % 2 * 10.0, duty = 90.0)
+        }
+        val hold = List(41) { timedRow(2.0 + it * 0.05, 1020.0, duty = 55.0) }
+        assertOnlyStaircaseHoldContributes(ramp, hold)
+    }
+
+    @Test
     fun `a ten hPa staircase leaves lower pressure cells empty and keeps the noisy hold`() {
         val ramp = List(30) { timedRow(it * 0.05, 720.0 + it * 10.0, duty = 90.0) }
-        val hold = List(41) { timedRow(1.50 + it * 0.05, 1020.0 + it % 2 * 0.1, duty = 55.0) }
+        for (jitter in listOf(0.1, -0.1)) {
+            val hold = List(41) { timedRow(1.50 + it * 0.05, 1020.0 + it % 2 * jitter, duty = 55.0) }
+            assertOnlyStaircaseHoldContributes(ramp, hold)
+        }
+    }
+
+    private fun assertOnlyStaircaseHoldContributes(
+        ramp: List<OptimizerCalculator.WotLogEntry>,
+        hold: List<OptimizerCalculator.WotLogEntry>,
+    ) {
         val map = make4x4KfldrlMap(arrayOf(2000.0), arrayOf(750.0, 820.0, 920.0, 1020.0), 64.0)
         val delta = OptimizerCalculator.suggestKfldimxDelta(ramp + hold, null, map, overheadPercent = 0.0)
-        assertEquals(listOf(64.0, 64.0, 64.0), delta.suggested.zAxis.single().take(3))
-        assertEquals(listOf(0, 0, 0), delta.sampleCounts.single().take(3))
-        // The 41 held rows and at most two adjacent 10 hPa ramp steps can reach the last bin.
-        val supported = delta.sampleCounts.single().last()
-        assertTrue(supported in 41..43, "the hold's pressure bin has $supported samples")
+        assertEquals(listOf(64.0, 64.0, 64.0, 55.0), delta.suggested.zAxis.single().toList())
+        assertEquals(listOf(0, 0, 0, 41), delta.sampleCounts.single().toList())
+        val holdOnly = OptimizerCalculator.suggestKfldimxDelta(hold, null, map, overheadPercent = 0.0)
+        assertEquals(holdOnly.suggested.zAxis.single().toList(), delta.suggested.zAxis.single().toList())
+        assertEquals(holdOnly.sampleCounts.single().toList(), delta.sampleCounts.single().toList())
+        val samples = (ramp + hold).map {
+            SteadyRequestOracle.Sample(0, it.timestampSec, it.relativeRequestedMbar, tracking = true)
+        }
+        assertEquals((ramp.size until samples.size).toSet(), SteadyRequestOracle.heldIndices(samples))
     }
 
     @Test

@@ -78,21 +78,35 @@ internal object SteadyRequestOracle {
                 left = right - 1
             }
 
-            fun rampwardEdges(from: Int, to: Int, direction: Int): Int {
-                val candidates = IntProgression.fromClosedRange(from, to - direction, direction)
-                return candidates.takeWhile { at ->
-                    val outer = at + direction
-                    val inner = at - direction
-                    val elapsed = direction * (clocks[outer] - clocks[at])
-                    val change = pressures[outer] - pressures[at]
-                    val sign = kotlin.math.sign(change)
-                    val next = pressures.getOrNull(outer + direction) ?: pressures[outer]
-                    elapsed > 0.0 && kotlin.math.abs(change) / elapsed > 139.85000001 &&
-                        kotlin.math.sign(pressures[at] - pressures[inner]) == sign &&
-                        sign * (next - pressures[outer]) >= 0.0
+            fun movingPrefix(ordered: List<Int>): Int {
+                // Read outward from inside the crossing. A chord across two successive
+                // steps can establish motion even when the outer step alone is slow.
+                val rates = ordered.zipWithNext { a, b ->
+                    (pressures[b] - pressures[a]) / kotlin.math.abs(clocks[b] - clocks[a])
+                }
+                val direction = kotlin.math.sign(pressures[ordered[1]] - pressures[ordered[0]])
+                val speeds = rates.map { it * direction }
+                val limit = 139.85000001
+                return (1 until ordered.lastIndex).takeWhile { edge ->
+                    if (speeds[edge] <= 0.0 || !speeds[edge].isFinite()) return@takeWhile false
+                    val from = ordered[edge]
+                    val to = ordered[edge + 1]
+                    val outside = to + (to - from)
+                    if (outside in pressures.indices && direction * (pressures[outside] - pressures[from]) <= 0.0) {
+                        return@takeWhile false
+                    }
+                    if (speeds[edge] > limit) return@takeWhile true
+                    val outwardSpeed = if (outside in pressures.indices) {
+                        direction * (pressures[outside] - pressures[to]) / kotlin.math.abs(clocks[outside] - clocks[to])
+                    } else 0.0
+                    val inside = ordered[edge - 1]
+                    val chord = direction * (pressures[to] - pressures[inside]) / kotlin.math.abs(clocks[to] - clocks[inside])
+                    chord > limit && !(outwardSpeed > 0.0 && outwardSpeed <= limit)
                 }.count()
             }
-            (left - rampwardEdges(left, window.first, -1) + 1)..(right + rampwardEdges(right, window.last, 1))
+            val leftCut = left - movingPrefix((left + 1 downTo window.first).toList())
+            val rightCut = right + movingPrefix((right - 1..window.last).toList())
+            (leftCut + 1)..rightCut
         }.toSet()
     }
 }
