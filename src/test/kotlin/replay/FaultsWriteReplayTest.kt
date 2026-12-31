@@ -22,9 +22,12 @@ import androidx.compose.ui.test.performTextReplacement
 import data.logs.ImportResult
 import data.model.EcuPlatform
 import data.project.draft.DraftCar
+import data.project.draft.WriteTarget
 import di.rememberLdrpidViewModel
 import domain.model.me7.Me7Checksum
+import domain.port.BinWriteOutcome
 import org.junit.jupiter.api.Tag
+import support.TestCarFixture
 import support.runReplayUiTest
 import ui.screens.ldrpid.BoostControlView
 import ui.screens.ldrpid.LdrpidScreen
@@ -32,6 +35,7 @@ import ui.screens.ldrpid.LdrpidViewModel
 import ui.theme.MxTTheme
 import java.io.File
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
@@ -119,6 +123,7 @@ class FaultsWriteReplayTest : ReplayTestBase() {
             waitForIdle()
             onNodeWithText("Are you sure you want to write NDLDRAPU to the binary?").assertExists()
             val commitBeforeNd = fixture.binWriter.commitCount.value
+            mainClock.autoAdvance = false
             onNodeWithText("Yes").performClick()
             waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) {
                 fixture.binWriter.commitCount.value > commitBeforeNd &&
@@ -147,9 +152,16 @@ class FaultsWriteReplayTest : ReplayTestBase() {
                 listOf(3600.0, 3200.0),
                 vm.uiState.value.faultMaps.ndldrapu!!.second.zAxis[0].toList()
             )
+            val inFaultsBand = hasAnyAncestor(hasTestTag("ldrpid-faults-write-band"))
+            val success = onNode(inFaultsBand and hasText("Written successfully"))
+            mainClock.advanceTimeBy(250)
+            success.assertIsDisplayed()
             // Typing TDLDRA = 2.00 writes ONLY TDLDRA (0x1999D = 40).
             val beforeTd = draftBin.readBytes()
             onNodeWithTag("ldrpid-faults-tdldra").performScrollTo().performTextReplacement("2.00")
+            mainClock.advanceTimeBy(250)
+            success.assertDoesNotExist()
+            mainClock.autoAdvance = true
             waitForIdle()
             onNode(
                 hasText("Write TDLDRA", substring = true) and hasClickAction() and
@@ -177,6 +189,32 @@ class FaultsWriteReplayTest : ReplayTestBase() {
                 vm.uiState.value.faultWritePlan is domain.model.ldrpid.UnderboostFault.WritePlan.Unchanged
             }
             assertEquals(2.00, domain.model.ldrpid.UnderboostFault.scalarValue(vm.uiState.value.faultMaps.tdldra!!.second)!!, 1e-6)
+
+            // A question for a stale draft identity reaches the real gateway's target check.
+            val asked = assertIs<WriteTarget.ToDraft>(fixture.binWriter.resolveWriteTarget())
+            val stale = WriteTarget.ToDraft(asked.draft.copy(createdAt = asked.draft.createdAt.minusSeconds(1)))
+            val commits = fixture.binWriter.commitCount.value
+            onNodeWithTag("ldrpid-faults-tdldra").performScrollTo().performTextReplacement("2.10")
+            runOnIdle { vm.requestFaultWrite(stale) }
+            onNodeWithText("Are you sure you want to write TDLDRA to the binary?").assertExists()
+            mainClock.autoAdvance = false
+            onNodeWithText("Yes").performClick()
+            waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) { vm.uiState.value.faultWriteOutcome != null }
+            assertEquals(BinWriteOutcome.Error(WriteTarget.DRAFT_CHANGED), vm.uiState.value.faultWriteOutcome)
+            mainClock.advanceTimeBy(3200)
+            val refusal = onNode(inFaultsBand and hasText("Write failed: ${WriteTarget.DRAFT_CHANGED}"))
+            refusal.assertIsDisplayed()
+            assertContentEquals(afterTd, draftBin.readBytes())
+            assertEquals(commits, fixture.binWriter.commitCount.value)
+
+            val stockRevision = fixture.store.revisionBin(car.id, 0)
+            runOnIdle { fixture.controller.openRevision(0) }
+            waitUntil(timeoutMillis = REPARSE_TIMEOUT_MS) {
+                TestCarFixture.sameFile(fixture.calibration.state.value.mapSource, stockRevision) &&
+                    vm.uiState.value.faultWriteOutcome == null
+            }
+            mainClock.advanceTimeByFrame()
+            refusal.assertDoesNotExist()
         }
     }
 }

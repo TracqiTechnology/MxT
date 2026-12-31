@@ -249,7 +249,8 @@ class FixedDutyViewModelTest {
         val logs = FakeLogSessionRepository()
         // A held KFLDRL forces a full log reread even when writing a different map.
         val held = write != Write.RUN
-        page(dir, heldDraft = held, firstWrite = firstWrite, logs = logs) { vm, cal, workspace, writer, draft, stock ->
+        page(dir, heldDraft = held, firstWrite = firstWrite, logs = logs, withFaults = write == Write.FAULTS) {
+            vm, cal, workspace, writer, draft, stock ->
             fun outcome() = vm.uiState.value.run { if (write == Write.FAULTS) faultWriteOutcome else writeOutcome }
             val parentTables = cal.state.value.tables
             val pull = File(dir, "pull.csv")
@@ -705,6 +706,7 @@ class FixedDutyViewModelTest {
         heldDraft: Boolean = false,
         firstWrite: Boolean = false,
         logs: FakeLogSessionRepository = FakeLogSessionRepository(),
+        withFaults: Boolean = false,
         check: TestScope.(LdrpidViewModel, FakeCalibrationRepository, FakeProjectWorkspaceRepository, FakeBinWriteGateway, Draft, File) -> Unit
     ) {
         val draft = Draft("me7", 1, 0, File(dir, "R1.bin").apply { writeBytes(byteArrayOf(1)) }, Instant.EPOCH)
@@ -726,11 +728,15 @@ class FixedDutyViewModelTest {
             codeword to Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(0.0))),
             limit to Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(95.0)))
         )
-        val tdldra = fakeTableDef("TDLDRA", "TDLDRA", "s", rows = 1, cols = 1, xUnit = "", yUnit = "")
-        val tables = listOf(
-            drl to active, imx to integral,
-            tdldra to Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(1.5)))
-        ) + guards
+        val tables = buildList {
+            add(drl to active)
+            add(imx to integral)
+            addAll(guards)
+            if (withFaults) {
+                val tdldra = fakeTableDef("TDLDRA", "TDLDRA", "s", rows = 1, cols = 1, xUnit = "", yUnit = "")
+                add(tdldra to Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(1.5))))
+            }
+        }
         val calibration = FakeCalibrationRepository(CalibrationState(
             binFile = draft.binFile, mapSource = draft.binFile, tables = tables, tableDefinitions = tables.map { it.first }
         )).apply {
