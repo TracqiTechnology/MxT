@@ -8,6 +8,7 @@ import data.logger.isLogTimeHeader
 import data.logger.parseLogDouble
 import domain.model.ldrpid.IlimitChannels
 import org.apache.commons.csv.CSVFormat
+import org.apache.commons.csv.CSVRecord
 import java.io.File
 
 data class LogLoadProgress(val loaded: Int, val total: Int)
@@ -247,18 +248,28 @@ class Me7LogParser(
         try {
             file.bufferedReader(Charsets.ISO_8859_1).use { reader ->
                 var headersFound = false
+                var configuredTimeFound = false
+                var firstDataRecord: CSVRecord? = null
                 val records = CSVFormat.RFC4180.withDelimiter(currentDelimiter).parse(reader)
                 val iterator = records.iterator()
 
                 while (iterator.hasNext()) {
                     val record = iterator.next()
+                    val timeLed = record.size() > 1 && isLogTimeHeader(record.get(0), timeName)
+                    if (headersFound && !timeLed) {
+                        // A fallback time header can precede the units and TIME alias rows.
+                        // Keep even a sample with a bad timestamp for per-file flag checks.
+                        if (record.none { parseLogDouble(it, currentDelimiter) != null }) continue
+                        firstDataRecord = record
+                        break
+                    }
                     if (record.size() > 0) {
                         val string = record.get(0).removePrefix("\uFEFF").removePrefix("\u00EF\u00BB\u00BF")
                         if (string.contains("Used EcuDefinition file:")) {
                             ecuDefinitionName = string.substringAfter("Used EcuDefinition file:").trim().ifEmpty { null }
                         }
                         startClockIn(string)?.let { map[Me7LogFileContract.Header.START_TIME_HEADER]!!.add(it) }
-                        if (timeColumnIndex < 0 && record.size() > 1 && isLogTimeHeader(string, timeName)) timeColumnIndex = 0
+                        if (timeColumnIndex < 0 && timeLed) timeColumnIndex = 0
                     }
 
                     for (i in 0 until record.size()) {
@@ -269,7 +280,10 @@ class Me7LogParser(
                             .trim()
                         flagsByName[trimmed]?.forEach { flagIndices[it] = i }
                         when {
-                            timeName.equals(trimmed, ignoreCase = true) -> timeColumnIndex = i
+                            timeName.equals(trimmed, ignoreCase = true) -> {
+                                timeColumnIndex = i
+                                configuredTimeFound = true
+                            }
                             col(Me7LogFileContract.Header.RPM_COLUMN_HEADER) == trimmed -> rpmColumnIndex = i
                             col(Me7LogFileContract.Header.STFT_COLUMN_HEADER) == trimmed -> stftColumnIndex = i
                             col(Me7LogFileContract.Header.LTFT_COLUMN_HEADER) == trimmed -> ltftColumnIndex = i
@@ -307,7 +321,7 @@ class Me7LogParser(
                     }
 
                     headersFound = headersFound(logType)
-                    if (headersFound) break
+                    if (headersFound && configuredTimeFound) break
                 }
                 if (headersFound && logType == LogType.LDRPID) {
                     setpointSourceList += SetpointSource(
@@ -347,8 +361,9 @@ class Me7LogParser(
                     val fueling = logType == LogType.CLOSED_LOOP || logType == LogType.OPEN_LOOP
                     val inspectTime = fueling || flags.isNotEmpty()
                     var dataStarted = false
-                    while (iterator.hasNext()) {
-                        val record = iterator.next()
+                    while (firstDataRecord != null || iterator.hasNext()) {
+                        val record = firstDataRecord ?: iterator.next()
+                        firstDataRecord = null
                         val timeVal = if (inspectTime) parseOptionalFiniteDouble(record, timeColumnIndex) else null
                         if (inspectTime && !dataStarted && timeVal == null && isMe7PreambleRow(record)) continue
                         if (fueling && (0 until record.size()).all { record.get(it).isBlank() }) continue
