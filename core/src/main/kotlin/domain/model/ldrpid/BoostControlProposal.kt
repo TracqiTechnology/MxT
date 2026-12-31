@@ -701,10 +701,14 @@ object BoostControlProposal {
         val duty = values[Header.WASTEGATE_DUTY_CYCLE_HEADER].orEmpty()
         val relative = values[Header.RELATIVE_REQUESTED_PRESSURE_HEADER].orEmpty()
         val tans = values[Header.INTAKE_TEMPERATURE_HEADER].orEmpty()
+        val times = values[Header.TIME_STAMP_COLUMN_HEADER].orEmpty()
+        val gears = values[Header.SELECTED_GEAR_HEADER].orEmpty()
         val rows = listOf(rpm, throttle, actual, requested, ambient, duty).minOf { it.size }
         var missingWarmCoolant = 0
         var missingBatteryVoltage = 0
+        var lifted = false
         val entries = (0 until rows).mapNotNull { row ->
+            if (throttle[row] < minThrottleAngle) lifted = true
             val inUse = listOf(rpm[row], actual[row], requested[row], ambient[row], duty[row]).all { it.isFinite() }
             if (!inUse || !(throttle[row] >= minThrottleAngle) || requested[row] <= 0.0) return@mapNotNull null
             val terms = computeRowTerms(
@@ -736,7 +740,10 @@ object BoostControlProposal {
                 loggedRelativeRequest = loggedRel,
                 loggedIntakeTemp = rowTans,
                 ilimitOffsetPct = terms.total,
-            )
+                gear = gears.getOrNull(row)?.takeIf { it.isFinite() && it > 0 }?.toInt(),
+                timestampSec = times.getOrNull(row)?.takeIf { it.isFinite() },
+                startsNewPull = lifted,
+            ).also { lifted = false }
         }
         return WotExtraction(entries, missingWarmCoolant, missingBatteryVoltage)
     }

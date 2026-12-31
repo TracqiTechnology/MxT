@@ -41,6 +41,17 @@ class OptimizerRepeatedBreakpointTest {
     }
 
     @Test
+    fun `KFLDIMX keeps each file word when the measured repeated pressure is rejected`() {
+        val imx = map(arrayOf(500.0, 1000.0, 2000.0, 2000.0, 2000.0), arrayOf(10.0, 40.0, 67.0, 68.0, 69.0))
+        val rejected = held(2000.0, 4.0).map { it.copy(ilimitOffsetPct = 5.0) }
+        val delta = OptimizerCalculator.suggestKfldimxDelta(rejected, null, imx)
+
+        assertRow(listOf(10.0, 40.0, 67.0, 68.0, 69.0), delta.suggested.zAxis[1], "KFLDIMX at the last rpm row")
+        assertEquals(listOf(0, 0, 0, 0, 0), delta.sampleCounts[1].toList())
+        assertEquals(0, delta.cellsWithData)
+    }
+
+    @Test
     fun `KFLDRL takes the logged duty in every column of a repeated controller duty`() {
         val drl = map(arrayOf(0.0, 50.0, 100.0, 100.0), arrayOf(0.0, 40.0, 90.0, 90.0))
         val imx = map(arrayOf(500.0, 1500.0), arrayOf(100.0, 100.0)) // always asks KFLDRL for 100 %

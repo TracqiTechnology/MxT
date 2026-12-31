@@ -322,29 +322,36 @@ class BoostControlIlimitAndAxisTest {
     }
 
     @Test
-    fun `steady-duty without invert checks zero-duty on logged duty before subtracting terms`() {
-        // Logged duty is 4.0 % (non-zero!), while terms are +5.0 %, clamping adjusted duty to 0.0 %.
-        // Must NOT be misclassified as a 0 % wastegate log (proposal must still be produced with no zero-duty note).
-        val rows = List(12) {
-            Row(rpm = 3000.0, duty = 4.0, boost = 800.0, request = 800.0, baro = 1000.0, tans = 20.0)
-        }
+    fun `steady duty keeps the limit when ECU terms use up nonzero logged duty`() {
+        val row = Row(rpm = 3000.0, duty = 4.0, boost = 800.0, request = 800.0, baro = 1000.0, tans = 20.0)
         val maps = IlimitMaps(ldiata = ldiataMap(atMinus10 = 5.0, at20 = 5.0, at60 = 5.0))
-        val result = BoostControlProposal.propose(
-            BoostControlProposal.Inputs(
-                values = buildLog(rows),
-                kfldrl = identityKfldrl,
-                kfldimx = pidKfldimx,
-                options = BoostControlProposal.Options(
-                    mode = BoostControlMode.BOSCH_LINEARIZED_PID,
-                    kfldimxFromSteadyDuty = true,
-                    overheadPercent = 0.0,
-                ),
-                ilimitMaps = maps,
+        val fullIdentity = Map3d(arrayOf(0.0, 100.0), rpm, Array(rpm.size) { arrayOf(0.0, 100.0) })
+        for (invert in listOf(false, true)) {
+            fun proposal(rows: List<Row>) = BoostControlProposal.propose(
+                BoostControlProposal.Inputs(
+                    values = buildLog(rows),
+                    kfldrl = fullIdentity,
+                    kfldimx = pidKfldimx,
+                    options = BoostControlProposal.Options(
+                        mode = BoostControlMode.BOSCH_LINEARIZED_PID,
+                        kfldimxFromSteadyDuty = true,
+                        invertThroughKfldrl = invert,
+                        overheadPercent = 0.0,
+                    ),
+                    ilimitMaps = maps,
+                )
             )
-        )
-        assertTrue(result.proposesKfldimx, "low non-zero logged duty clamped by terms must not be treated as a 0 % log")
-        assertEquals(null, result.kfldimxNote)
-        assertEquals(0.0, result.kfldimx.zAxis[1][3], 1e-6)
+            val rejected = proposal(List(12) { row })
+            assertEquals(null, rejected.kfldimxNote, "logged 4% is not a zero-duty log, invert=$invert")
+            assertEquals(49.0, rejected.kfldimx.zAxis[1][3], 1e-6, "file limit, invert=$invert")
+            assertEquals(0, rejected.kfldimxSampleCounts[1][3])
+            assertFalse(rejected.proposesKfldimx, "no supported cells, invert=$invert")
+
+            val mixed = proposal(List(11) { row } + row.copy(duty = 17.0))
+            assertEquals(12.0, mixed.kfldimx.zAxis[1][3], 1e-6, "positive maximum, invert=$invert")
+            assertEquals(12, mixed.kfldimxSampleCounts[1][3])
+            assertTrue(mixed.proposesKfldimx)
+        }
     }
 
     @Test
