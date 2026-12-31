@@ -1,65 +1,75 @@
 name: Pre-Release
 
-on:
-  push:
-    branches: [develop]
+run-name: ${{ inputs.title || format('Beta from {0}', github.ref_name) }}
 
-# One run at a time, each to its end. Merges that land during a run are tested and published together in the next one,
-# so the run of a merge that a newer one overtook in the queue shows as cancelled. A run that is started again goes by
-# itself: in the queue it could take the newest merge's place.
+# Builds, checks and publishes a beta from the newest commit of develop. Our release checks start it once a night; by
+# hand: gh workflow run pre-release.yml --ref develop. It publishes only when develop's own tests passed on that commit
+# (develop-passed) and so did everything here, which is what those tests leave out: the installed app, the BIN sweep and
+# the Swedish unit suite on Windows, the installer, the screenshots and the past bugs.
+# On another branch it runs the same checks, without waiting for develop's tests, and publishes nothing.
+on:
+  workflow_dispatch:
+    inputs:
+      title:
+        description: Name of the run, so that whoever starts it can find it again
+        required: false
+        default: ""
+        type: string
+
+# One at a time: the last job deletes the previous beta and publishes its own.
 concurrency:
-  group: pre-release-${{ github.run_attempt == 1 && 'develop' || github.sha }}
+  group: pre-release-${{ github.ref_name }}
   cancel-in-progress: false
 
 permissions:
   contents: read
 
 jobs:
-  test:
+  develop-passed:
+    name: The tests of develop passed on this commit
     runs-on: ubuntu-latest
+    # Develop runs one test run at a time, so this commit may wait for the one before it.
+    timeout-minutes: 200
+    permissions:
+      contents: read
+      # Starts a run again that a newer merge overtook.
+      actions: write
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          distribution: temurin
-          java-version: 17
-
-      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
-
-      - name: Private MED17 test data
-        uses: ./.github/actions/private-test-data
-        with:
-          ssh-key: ${{ secrets.ME7_INTERNAL_DEPLOY_KEY }}
-
-      - name: Run tests
-        run: xvfb-run -a ./gradlew test "-PmxtInternalFixtures=$MXT_PRIVATE_TEST_DATA_ROOT" "-PrequirePrivateTestData=$MXT_REQUIRE_PRIVATE_TEST_DATA"
-
-      - name: Upload test results
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: test-results
-          path: build/reports/tests/test/
-
-  internal-fixture-test:
-    uses: ./.github/workflows/internal-fixture-regression.yml
-    secrets:
-      ME7_INTERNAL_DEPLOY_KEY: ${{ secrets.ME7_INTERNAL_DEPLOY_KEY }}
+      - name: Wait for them
+        if: github.ref == 'refs/heads/develop'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/release/develop_passed.py "$GITHUB_SHA"
 
   windows-verification:
     needs: build-windows
     uses: ./.github/workflows/windows-verification.yml
     with:
+      tests: release
       sweep_scope: full
       candidate_artifact: windows-packages
       compiled_artifact: compiled-windows
     secrets:
       ME7_INTERNAL_DEPLOY_KEY: ${{ secrets.ME7_INTERNAL_DEPLOY_KEY }}
 
+  bug-zoo:
+    name: Past bugs
+    needs: check-version
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/bug-zoo.yml
+    with:
+      since: ${{ needs.check-version.outputs.last_beta }}
+    secrets:
+      ME7_INTERNAL_DEPLOY_KEY: ${{ secrets.ME7_INTERNAL_DEPLOY_KEY }}
+
   check-version:
+    needs: develop-passed
     runs-on: ubuntu-latest
     outputs:
+      last_beta: ${{ steps.version.outputs.last_beta }}
       version: ${{ steps.version.outputs.version }}
       pkg_version: ${{ steps.version.outputs.pkg_version }}
     steps:
@@ -97,11 +107,16 @@ jobs:
           PKG_VERSION="${VERSION}"
 
           echo "Next pre-release: v${DISPLAY_VERSION} (native packages: ${PKG_VERSION})"
-          echo "version=${DISPLAY_VERSION}" >> "$GITHUB_OUTPUT"
-          echo "pkg_version=${PKG_VERSION}" >> "$GITHUB_OUTPUT"
+          # Publishing deletes the beta before it, tag included, so there is one at most.
+          LAST_BETA=$(git tag -l 'v*-beta.*' --sort=-v:refname | head -1)
+          {
+            echo "version=${DISPLAY_VERSION}"
+            echo "pkg_version=${PKG_VERSION}"
+            echo "last_beta=${LAST_BETA}"
+          } >> "$GITHUB_OUTPUT"
 
   build-macos:
-    needs: [check-version, test, internal-fixture-test]
+    needs: check-version
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -139,7 +154,7 @@ jobs:
             build/compose/jars/*.jar
 
   build-windows:
-    needs: [check-version, test, internal-fixture-test]
+    needs: check-version
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -204,7 +219,7 @@ jobs:
             MxT-*-windows-x64.zip
 
   build-linux:
-    needs: [check-version, test, internal-fixture-test]
+    needs: check-version
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -238,11 +253,9 @@ jobs:
             MxT-*-linux-x64.tar.gz
 
   pre-release:
-    needs: [check-version, build-macos, build-windows, build-linux, windows-verification]
+    needs: [check-version, build-macos, build-windows, build-linux, windows-verification, bug-zoo]
+    if: github.ref == 'refs/heads/develop'
     runs-on: ubuntu-latest
-    # One release at a time: this job deletes the previous beta and publishes its own.
-    concurrency:
-      group: publish-pre-release
     permissions:
       contents: write
     steps:
@@ -250,8 +263,7 @@ jobs:
         id: beta
         env:
           GH_TOKEN: ${{ github.token }}
-        # Pushes can land faster than a run takes, so a run must not wait to be the newest push: nothing would be
-        # published all day. But an older run that somebody starts again must not replace a newer beta.
+        # An older run that somebody starts again must not replace a newer beta.
         run: |
           beta=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
             --jq '[.[] | select(.prerelease and (.draft | not) and (.tag_name | contains("-beta.")))][0].tag_name // empty')
@@ -259,11 +271,26 @@ jobs:
           if [ -n "$beta" ]; then position=$(gh api "repos/$GITHUB_REPOSITORY/compare/$beta...$GITHUB_SHA" --jq .status); fi
           if [ "$position" = behind ]; then
             echo "publish=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::$beta is newer than this push and stays the beta."
+            echo "::notice::$beta is newer than this commit and stays the beta."
           else
             echo "publish=true" >> "$GITHUB_OUTPUT"
           fi
 
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: steps.beta.outputs.publish == 'true'
+        with:
+          # The verification workflow also uploads a preview MSI and ZIP.
+          pattern: '{macos-aarch64,windows-packages,linux-packages}'
+          merge-multiple: true
+          path: artifacts
+
+      - name: Flatten artifacts
+        if: steps.beta.outputs.publish == 'true'
+        run: |
+          mkdir -p flat
+          find artifacts -type f \( -name '*.dmg' -o -name '*.msi' -o -name '*.deb' -o -name '*.jar' -o -name '*.tar.gz' -o -name '*.zip' \) -exec cp {} flat/ \;
+
+      # Only when the new packages are here: the beta must not be gone for a day over a failed download.
       - name: Delete previous beta pre-releases
         if: steps.beta.outputs.publish == 'true'
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
@@ -294,20 +321,6 @@ jobs:
                 }
               }
             }
-
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: steps.beta.outputs.publish == 'true'
-        with:
-          # The verification workflow also uploads a preview MSI and ZIP.
-          pattern: '{macos-aarch64,windows-packages,linux-packages}'
-          merge-multiple: true
-          path: artifacts
-
-      - name: Flatten artifacts
-        if: steps.beta.outputs.publish == 'true'
-        run: |
-          mkdir -p flat
-          find artifacts -type f \( -name '*.dmg' -o -name '*.msi' -o -name '*.deb' -o -name '*.jar' -o -name '*.tar.gz' -o -name '*.zip' \) -exec cp {} flat/ \;
 
       - name: Create GitHub Pre-Release
         if: steps.beta.outputs.publish == 'true'

@@ -11,8 +11,9 @@ name: Windows Verification
 #   6. Windows-rendered dark and light documentation screenshots uploaded for visual inspection
 #
 # Runs on demand (workflow_dispatch on any branch once on master), on PRs carrying the
-# `windows-verify` label (same-repo PRs only), on every push to master, and as a release gate
-# via workflow_call from pre-release.yml and release.yml.
+# `windows-verify` label (same-repo PRs only), on every push to master, and from release.yml.
+# Two workflows call a part of it (input `tests`): a push to develop runs the en-US unit suite and
+# the replay suite (pull-request.yml), and the nightly beta runs the rest (pre-release.yml).
 
 on:
   workflow_dispatch:
@@ -25,9 +26,15 @@ on:
         options: [quick, full]
   workflow_call:
     inputs:
+      tests:
+        description: "merge: the en-US unit suite and the replay suite. release: everything else. all: both"
+        required: false
+        default: all
+        type: string
       candidate_artifact:
-        description: Artifact containing the MSI selected for publication
-        required: true
+        description: Artifact containing the MSI selected for publication. Release callers must pass it
+        required: false
+        default: ""
         type: string
       compiled_artifact:
         description: Artifact with the compiled code of this commit, from the shared-compile action. Empty compiles in every job
@@ -48,9 +55,9 @@ on:
   push:
     branches: [master]
 
-# Also called by pre-release.yml for develop, where a later push must not cancel it.
+# Also called for develop, where a later push must not cancel it.
 concurrency:
-  group: windows-verification-${{ github.event.pull_request.number || github.sha }}
+  group: windows-verification-${{ github.event.pull_request.number || format('{0}-{1}', github.sha, inputs.tests) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -69,7 +76,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        locale: [en-US, sv-SE]
+        locale: ${{ fromJSON(inputs.tests == 'merge' && '["en-US"]' || inputs.tests == 'release' && '["sv-SE"]' || '["en-US", "sv-SE"]') }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
@@ -117,11 +124,11 @@ jobs:
 
   windows-replay:
     name: Full UI replay suite (Windows shard ${{ matrix.shard }})
-    if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, 'windows-verify'))
+    if: inputs.tests != 'release' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, 'windows-verify')))
     runs-on: windows-latest
     timeout-minutes: 150
     env:
-      # A labelled PR replays the full suite, as pre-release.yml does; dispatch and workflow_call keep their input.
+      # A labelled PR replays the full suite, as develop does; dispatch and workflow_call keep their input.
       SWEEP_SCOPE: ${{ inputs.sweep_scope || (github.event_name == 'pull_request' && 'full') || 'quick' }}
     strategy:
       fail-fast: false
@@ -181,7 +188,7 @@ jobs:
 
   windows-bin-sweep:
     name: Real-file BIN write sweep (Windows ${{ inputs.sweep_scope || 'quick' }})
-    if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, 'windows-verify'))
+    if: inputs.tests != 'merge' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, 'windows-verify')))
     runs-on: windows-latest
     timeout-minutes: 150
     steps:
@@ -225,7 +232,7 @@ jobs:
 
   windows-installer-and-portable:
     name: MSI install/upgrade/uninstall & Unicode portable launch (Windows)
-    if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, 'windows-verify'))
+    if: inputs.tests != 'merge' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, 'windows-verify')))
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -550,7 +557,7 @@ jobs:
 
   windows-screenshots:
     name: Render dark & light UI screenshots (Windows)
-    if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, 'windows-verify'))
+    if: inputs.tests != 'merge' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, 'windows-verify')))
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -612,6 +619,7 @@ jobs:
     steps:
       - name: Require all Windows verification jobs to pass
         env:
+          TESTS: ${{ inputs.tests }}
           UNIT_RESULT: ${{ needs.windows-unit-and-locale.result }}
           REPLAY_RESULT: ${{ needs.windows-replay.result }}
           SWEEP_RESULT: ${{ needs.windows-bin-sweep.result }}
@@ -619,9 +627,15 @@ jobs:
           INSTALLED_RESULT: ${{ needs.windows-installed-workflows.result }}
           SCREENSHOTS_RESULT: ${{ needs.windows-screenshots.result }}
         run: |
-          test "$UNIT_RESULT" = "success"
-          test "$REPLAY_RESULT" = "success"
-          test "$SWEEP_RESULT" = "success"
-          test "$INSTALLER_RESULT" = "success"
-          test "$INSTALLED_RESULT" = "success"
-          test "$SCREENSHOTS_RESULT" = "success"
+          # The part that a caller leaves to the other one must be skipped, and everything else must pass.
+          merge=success release=success
+          case "$TESTS" in
+            merge) release=skipped ;;
+            release) merge=skipped ;;
+          esac
+          test "$UNIT_RESULT" = success
+          test "$REPLAY_RESULT" = "$merge"
+          test "$SWEEP_RESULT" = "$release"
+          test "$INSTALLER_RESULT" = "$release"
+          test "$INSTALLED_RESULT" = "$release"
+          test "$SCREENSHOTS_RESULT" = "$release"
