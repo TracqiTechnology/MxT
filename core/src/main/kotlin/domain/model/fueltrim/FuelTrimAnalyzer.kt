@@ -233,6 +233,9 @@ object FuelTrimAnalyzer {
             ltft === logData[H.LONG_TERM_FT_HEADER]
 
         val fileIndex = logData[H.SOURCE_FILE_INDEX_HEADER]?.takeIf { it.isNotEmpty() }
+        // Optional channels must not shorten the usable RPM/load rows.
+        val sampleCount = minOf(rpm.size, load.size)
+        fun fileOf(row: Int): Double = fileIndex?.getOrNull(row)?.takeIf { it.isFinite() } ?: 0.0
 
         // Bug #6 (Admiral ruling): DS1 logs slow channels at a lower rate than the
         // row rate — rows between samples carry no value. Slow channels are
@@ -245,10 +248,28 @@ object FuelTrimAnalyzer {
         // ── Filter channels (no proxies — each filter needs its own channel) ──
         val bLr = heldChannel(H.LAMBDA_CONTROL_ACTIVE_HEADER)
         val bLrs = heldChannel(H.LAMBDA_CONTROL_CONTINUOUS_HEADER)
-        val closedLoopBit = bLr ?: bLrs
+        val filesWithBlr: Set<Double> = if (bLr != null) {
+            (0 until sampleCount).filter { bLr.getOrNull(it)?.isFinite() == true }.mapTo(mutableSetOf()) { fileOf(it) }
+        } else emptySet()
+        val filesWithBlrs: Set<Double> = if (bLrs != null) {
+            (0 until sampleCount).filter { bLrs.getOrNull(it)?.isFinite() == true }.mapTo(mutableSetOf()) { fileOf(it) }
+        } else emptySet()
+        val closedLoopBit: List<Double>? = when {
+            filesWithBlr.isEmpty() && filesWithBlrs.isEmpty() -> null
+            filesWithBlrs.isEmpty() -> bLr
+            filesWithBlr.isEmpty() -> bLrs
+            else -> List(sampleCount) { i ->
+                val seg = fileOf(i)
+                when {
+                    seg in filesWithBlr -> bLr?.getOrNull(i) ?: Double.NaN
+                    seg in filesWithBlrs -> bLrs?.getOrNull(i) ?: Double.NaN
+                    else -> Double.NaN
+                }
+            }
+        }
         val closedLoopName = when {
-            bLr != null -> Med17LogFileContract.LAMBDA_CONTROL_ACTIVE_LABEL
-            bLrs != null -> Med17LogFileContract.LAMBDA_CONTROL_CONTINUOUS_LABEL
+            filesWithBlr.isNotEmpty() -> Med17LogFileContract.LAMBDA_CONTROL_ACTIVE_LABEL
+            filesWithBlrs.isNotEmpty() -> Med17LogFileContract.LAMBDA_CONTROL_CONTINUOUS_LABEL
             else -> null
         }
         val lamsbgW = heldChannel(H.REQUESTED_LAMBDA_HEADER)
@@ -350,9 +371,6 @@ object FuelTrimAnalyzer {
         )
         val missingTrimStat = FilterCounter("Missing trim value", null, true)
 
-        // Optional channels must not shorten the usable RPM/load rows.
-        val sampleCount = minOf(rpm.size, load.size)
-
         // ── Settle windows (per source file — TIME restarts between files) ──
         val saSettleExcluded = BooleanArray(sampleCount)
         val lambdaSettleExcluded = BooleanArray(sampleCount)
@@ -384,8 +402,8 @@ object FuelTrimAnalyzer {
                 if (cl != null) {
                     // Only a true observed inactive→active transition starts the
                     // TVLRA window — a file that begins in closed loop is trusted.
-                    if (cl == 1.0 && previousCl != null && previousCl != 1.0) clRise = t
-                    if (cl == 1.0 && clRise != null && t - clRise!! < LAMBDA_SETTLE_SECONDS) {
+                    if (cl != 0.0 && previousCl != null && previousCl == 0.0) clRise = t
+                    if (cl != 0.0 && clRise != null && t - clRise!! < LAMBDA_SETTLE_SECONDS) {
                         lambdaSettleExcluded[i] = true
                     }
                     previousCl = cl
@@ -423,7 +441,6 @@ object FuelTrimAnalyzer {
         val warmReasonLabel = "below ${CellReason.plain(ADAPTATION_MIN_COOLANT_C)} °C"
 
         // Warm engine applies to each file that logs tmot (merged logs NaN-pad the others).
-        fun fileOf(row: Int): Double = fileIndex?.getOrNull(row)?.takeIf { it.isFinite() } ?: 0.0
         val filesLoggingTmot: Set<Double> = (0 until sampleCount)
             .filter { tmot?.getOrNull(it)?.isFinite() == true }
             .mapTo(mutableSetOf()) { fileOf(it) }
@@ -464,13 +481,13 @@ object FuelTrimAnalyzer {
                 recordCellRejection(warmReasonLabel)
                 continue
             }
-            // Closed-loop filter: bit must be 1.0 (active), unless WOT wideband mode has a valid
+            // Closed-loop filter: nonzero is active, unless WOT wideband mode has a valid
             // (lamsoni_w, lamsbg_w) pair for open-loop enrichment analysis.
             val hasValidWidebandPair = settings.includeWotWideband &&
                 lamsoniW?.getOrNull(i)?.let { it.isFinite() && it in 0.55..1.45 } == true &&
                 lamsbgW?.getOrNull(i)?.let { it.isFinite() && it in 0.55..1.45 } == true
             if (settings.requireClosedLoopWhenAvailable && !hasValidWidebandPair &&
-                closedLoopBit?.getOrNull(i)?.takeIf { it.isFinite() }?.let { it != 1.0 } == true
+                closedLoopBit?.getOrNull(i)?.takeIf { it.isFinite() }?.let { it == 0.0 } == true
             ) {
                 closedLoopStat.removed++
                 filtered++
@@ -1053,7 +1070,7 @@ java.util.Locale.ROOT,                     sampleCount,
 
         for (i in 0 until n) {
             if (settings.requireClosedLoopWhenAvailable &&
-                bLr?.getOrNull(i)?.takeIf { it.isFinite() }?.let { it != 1.0 } == true
+                bLr?.getOrNull(i)?.takeIf { it.isFinite() }?.let { it == 0.0 } == true
             ) {
                 continue
             }

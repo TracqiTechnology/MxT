@@ -1,6 +1,7 @@
 package data.parser.me7log
 
 import data.contract.Me7LogFileContract
+import data.logger.LoggedFlagColumn
 import data.logger.detectCsvDelimiter
 import data.logger.parseLogDouble
 import domain.model.ldrpid.IlimitChannels
@@ -198,6 +199,7 @@ class Me7LogParser(
             callback.onProgress(++count, numFiles)
         }
 
+        clearUnusableFuelCut(map)
         return map
     }
 
@@ -214,7 +216,14 @@ class Me7LogParser(
         setpointSourceList.clear()
         clearIlimitChannels()
         parse(file, logType, map, onMissingColumns)
+        clearUnusableFuelCut(map)
         return map
+    }
+
+    private fun clearUnusableFuelCut(map: Map<Me7LogFileContract.Header, MutableList<Double>>) {
+        map[Me7LogFileContract.Header.FUEL_CUT_ACTIVE_HEADER]?.let { list ->
+            if (list.none { it.isFinite() }) list.clear()
+        }
     }
 
     private var currentDelimiter: Char = ','
@@ -326,12 +335,28 @@ class Me7LogParser(
                 if (headersFound) {
                     // Where this file's rows start in the joined columns (KFVPDKSD's tip-ins never run across it).
                     val firstRow = map[Me7LogFileContract.Header.TIME_STAMP_COLUMN_HEADER]?.size ?: 0
+                    val sizesBefore = if (logType == LogType.CLOSED_LOOP || logType == LogType.OPEN_LOOP) {
+                        map.filterKeys { it != Me7LogFileContract.Header.START_TIME_HEADER }
+                            .mapValues { it.value.size }
+                    } else emptyMap()
+                    val lambdaControlFlag = LoggedFlagColumn()
+                    val fuelCutFlag = LoggedFlagColumn()
                     while (iterator.hasNext()) {
                         val record = iterator.next()
                         try {
                             when (logType) {
                                 LogType.CLOSED_LOOP, LogType.OPEN_LOOP -> {
                                     val time = parseFiniteDouble(record, timeColumnIndex)
+                                    // Sample flag columns on every data row (after time parses, so units/alias
+                                    // preamble rows are skipped) before other cells can drop the row.
+                                    if (lambdaControlActiveIndex < record.size()) {
+                                        parseLogDouble(record.get(lambdaControlActiveIndex), currentDelimiter)
+                                            ?.let(lambdaControlFlag::sample)
+                                    }
+                                    if (fuelCutIndex != -1 && fuelCutIndex < record.size()) {
+                                        parseLogDouble(record.get(fuelCutIndex), currentDelimiter)
+                                            ?.let(fuelCutFlag::sample)
+                                    }
                                     val rpm = parseFiniteDouble(record, rpmColumnIndex)
                                     val stft = parseFiniteDouble(record, stftColumnIndex)
                                     val ltft = parseFiniteDouble(record, ltftColumnIndex)
@@ -381,7 +406,7 @@ class Me7LogParser(
                                     fullLoadEnrichment?.let { map[Me7LogFileContract.Header.FULL_LOAD_ENRICHMENT_HEADER]!!.add(it) }
                                     catalystHeating?.let { map[Me7LogFileContract.Header.CATALYST_HEATING_HEADER]!!.add(it) }
                                     transientCompensation?.let { map[Me7LogFileContract.Header.TRANSIENT_COMPENSATION_HEADER]!!.add(it) }
-                                    fuelCut?.let { map[Me7LogFileContract.Header.FUEL_CUT_ACTIVE_HEADER]!!.add(it) }
+                                    map[Me7LogFileContract.Header.FUEL_CUT_ACTIVE_HEADER]!!.add(fuelCut ?: Double.NaN)
                                     closedLoopLambdaTarget?.let { map[Me7LogFileContract.Header.REQUESTED_LAMBDA_HEADER]!!.add(it) }
                                 }
                                 LogType.LDRPID -> {
@@ -542,6 +567,23 @@ class Me7LogParser(
                             }
                         } catch (_: NumberFormatException) {
                         } catch (_: ArrayIndexOutOfBoundsException) {
+                        }
+                    }
+                    if (logType == LogType.CLOSED_LOOP || logType == LogType.OPEN_LOOP) {
+                        if (lambdaControlFlag.isWholeByte) {
+                            for ((header, before) in sizesBefore) {
+                                val list = map[header] ?: continue
+                                while (list.size > before) list.removeAt(list.lastIndex)
+                            }
+                            val missing = listOf(Me7LogFileContract.Header.LAMBDA_CONTROL_ACTIVE_HEADER)
+                            onMissingColumns(missing)
+                            unusableFiles[file.name] = missing
+                        } else if (fuelCutFlag.isWholeByte) {
+                            val fuelCutList = map[Me7LogFileContract.Header.FUEL_CUT_ACTIVE_HEADER]
+                            val fuelCutStart = sizesBefore[Me7LogFileContract.Header.FUEL_CUT_ACTIVE_HEADER] ?: firstRow
+                            if (fuelCutList != null) {
+                                for (i in fuelCutStart until fuelCutList.size) fuelCutList[i] = Double.NaN
+                            }
                         }
                     }
                 }

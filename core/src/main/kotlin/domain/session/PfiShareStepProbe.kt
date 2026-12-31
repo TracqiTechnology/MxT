@@ -3,6 +3,7 @@ package domain.session
 import data.contract.Med17LogFileContract.Header
 import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
+import domain.model.krkte.krkateValue
 import domain.model.med17.rows.BlendCurve
 import domain.model.med17.rows.BlendKind
 import domain.model.med17.rows.Ds1BlendCurves
@@ -331,10 +332,6 @@ fun buildPfiShareWriteBatch(
     fallbackNativeWarm = fallbackNativeWarm,
     fallbackNativeAvg = fallbackNativeAvg,
 ).writes
-
-/** The value of an injector constant's map, or null where it holds none that can be used, or is a table. */
-fun krkateValue(table: Pair<TableDefinition, Map3d>?): Double? =
-    table?.second?.zAxis?.singleOrNull()?.singleOrNull()?.takeIf { it.isFinite() && it > 0.0 }
 
 internal fun pfiShareProbe() = StepProbe(
     FlowStop(PFI_SHARE),

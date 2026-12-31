@@ -17,7 +17,11 @@ object Me7LogUtil {
 
         var i = 0
         while (i < throttleAngle.size) {
-            val lambdaMatches = lambdaControlEnabled == null || lambdaControl[i] == lambdaControlEnabled
+            val lambdaMatches = when {
+                lambdaControlEnabled == null -> true
+                lambdaControlEnabled == 0.0 -> lambdaControl[i] == 0.0
+                else -> lambdaControl[i].isFinite() && lambdaControl[i] != 0.0
+            }
             if (throttleAngle[i] >= minThrottleAngle && lambdaMatches && rpm[i] >= minRpm) {
                 if (LogUtil.isValidLogLength(i, minPointsMe7, minThrottleAngle, throttleAngle)) {
                     val endOfLog = LogUtil.findEndOfLog(i, minThrottleAngle, throttleAngle)

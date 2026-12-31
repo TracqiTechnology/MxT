@@ -1,5 +1,6 @@
 package domain.model.fkkvs
 
+import data.logger.LoggedFlagColumn
 import data.logger.detectCsvDelimiter
 import data.logger.parseLogDouble
 import data.parser.xdf.AxisDefinition
@@ -79,6 +80,8 @@ object FkkvsAnalyzer {
         val out = mutableListOf<FkkvsSample>()
         for (file in files) {
             if (!file.isFile) continue
+            val fileStart = out.size
+            val closedLoopFlag = LoggedFlagColumn()
             runCatching {
                 val delimiter = detectCsvDelimiter(file)
                 file.bufferedReader(Charsets.ISO_8859_1).use { reader ->
@@ -111,12 +114,15 @@ object FkkvsAnalyzer {
                             return Double.NaN
                         }
 
+                        if (!col("timestamp", "time").isFinite()) continue
+                        val blr = col("b_lr")
+                        closedLoopFlag.sample(blr)
+
                         val rpm = col("nmot", "nmot_w")
                         val ti = col("ti_b1", "te_w", "ti_b2")
                         val stft = col("fr_w", "frm_w")
                         if (!rpm.isFinite() || !ti.isFinite() || !stft.isFinite()) continue
                         val ltft = col("fra_w").let { if (it.isFinite()) it else 1.0 }
-                        val blr = col("b_lr")
                         val lam = col("lamsbg_w")
                         val clt = col("tmot", "tmotlin").let { if (it.isFinite()) it else 90.0 }
                         out += FkkvsSample(
@@ -124,11 +130,16 @@ object FkkvsAnalyzer {
                             injectionTimeMs = ti,
                             stftFactor = stft,
                             ltftFactor = ltft,
-                            closedLoopActive = if (blr.isFinite()) blr >= 0.5 else null,
+                            closedLoopActive = if (blr.isFinite()) blr != 0.0 else null,
                             targetLambda = lam,
                             coolantC = clt
                         )
                     }
+                }
+            }
+            if (closedLoopFlag.isWholeByte) {
+                for (i in fileStart until out.size) {
+                    out[i] = out[i].copy(closedLoopActive = null)
                 }
             }
         }

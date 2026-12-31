@@ -76,6 +76,19 @@ class PlantLogFlagSamplesTest {
         assertEquals(listOf(true, false), samples.map { it.knockFallback })
     }
 
+    @Test
+    fun `the ME7 reader treats a single nonzero flag value below half as true`() {
+        val log = me7Log("small-nonzero", """
+            0.00,2500,95,0,0.25
+            0.05,2600,95,0.25,0
+        """)
+
+        val samples = PlantLogLoader.loadFiles(listOf(log), EcuPlatform.ME7)
+
+        assertEquals(listOf(false, true), samples.map { it.closedLoopActive })
+        assertEquals(listOf(true, false), samples.map { it.knockFallback })
+    }
+
     private fun med17Samples(firstLift: String, secondLift: String): List<EngineLogSample> {
         val log = directory.resolve("knock.csv").apply {
             writeText("""

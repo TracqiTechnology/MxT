@@ -267,6 +267,12 @@ class Med17LogParser(
         // What each row channel reads at the tick being parsed. This file's own: nothing comes from an earlier one.
         val rowValues = mutableMapOf<H, Double>()
         val liftFlag = LoggedFlagColumn()
+        val lambdaControlFlag = LoggedFlagColumn()
+        val lambdaContinuousFlag = LoggedFlagColumn()
+        val fuelCutFlag = LoggedFlagColumn()
+        val lambdaControlStart = map[H.LAMBDA_CONTROL_ACTIVE_HEADER]?.size ?: 0
+        val lambdaContinuousStart = map[H.LAMBDA_CONTROL_CONTINUOUS_HEADER]?.size ?: 0
+        val fuelCutStart = map[H.FUEL_CUT_HEADER]?.size ?: 0
 
         try {
             file.bufferedReader(Charsets.ISO_8859_1).use { reader ->
@@ -405,6 +411,11 @@ class Med17LogParser(
                     // Before the row is chosen: a channel sampled on a tick that is dropped still counts.
                     takeRowChannels(record, rowValues)
                     rowValues[H.VALVE_LIFT_STATE_HEADER]?.let(liftFlag::sample)
+                    if (rawTime.isFinite()) {
+                        lambdaControlFlag.sample(getOptionalDouble(record, H.LAMBDA_CONTROL_ACTIVE_HEADER))
+                        lambdaContinuousFlag.sample(getOptionalDouble(record, H.LAMBDA_CONTROL_CONTINUOUS_HEADER))
+                        fuelCutFlag.sample(getOptionalDouble(record, H.FUEL_CUT_HEADER))
+                    }
 
                     // Parse data rows
                     attemptedRows++
@@ -448,6 +459,21 @@ class Med17LogParser(
             for (header in listOf(H.VALVE_LIFT_STATE_HEADER, H.ROW_VALVE_LIFT_STATE_HEADER)) {
                 val column = map[header] ?: continue
                 for (i in firstRow until column.size) column[i] = Double.NaN
+            }
+        }
+        if (lambdaControlFlag.isWholeByte) {
+            map[H.LAMBDA_CONTROL_ACTIVE_HEADER]?.let { column ->
+                for (i in lambdaControlStart until column.size) column[i] = Double.NaN
+            }
+        }
+        if (lambdaContinuousFlag.isWholeByte) {
+            map[H.LAMBDA_CONTROL_CONTINUOUS_HEADER]?.let { column ->
+                for (i in lambdaContinuousStart until column.size) column[i] = Double.NaN
+            }
+        }
+        if (fuelCutFlag.isWholeByte) {
+            map[H.FUEL_CUT_HEADER]?.let { column ->
+                for (i in fuelCutStart until column.size) column[i] = Double.NaN
             }
         }
 
