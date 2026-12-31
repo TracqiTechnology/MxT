@@ -688,7 +688,7 @@ class ThrottleW10ReplayTest {
     }
 
     @Test
-    fun `MED9 KFVPDKLD is refused as not a KFVPDKSD layout and cannot be written`() = med9 { s ->
+    fun `MED9 KFVPDKLD is refused as read only and cannot be written`() = med9 { s ->
         val stock = s.bytes()
         val logs = logDirectory(listOf(File(ThrottleW10.MED9_LOG)))
         val chooser = FakeFileChooser()

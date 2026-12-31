@@ -396,7 +396,7 @@ class Wave3AViewModelTest {
             val (med9Scope, _) = MxTKoin.openCarScope(koinApp.koin, med9Ctx, "kfvpdksd-med9")
             val med9Vm = med9Scope.get<KfvpdksdViewModel> { parametersOf(med9Ctx) }
             assertEquals("KFVPDKLD", med9Vm.uiState.value.mapLabel)
-            assertTrue(med9Vm.uiState.value.problem!!.contains("MED9 KFVPDKLD"))
+            assertEquals("KFVPDKLD is read-only on MED9", med9Vm.uiState.value.problem)
             assertFalse(med9Vm.uiState.value.canWrite)
 
             med9Vm.close()

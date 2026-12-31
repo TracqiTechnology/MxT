@@ -57,6 +57,8 @@ data class KfvpdksdPendingWrite(
  */
 data class KfvpdksdUiState(
     val mapLabel: String = "KFVPDKSD",
+    /** MED9's read-only KFVPDKLD, which has none of ME7's transition controls. */
+    val isDiagnosticRatioTable: Boolean = false,
     val binLoaded: Boolean = false,
     val binFileName: String? = null,
     val tableDefinitions: List<TableDefinition> = emptyList(),
@@ -463,13 +465,11 @@ class KfvpdksdViewModel(
             definitionPspvdkug
         }
 
-        val baseLayoutProblem = kfvpdksdPair?.first?.let {
-            Kfvpdksd.layoutProblem(it) ?: (effectivePspvdkug as? Kfvpdksd.Companion.Pspvdkug.Unreadable)?.reason
+        // MED9's KFVPDKLD is a diagnostic ratio table, so ME7's layout rule does not apply to it.
+        val layoutProblem = kfvpdksdPair?.first?.let {
+            if (isDiagnosticRatioTable) "KFVPDKLD is read-only on MED9"
+            else Kfvpdksd.layoutProblem(it) ?: (effectivePspvdkug as? Kfvpdksd.Companion.Pspvdkug.Unreadable)?.reason
         }
-        val layoutProblem = baseLayoutProblem ?: if (isDiagnosticRatioTable) {
-            "MED9 KFVPDKLD is a boost-pressure diagnostic ratio table, not ME7's PSPVDKUG throttle-body delta switch. " +
-                "ME7 0.95/1.00 fill calibration is disabled on MED9 to protect boost diagnostics."
-        } else null
 
         // The steady map beside it; MED9 has the one.
         val siblingPair = kfvpdksdPair?.takeUnless { isDiagnosticRatioTable }
@@ -616,6 +616,7 @@ class KfvpdksdViewModel(
         _uiState.update { prev ->
             prev.copy(
                 mapLabel = mapLabel,
+                isDiagnosticRatioTable = isDiagnosticRatioTable,
                 binLoaded = cal.binLoaded,
                 binFileName = if (cal.binLoaded) cal.binFile?.name else null,
                 tableDefinitions = cal.tableDefinitions,

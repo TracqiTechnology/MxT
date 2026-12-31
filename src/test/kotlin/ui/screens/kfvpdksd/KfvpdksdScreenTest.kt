@@ -305,22 +305,77 @@ class KfvpdksdScreenTest {
     }
 
     @Test
-    fun `MED9 with no logs says so and still states why its KFVPDKLD is refused`(@TempDir tmp: Path) {
-        val bin = File("example/med9/MED9_STOCK.bin").copyTo(tmp.resolve("R1.bin").toFile())
-        val defs = File("example/med9/1K090711S.xdf").inputStream().use { XdfParser.parseToList(it) }.second
+    fun `MED9 with no logs says so and gives KFVPDKLD its own reason`(@TempDir tmp: Path) {
+        withPublicPage(tmp, EcuPlatform.MED9, med9Bin, med9Xdf, "KFVPDKLD", logs = null) { vm ->
+            onNodeWithText("No logs yet").assertExists()
+            onNode(hasText("Write KFVPDKLD to Rev. 1") and hasClickAction()).assertIsNotEnabled()
+            val refusal = vm.uiState.value.problem.orEmpty()
+            assertEquals("KFVPDKLD is read-only on MED9", refusal)
+            onNodeWithTag("write-target-reason").assertExists()
+            onNodeWithTag("kfvpdksd-smooth-ramp").assertDoesNotExist()
+            onNodeWithTag("kfvpdksd-pspvdkug-input").assertDoesNotExist()
+        }
+    }
+
+    @Test
+    fun `MED9 with logs keeps its chart and base-spring filter and shows no ME7 control`(@TempDir tmp: Path) {
+        withPublicPage(tmp, EcuPlatform.MED9, med9Bin, med9Xdf, "KFVPDKLD", logs = boostRun) { _ ->
+            onNodeWithTag("kfvpdksd-pill-chart").assertExists()
+            onNodeWithTag("kfvpdksd-filter-wgdc").assertExists()
+            onNodeWithTag("kfvpdksd-smooth-ramp").assertDoesNotExist()
+            onNodeWithTag("kfvpdksd-pspvdkug-input").assertDoesNotExist()
+        }
+    }
+
+    @Test
+    fun `ME7 keeps the smooth ramp and the PSPVDKUG field`(@TempDir tmp: Path) {
+        val bin = File("binaries/me7/8D0907551M-0002.bin")
+        val xdf = File("binaries/me7/8D0907551M-0002.xdf")
+        withPublicPage(tmp, EcuPlatform.ME7, bin, xdf, "KFVPDKSD", logs = boostRun) { _ ->
+            onNodeWithTag("kfvpdksd-smooth-ramp").assertExists()
+            onNodeWithTag("kfvpdksd-pspvdkug-input").assertExists()
+        }
+    }
+
+    private val med9Bin = File("example/med9/MED9_STOCK.bin")
+    private val med9Xdf = File("example/med9/1K090711S.xdf")
+
+    private val boostRun = mapOf(
+        Header.TIME_STAMP_COLUMN_HEADER to listOf(0.1, 0.2, 0.3),
+        Header.RPM_COLUMN_HEADER to listOf(2000.0, 4000.0, 6000.0),
+        Header.THROTTLE_PLATE_ANGLE_HEADER to listOf(99.0, 99.0, 99.0),
+        Header.BAROMETRIC_PRESSURE_HEADER to listOf(1000.0, 1000.0, 1000.0),
+        Header.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER to listOf(1500.0, 2100.0, 2000.0),
+        Header.WASTEGATE_DUTY_CYCLE_HEADER to listOf(0.0, 0.0, 0.0),
+    )
+
+    /** The Throttle Handoff page on a public BIN and definition, with [table] in the slot and [logs] loaded. */
+    private fun withPublicPage(
+        tmp: Path,
+        family: EcuPlatform,
+        source: File,
+        xdf: File,
+        table: String,
+        logs: Map<Header, List<Double>>?,
+        check: androidx.compose.ui.test.ComposeUiTest.(KfvpdksdViewModel) -> Unit,
+    ) {
+        val bin = source.copyTo(tmp.resolve("R1.bin").toFile())
+        val defs = xdf.inputStream().use { XdfParser.parseToList(it) }.second
         val tables = bin.inputStream().use { BinParser.parseToList(it, defs) }
-        val kfvpdkld = tables.first { it.first.tableName.contains("KFVPDKLD") }
+        val held = tables.first { it.first.tableName == table || "($table)" in it.first.tableName }
         val cal = FakeCalibrationRepository(
             CalibrationState(tables = tables, tableDefinitions = defs, binFile = bin, mapSource = bin)
-        ).apply { assignSlot(CalibrationMapSlot.KFVPDKSD, kfvpdkld) }
-        val writer = FakeBinWriteGateway(WriteTarget.ToDraft(Draft("gti", 1, 0, bin, Instant.EPOCH)))
+        ).apply { assignSlot(CalibrationMapSlot.KFVPDKSD, held) }
+        val writer = FakeBinWriteGateway(WriteTarget.ToDraft(Draft("car", 1, 0, bin, Instant.EPOCH)))
+        val reader = FakeLogSessionRepository().apply { logs?.let { nextKfvpdksdOutcome = KfvpdksdLogOutcome.Loaded(it) } }
         val koinApp = MxTKoin.createApplication(
-            listOf(fakeMxTModule(TestDispatcherProvider(Dispatchers.Unconfined), cal, writer))
+            listOf(fakeMxTModule(TestDispatcherProvider(Dispatchers.Unconfined), cal, writer, logsFactory = { reader }))
         )
-        val ctx = CarContext.forPlatform(EcuPlatform.MED9)
-        val (scope, _) = MxTKoin.openCarScope(koinApp.koin, ctx, "kfvpdkld-no-logs")
+        val ctx = CarContext.forPlatform(family)
+        val (scope, _) = MxTKoin.openCarScope(koinApp.koin, ctx, "throttle-handoff-${family.name}")
         try {
             val vm = scope.get<KfvpdksdViewModel> { parametersOf(ctx) }
+            if (logs != null) vm.loadLogFiles(listOf(File("base_run.csv")), "Rev. 0")
             runSkikoComposeUiTest(size = Size(1100f, 800f)) {
                 setContent {
                     MxTTheme(darkTheme = true) {
@@ -330,11 +385,7 @@ class KfvpdksdScreenTest {
                     }
                 }
                 waitForIdle()
-                onNodeWithText("No logs yet").assertExists()
-                onNode(hasText("Write KFVPDKLD to Rev. 1") and hasClickAction()).assertIsNotEnabled()
-                val refusal = vm.uiState.value.problem.orEmpty()
-                assertTrue("not a KFVPDKSD layout" in refusal, refusal)
-                onNodeWithTag("write-target-reason").assertExists()
+                check(vm)
             }
             vm.close()
         } finally {
