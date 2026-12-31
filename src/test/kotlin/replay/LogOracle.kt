@@ -26,7 +26,7 @@ class LogOracle(private val proof: TuneProof, private val logs: List<File>, priv
         val gear: Double?,
         /** What the ECU's corrections of KFLDIMX read: coolant, battery voltage, ldimxr_w and ldimxrk_w, and MED17's base boost plgru_w. */
         val coolant: Double?, val battery: Double?, val limit: Double?, val learnedLimit: Double?, val baseBoost: Double?,
-        val pull: Int)
+        val pull: Int, val time: Double?)
 
     private val med17 = proof.pair.platform == "MED17"
     private val who = "${proof.pair} ${proof.tune.word}"
@@ -55,33 +55,64 @@ class LogOracle(private val proof: TuneProof, private val logs: List<File>, priv
             val corrections = listOf(listOf("tmot"), listOf("ubsq", "wub", "ub"), listOf("ldimxr_w"), listOf("ldimxrk_w"), listOf("plgru_w", "plgru"))
                 .map { names -> names.map { column(lines[header].split(','), it) }.firstOrNull { it >= 0 } ?: -1 }
             val gear = column(lines[header].split(','), "gangi")
+            val clock = lines[header].split(',').indexOfFirst {
+                val name = it.trim().trim('"').lowercase()
+                name == "time" || name == "timestamp" || name.startsWith("time(")
+            }
+            val secondsPerTick = if (med17 && clock >= 0) ds1SecondsPerTick(lines.drop(header + 1), clock) else 1.0
             var pull = 0
             var previousRpm: Double? = null
             var previousGear: Double? = null
+            var previousTime: Double? = null
             lines.drop(header + 1).mapNotNull { line ->
                 val cells = line.split(',')
                 fun value(i: Int) = if (i < 0) null else cells.getOrNull(i)?.trim()?.toDoubleOrNull()
                 val v = at.map(::value)
-                val speed = v[1]
-                if ((v[0] ?: 0.0) < 80 || speed == null || v[2] == null || v[3] == null) {
-                    previousRpm = null
-                    previousGear = null
+                val angle = v[0] ?: return@mapNotNull null
+                val speed = v[1] ?: return@mapNotNull null
+                if (v[2] == null || v[3] == null) return@mapNotNull null
+                val time = value(clock)?.takeIf { it.isFinite() }?.times(secondsPerTick)
+                val readableDuty = v[duties[1]]?.isFinite() == true
+                if (angle < 80) {
+                    // Sparse DS1 ticks without a complete boost row are skipped before pull detection.
+                    if (readableDuty && (clock < 0 || time != null)) {
+                        previousRpm = null
+                        previousGear = null
+                        previousTime = null
+                    }
                     return@mapNotNull null
                 }
                 val selected = value(gear)?.takeIf { it > 0.0 }
                 val last = previousRpm
-                if (last == null || speed < last - 400 || (previousGear != null && selected != null && selected != previousGear)) {
-                    pull = ++nextPull
+                val request = if (med17) v[6] else value(plsol)
+                val boostRow = readableDuty && (request ?: 0.0) > 0.0 && (clock < 0 || time != null)
+                if (boostRow) {
+                    if (last == null || speed < last - 400 || (previousGear != null && selected != null && selected != previousGear) ||
+                        (previousTime?.let { time != null && time < it } == true)) {
+                        pull = ++nextPull
+                    }
+                    previousRpm = speed
+                    previousGear = selected
+                    previousTime = time
                 }
-                previousRpm = speed
-                previousGear = selected
                 Row(speed, v[2]!! * pressureUnit, v[3]!! * pressureUnit, v[duties[0]], v[duties[1]], (value(direct) ?: v[6]?.let { it - v[3]!! })?.let { it * pressureUnit },
                     value(more[1]) ?: value(more[0]), value(more[2])?.let { it * pressureUnit }, value(more[3]),
                     value(plsol)?.let { it * pressureUnit }, value(direct)?.let { it * pressureUnit },
                     selected, value(corrections[0]), value(corrections[1]), value(corrections[2]), value(corrections[3]),
-                    value(corrections[4])?.let { it * pressureUnit }, pull)
+                    value(corrections[4])?.let { it * pressureUnit }, if (boostRow) pull else 0, time)
             }
         }
+    }
+
+    /** A DS1 export can label a millisecond clock Time(s). The spacing of its raw integer ticks gives it away. */
+    private fun ds1SecondsPerTick(lines: List<String>, clock: Int): Double {
+        val times = lines.asSequence().take(64).mapNotNull {
+            it.split(',').getOrNull(clock)?.trim()?.trim('"')?.toDoubleOrNull()?.takeIf(Double::isFinite)
+        }.toList()
+        val steps = times.zipWithNext { first, next -> next - first }.filter { it > 0.0 }.sorted()
+        val median = steps.getOrNull(steps.size / 2) ?: return 1.0
+        val integral = times.count { abs(it - kotlin.math.round(it)) < 0.0001 }
+        return if (steps.size >= 5 && median in 5.0..500.0 && integral >= 0.8 * times.size) 0.001 else 1.0
     }
 
     fun med17PullConditions(): List<Triple<Double, Int, Double?>> = rows
@@ -248,8 +279,23 @@ class LogOracle(private val proof: TuneProof, private val logs: List<File>, priv
     private fun setpoint(row: Row) = if (me7) row.setpoint else row.askedPressure
     private fun boostAsked(row: Row) = if (me7) row.loggedRequest ?: row.setpoint?.let { it - row.ambient } else row.request
 
-    /** The rows on which boost was within Setup's MAP tolerance of the request (#664): what the duty that holds a request is read from. */
-    private val steady by lazy { rows.filter { it.steadyDuty != null && boostAsked(it) != null && setpoint(it) != null && abs(setpoint(it)!! - it.pressure) <= tolerance * pressureUnit && it.pressure > it.ambient } }
+    /** The rows on which boost was within Setup's MAP tolerance of the request (#664). */
+    private fun nearRequest(row: Row): Boolean =
+        abs(setpoint(row)!! - row.pressure) <= tolerance * pressureUnit && row.pressure > row.ambient
+
+    private val tracking by lazy {
+        rows.filter { it.steadyDuty != null && boostAsked(it) != null && setpoint(it) != null && nearRequest(it) }
+    }
+
+    private val steady by lazy {
+        val wot = rows.filter {
+            it.pull > 0 && boostAsked(it)?.isFinite() == true
+        }
+        val held = SteadyRequestOracle.heldIndices(wot.map {
+            SteadyRequestOracle.Sample(it.pull, it.time, boostAsked(it)!! / pressureUnit, nearRequest(it))
+        })
+        held.map { wot[it] }
+    }
 
     /**
      * Whether the logs say what duty [asked] mbar of boost takes at this speed: they held a request that low, or more duty gave more boost from there up.
@@ -258,7 +304,7 @@ class LogOracle(private val proof: TuneProof, private val logs: List<File>, priv
     fun reaches(imx: RawXdf.Table, drl: RawXdf.Table, bin: ByteArray, rpm: Double, asked: Double): Boolean {
         val speeds = Upright(imx, bin).rpm; val r = nearest(speeds, rpm)
         val cells = measured(speeds, Upright(drl, bin).x)
-        return steady.any { nearest(speeds, it.rpm) == r && boostAsked(it)!! <= (asked + 50) * pressureUnit } ||
+        return tracking.any { nearest(speeds, it.rpm) == r && boostAsked(it)!! <= (asked + 50) * pressureUnit } ||
             rising(cells, r) && cells.filterKeys { it.first == r }.values.min() <= asked * pressureUnit
     }
 
@@ -293,12 +339,14 @@ class LogOracle(private val proof: TuneProof, private val logs: List<File>, priv
         val positive = cells.filterValues { it.duty > 0.0 }.mapValues { (_, cell) -> minOf(cell.duty * 1.08, 100.0) }
         val speedOnX = imx.speedAxis(before) === imx.x
         var checked = 0
-        for ((coordinate, cell) in cells) {
+        val trackedBins = tracking.map { nearest(old.rpm, it.rpm) to nearest(old.x, boostAsked(it)!!) }.toSet()
+        for (coordinate in trackedBins) {
             val (r, c) = coordinate
+            val cell = cells[coordinate]
             val value = positive[coordinate]
             val slower = (r - 1 downTo 0).firstNotNullOfOrNull { positive[it to c] }
             val faster = (r + 1 until old.rpm.size).firstNotNullOfOrNull { positive[it to c] }
-            val keep = value == null || (cell.pulls == 1 && cell.samples < 5 && value < old.z[r][c] &&
+            val keep = value == null || (cell != null && cell.pulls == 1 && cell.samples < 5 && value < old.z[r][c] &&
                 slower != null && faster != null && slower >= value + 6.0 && faster >= value + 6.0)
             // The ECU reads both sides of a repeated breakpoint.
             for (same in new.x.indices) if (new.x[same] == new.x[c]) {

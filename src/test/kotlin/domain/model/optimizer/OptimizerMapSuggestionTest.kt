@@ -1,6 +1,7 @@
 package domain.model.optimizer
 
 import data.contract.Me7LogFileContract
+import data.contract.Me7LogFileContract.Header
 import data.parser.med17log.Med17LogAdapter
 import data.parser.med17log.Med17LogParser
 import domain.math.map.Map3d
@@ -367,6 +368,120 @@ class OptimizerMapSuggestionTest {
         assertEquals(60.048, delta.suggested.zAxis[1][0], 1e-9)
         assertEquals(64.0, delta.suggested.zAxis[2][0])
         assertEquals(0, delta.sampleCounts[2][0])
+    }
+
+    @Test
+    fun `steady duty counts a short hold and a single pressure step but rejects timed crossings`() {
+        fun observe(vararg rows: OptimizerCalculator.WotLogEntry) = timedLimit(rows.toList()).sampleCounts[1][0]
+        // No minimum duration. 21.25 hPa is allowed even though it moved in one 0.05 s step.
+        assertEquals(2, observe(timedRow(0.0, 800.0), timedRow(0.05, 800.0)))
+        assertEquals(2, observe(timedRow(0.0, 800.0), timedRow(0.05, 821.25)))
+        // The fastest public hold moved 27.97 hPa over 0.20 s, at the inclusive rate limit.
+        val boundary = timedLimit(listOf(timedRow(410.50, 2294.84), timedRow(410.70, 2322.81)))
+        assertEquals(2, boundary.sampleCounts[1][1])
+        assertEquals(0, observe(timedRow(0.0, 850.0), timedRow(0.20, 800.0)))
+        // Both ends agree, but the request moved within the run.
+        assertEquals(0, observe(timedRow(0.0, 800.0), timedRow(0.05, 850.0), timedRow(0.10, 800.0)))
+    }
+
+    @Test
+    fun `a single timed hit uses adjacent timed rows from its own pull`() {
+        val hit = timedRow(0.10, 800.0)
+        val flatBefore = timedRow(0.05, 800.0, tracking = false)
+        val fastAfter = timedRow(0.15, 860.0, tracking = false)
+        assertEquals(0, timedLimit(listOf(flatBefore, hit, fastAfter)).sampleCounts[1][0])
+        assertEquals(0, timedLimit(listOf(hit, fastAfter)).sampleCounts[1][0])
+        assertEquals(1, timedLimit(listOf(flatBefore, hit)).sampleCounts[1][0])
+        assertEquals(1, timedLimit(listOf(hit)).sampleCounts[1][0])
+        assertEquals(1, timedLimit(listOf(hit, fastAfter.copy(startsNewPull = true))).sampleCounts[1][0])
+        // An untimed row is not the adjacent timed row.
+        assertEquals(0, timedLimit(listOf(hit, flatBefore.copy(timestampSec = null), fastAfter)).sampleCounts[1][0])
+    }
+
+    @Test
+    fun `one miss joins a crossing across bins but two misses split holds`() {
+        val lower = listOf(timedRow(0.0, 800.0), timedRow(0.05, 800.0))
+        val miss = timedRow(0.10, 900.0, tracking = false)
+        val upper = listOf(timedRow(0.20, 1200.0), timedRow(0.25, 1200.0))
+        assertEquals(listOf(0, 0), timedLimit(lower + miss + upper).sampleCounts[1].toList())
+        val twoMisses = lower + miss + miss.copy(timestampSec = 0.15) + upper
+        assertEquals(listOf(2, 2), timedLimit(twoMisses).sampleCounts[1].toList())
+    }
+
+    @Test
+    fun `timed holds split at lifts RPM drops backward time and known gear changes`() {
+        val first = listOf(timedRow(0.10, 800.0), timedRow(0.15, 800.0))
+        val second = listOf(timedRow(0.20, 1200.0), timedRow(0.25, 1200.0))
+        val separated = listOf(
+            first + second.mapIndexed { i, row -> row.copy(startsNewPull = i == 0) },
+            first.map { it.copy(rpm = 2400.0) } + second.map { it.copy(rpm = 1800.0) },
+            first + second.map { it.copy(timestampSec = it.timestampSec!! - 0.20) },
+            first + second.map { it.copy(gear = 4) },
+        )
+        assertEquals(0, timedLimit(first + second).sampleCounts.drop(1).sumOf { it.sum() })
+        for (rows in separated) {
+            assertEquals(4, timedLimit(rows).sampleCounts.drop(1).sumOf { it.sum() })
+        }
+        // Iterative convergence gets its WOT rows from the optimizer log filter. RPM and gear stay put.
+        val filtered = OptimizerCalculator.filterWotEntries(mapOf(
+            Header.RPM_COLUMN_HEADER to List(5) { 2000.0 },
+            Header.THROTTLE_PLATE_ANGLE_HEADER to listOf(95.0, 95.0, 15.0, 95.0, 95.0),
+            Header.TIME_STAMP_COLUMN_HEADER to listOf(0.10, 0.15, 0.175, 0.20, 0.25),
+            Header.REQUESTED_LOAD_HEADER to List(5) { 180.0 },
+            Header.ENGINE_LOAD_HEADER to List(5) { 180.0 },
+            Header.REQUESTED_PRESSURE_HEADER to listOf(1800.0, 1800.0, 1000.0, 2200.0, 2200.0),
+            Header.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER to listOf(1800.0, 1800.0, 1000.0, 2200.0, 2200.0),
+            Header.BAROMETRIC_PRESSURE_HEADER to List(5) { 1000.0 },
+            Header.WASTEGATE_DUTY_CYCLE_HEADER to List(5) { 70.0 },
+        ))
+        assertEquals(listOf(2, 2), timedLimit(filtered).sampleCounts[1].toList())
+    }
+
+    @Test
+    fun `untimed hits count even when the timed part of the run crosses`() {
+        val timed = listOf(timedRow(0.0, 800.0), timedRow(0.10, 870.0))
+        val untimed = timedRow(null, 825.0, duty = 50.0)
+        val allUntimed = timedLimit(timed.map { it.copy(timestampSec = null) } + untimed)
+        assertEquals(3, allUntimed.sampleCounts[1][0])
+        val mixed = timedLimit(listOf(timed[0], untimed, timed[1]))
+        assertEquals(1, mixed.sampleCounts[1][0])
+        assertEquals(50.0, mixed.suggested.zAxis[1][0])
+    }
+
+    @Test
+    fun `only surviving rows count toward ten and set the mixed bin duty`() {
+        val imx = steadyLimitMap()
+        val fallback = Map3d(imx.xAxis, imx.yAxis, Array(5) { arrayOf(24.0, 40.0) })
+        val fallbackDelta = MapDelta.build("KFLDRL", fallback, fallback, Array(5) { intArrayOf(3, 3) })
+        val crossing = listOf(timedRow(1.0, 800.0), timedRow(1.10, 870.0)).map { it.copy(wgdc = 92.0) }
+        val flat = List(10) { timedRow(it * 0.05, 800.0, duty = 50.0) }
+        fun limit(rows: List<OptimizerCalculator.WotLogEntry>) =
+            OptimizerCalculator.suggestKfldimxDelta(rows, fallbackDelta, imx, overheadPercent = 0.0)
+
+        // Two off-target samples separate the good run from the crossing.
+        val misses = listOf(timedRow(0.70, 800.0, tracking = false), timedRow(0.80, 800.0, tracking = false))
+        val nine = limit(flat.take(9) + misses + crossing)
+        assertEquals(24.0, nine.suggested.zAxis[1][0])
+        assertEquals(3, nine.sampleCounts[1][0])
+        val ten = limit(flat + misses + crossing)
+        assertEquals(50.0, ten.suggested.zAxis[1][0])
+        assertEquals(10, ten.sampleCounts[1][0])
+        val deleted = limit(flat + misses)
+        assertEquals(deleted.suggested.zAxis.map { it.toList() }, ten.suggested.zAxis.map { it.toList() })
+        assertEquals(deleted.sampleCounts.map { it.toList() }, ten.sampleCounts.map { it.toList() })
+    }
+
+    private fun timedRow(time: Double?, request: Double, tracking: Boolean = true, duty: Double = 75.0) =
+        steadyLimitRow(2000.0, duty).copy(
+            timestampSec = time, loggedRelativeRequest = request,
+            actualMap = if (tracking) 1800.0 else 1700.0, gear = 3,
+        )
+
+    private fun timedLimit(rows: List<OptimizerCalculator.WotLogEntry>): MapDelta {
+        val support = List(10) { steadyLimitRow(1000.0, 45.0) }
+        return OptimizerCalculator.suggestKfldimxDelta(
+            support + rows, null, steadyLimitMap(), overheadPercent = 0.0,
+        )
     }
 
     private fun steadyLimitMap() =

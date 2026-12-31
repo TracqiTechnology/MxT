@@ -432,7 +432,8 @@ object BoostControlProposal {
         val delta = if (zeroDuty || adjustedEntries.isEmpty()) null else OptimizerCalculator.suggestKfldimxDelta(
             adjustedEntries, null, kfldimx, options.overheadPercent,
             trackingToleranceMbar = options.toleranceMbar * pressureUnit,
-            currentKfldrl = kfldrl.takeIf { inverted }, invertThroughKfldrl = inverted
+            currentKfldrl = kfldrl.takeIf { inverted }, invertThroughKfldrl = inverted,
+            pressureUnit = pressureUnit,
         )
         val supported = delta?.sampleCounts?.any { row -> row.any { it > 0 } } == true
         return Proposal(

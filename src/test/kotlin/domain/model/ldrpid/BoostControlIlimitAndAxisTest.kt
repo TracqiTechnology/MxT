@@ -647,6 +647,43 @@ class BoostControlIlimitAndAxisTest {
     }
 
     @Test
+    fun `steady duty rejects a crossing and retains the holds on either side of a lift`() {
+        val values = buildLog(
+            List(10) { Row(2000.0, 50.0, 800.0, 800.0) } +
+                listOf(
+                    Row(2000.0, 0.0, 0.0, 0.0),
+                    Row(3000.0, 88.0, 930.0, 930.0),
+                    Row(3000.0, 88.0, 1000.0, 1000.0),
+                    Row(3000.0, 88.0, 1100.0, 1100.0),
+                    Row(3000.0, 0.0, 0.0, 0.0),
+                    Row(3000.0, 60.0, 1000.0, 1000.0),
+                    Row(3000.0, 60.0, 1000.0, 1000.0),
+                ),
+        ) + mapOf(
+            Header.TIME_STAMP_COLUMN_HEADER to List(17) { it * 0.05 },
+            Header.THROTTLE_PLATE_ANGLE_HEADER to List(17) { if (it == 10 || it == 14) 15.0 else 95.0 },
+            Header.SELECTED_GEAR_HEADER to List(17) { 3.0 },
+        )
+        val proposal = BoostControlProposal.propose(
+            BoostControlProposal.Inputs(
+                values = values,
+                kfldrl = identityKfldrl,
+                kfldimx = pidKfldimx,
+                options = BoostControlProposal.Options(
+                    mode = BoostControlMode.BOSCH_LINEARIZED_PID,
+                    kfldimxFromSteadyDuty = true,
+                    overheadPercent = 0.0,
+                ),
+            )
+        )
+
+        assertEquals(10, proposal.kfldimxSampleCounts[0][3])
+        assertEquals(50.0, proposal.kfldimx.zAxis[0][3])
+        assertEquals(2, proposal.kfldimxSampleCounts[1][4])
+        assertEquals(60.0, proposal.kfldimx.zAxis[1][4])
+    }
+
+    @Test
     fun `steady duty preserves a repeated dip across two pulls separated only by a throttle lift`() {
         val fullIdentity = Map3d(arrayOf(0.0, 100.0), rpm, Array(rpm.size) { arrayOf(0.0, 100.0) })
         val rpms = listOf(

@@ -159,6 +159,10 @@ internal object OptimizerMapSuggesters {
 
     private const val THIN_STEADY_DUTY_ROWS = 4
     private const val STEADY_DUTY_GAP_POINTS = 6.0
+    // One coarse plsol step plus barometer variation, and the fastest short hold in the public logs.
+    private const val STEADY_REQUEST_STEP_HPA = 21.25
+    private const val STEADY_REQUEST_RATE_HPA_PER_SEC = 139.85
+    private const val REQUEST_ROUNDOFF_HPA = 1e-9
     // Same RPM reset as PullSegmenter, including short or flat runs that it omits from pull analysis.
     private const val PULL_RPM_DROP = 400.0
 
@@ -185,7 +189,7 @@ internal object OptimizerMapSuggesters {
      * Suggest the I limiter from the highest duty holding the boost request in each RPM and pressure bin.
      * Keep the file limit where ECU corrections leave no positive duty, or where a thinly supported drop
      * below the file also sits well below the nearest measured RPM cells on both sides. A bin with no
-     * tracking rows can still use the legacy KFLDRL fallback. With fewer than ten tracking rows globally,
+     * steady rows can still use the legacy KFLDRL fallback. With fewer than ten steady rows globally,
      * the entire suggestion uses that fallback.
      */
     fun suggestKfldimxDelta(
@@ -196,23 +200,17 @@ internal object OptimizerMapSuggesters {
         trackingToleranceMbar: Double = 50.0,
         @Suppress("UNUSED_PARAMETER") kfldimxXUnit: String = "hPa", // ignored (#174): the axis is plsolr_w in hPa
         currentKfldrl: Map3d? = null,
-        invertThroughKfldrl: Boolean = false
+        invertThroughKfldrl: Boolean = false,
+        pressureUnit: Double = 1.0,
     ): MapDelta {
         val rpm = kfldimxMap.yAxis.toList()
         val pressure = kfldimxMap.xAxis.toList()
         val firstCol = pressure.indices.map { Index.equalBreakpoints(kfldimxMap.xAxis, it).first }
-        fun WotLogEntry.holdsBoost() = isTracking(trackingToleranceMbar) && relativeBoostPsi > 0.0
-
-        val useTracking = wotEntries.count { it.holdsBoost() } >= 10
+        val steady = steadyDutyRows(wotEntries, trackingToleranceMbar, pressureUnit)
+        val useSteady = steady.size >= 10
         val bins = Array(rpm.size) { Array(pressure.size) { SteadyDutyBin() } }
-        if (useTracking) {
-            var pull = 0
-            var previous: WotLogEntry? = null
-            for (entry in wotEntries) {
-                if (entry.startsNewPull || previous?.let { startsPullAfter(it, entry) } == true) pull++
-                previous = entry
-                if (!entry.holdsBoost()) continue
-
+        if (useSteady) {
+            for ((entry, pull) in steady) {
                 val r = Index.getInsertIndex(rpm, entry.rpm)
                 val c = firstCol[Index.getInsertIndex(pressure, entry.relativeRequestedMbar)]
                 val controllerDuty = if (invertThroughKfldrl && currentKfldrl != null) {
@@ -233,14 +231,14 @@ internal object OptimizerMapSuggesters {
         val measured = Array(rpm.size) { r ->
             DoubleArray(pressure.size) { c -> (bins[r][c].maximum * margin).coerceIn(0.0, 100.0) }
         }
-        val holes = if (useTracking) steadyDutyHoles(bins, measured, kfldimxMap) else emptyArray()
+        val holes = if (useSteady) steadyDutyHoles(bins, measured, kfldimxMap) else emptyArray()
         val sampleCounts = Array(rpm.size) { IntArray(pressure.size) }
         val suggestedZ = Array(rpm.size) { r ->
             Array(pressure.size) { c ->
                 val first = firstCol[c]
                 val bin = bins[r][first]
                 val fileDuty = kfldimxMap.zAxis[r][c]
-                if (useTracking && bin.samples > 0) {
+                if (useSteady && bin.samples > 0) {
                     when {
                         bin.maximum <= 0.0 || holes[r][first] -> fileDuty
                         c == first -> {
@@ -250,7 +248,7 @@ internal object OptimizerMapSuggesters {
                         else -> fileDuty // copied from the accepted first column below
                     }
                 } else {
-                    if (!useTracking) {
+                    if (!useSteady) {
                         sampleCounts[r][c] = suggestedKfldrlDelta
                             ?.let { interpolateKfldrlSamples(it, kfldimxMap, r, c) } ?: 0
                     }
@@ -263,6 +261,69 @@ internal object OptimizerMapSuggesters {
 
         for (r in rpm.indices) copyToRepeatedBreakpoints(kfldimxMap.xAxis, suggestedZ[r], sampleCounts[r])
         return MapDelta.build("KFLDIMX", kfldimxMap, Map3d(kfldimxMap.xAxis, kfldimxMap.yAxis, suggestedZ), sampleCounts)
+    }
+
+    private data class SteadyDutyRow(val entry: WotLogEntry, val pull: Int)
+
+    /** Assign pulls before removing crossings: discarded rows can still mark a pull boundary. */
+    private fun steadyDutyRows(
+        entries: List<WotLogEntry>,
+        tolerance: Double,
+        pressureUnit: Double,
+    ): List<SteadyDutyRow> = buildList {
+        var pull = 0
+        var start = 0
+        for (end in 1..entries.size) {
+            if (end < entries.size && !entries[end].startsNewPull && !startsPullAfter(entries[end - 1], entries[end])) {
+                continue
+            }
+
+            val hits = mutableListOf<Int>()
+            fun finishRun() {
+                if (hits.isEmpty()) return
+                val timed = hits.filter { entries[it].loggedTime() != null }
+                val holds = holdsSteadyRequest(entries, timed, start, end, pressureUnit)
+                for (index in hits) {
+                    val entry = entries[index]
+                    if (holds || entry.loggedTime() == null) add(SteadyDutyRow(entry, pull))
+                }
+                hits.clear()
+            }
+
+            for (index in start until end) {
+                val row = entries[index]
+                if (!(row.isTracking(tolerance) && row.relativeBoostPsi > 0.0)) continue
+                if (hits.isNotEmpty() && index - hits.last() > 2) finishRun()
+                hits.add(index)
+            }
+            finishRun()
+            start = end
+            pull++
+        }
+    }
+
+    private fun WotLogEntry.loggedTime(): Double? = timestampSec?.takeIf { it.isFinite() }
+
+    private fun holdsSteadyRequest(
+        entries: List<WotLogEntry>,
+        timedHits: List<Int>,
+        pullStart: Int,
+        pullEnd: Int,
+        pressureUnit: Double,
+    ): Boolean {
+        if (timedHits.isEmpty()) return true
+        val basis = if (timedHits.size == 1) {
+            // A single timed hit can still be a crossing. Its timed neighbours need only be WOT.
+            val hit = timedHits.single()
+            val before = (hit - 1 downTo pullStart).firstOrNull { entries[it].loggedTime() != null }
+            val after = (hit + 1 until pullEnd).firstOrNull { entries[it].loggedTime() != null }
+            listOfNotNull(before, hit, after)
+        } else timedHits
+        val elapsed = entries[basis.last()].loggedTime()!! - entries[basis.first()].loggedTime()!!
+        if (elapsed <= 0.0) return true
+        val span = basis.maxOf { entries[it].relativeRequestedMbar } - basis.minOf { entries[it].relativeRequestedMbar }
+        val allowance = maxOf(STEADY_REQUEST_STEP_HPA, STEADY_REQUEST_RATE_HPA_PER_SEC * elapsed) * pressureUnit
+        return span <= allowance + REQUEST_ROUNDOFF_HPA
     }
 
     private fun startsPullAfter(previous: WotLogEntry, entry: WotLogEntry): Boolean {

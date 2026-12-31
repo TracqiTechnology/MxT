@@ -49,15 +49,15 @@ import java.io.File
  * Funktionsrahmen ME7, LDR block diagram: plsolr_w -> KFLDIMX (SNM16LDUW,
  * SPL08LDUW); APP LDRPID: "KFLDIMX: mit den stationären Tastverhältniswerten
  * beschreiben." (me7-raw.txt :144472). plsolr_w is the relative boost setpoint:
- * pssol_w - pus_w on ME7 (the logged plsolr_w where the log has it), pvds_w - pu_w
- * on MED17.
+ * the logged plsolr_w on ME7, or plsol_w (else plsol) minus pus_w. On MED17 it is pvds_w - pu_w.
  *
  * ── The oracle (raw CSV rows) ───────────────────────────────────────────────
  * WOT: wdkba >= 80 and every channel the analysis needs present. Tracking:
  * |requested - actual| <= 50 hPa and actual > barometric: the sessions set Setup's
  * MAP tolerance to that ([STEADY_TOLERANCE_HPA]). Row = nearest rpm
- * breakpoint, column = nearest x breakpoint of plsolr_w. The steady-state duty of
- * a cell is its largest tracking-row duty (ldtvm / ldtvm_w) less what the ECU adds
+ * breakpoint, column = nearest x breakpoint of plsolr_w. Tracking rows count when their pull holds
+ * the request within one coarse step or the public hold rate. The steady-state duty of
+ * a cell is its largest eligible duty (ldtvm / ldtvm_w) less what the ECU adds
  * in front of KFLDRL (#525, #651): back through the BIN's KFLDRL row, the terms off,
  * and forward again; past the ends of the row a percent stays a percent.
  * raw word = duty * (1 + overhead) / 0.005 rounded to the nearest count (#452);
@@ -189,8 +189,8 @@ object OptimizerW9 {
     /**
      * 551M, 250..1000 hPa columns. T is KFLDIOPU + LDIATA at the row's logged pus_w and tans (#525); KFLDRL's row turns
      * the logged duty into the controller's and what is left back into duty; words to the nearest count (#452):
-     * (9,6) 3500 rpm / 850 hPa: 20180722 line 3073, duty 94.9219, T 6.676 + 0.237 = 6.913. KFLDRL runs 1:1 from 80 to
-     *   95 %, so 94.9219 - 6.913 = 88.0085.
+     * (9,6) 3500 rpm / 850 hPa: the only hit, 20180722 line 3073, is between 1417 and 297 hPa
+     *   requests 0.10 s apart. The file keeps its word 9300 (46.50%).
      * (12,7) 5000 / 1000: 20190105 line 6216, duty 71.4844, T 7.036 - 0.517 = 6.519. KFLDRL has 66.82, 71.02 and 80 % at
      *   60, 70 and 80 %: 70 + 10 x 0.4644 / 8.98 = 70.517, less T 63.999, forward 66.82 + 0.3999 x 4.2 = 68.499.
      * (15,7) 6500 / 1000: 20200922 line 14982, duty 85.9375, T 6.516 - 0.295 = 6.221. KFLDRL has 70.48 and 79.92 % at 70
@@ -198,7 +198,7 @@ object OptimizerW9 {
      * At 2750 to 3000 rpm the logs held 250 to 350 hPa at under 7 % controller duty, less than T: 0, as the file has.
      */
     private val ME7_STOCK_CELLS = listOf(
-        Cell(9, 6, 88.0085, 9300, 17602, 19010),
+        unlogged(9, 6, 9300),
         Cell(12, 7, 68.4993, 14600, 13700, 14796),
         Cell(15, 7, 79.6981, 18600, 15940, 17215),
         unlogged(12, 6, 11200)                    // 5000 rpm / 850 hPa
@@ -264,6 +264,7 @@ object OptimizerW9 {
      *   D line 407   4434      1632.3      53.165   (53.609)
      *     line 3739  4569      1644.3      51.305
      *
+     * These rows are inside the tracking tolerance. A and E belong to moving requests and give no steady duty.
      * Row E tracks only under pvdg1_w: line 417, 4649.5 rpm, pvds_w 2666.17,
      * pu_w 1007.30 (setpoint 1658.9 hPa), ldtvm_w 53.610 (tvldste_w 56.279), pvdg1_w 2623.91
      * (42.3 below the setpoint), psrg_w 2598.44 (67.7 below, over the 50 hPa
@@ -274,21 +275,21 @@ object OptimizerW9 {
     private fun reached(row: Int, col: Int, stockRaw: Int) = Cell(row, col, Double.NaN, stockRaw, -1, -1)
 
     private val STOCK_404E_CELLS = listOf(
-        reached(7, 7, 17043),     // A, 3800 rpm / 1600 hPa
+        unlogged(7, 7, 17043),    // A, 3800 rpm / 1600 hPa, crossed the request
         reached(8, 7, 15105),     // B, 4000 / 1600
         reached(9, 7, 17058),     // C, 4300 / 1600
         unlogged(3, 3, 9304)      // 2000 / 600
     )
     private val STAGE1_CELLS = listOf(
-        reached(7, 5, 10800),     // A, 3800 / 1500
+        unlogged(7, 5, 10800),    // A, 3800 / 1500, crossed the request
         reached(8, 5, 10000),     // B, 4000 / 1500
         reached(9, 5, 10400),     // C, 4300 / 1500
         reached(10, 5, 10400),    // D, 4500 / 1500
-        reached(10, 6, 12600),    // E, 4500 / 1800: pvdg1_w only
+        unlogged(10, 6, 12600),   // E, 4500 / 1800, crossed the request
         unlogged(3, 3, 9600)      // 2000 / 900
     )
     private val STAGE4_CELLS = listOf(
-        reached(7, 2, 3000),      // A, 3800 / 1600
+        unlogged(7, 2, 3000),     // A, 3800 / 1600, crossed the request
         reached(8, 2, 3000),      // B, 4000 / 1600
         reached(9, 2, 3000),      // C, 4300 / 1600
         unlogged(3, 3, 4000)      // 2000 / 1800

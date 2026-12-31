@@ -200,6 +200,7 @@ internal object OptimizerLogFilter {
         val wotRpms = if (hasInjector) mutableListOf<Double>() else null
         val wotMafVoltages = if (hasMafVoltage) mutableListOf<Double>() else null
 
+        var lifted = false
         for (i in rpms.indices) {
             if (throttleAngles[i] >= minThrottleAngle) {
                 val iatVal = if (hasIntakeTemp) allIntakeTemps!![i].takeIf { it.isFinite() } ?: 20.0 else 20.0
@@ -221,13 +222,17 @@ internal object OptimizerLogFilter {
                         gear = gearVal,
                         loggedRelativeRequest = if (hasRelativeRequest) allRelativeRequests!![i].takeUnless { it.isNaN() } else null,
                         timestampSec = tsVal,
-                        loggedIntakeTemp = if (hasIntakeTemp) allIntakeTemps!![i].takeIf { it.isFinite() } else null
+                        loggedIntakeTemp = if (hasIntakeTemp) allIntakeTemps!![i].takeIf { it.isFinite() } else null,
+                        startsNewPull = lifted,
                     )
                 )
+                lifted = false
                 wotMaf?.add(allMafValues!![i])
                 wotInjector?.add(allInjectorTimes!![i])
                 wotRpms?.add(rpms[i])
                 wotMafVoltages?.add(allMafVoltages!![i])
+            } else if (throttleAngles[i] < minThrottleAngle) {
+                lifted = true
             }
         }
 
