@@ -239,7 +239,7 @@ class LockedLogRetryTest {
         lock(file).close()
         var held: UnreadableFile.Unreadable? = null
         // The first time, the file is taken away once it is open, and the detector says what it says of a failed read.
-        val store = RevisionLogStore(project) { asked ->
+        val store = RevisionLogStore(project, timeNameForCar = { null }) { asked ->
             if (held != null) return@RevisionLogStore LogDetector.inspect(asked)
             held = lock(asked)
             LogFacts(kind = LogKind.UNKNOWN, reason = "could not be read: locked")
@@ -352,7 +352,7 @@ class LockedLogRetryTest {
         val file = source.copyTo(File(project.revisionLogDir(car.id, 0).apply { mkdirs() }, "from the car.csv"))
         var asks = 0
         // The detector's words for a read that failed, with the file free again before anyone looks.
-        val store = RevisionLogStore(project) { asked ->
+        val store = RevisionLogStore(project, timeNameForCar = { null }) { asked ->
             if (++asks == 1) LogFacts(kind = LogKind.UNKNOWN, reason = "could not be read: locked")
             else LogDetector.inspect(asked)
         }
@@ -371,7 +371,7 @@ class LockedLogRetryTest {
         // The first 4096 bytes are what the detector reads before the rest.
         assertTrue(file.length() > 4096)
         var underLock: LogFacts? = null
-        val store = RevisionLogStore(project) { asked ->
+        val store = RevisionLogStore(project, timeNameForCar = { null }) { asked ->
             if (underLock != null) return@RevisionLogStore LogDetector.inspect(asked)
             RandomAccessFile(asked, "rw").use { other ->
                 val range = other.channel.lock(4096, Long.MAX_VALUE - 4096, false)

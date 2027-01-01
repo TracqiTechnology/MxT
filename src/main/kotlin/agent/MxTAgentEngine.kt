@@ -80,7 +80,11 @@ class MxTAgentEngine(
     internal val draftProjects: StoreBackedDraftProjects by draftProjectsLazy
     private val draftServiceLazy = lazy { DraftService(draftProjects, openBinFlow) }
     internal val draftService: DraftService by draftServiceLazy
-    internal val logStore: RevisionLogStore by lazy { RevisionLogStore(store) }
+    internal val logStore: RevisionLogStore by lazy {
+        RevisionLogStore(store, timeNameForCar = { carId ->
+            store.cars.value.firstOrNull { it.id == carId }?.let { LogChannelCheck.timeNameFor(it, effectiveSettings(it)) }
+        })
+    }
     internal val binWriteGateway: BinWriteGateway by lazy {
         FileBinWriteGateway(
             writeTargetFlow = draftService.writeTarget,

@@ -90,7 +90,7 @@ class HostileFixtureAndLogFuzzTest {
         assertEquals(3, wdkSamples.size, "WdkugdnLogParser must parse all 3 European rows")
         assertEquals(22.5, wdkSamples[0].cam, 1e-6)
 
-        val fkkvs = FkkvsAnalyzer.loadMe7Files(listOf(me7Csv))
+        val fkkvs = FkkvsAnalyzer.loadMe7Files(listOf(me7Csv), LogHeaderConfig.DEFAULT)
         assertEquals(3, fkkvs.size)
         assertEquals(8.25, fkkvs[0].injectionTimeMs, 1e-6)
 
@@ -196,7 +196,7 @@ class HostileFixtureAndLogFuzzTest {
             val wdk = WdkugdnLogParser.parse(listOf(f))
             assertTrue(wdk.logs.flatMap { it.samples }.all { it.rpm.isFinite() && it.cam.isFinite() })
 
-            val fkkvs = FkkvsAnalyzer.loadMe7Files(listOf(f))
+            val fkkvs = FkkvsAnalyzer.loadMe7Files(listOf(f), LogHeaderConfig.DEFAULT)
             assertTrue(fkkvs.all { it.rpm.isFinite() && it.injectionTimeMs.isFinite() && it.stftFactor.isFinite() })
 
             val plant = PlantLogLoader.loadFiles(listOf(f), EcuPlatform.ME7, headers = LogHeaderConfig.DEFAULT)

@@ -25,7 +25,7 @@ import kotlin.coroutines.coroutineContext
  * - Streaming data rows as LogSample events via SharedFlow
  * - Graceful shutdown via process destroy
  */
-class Me7LoggerProcess : LoggerManager {
+class Me7LoggerProcess(private val timeName: String? = null) : LoggerManager {
 
     private val _status = MutableStateFlow(LoggerStatus.DISCONNECTED)
     override val status: StateFlow<LoggerStatus> = _status.asStateFlow()
@@ -241,8 +241,7 @@ class Me7LoggerProcess : LoggerManager {
                     val detected = if (line.count { it == ';' } > line.count { it == ',' }) ';' else ','
                     val cols = splitCsvLine(line, detected)
                     val first = cols.firstOrNull()?.removeSurrounding("\"") ?: ""
-                    val looksLikeHeader = cols.size >= 2 &&
-                        (first.equals("TimeStamp", ignoreCase = true) || first.equals("TIME", ignoreCase = true))
+                    val looksLikeHeader = cols.size >= 2 && isLogTimeHeader(first, timeName)
                     if (!looksLikeHeader) return@forEach
                     delimiter = detected
                     namesRow = cols.map { it.removeSurrounding("\"") }
@@ -298,9 +297,9 @@ class Me7LoggerProcess : LoggerManager {
      */
     fun parseLogFile(file: File): LogSession {
         val allLines = file.readLogLines()
-        val delimiter = detectCsvDelimiter(allLines)
+        val delimiter = detectCsvDelimiter(allLines, timeName)
         // ME7-Logger writes an uncommented info block above the names row.
-        val lines = allLines.drop(allLines.indexOfLogNamesRow().coerceAtLeast(0))
+        val lines = allLines.drop(allLines.indexOfLogNamesRow(timeName).coerceAtLeast(0))
 
         var headerRowCount = 0
         var namesRow = emptyList<String>()
@@ -314,7 +313,7 @@ class Me7LoggerProcess : LoggerManager {
 
             headerRowCount++
             when {
-                headerRowCount == 1 -> namesRow = splitCsvLine(line, delimiter).map { it.removeSurrounding("\"") }
+                headerRowCount == 1 -> namesRow = splitCsvLine(line, delimiter).map(::cleanLogHeader)
                 headerRowCount == 2 -> unitsRow = splitCsvLine(line, delimiter)
                 headerRowCount == 3 -> {
                     val aliases = splitCsvLine(line, delimiter)

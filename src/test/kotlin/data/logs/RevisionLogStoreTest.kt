@@ -61,7 +61,7 @@ class RevisionLogStoreTest {
              "originalName":"before.csv","addedAt":"2026-12-01T14:00:00Z","sha256":"${sha(file)}",
              "facts":{"kind":"DS1_CSV","durationSeconds":5990.0,"rows":600}}]}
         """.trimIndent())
-        val reopened = RevisionLogStore(project).list(car.id, 0).single()
+        val reopened = RevisionLogStore(project, timeNameForCar = { null }).list(car.id, 0).single()
         assertEquals(5.99, checkNotNull(reopened.facts.durationSeconds), 1e-9)
         assertEquals("before.csv", reopened.originalName)
         assertEquals("2026-12-01T14:00:00Z", reopened.addedAt)
@@ -73,7 +73,7 @@ class RevisionLogStoreTest {
         val car = newCar(project)
         val before = sha(source)
         val modified = source.lastModified()
-        val store = RevisionLogStore(project)
+        val store = RevisionLogStore(project, timeNameForCar = { null })
 
         val result = store.importOne(car, 0, source)
 
@@ -92,7 +92,7 @@ class RevisionLogStoreTest {
     fun `the same bytes again are already in the revision and are not copied`() {
         val project = ProjectStore(File(root, "p"))
         val car = newCar(project)
-        val store = RevisionLogStore(project)
+        val store = RevisionLogStore(project, timeNameForCar = { null })
         store.importOne(car, 0, source)
         val copy = File(root, "elsewhere/renamed.csv").apply { parentFile.mkdirs(); writeBytes(source.readBytes()) }
 
@@ -109,7 +109,7 @@ class RevisionLogStoreTest {
         for (reserved in listOf(RevisionLogStore.INDEX, "LOGS.JSON", "keep.csv.tmp", ".hidden.csv")) {
             val project = ProjectStore(File(root, "p-" + reserved.filter { it.isLetterOrDigit() }))
             val car = newCar(project)
-            val store = RevisionLogStore(project)
+            val store = RevisionLogStore(project, timeNameForCar = { null })
             val named = File(root, "named-" + reserved.filter { it.isLetterOrDigit() } + "/" + reserved)
                 .apply { parentFile.mkdirs(); writeBytes(source.readBytes()) }
 
@@ -120,7 +120,7 @@ class RevisionLogStoreTest {
             assertTrue(imported.log.name != reserved && !imported.log.name.equals(RevisionLogStore.INDEX, ignoreCase = true), imported.log.name)
             // The log is still listed after the index has been written, and again by a fresh store.
             assertEquals(listOf(imported.log.name), store.list(car.id, 0).map { it.name }, reserved)
-            assertEquals(listOf(imported.log.name), RevisionLogStore(project).list(car.id, 0).map { it.name }, reserved)
+            assertEquals(listOf(imported.log.name), RevisionLogStore(project, timeNameForCar = { null }).list(car.id, 0).map { it.name }, reserved)
             assertEquals(sha(source), sha(store.list(car.id, 0).single().file), reserved)
         }
     }
@@ -129,7 +129,7 @@ class RevisionLogStoreTest {
     fun `a same name with different bytes is kept as a second file, never overwritten`() {
         val project = ProjectStore(File(root, "p"))
         val car = newCar(project)
-        val store = RevisionLogStore(project)
+        val store = RevisionLogStore(project, timeNameForCar = { null })
         store.importOne(car, 0, source)
         val other = File(root, "other/me7logger.csv").apply {
             parentFile.mkdirs()
@@ -149,7 +149,7 @@ class RevisionLogStoreTest {
         val car0 = newCar(project)
         project.importRevision(car0.id, bin, "Second", null, onTheCar = true)
         val car = project.cars.value.single { it.id == car0.id }
-        val store = RevisionLogStore(project)
+        val store = RevisionLogStore(project, timeNameForCar = { null })
         store.importOne(car, 0, source)
 
         val result = assertIs<ImportResult.AlreadyIn>(store.importOne(car, 1, source))
@@ -162,10 +162,10 @@ class RevisionLogStoreTest {
     fun `a new store over the same folders lists the same logs`() {
         val project = ProjectStore(File(root, "p"))
         val car = newCar(project)
-        RevisionLogStore(project).importOne(car, 0, source)
-        val first = RevisionLogStore(project).list(car.id, 0)
+        RevisionLogStore(project, timeNameForCar = { null }).importOne(car, 0, source)
+        val first = RevisionLogStore(project, timeNameForCar = { null }).list(car.id, 0)
 
-        val second = RevisionLogStore(ProjectStore(File(root, "p"))).list(car.id, 0)
+        val second = RevisionLogStore(ProjectStore(File(root, "p")), timeNameForCar = { null }).list(car.id, 0)
 
         assertEquals(first, second)
         assertEquals(1, second.size)
@@ -175,7 +175,7 @@ class RevisionLogStoreTest {
     fun `a refused file copies nothing`() {
         val project = ProjectStore(File(root, "p"))
         val car = newCar(project)
-        val store = RevisionLogStore(project)
+        val store = RevisionLogStore(project, timeNameForCar = { null })
         val ds1 = File(root, "2025-01-21_16.24.32_log.csv")
         ds1.writeText("DS1 firmware:1,V,E,Modified,Last flash:/a.bin\nTime(s),x(-)\n1,2\n")
 
@@ -195,7 +195,7 @@ class RevisionLogStoreTest {
         assertTrue(dir.createNewFile(), "the blocker is in place")
         val siblings = dir.parentFile.list()!!.toSet()
 
-        val result = RevisionLogStore(project).importOne(car, 0, source)
+        val result = RevisionLogStore(project, timeNameForCar = { null }).importOne(car, 0, source)
 
         val failed = assertIs<ImportResult.Failed>(result)
         assertTrue(failed.reason.isNotBlank(), "a reason is given")
@@ -207,7 +207,7 @@ class RevisionLogStoreTest {
     fun `a recording is stored as a log of the revision with the session's start`() {
         val project = ProjectStore(File(root, "p"))
         val car = newCar(project)
-        val store = RevisionLogStore(project)
+        val store = RevisionLogStore(project, timeNameForCar = { null })
         val session = LogSession(
             variables = listOf(LogVariable("TimeStamp", "TIME", "sec.ms", 0), LogVariable("nmot_w", "EngineSpeed", "1/min", 1)),
             samples = mutableListOf(LogSample(0.0, doubleArrayOf(0.0, 2400.0)), LogSample(0.5, doubleArrayOf(0.5, 2500.0))),
@@ -227,7 +227,7 @@ class RevisionLogStoreTest {
     fun `importing an ME7Logger CSV copies its companion ecu file and hides ecu files from log listings`() {
         val project = ProjectStore(File(root, "p-ecu"))
         val car = newCar(project)
-        val store = RevisionLogStore(project)
+        val store = RevisionLogStore(project, timeNameForCar = { null })
         val srcDir = File(root, "me7-src").apply { mkdirs() }
         val ecuFile = File(srcDir, "custom_5120.ecu").apply {
             writeText(
@@ -312,7 +312,7 @@ class RevisionLogStoreTest {
         val car0 = newCar(project)
         project.importRevision(car0.id, bin, "Second", null, onTheCar = false)
         val car = project.cars.value.single { it.id == car0.id }
-        val store = RevisionLogStore(project)
+        val store = RevisionLogStore(project, timeNameForCar = { null })
         val log = assertIs<ImportResult.Imported>(store.importOne(car, 0, source)).log
         // The copy reached Rev. 1; the original was never removed.
         log.file.copyTo(File(project.revisionLogDir(car.id, 1), log.name))
@@ -333,7 +333,7 @@ class RevisionLogStoreTest {
         val car0 = newCar(project)
         project.importRevision(car0.id, bin, "Second", null, onTheCar = false)
         val car = project.cars.value.single { it.id == car0.id }
-        val store = RevisionLogStore(project)
+        val store = RevisionLogStore(project, timeNameForCar = { null })
         val log = assertIs<ImportResult.Imported>(store.importOne(car, 0, source)).log
         val copy = log.file.copyTo(File(project.revisionLogDir(car.id, 1), log.name))
         File(log.file.parentFile, RevisionLogStore.INDEX).copyTo(File(copy.parentFile, RevisionLogStore.INDEX))

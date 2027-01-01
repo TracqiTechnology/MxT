@@ -1,5 +1,6 @@
 package di
 
+import data.contract.LogHeaderConfig
 import data.logs.LogDateRange
 import data.contract.Me7LogFileContract
 import data.contract.Med17LogFileContract
@@ -782,7 +783,8 @@ class FakeLogSessionRepository : LogSessionRepository {
         baseFkkvs: Map3d,
         minSamplesPerCell: Int,
         trimThresholdPercent: Double,
-        dampingFactor: Double
+        dampingFactor: Double,
+        headers: LogHeaderConfig,
     ): FkkvsAnalysisResult {
         fkkvsAnalyzeCalls++
         suspendGate?.await()
@@ -801,7 +803,7 @@ class FakeLogSessionRepository : LogSessionRepository {
     var plsolReadAs5120: Map<File, Boolean> = emptyMap()
     var intakeTempReadAs5120: Map<File, Boolean> = emptyMap()
 
-    override suspend fun loadIntakeTempRows(files: List<File>, hack5120: (File) -> Boolean): List<IntakeTempRow> {
+    override suspend fun loadIntakeTempRows(files: List<File>, family: EcuPlatform, hack5120: (File) -> Boolean): List<IntakeTempRow> {
         intakeTempReadAs5120 = files.associateWith(hack5120)
         suspendGate?.await()
         return nextIntakeTempRows
@@ -1077,7 +1079,8 @@ class FakeLogPlotterRepository : LogPlotterRepository {
         id: String,
         label: String,
         revision: Int?,
-        hack5120: Boolean
+        hack5120: Boolean,
+        carId: String?
     ): LogTable? {
         loadCalls += file.absolutePath
         readAs5120[file.name] = hack5120

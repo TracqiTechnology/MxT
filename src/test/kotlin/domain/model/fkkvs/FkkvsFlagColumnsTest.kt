@@ -1,5 +1,6 @@
 package domain.model.fkkvs
 
+import data.contract.LogHeaderConfig
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import kotlin.test.Test
@@ -34,7 +35,7 @@ class FkkvsFlagColumnsTest {
             """
         )
 
-        val samples = FkkvsAnalyzer.loadMe7Files(listOf(wholeByte))
+        val samples = FkkvsAnalyzer.loadMe7Files(listOf(wholeByte), LogHeaderConfig.DEFAULT)
 
         assertEquals(listOf(2000.0, 2100.0), samples.map { it.rpm })
         assertEquals(listOf(null, null), samples.map { it.closedLoopActive })
@@ -56,7 +57,7 @@ class FkkvsFlagColumnsTest {
             """
         )
 
-        val samples = FkkvsAnalyzer.loadMe7Files(listOf(blankTime))
+        val samples = FkkvsAnalyzer.loadMe7Files(listOf(blankTime), LogHeaderConfig.DEFAULT)
 
         assertEquals(listOf(2000.0, 2100.0, 2200.0), samples.map { it.rpm })
         assertEquals(listOf(null, null, null), samples.map { it.closedLoopActive })
@@ -81,7 +82,7 @@ class FkkvsFlagColumnsTest {
             """
         )
 
-        val samples = FkkvsAnalyzer.loadMe7Files(listOf(highMask, smallScaled))
+        val samples = FkkvsAnalyzer.loadMe7Files(listOf(highMask, smallScaled), LogHeaderConfig.DEFAULT)
 
         assertEquals(listOf(2000.0, 2100.0, 2200.0, 2300.0), samples.map { it.rpm })
         assertEquals(listOf(false, true, false, true), samples.map { it.closedLoopActive })
@@ -107,7 +108,7 @@ class FkkvsFlagColumnsTest {
             """
         )
 
-        val samples = FkkvsAnalyzer.loadMe7Files(listOf(whole, good))
+        val samples = FkkvsAnalyzer.loadMe7Files(listOf(whole, good), LogHeaderConfig.DEFAULT)
 
         assertEquals(listOf(2000.0, 2100.0, 2500.0, 2600.0), samples.map { it.rpm })
         assertEquals(listOf(null, null, false, true), samples.map { it.closedLoopActive })
@@ -124,7 +125,7 @@ class FkkvsFlagColumnsTest {
             """
         )
 
-        val samples = FkkvsAnalyzer.loadMe7Files(listOf(log))
+        val samples = FkkvsAnalyzer.loadMe7Files(listOf(log), LogHeaderConfig.DEFAULT)
 
         assertEquals(listOf(false, true), samples.map { it.closedLoopActive })
     }

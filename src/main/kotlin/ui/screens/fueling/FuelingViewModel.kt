@@ -1,5 +1,7 @@
 package ui.screens.fueling
 
+import data.contract.LogHeaderConfig
+import data.contract.Me7LogFileContract
 import data.logs.FkkvsDraftInput
 import data.logs.fkkvsDraftInput
 import data.parser.xdf.TableDefinition
@@ -150,6 +152,7 @@ class FuelingViewModel(
         val base: Map3d?,
         val draft: FkkvsDraftInput?,
         val settings: Triple<Int, Double, Double>?,
+        val headers: Map<Me7LogFileContract.Header, String>?,
     )
 
     private val _uiState = MutableStateFlow(projectWrites(projectCalibration(
@@ -233,8 +236,10 @@ class FuelingViewModel(
         val definition = state.fkkvsPair?.first
         val baseMap = state.fkkvsPair?.second
         val cal = session.calibration.state.value
+        val workspace = session.workspace.state.value
+        val headers = LogHeaderConfig(workspace.logHeaders, workspace.med17LogHeaders)
         val draft = if (files.isNotEmpty() && baseMap != null) {
-            fkkvsDraftInput(session.workspace.state.value, session.calibration)
+            fkkvsDraftInput(workspace, session.calibration)
         } else {
             null
         }
@@ -249,6 +254,7 @@ class FuelingViewModel(
             base = if (draft != null && baseMap != null) Map3d(baseMap.xAxis, baseMap.yAxis, emptyArray()) else baseMap,
             draft = draft,
             settings = settings,
+            headers = headers.me7.takeIf { files.isNotEmpty() },
         )
         if (input == lastFkkvsInput && (files.isEmpty() || state.isAnalyzingFkkvs ||
                 state.fkkvsAnalysis != null || state.fkkvsDraftFuelDiffers)) return
@@ -280,8 +286,8 @@ class FuelingViewModel(
                         ?.takeIf { it.xAxis.contentEquals(baseMap.xAxis) && it.yAxis.contentEquals(baseMap.yAxis) }
                 }
                 val result = base?.let {
-                    val raw = session.logs.analyzeFkkvsFiles(accepted, it, minSamples, threshold, damping)
-                    val skipped = withContext(session.dispatchers.io) { FkkvsAnalyzer.findSkippedFileWarnings(accepted) }
+                    val raw = session.logs.analyzeFkkvsFiles(accepted, it, minSamples, threshold, damping, headers)
+                    val skipped = withContext(session.dispatchers.io) { FkkvsAnalyzer.findSkippedFileWarnings(accepted, headers) }
                     raw.copy(warnings = raw.warnings + skipped)
                 }
                 updateState { current ->

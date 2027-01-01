@@ -1,6 +1,8 @@
 package data.logs
 
 import data.contract.LogHeaderConfig
+import data.contract.Me7LogFileContract
+import data.contract.Med17LogFileContract
 import data.model.EcuPlatform
 import data.parser.ecu.EcuFileParser
 import domain.model.platform.CalibrationPlatform
@@ -48,7 +50,7 @@ data class CarLogAnalysisSnapshot(
  * [peekSnapshot] performs zero disk I/O; [computeMissing] runs on a background dispatcher and fills caches.
  */
 class RevisionLogAnalyzer(
-    private val fileAnalyzer: (File, LogKind, LogHeaderConfig, Boolean) -> BoostAgreement.LogBoost = BoostAgreement::extractLogBoost,
+    private val fileAnalyzer: ((File, LogKind, LogHeaderConfig, Boolean) -> BoostAgreement.LogBoost)? = null,
     private val binFingerprinter: (File, List<TableDefinition>) -> String? = FuelChangeBoundary::fingerprintBin,
 ) {
     data class LogFileKey(
@@ -57,6 +59,7 @@ class RevisionLogAnalyzer(
         val lastModified: Long,
         val sha256: String,
         val headersHash: Int,
+        val timeName: String?,
         val hack5120Fallback: Boolean,
         val companionEcu: File? = null,
         val companionLength: Long = 0L,
@@ -97,6 +100,14 @@ class RevisionLogAnalyzer(
         val correctionDefinitions: Map<CorrectionMapGroup, List<TableDefinition>> = emptyMap(),
     ) {
         val headersHash: Int = headerConfig.hashCode()
+        private val ds1Reader = LogChannelCheck.ds1Reader(car)
+
+        fun timeNameFor(kind: LogKind): String? = if (LogChannelCheck.usesDs1Names(kind, ds1Reader)) {
+            headerConfig.med17[Med17LogFileContract.Header.TIME_STAMP_COLUMN_HEADER]
+        } else {
+            headerConfig.me7[Me7LogFileContract.Header.TIME_STAMP_COLUMN_HEADER]
+        }
+
         val fuelDefsSignature: String = FuelChangeBoundary.definitionsSignature(fuelDefinitions)
         val correctionSignatures = correctionDefinitions.mapValues { FuelChangeBoundary.definitionsSignature(it.value) }
         val binDefinitions = (listOf(fuelDefinitions) + correctionDefinitions.values)
@@ -113,6 +124,7 @@ class RevisionLogAnalyzer(
             lastModified = log.file.lastModified(),
             sha256 = log.sha256,
             headersHash = req.headersHash,
+            timeName = req.timeNameFor(log.facts.kind),
             hack5120Fallback = req.revisionHack5120[log.revision] ?: req.car.hack5120For(log.revision),
             companionEcu = companion,
             companionLength = companion?.length() ?: 0L,
@@ -267,7 +279,10 @@ class RevisionLogAnalyzer(
                             val analysis = holdingOpen(neededFiles) { allOpened ->
                                 if (!allOpened) return@holdingOpen null
                                 runCatching {
-                                    val result = fileAnalyzer(log.file, log.facts.kind, req.headerConfig, key.hack5120Fallback)
+                                    val result = fileAnalyzer?.invoke(log.file, log.facts.kind, req.headerConfig, key.hack5120Fallback)
+                                        ?: BoostAgreement.extractLogBoost(
+                                            log.file, log.facts.kind, req.headerConfig, key.hack5120Fallback, key.timeName,
+                                        )
                                     val trim = LearnedTrimSettle.read(log, req.car.family, req.headerConfig)
                                     val ecu = key.companionEcu?.takeIf { it.isFile }?.let { EcuFileParser.parse(it) }
                                     LogAnalysis(result, trim, LogPlatformWarning.ecuPlatform(req.car.family, ecu))

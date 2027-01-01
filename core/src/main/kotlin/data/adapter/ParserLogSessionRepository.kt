@@ -350,9 +350,10 @@ class ParserLogSessionRepository(
         baseFkkvs: Map3d,
         minSamplesPerCell: Int,
         trimThresholdPercent: Double,
-        dampingFactor: Double
+        dampingFactor: Double,
+        headers: LogHeaderConfig,
     ): FkkvsAnalysisResult = withContext(dispatchers.io) {
-        val samples = FkkvsAnalyzer.loadMe7Files(files)
+        val samples = FkkvsAnalyzer.loadMe7Files(files, headers)
         FkkvsAnalyzer.analyze(
             samples = samples,
             baseFkkvs = baseFkkvs,
@@ -362,8 +363,8 @@ class ParserLogSessionRepository(
         )
     }
 
-    override suspend fun loadIntakeTempRows(files: List<File>, hack5120: (File) -> Boolean): List<IntakeTempRow> =
-        withContext(dispatchers.io) { IntakeTempLogs.load(files, hack5120, headersProvider()) }
+    override suspend fun loadIntakeTempRows(files: List<File>, family: EcuPlatform, hack5120: (File) -> Boolean): List<IntakeTempRow> =
+        withContext(dispatchers.io) { IntakeTempLogs.load(files, family, hack5120, headersProvider()) }
 
     override suspend fun loadGearRows(file: File): Result<List<GearRow>> =
         withContext(dispatchers.io) {

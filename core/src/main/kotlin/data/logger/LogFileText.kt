@@ -23,43 +23,63 @@ fun File.readLogLines(): List<String> {
     return text.lines()
 }
 
-/**
- * Index of the names row of a logger CSV: the first line starting with `TIME`/`TimeStamp`
- * (ME7-Logger puts an uncommented info block above it; tolerates UTF-8 BOM, surrounding quotes,
- * and `,` or `;` delimiters), else the first line that is not blank or a `;` / `#` comment.
- */
-fun List<String>.indexOfLogNamesRow(): Int {
-    fun stripLead(l: String) = l.removePrefix("\uFEFF").removePrefix("\u00EF\u00BB\u00BF").trim()
-    fun isData(l: String): Boolean {
-        val s = stripLead(l)
-        return s.isNotEmpty() && !s.startsWith(";") && !s.startsWith("#")
-    }
-    return indexOfFirst { line ->
-        if (!isData(line)) return@indexOfFirst false
-        val cleaned = stripLead(line)
-        val firstField = cleaned.substringBefore(',').substringBefore(';').trim().removeSurrounding("\"").trim()
-        firstField.startsWith("TIME", ignoreCase = true) && (',' in cleaned || ';' in cleaned)
-    }.takeIf { it >= 0 } ?: indexOfFirst { isData(it) }
+private fun String.withoutLogBom(): String = trim().removePrefix("\uFEFF").removePrefix("\u00EF\u00BB\u00BF").trim()
+
+internal fun cleanLogHeader(field: String): String = field.withoutLogBom().removeSurrounding("\"").trim()
+
+/** A true Setup rename, or null when using the app's TIME names. */
+fun configuredLogTimeName(name: String?): String? =
+    name?.trim()?.takeIf { it.isNotEmpty() && !it.equals("TIME", ignoreCase = true) }
+
+internal fun isLogTimeHeader(field: String, timeName: String?): Boolean {
+    val name = cleanLogHeader(field)
+    return name.startsWith("TIME", ignoreCase = true) || configuredLogTimeName(timeName)?.equals(name, ignoreCase = true) == true
 }
+
+private fun String.isLogText(): Boolean = isNotEmpty() && !startsWith(";") && !startsWith("#")
+
+private fun String.firstLogField(delimiter: Char?): String =
+    if (delimiter == null) substringBefore(',').substringBefore(';') else substringBefore(delimiter)
+
+private fun String.hasLogDelimiter(delimiter: Char?): Boolean =
+    if (delimiter == null) ',' in this || ';' in this else delimiter in this
+
+/** Finds a time-led header without considering generic CSV rows. */
+internal fun List<String>.indexOfTimedLogNamesRow(timeName: String?, delimiter: Char? = null): Int =
+    indexOfFirst { line ->
+        val clean = line.withoutLogBom()
+        clean.isLogText() && clean.hasLogDelimiter(delimiter) &&
+            isLogTimeHeader(clean.firstLogField(delimiter), timeName)
+    }
+
+/** Index of the time-led names row, falling back to the first nonblank, noncomment line for generic CSVs. */
+fun List<String>.indexOfLogNamesRow(timeName: String? = null): Int =
+    indexOfTimedLogNamesRow(timeName).takeIf { it >= 0 } ?: indexOfFirst { it.withoutLogBom().isLogText() }
 
 /**
  * Detects whether a CSV log uses `;` (European Excel/ME7Logger export) or `,` as delimiter.
  * Ignores leading `;` comment lines such as `; MxT Logger Export`.
  */
-fun detectCsvDelimiter(file: File): Char = runCatching {
+fun detectCsvDelimiter(file: File, timeName: String? = null): Char = runCatching {
     file.bufferedReader(Charsets.ISO_8859_1).useLines { seq ->
-        detectCsvDelimiter(seq.take(80).toList())
+        detectCsvDelimiter(seq.take(80).toList(), timeName)
     }
 }.getOrDefault(',')
 
-fun detectCsvDelimiter(lines: List<String>): Char {
+fun detectCsvDelimiter(lines: List<String>, timeName: String? = null): Char {
+    if (configuredLogTimeName(timeName) != null) {
+        val namesRow = lines.indexOfTimedLogNamesRow(timeName)
+        if (namesRow >= 0) {
+            val line = lines[namesRow]
+            return if (line.count { it == ';' } > line.count { it == ',' }) ';' else ','
+        }
+    }
     for (rawLine in lines) {
-        val cleaned = rawLine.removePrefix("\uFEFF").removePrefix("\u00EF\u00BB\u00BF").trim()
-        if (cleaned.isEmpty() || cleaned.startsWith(";") || cleaned.startsWith("#")) continue
+        val cleaned = rawLine.withoutLogBom()
+        if (!cleaned.isLogText()) continue
         val commas = cleaned.count { it == ',' }
         val semis = cleaned.count { it == ';' }
-        val firstField = cleaned.substringBefore(',').substringBefore(';').trim().removeSurrounding("\"").trim()
-        val looksLikeHeader = firstField.startsWith("TIME", ignoreCase = true) ||
+        val looksLikeHeader = isLogTimeHeader(cleaned.firstLogField(null), timeName) ||
             cleaned.contains("nmot", ignoreCase = true) ||
             cleaned.contains("Time(", ignoreCase = true) ||
             (cleaned.contains("AFR", ignoreCase = true) && cleaned.contains("RPM", ignoreCase = true))
@@ -68,8 +88,8 @@ fun detectCsvDelimiter(lines: List<String>): Char {
         }
     }
     for (rawLine in lines) {
-        val cleaned = rawLine.removePrefix("\uFEFF").removePrefix("\u00EF\u00BB\u00BF").trim()
-        if (cleaned.isEmpty() || cleaned.startsWith(";") || cleaned.startsWith("#")) continue
+        val cleaned = rawLine.withoutLogBom()
+        if (!cleaned.isLogText()) continue
         val commas = cleaned.count { it == ',' }
         val semis = cleaned.count { it == ';' }
         if (semis >= 2 && semis > commas) return ';'

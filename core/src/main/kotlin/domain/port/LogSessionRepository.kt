@@ -1,5 +1,6 @@
 package domain.port
 
+import data.contract.LogHeaderConfig
 import data.contract.Me7LogFileContract
 import data.contract.Med17LogFileContract
 import data.model.EcuPlatform
@@ -147,11 +148,12 @@ interface LogSessionRepository {
         baseFkkvs: Map3d,
         minSamplesPerCell: Int,
         trimThresholdPercent: Double,
-        dampingFactor: Double
+        dampingFactor: Double,
+        headers: LogHeaderConfig,
     ): FkkvsAnalysisResult
 
-    /** The samples of ME7 [files] the intake temperature calibration reads; see [domain.model.intaketemp.IntakeTempLogs]. */
-    suspend fun loadIntakeTempRows(files: List<File>, hack5120: (File) -> Boolean): List<IntakeTempRow>
+    /** The samples of [files] the intake temperature calibration reads; see [domain.model.intaketemp.IntakeTempLogs]. */
+    suspend fun loadIntakeTempRows(files: List<File>, family: EcuPlatform, hack5120: (File) -> Boolean): List<IntakeTempRow>
 
     /** Aligned positive finite `(rpm, speedKmh)` rows of an ME7 log for gear-band detection. */
     suspend fun loadGearRows(file: File): Result<List<GearRow>>

@@ -3,9 +3,12 @@ package data.logs
 import data.contract.LogHeaderConfig
 import data.contract.Me7LogFileContract
 import data.contract.Med17LogFileContract
+import data.logger.configuredLogTimeName
+import data.parser.med17log.Ds1ColumnName
 import data.parser.med17log.Med17LogParser
 import data.profile.ConfigurationProfile
 import data.project.Car
+import domain.model.fkkvs.FkkvsAnalyzer
 import domain.model.med17.rows.Med17RowChannels
 import domain.model.platform.CalibrationPlatform
 import domain.model.simulator.plant.PlantLogColumns
@@ -43,20 +46,27 @@ object LogChannelCheck {
         med17Overrides = settings?.med17LogHeaders.orEmpty(),
     )
 
+    /** The time column the owning car names in Setup, including a recorded profile's settings. */
+    fun timeNameFor(car: Car, settings: ConfigurationProfile?): String? {
+        val name = if (ds1Reader(car)) settings?.med17LogHeaders?.get(Med17LogFileContract.Header.TIME_STAMP_COLUMN_HEADER.name)
+        else settings?.logHeaders?.get(Me7LogFileContract.Header.TIME_STAMP_COLUMN_HEADER.name)
+        return configuredLogTimeName(name)
+    }
+
     /** Normalizes a log's raw signal header list into a lowercase lookup set. */
-    fun normalizedSignals(rawSignals: List<String>): Set<String> {
-        if (rawSignals.isEmpty()) return emptySet()
-        val set = HashSet<String>(rawSignals.size * 3)
+    private fun normalizedSignals(rawSignals: List<String>, ds1: Boolean): Set<String> = buildSet {
         for (raw in rawSignals) {
-            val trimmed = raw.trim()
-            if (trimmed.isEmpty()) continue
-            set.add(trimmed.lowercase(Locale.ROOT))
-            val beforeParen = trimmed.substringBefore('(').trim()
-            if (beforeParen.isNotEmpty()) set.add(beforeParen.lowercase(Locale.ROOT))
-            val extracted = Med17LogParser.extractSignalName(trimmed).trim()
-            if (extracted.isNotEmpty()) set.add(extracted.lowercase(Locale.ROOT))
+            if (ds1) {
+                val name = Ds1ColumnName.read(raw)
+                if (name.raw.isNotEmpty()) {
+                    add(name.raw.lowercase(Locale.ROOT))
+                    add(name.signal.lowercase(Locale.ROOT))
+                }
+            } else {
+                val name = raw.trim()
+                if (name.isNotEmpty()) add(name.lowercase(Locale.ROOT))
+            }
         }
-        return set
     }
 
     /**
@@ -78,9 +88,12 @@ object LogChannelCheck {
             else -> emptyList()
         }
         if (rowChannels.isEmpty()) return missing
-        val signals = normalizedSignals(log.facts.signals)
+        val signals = normalizedSignals(log.facts.signals, usesDs1Names(log.facts.kind, ds1Reader(car)))
         return missing + rowChannels.filterNot { it.presentIn(signals) }.map { it.displayName }
     }
+
+    internal fun usesDs1Names(kind: LogKind, ds1Reader: Boolean): Boolean =
+        kind == LogKind.DS1_CSV || (kind == LogKind.MXT_LOGGER_CSV && ds1Reader)
 
     fun ds1Reader(car: Car): Boolean = LogKind.DS1_CSV in EcuModules.forPlatform(car.family).logs.acceptedLogKinds
 
@@ -161,7 +174,7 @@ object LogChannelCheck {
         ds1Reader: Boolean = kind == LogKind.DS1_CSV,
     ): List<String> {
         if (rawSignals.isEmpty()) return emptyList()
-        val signals = normalizedSignals(rawSignals)
+        val signals = normalizedSignals(rawSignals, usesDs1Names(kind, ds1Reader))
         val requirements = when (kind) {
             LogKind.DS1_CSV -> ds1Requirements(config.med17, consumer)
             LogKind.MXT_LOGGER_CSV -> if (ds1Reader) ds1Requirements(config.med17, consumer) else me7Requirements(config.me7, consumer)
@@ -179,7 +192,7 @@ object LogChannelCheck {
         val optimizer = missingChannels(car, LogConsumer.OPTIMIZER, log, config)
         if (optimizer.none { it != "tans" }) return optimizer
         val names = config.me7
-        val signals = normalizedSignals(log.facts.signals)
+        val signals = normalizedSignals(log.facts.signals, ds1 = false)
         return listOf(
             Me7LogFileContract.Header.RPM_COLUMN_HEADER,
             Me7LogFileContract.Header.MAF_GRAMS_PER_SECOND_HEADER,
@@ -246,7 +259,7 @@ object LogChannelCheck {
             LogConsumer.INTAKE_TEMP -> listOf(
                 plantChannel("nmot", "nmot_w"), plantChannel("wdkba", "wped_w"), plantChannel("tans", "tanslin"),
             )
-            LogConsumer.FKKVS -> listOf(channel("nmot", "nmot_w"), channel("ti_b1", "te_w", "ti_b2"), channel("fr_w", "frm_w"))
+            LogConsumer.FKKVS -> FkkvsAnalyzer.requiredColumnNames(plant).map { StepChannel(it.first(), it) }
             LogConsumer.KFZW_KNOCK -> listOf(
                 plantChannel("nmot", "nmot_w"), plantChannel("rl_w", "rl"),
                 StepChannel("dwkrz", emptyList(), prefixAliases = listOf("dwkrz", "wkrdya")),

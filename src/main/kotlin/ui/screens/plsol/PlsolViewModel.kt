@@ -708,7 +708,7 @@ class PlsolViewModel(
     /** The full-pedal rows of [files]. A file that cannot be read is left out; the load parser names it. */
     private suspend fun fullPedalRows(files: List<File>): List<EngineLogSample> = files.flatMap { file ->
         try {
-            session.logs.loadIntakeTempRows(listOf(file), session.workspace::hack5120Of).map { it.sample }
+            session.logs.loadIntakeTempRows(listOf(file), session.context.family, session.workspace::hack5120Of).map { it.sample }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

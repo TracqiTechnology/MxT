@@ -112,7 +112,7 @@ class LockedLogDiscoveryTest {
         val project = project()
         val car = newCar(project)
         val file = dropLog(project, car)
-        val store = RevisionLogStore(project)
+        val store = RevisionLogStore(project, timeNameForCar = { null })
         lock(file).use {
             assertEquals(emptyList(), store.list(car.id, 0).map { it.name })
             assertEquals(emptyList(), store.listCar(car)[0].orEmpty().map { it.name })
@@ -161,7 +161,7 @@ class LockedLogDiscoveryTest {
              "facts":{"kind":"DS1_CSV","durationSeconds":5990.0,"rows":600}}]}
             """.trimIndent()
         )
-        val store = RevisionLogStore(project)
+        val store = RevisionLogStore(project, timeNameForCar = { null })
         lock(file).use {
             val locked = store.list(car.id, 0).single()
             assertEquals("before.csv", locked.originalName)

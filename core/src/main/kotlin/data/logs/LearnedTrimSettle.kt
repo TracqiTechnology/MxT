@@ -31,8 +31,10 @@ internal object LearnedTrimSettle {
         val ds1 = log.facts.kind == LogKind.DS1_CSV
         val med17 = ds1 || (family == EcuPlatform.MED17 && log.facts.kind == LogKind.MXT_LOGGER_CSV)
         val preview = BoostAgreement.readPreviewLines(log.file, 80)
-        val delimiter = detectCsvDelimiter(preview)
-        val header = BoostAgreement.findMe7NamesRow(preview, delimiter)
+        val timeName = if (med17) config.med17[Med17LogFileContract.Header.TIME_STAMP_COLUMN_HEADER]
+            else config.me7[Me7LogFileContract.Header.TIME_STAMP_COLUMN_HEADER]
+        val delimiter = detectCsvDelimiter(preview, timeName)
+        val header = BoostAgreement.findMe7NamesRow(preview, delimiter, timeName)
         if (header < 0) return null
         val names = BoostAgreement.splitHeaderColumns(preview[header], delimiter)
         val index = if (med17) BoostAgreement.buildDs1ColumnIndex(names) else BoostAgreement.buildColumnIndex(names)

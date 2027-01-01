@@ -324,24 +324,17 @@ class Med17LogParserTest {
 
     @Test
     fun `extractSignalName parses standard Dyno Spectrum format`() {
-        // Use reflection to access the private method for testing
-        val method = Med17LogParser::class.java.getDeclaredMethod("extractSignalName", String::class.java)
-        method.isAccessible = true
-
-        assertEquals("nmot_w", method.invoke(parser, "Eng spd(nmot_w) (1/min)"))
-        assertEquals("rl_w", method.invoke(parser, "Load rel(rl_w) (%)"))
-        assertEquals("tvldste_w", method.invoke(parser, "WGDC(tvldste_w) (%)"))
-        assertEquals("InjSys_facPrtnPfiTar", method.invoke(parser, "Tgt dist fac prop port fuel inj(InjSys_facPrtnPfiTar) (-)"))
-        assertEquals("psrg_w", method.invoke(parser, "Manifold abs press(psrg_w) (hPa)"))
+        assertEquals("nmot_w", Med17LogParser.extractSignalName("Eng spd(nmot_w) (1/min)"))
+        assertEquals("rl_w", Med17LogParser.extractSignalName("Load rel(rl_w) (%)"))
+        assertEquals("tvldste_w", Med17LogParser.extractSignalName("WGDC(tvldste_w) (%)"))
+        assertEquals("InjSys_facPrtnPfiTar", Med17LogParser.extractSignalName("Tgt dist fac prop port fuel inj(InjSys_facPrtnPfiTar) (-)"))
+        assertEquals("psrg_w", Med17LogParser.extractSignalName("Manifold abs press(psrg_w) (hPa)"))
     }
 
     @Test
     fun `extractSignalName handles single-parenthetical format`() {
-        val method = Med17LogParser::class.java.getDeclaredMethod("extractSignalName", String::class.java)
-        method.isAccessible = true
-
         // Time(s) has only one parenthetical group
-        assertEquals("s", method.invoke(parser, "Time(s)"))
+        assertEquals("s", Med17LogParser.extractSignalName("Time(s)"))
     }
 
     // ── T3: LDRPID parsing ──────────────────────────────────────────

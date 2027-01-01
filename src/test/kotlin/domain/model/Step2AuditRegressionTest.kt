@@ -415,7 +415,7 @@ class Step2AuditRegressionTest {
         assertEquals(3000.5, me7Parsed[Me7LogFileContract.Header.RPM_COLUMN_HEADER]!![0], 1e-6)
         assertEquals(2150.25, me7Parsed[Me7LogFileContract.Header.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER]!![0], 1e-6)
 
-        val fkkvsSamples = FkkvsAnalyzer.loadMe7Files(listOf(me7Csv))
+        val fkkvsSamples = FkkvsAnalyzer.loadMe7Files(listOf(me7Csv), LogHeaderConfig.DEFAULT)
         assertEquals(2, fkkvsSamples.size)
         assertEquals(6.25, fkkvsSamples[0].injectionTimeMs, 1e-6)
 

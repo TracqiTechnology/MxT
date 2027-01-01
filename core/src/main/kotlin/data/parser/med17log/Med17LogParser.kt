@@ -97,14 +97,7 @@ class Med17LogParser(
             it.isOneBitFlag && it != H.LAMBDA_CONTROL_ACTIVE_HEADER && it !in ROW_MIX_HEADERS
         }
 
-        fun extractSignalName(header: String): String {
-            val groups = Regex("\\(([^)]+)\\)").findAll(header).toList()
-            return when {
-                groups.size >= 2 -> groups[groups.size - 2].groupValues[1]
-                groups.size == 1 -> groups[0].groupValues[1]
-                else -> header.trim()
-            }
-        }
+        fun extractSignalName(header: String): String = Ds1ColumnName.read(header).signal
     }
 
     // Column indices resolved from header line
@@ -246,7 +239,7 @@ class Med17LogParser(
         map: Map<Med17LogFileContract.Header, MutableList<Double>>
     ) {
         columnIndices.clear()
-        currentDelimiter = detectCsvDelimiter(file)
+        currentDelimiter = detectCsvDelimiter(file, col(H.TIME_STAMP_COLUMN_HEADER))
         var attemptedRows = 0
         var preambleRows = 0
         var acceptedRows = 0
@@ -263,6 +256,8 @@ class Med17LogParser(
         val rowValues = mutableMapOf<H, Double>()
         var flags = emptyMap<H, LoggedFlagColumn>()
         val columnStarts = map.mapValues { it.value.size }
+        val expectedNames = H.entries.associateWith { col(it).trim() }
+        val exactColumns = mutableSetOf<H>()
 
         try {
             file.bufferedReader(Charsets.ISO_8859_1).use { reader ->
@@ -289,22 +284,22 @@ class Med17LogParser(
                     // Try to parse as header line
                     if (!headersFound) {
                         columnIndices.clear()
+                        exactColumns.clear()
                         ilimitRefIndex = -1
                         ilimitCorrIndex = -1
                         ilimitIndex = -1
                         baseBoostPressureIndex = -1
                         for (i in 0 until record.size()) {
-                            val raw = record.get(i).trim()
-                                .removePrefix("\uFEFF")
-                                .removePrefix("\u00EF\u00BB\u00BF")
-                                .removeSurrounding("\"")
-                                .trim()
-                            val signalName = extractSignalName(raw)
+                            val name = Ds1ColumnName.read(record.get(i))
+                            val (raw, signalName) = name
 
-                            // Match against all MED17 headers by their configured column name
-                            for (header in Med17LogFileContract.Header.entries) {
-                                val expectedName = col(header)
-                                if (expectedName == signalName || expectedName == raw) {
+                            for ((header, expected) in expectedNames) {
+                                if (name.matches(expected)) {
+                                    columnIndices[header] = i
+                                    exactColumns += header
+                                } else if (header !in exactColumns && name.matches(expected, ignoreCase = true) &&
+                                    !(header == H.TIME_STAMP_COLUMN_HEADER && expected == H.TIME_STAMP_COLUMN_HEADER.defaultHeader)
+                                ) {
                                     columnIndices[header] = i
                                 }
                             }
@@ -492,8 +487,6 @@ class Med17LogParser(
      *   `Tgt dist fac prop port fuel inj(InjSys_facPrtnPfiTar) (-)` → `InjSys_facPrtnPfiTar`
      *   `Time(s)` → `s` (special case handled elsewhere)
      */
-    private fun extractSignalName(header: String): String = Companion.extractSignalName(header)
-
     private fun parseLdrpidRow(
         record: CSVRecord,
         map: Map<Med17LogFileContract.Header, MutableList<Double>>

@@ -13,7 +13,9 @@ import agent.AgentJson.okObj
 import agent.AgentJson.reqDbl
 import agent.AgentJson.str
 import agent.AgentJson.strList
+import data.logs.LogChannelCheck
 import data.logs.LogDetector
+import data.project.Car
 import data.logs.LogKind
 import data.parser.me7log.Me7LogParser
 import data.parser.med17log.Med17LogParser
@@ -53,6 +55,9 @@ import java.util.Locale
  * comparison (`mxt_logs`, `mxt_dyno`, `mxt_aggregate_sets`) for [MxTAgentEngine].
  */
 internal object AgentLogAndDynoService {
+    private fun timeName(engine: MxTAgentEngine, car: Car? = engine.activeCar()): String? =
+        car?.let { LogChannelCheck.timeNameFor(it, engine.effectiveSettings(it)) }
+
 
     fun logs(engine: MxTAgentEngine, args: JsonObject): JsonObject {
         val action = args.str("action")?.lowercase(Locale.ROOT) ?: "list"
@@ -91,8 +96,9 @@ internal object AgentLogAndDynoService {
 
                 // Auto-separate Zeitronix AFR logs from ECU logs
                 val ecuLogs = mutableListOf<File>()
+                val timeName = timeName(engine)
                 for (f in files) {
-                    val facts = LogDetector.inspect(f)
+                    val facts = LogDetector.inspect(f, timeName)
                     if (facts.kind == LogKind.WIDEBAND_CSV) afrFiles += f else ecuLogs += f
                 }
 
@@ -182,8 +188,9 @@ internal object AgentLogAndDynoService {
                 engine.loadedLogFiles += f
             }
         }
+        val timeName = timeName(engine)
         engine.loadedLogTables = engine.loadedLogFiles.mapNotNull { f ->
-            runCatching { UniversalLogLoader.load(f, id = f.name, label = f.name, hack5120 = engine.hack5120Of(f)) }
+            runCatching { UniversalLogLoader.load(f, id = f.name, label = f.name, hack5120 = engine.hack5120Of(f), timeName = timeName) }
                 .getOrNull()?.takeIf { it.rowCount > 0 }
         }
         engine.cachedMe7LogMap = null
@@ -255,12 +262,13 @@ internal object AgentLogAndDynoService {
         applyPullFilterArgs(engine, args)
 
         val inlinePaths = args.strList("log_paths")
+        val timeName = timeName(engine)
         val tables = if (inlinePaths.isNotEmpty()) {
             inlinePaths.flatMap { p ->
                 val f = File(p)
                 if (f.isDirectory) AggregateSetAnalyzer.scanLogFilesInFolder(f) else listOf(f)
             }.mapNotNull { f ->
-                runCatching { UniversalLogLoader.load(f, f.name, f.name, hack5120 = engine.hack5120Of(f)) }
+                runCatching { UniversalLogLoader.load(f, f.name, f.name, hack5120 = engine.hack5120Of(f), timeName = timeName) }
                     .getOrNull()?.takeIf { it.rowCount > 0 }
             }
         } else {
@@ -379,41 +387,42 @@ internal object AgentLogAndDynoService {
 
         val results = cohortSpecs.mapIndexed { idx, spec ->
             val name = spec.str("name") ?: "Set ${'A' + idx}"
-            val memberFiles = LinkedHashMap<String, Pair<File, String>>()
+            val memberFiles = LinkedHashMap<String, Triple<File, String, String?>>()
 
             spec.strList("folders").forEach { dirPath ->
                 val dir = File(dirPath)
                 require(dir.isDirectory) { "Cohort '$name' folder not found: $dirPath" }
                 AggregateSetAnalyzer.scanLogFilesInFolder(dir).forEach { f ->
-                    memberFiles.putIfAbsent(f.canonicalPath, f to "${dir.name}/${f.name}")
+                    memberFiles.putIfAbsent(f.canonicalPath, Triple(f, "${dir.name}/${f.name}", null))
                 }
             }
             spec.strList("files").forEach { filePath ->
                 val f = File(filePath)
                 require(f.isFile) { "Cohort '$name' file not found: $filePath" }
-                memberFiles.putIfAbsent(f.canonicalPath, f to f.name)
+                memberFiles.putIfAbsent(f.canonicalPath, Triple(f, f.name, null))
             }
             val revNums = spec.intList("revisions")
             val cId = spec.str("car_id") ?: engine.activeCarId
+            val logCar = engine.store.cars.value.firstOrNull { it.id == cId }
+            val timeName = timeName(engine, logCar)
             if (revNums.isNotEmpty() && cId != null) {
                 for (r in revNums) {
                     engine.logStore.list(cId, r).forEach { stored ->
-                        memberFiles.putIfAbsent(stored.file.canonicalPath, stored.file to "${revLabel(r)} · ${stored.name}")
+                        memberFiles.putIfAbsent(stored.file.canonicalPath, Triple(stored.file, "${revLabel(r)} · ${stored.name}", timeName))
                     }
                 }
             } else if (spec.str("car_id") != null && revNums.isEmpty()) {
-                val otherCar = engine.store.cars.value.firstOrNull { it.id == cId }
-                if (otherCar != null) {
-                    engine.logStore.listCar(otherCar).forEach { (r, logs) ->
+                if (logCar != null) {
+                    engine.logStore.listCar(logCar).forEach { (r, logs) ->
                         logs.forEach { stored ->
-                            memberFiles.putIfAbsent(stored.file.canonicalPath, stored.file to "${otherCar.name} ${revLabel(r)} · ${stored.name}")
+                            memberFiles.putIfAbsent(stored.file.canonicalPath, Triple(stored.file, "${logCar.name} ${revLabel(r)} · ${stored.name}", timeName))
                         }
                     }
                 }
             }
 
-            val tables = memberFiles.values.mapNotNull { (f, lbl) ->
-                runCatching { UniversalLogLoader.load(f, f.canonicalPath, lbl, hack5120 = engine.hack5120Of(f)) }
+            val tables = memberFiles.values.mapNotNull { (f, lbl, memberTime) ->
+                runCatching { UniversalLogLoader.load(f, f.canonicalPath, lbl, hack5120 = engine.hack5120Of(f), timeName = memberTime) }
                     .getOrNull()?.takeIf { it.rowCount > 0 }
             }
 

@@ -2,6 +2,7 @@ package domain.model.simulator.plant
 
 import data.adapter.ParserLogSessionRepository
 import data.contract.LogHeaderConfig
+import data.model.EcuPlatform
 import domain.port.DefaultDispatcherProvider
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Test
@@ -23,7 +24,7 @@ class PlantLogDefaultHeadersTest {
         ParserLogSessionRepository(DefaultDispatcherProvider, { LogHeaderConfig.DEFAULT }).use { repo ->
             for (file in files) {
                 digest.update((file.relativeTo(root).invariantSeparatorsPath + "\n").toByteArray())
-                repo.loadIntakeTempRows(listOf(file)) { false }.forEach {
+                repo.loadIntakeTempRows(listOf(file), if (file.relativeTo(root).startsWith("med9")) EcuPlatform.MED9 else EcuPlatform.ME7) { false }.forEach {
                     // EngineLogSample's data class text covers all fields, including RawObservations.
                     digest.update((it.sample.toString() + "\n").toByteArray())
                 }

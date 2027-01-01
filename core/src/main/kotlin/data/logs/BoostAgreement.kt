@@ -4,6 +4,7 @@ import data.contract.LogHeaderConfig
 import data.contract.Me7LogFileContract
 import data.contract.Med17LogFileContract
 import data.logger.detectCsvDelimiter
+import data.logger.indexOfTimedLogNamesRow
 import data.logger.parseLogDouble
 import data.parser.med17log.Med17LogParser
 import domain.math.Index
@@ -157,13 +158,18 @@ object BoostAgreement {
         kind: LogKind,
         headers: LogHeaderConfig = LogHeaderConfig.DEFAULT,
         hack5120Fallback: Boolean = false,
+        timeName: String? = if (kind == LogKind.DS1_CSV) {
+            headers.med17[Med17LogFileContract.Header.TIME_STAMP_COLUMN_HEADER]
+        } else {
+            headers.me7[Me7LogFileContract.Header.TIME_STAMP_COLUMN_HEADER]
+        },
     ): LogBoost {
         if (!file.isFile) return LogBoost.EMPTY
         return when (kind) {
             LogKind.ME7LOGGER_CSV, LogKind.MXT_LOGGER_CSV ->
-                extractMe7StyleBoost(file, headers.me7, hack5120Fallback)
+                extractMe7StyleBoost(file, headers.me7, hack5120Fallback, timeName)
             // No 5120 sensor writes a DS1 log.
-            LogKind.DS1_CSV -> LogBoost(extractDs1BoostCells(file, headers.med17), halfScale = false)
+            LogKind.DS1_CSV -> LogBoost(extractDs1BoostCells(file, headers.med17, timeName), halfScale = false)
             LogKind.WIDEBAND_CSV, LogKind.UNKNOWN -> LogBoost.EMPTY
         }
     }
@@ -175,11 +181,12 @@ object BoostAgreement {
         file: File,
         me7Headers: Map<Me7LogFileContract.Header, String>,
         hack5120Fallback: Boolean,
+        timeName: String?,
     ): LogBoost {
         val preview = readPreviewLines(file, 80)
         if (preview.isEmpty()) return LogBoost.EMPTY
-        val delim = detectCsvDelimiter(preview)
-        val namesIdx = findMe7NamesRow(preview, delim)
+        val delim = detectCsvDelimiter(preview, timeName)
+        val namesIdx = findMe7NamesRow(preview, delim, timeName)
         if (namesIdx < 0) return LogBoost.EMPTY
         val cols = splitHeaderColumns(preview[namesIdx], delim)
         val colByLower = buildColumnIndex(cols)
@@ -275,10 +282,11 @@ object BoostAgreement {
     private fun extractDs1BoostCells(
         file: File,
         med17Headers: Map<Med17LogFileContract.Header, String>,
+        timeName: String?,
     ): Map<Int, DoubleArray> {
         val preview = readPreviewLines(file, 20)
         if (preview.size < 2) return emptyMap()
-        val delim = detectCsvDelimiter(preview)
+        val delim = detectCsvDelimiter(preview, timeName)
         val firstIdx = preview.indexOfFirst { it.isNotBlank() }
         if (firstIdx < 0) return emptyMap()
         val namesIdx = (firstIdx + 1 until preview.size).firstOrNull {
@@ -364,17 +372,8 @@ object BoostAgreement {
         return out
     }
 
-    internal fun findMe7NamesRow(preview: List<String>, delim: Char): Int {
-        for (i in preview.indices) {
-            val cleaned = preview[i].removePrefix("\uFEFF").removePrefix("\u00EF\u00BB\u00BF").trim()
-            if (cleaned.isEmpty() || cleaned.startsWith(";") || cleaned.startsWith("#")) continue
-            val first = cleaned.substringBefore(delim).trim().removeSurrounding("\"").trim()
-            if (first.startsWith("TIME", ignoreCase = true) && delim in cleaned) {
-                return i
-            }
-        }
-        return -1
-    }
+    internal fun findMe7NamesRow(preview: List<String>, delim: Char, timeName: String?): Int =
+        preview.indexOfTimedLogNamesRow(timeName, delim)
 
     internal fun splitHeaderColumns(line: String, delim: Char): List<String> =
         line.split(delim).map(::stripBomAndQuotes)

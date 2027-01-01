@@ -4,12 +4,15 @@ import data.contract.LogHeaderConfig
 import data.contract.Me7LogFileContract
 import data.contract.Med17LogFileContract
 import data.logger.LoggedFlagColumn
+import data.logger.cleanLogHeader
 import data.logger.detectCsvDelimiter
+import data.logger.isLogTimeHeader
 import data.logger.parseLogDouble
 import data.logs.LogDetector
 import data.logs.LogKind
 import data.model.EcuPlatform
 import data.parser.me7log.Me7LogParser
+import data.parser.med17log.Ds1ColumnName
 import org.apache.commons.csv.CSVFormat
 import java.io.File
 import java.util.Locale
@@ -213,16 +216,20 @@ object PlantLogLoader {
         val all = mutableListOf<EngineLogSample>()
         val me7Columns = PlantLogColumns.forMe7(headers.me7)
         val ds1Columns = PlantLogColumns.forMed17(headers.med17)
+        val me7Time = headers.me7[Me7LogFileContract.Header.TIME_STAMP_COLUMN_HEADER]
+        val ds1Time = headers.med17[Med17LogFileContract.Header.TIME_STAMP_COLUMN_HEADER]
+        val useDs1StyleParser = LogKind.DS1_CSV in ecu.registry.EcuModules.forPlatform(platform).logs.acceptedLogKinds
         for (file in files) {
             if (!file.isFile) continue
-            val kind = LogDetector.inspect(file).kind
-            val useDs1StyleParser = LogKind.DS1_CSV in ecu.registry.EcuModules.forPlatform(platform).logs.acceptedLogKinds
+            val kind = LogDetector.inspect(file, if (useDs1StyleParser) ds1Time else me7Time).kind
             if (kind == LogKind.WIDEBAND_CSV) {
                 continue
             } else if (kind == LogKind.DS1_CSV || useDs1StyleParser) {
-                all += parseDs1Csv(file, ds1Columns)
+                all += parseDs1Csv(file, ds1Columns, ds1Time)
             } else {
-                all += WidebandPairing.withLambda(parseMe7Csv(file, hack5120Fallback, me7Columns), Me7LogParser.startClock(file), widebands)
+                all += WidebandPairing.withLambda(
+                    parseMe7Csv(file, hack5120Fallback, me7Columns, me7Time), Me7LogParser.startClock(file), widebands,
+                )
             }
         }
         return all
@@ -296,12 +303,12 @@ object PlantLogLoader {
 
     // ── ME7Logger CSV ────────────────────────────────────────────────────
 
-    private fun parseMe7Csv(file: File, hack5120Fallback: Boolean, columns: PlantLogColumns): List<EngineLogSample> {
+    private fun parseMe7Csv(file: File, hack5120Fallback: Boolean, columns: PlantLogColumns, timeName: String?): List<EngineLogSample> {
         val result = mutableListOf<EngineLogSample>()
         val closedLoopFlag = LoggedFlagColumn()
         val knockFallbackFlag = LoggedFlagColumn()
         try {
-            val delimiter = detectCsvDelimiter(file)
+            val delimiter = detectCsvDelimiter(file, timeName)
             file.bufferedReader(Charsets.ISO_8859_1).use { reader ->
                 val parser = CSVFormat.RFC4180.withDelimiter(delimiter).parse(reader)
                 var colMap: Map<String, Int>? = null
@@ -312,12 +319,11 @@ object PlantLogLoader {
 
                 for (rec in parser) {
                     if (colMap == null) {
-                        val first = rec.getOrNull(0)?.trim()?.removePrefix("\uFEFF")?.removePrefix("\u00EF\u00BB\u00BF")?.removeSurrounding("\"")?.trim() ?: ""
-                        if (first.equals("TimeStamp", ignoreCase = true) || first.equals("TIME", ignoreCase = true)) {
+                        if (rec.size() > 0 && isLogTimeHeader(rec.get(0), timeName)) {
                             val map = mutableMapOf<String, Int>()
                             val kr = mutableListOf<Int>()
                             for (i in 0 until rec.size()) {
-                                val raw = rec.get(i).trim().removePrefix("\uFEFF").removeSurrounding("\"").trim()
+                                val raw = cleanLogHeader(rec.get(i))
                                 if (raw.isNotEmpty()) {
                                     map.putIfAbsent(raw.lowercase(Locale.ROOT), i)
                                     if (raw.startsWith("dwkrz", ignoreCase = true) ||
@@ -479,7 +485,7 @@ object PlantLogLoader {
 
     // ── MED17 DS1 CSV ────────────────────────────────────────────────────
 
-    private fun parseDs1Csv(file: File, columns: PlantLogColumns): List<EngineLogSample> {
+    private fun parseDs1Csv(file: File, columns: PlantLogColumns, timeName: String?): List<EngineLogSample> {
         val result = mutableListOf<EngineLogSample>()
         val liftFlag = LoggedFlagColumn()
         val closedLoopFlag = LoggedFlagColumn()
@@ -487,7 +493,7 @@ object PlantLogLoader {
         val blrHeld = mutableListOf<Boolean?>()
         val blrsHeld = mutableListOf<Boolean?>()
         try {
-            val delimiter = detectCsvDelimiter(file)
+            val delimiter = detectCsvDelimiter(file, timeName)
             val timeScale = detectDs1TimeScale(file, delimiter, columns)
             file.bufferedReader(Charsets.ISO_8859_1).use { reader ->
                 val parser = CSVFormat.RFC4180.withDelimiter(delimiter).parse(reader)
@@ -511,17 +517,10 @@ object PlantLogLoader {
                         val map = mutableMapOf<String, Int>()
                         val kr = mutableListOf<Int>()
                         for (i in 0 until rec.size()) {
-                            val raw = rec.get(i).trim().removePrefix("\uFEFF").removePrefix("\u00EF\u00BB\u00BF").removeSurrounding("\"").trim()
+                            val (raw, signalName) = Ds1ColumnName.read(rec.get(i))
                             if (raw.isEmpty()) continue
-                            // DS1 headers look like: "Eng spd(nmot_w)(1/min)" or "Time(s)";
-                            // MxT Logger MED17 exports use bare signal names like "nmot_w", "wkrv_1", "wkrmav".
-                            val rawLower = raw.lowercase(Locale.ROOT)
-                            map.putIfAbsent(rawLower, i)
-                            val parens = extractDs1SignalName(raw)
-                            if (parens != null) {
-                                map.putIfAbsent(parens.lowercase(Locale.ROOT), i)
-                            }
-                            val signalName = parens ?: raw
+                            map.putIfAbsent(raw.lowercase(Locale.ROOT), i)
+                            map.putIfAbsent(signalName.lowercase(Locale.ROOT), i)
                             if (signalName.startsWith("wkrv", ignoreCase = true) ||
                                 signalName.equals("wkrmav", ignoreCase = true) ||
                                 signalName.startsWith("dwkrz", ignoreCase = true) ||
@@ -732,15 +731,14 @@ object PlantLogLoader {
                         var candidateTimeIdx = -1
                         var configuredTimeIdx = -1
                         for (i in 0 until rec.size()) {
-                            val raw = rec.get(i).trim().removePrefix("\uFEFF").removePrefix("\u00EF\u00BB\u00BF").removeSurrounding("\"").trim()
-                            val key = raw.lowercase(Locale.ROOT)
-                            val signal = extractDs1SignalName(raw)?.lowercase(Locale.ROOT)
-                            if (key == "nmot_w" || key == "nmot" || signal == "nmot_w" || signal == "nmot" ||
-                                (renamedRpm != null && (key == renamedRpm || signal == renamedRpm))
+                            val name = Ds1ColumnName.read(rec.get(i))
+                            val raw = name.raw
+                            if (name.matches("nmot_w", true) || name.matches("nmot", true) ||
+                                (renamedRpm != null && name.matches(renamedRpm, true))
                             ) {
                                 hasRpm = true
                             }
-                            if (configuredTimeIdx < 0 && renamedTime != null && (key == renamedTime || signal == renamedTime)) {
+                            if (configuredTimeIdx < 0 && renamedTime != null && name.matches(renamedTime, true)) {
                                 configuredTimeIdx = i
                             }
                             if (candidateTimeIdx < 0 && (raw.startsWith("Time(", true) ||
@@ -774,21 +772,6 @@ object PlantLogLoader {
         } catch (_: Exception) {
             1.0
         }
-    }
-
-    /**
-     * Extracts the signal name from DS1 headers like `"Eng spd(nmot_w) (1/min)"` or
-     * `"Tgt boost (rel)(plsolr_w) (hPa)"` by taking the second-to-last parenthetical group
-     * when multiple groups exist (last group is always the unit).
-     */
-    fun extractDs1SignalName(header: String): String? {
-        val groups = Regex("\\(([^)]+)\\)").findAll(header).toList()
-        val raw = when {
-            groups.size >= 2 -> groups[groups.size - 2].groupValues[1]
-            groups.size == 1 -> groups[0].groupValues[1]
-            else -> return null
-        }
-        return raw.trim().takeIf { it.isNotEmpty() }
     }
 
     private fun String.isBlankCell(): Boolean = trim().removeSurrounding("\"").isBlank()

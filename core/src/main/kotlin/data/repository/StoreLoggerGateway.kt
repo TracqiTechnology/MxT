@@ -18,6 +18,7 @@ import data.logger.uds.UdsDidScanProgress
 import data.logger.uds.UdsDidScanResult
 import data.logger.uds.UdsNativeLogger
 import data.logger.uds.UdsProbeResult
+import data.logs.LogChannelCheck
 import data.parser.ecu.CfgFileParser
 import data.parser.ecu.EcuFile
 import data.parser.ecu.EcuFileParser
@@ -35,7 +36,7 @@ import java.io.File
  */
 class StoreLoggerGateway(
     private val project: AppProjectRepository,
-    logLibrary: CarLogLibraryRepository,
+    private val logLibrary: CarLogLibraryRepository,
 ) : LoggerGateway {
 
     override val openCar: StateFlow<Car?> get() = project.openCar
@@ -55,7 +56,7 @@ class StoreLoggerGateway(
 
     override fun createLogger(mode: LoggerMode, adapterType: CanAdapterType): LoggerManager =
         when (mode) {
-            LoggerMode.ME7LOGGER_EXE -> Me7LoggerProcess()
+            LoggerMode.ME7LOGGER_EXE -> Me7LoggerProcess(timeName())
             LoggerMode.NATIVE_KWP2000 -> Kwp2000NativeLogger(JSerialCommProvider())
             LoggerMode.NATIVE_UDS -> {
                 val transport: CanTransport = when (adapterType) {
@@ -137,7 +138,10 @@ class StoreLoggerGateway(
         EcuWriter.LDRPID_VARIABLES.map { it.first }.toSet()
 
     override fun parseLogFile(file: File): LogSession =
-        Me7LoggerProcess().parseLogFile(file)
+        Me7LoggerProcess(timeName()).parseLogFile(file)
+
+    private fun timeName(): String? =
+        openCar.value?.let { LogChannelCheck.timeNameFor(it, logLibrary.effectiveSettingsFor(it)) }
 
     override fun exportCsv(session: LogSession, outputFile: File) {
         CsvExporter.export(session, outputFile)
