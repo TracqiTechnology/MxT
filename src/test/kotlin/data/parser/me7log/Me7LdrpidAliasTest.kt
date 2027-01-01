@@ -10,6 +10,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 class Me7LdrpidAliasTest {
+    // The alias row tests pin binding that a first row of names starting with TIME must not cut short.
     @TempDir
     lateinit var directory: File
 
